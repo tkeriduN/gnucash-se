@@ -11,6 +11,7 @@
 #include "gcse-core.hpp"
 
 #include <glib.h>
+#include <glib/gi18n.h>
 
 #include <gnc-se.hpp>
 
@@ -22,6 +23,7 @@
 #include <gnc-commodity.h>
 #include <gnc-date.h>
 #include <gnc-engine.h>
+#include <gnc-path.h>
 #include <gnc-session.h>
 #include <qof.h>
 #include <qofbook.h>
@@ -29,8 +31,11 @@
 
 #include <algorithm>
 #include <array>
+#include <clocale>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <tuple>
 #include <utility>
 
@@ -259,6 +264,32 @@ issue_code (GncSeIssueType type)
 /* The engine holds one book per process. */
 bool company_is_open = false;
 
+/* The language init_process() was given; empty if it was not called. */
+std::string process_language;
+
+/* The locale for a language of ours, or nothing for a language we lack. */
+std::optional<std::string>
+locale_for (const std::string& language)
+{
+    if (language == "sv")
+        return "sv_SE.UTF-8";
+    if (language == "en")
+        return "C.UTF-8";
+    return std::nullopt;
+}
+
+const char*
+deferral_name (GncSeDeferral deferral)
+{
+    return deferral == GncSeDeferral::QUARTER ? "quarter" : "month";
+}
+
+const char*
+period_type_name (GncSePeriodType type)
+{
+    return type == GncSePeriodType::CONTINUOUS ? "continuous" : "fiscal-year";
+}
+
 void
 start_engine ()
 {
@@ -275,6 +306,51 @@ start_engine ()
 }
 
 } // namespace
+
+/* --- The process ------------------------------------------------------ */
+
+Result<void>
+init_process (const ProcessOptions& options)
+{
+    if (company_is_open)
+        return refuse ("process.busy",
+                       "A company is already open in this process.");
+    auto locale {locale_for (options.language)};
+    if (!locale)
+        return refuse ("process.language-unknown",
+                       "The language is \"sv\" or \"en\".", "language");
+    /* An IANA name such as Europe/Stockholm, and one the system knows. */
+    const auto& zone {options.timezone};
+    bool plain {!zone.empty () && zone.find ("..") == std::string::npos &&
+                zone.front () != '/' &&
+                std::all_of (zone.begin (), zone.end (), [] (unsigned char c)
+                             { return g_ascii_isalnum (c) || c == '/' ||
+                                      c == '_' || c == '-' || c == '+'; })};
+    auto zone_file {"/usr/share/zoneinfo/" + zone};
+    if (!plain || !g_file_test (zone_file.c_str (), G_FILE_TEST_IS_REGULAR))
+        return refuse ("process.timezone-unknown",
+                       "The system has no such time zone.", "timezone");
+
+    /* Only the texts follow the language. Numbers and dates are written
+     * by this layer, in one way whatever the language. */
+    g_unsetenv ("LANGUAGE");
+    if (!std::setlocale (LC_CTYPE, "C.UTF-8") ||
+        !std::setlocale (LC_MESSAGES, locale->c_str ()))
+        return refuse ("process.locale-missing",
+                       "The system lacks the locale " + *locale + ".",
+                       "language");
+    auto localedir {gnc_path_get_localedir ()};
+    bindtextdomain (GETTEXT_PACKAGE, localedir);
+    g_free (localedir);
+    bind_textdomain_codeset (GETTEXT_PACKAGE, "UTF-8");
+    textdomain (GETTEXT_PACKAGE);
+
+    g_setenv ("TZ", zone.c_str (), TRUE);
+    tzset ();
+    qof_date_format_set (QOF_DATE_FORMAT_ISO);
+    process_language = options.language;
+    return {};
+}
 
 /* --- The company ------------------------------------------------------ */
 
@@ -302,6 +378,13 @@ struct Company::Impl
     }
 
     ::Account* root () const { return gnc_book_get_root_account (book); }
+
+    static std::unexpected<Error> reload ()
+    {
+        return refuse ("reload-required",
+                       "An earlier command failed halfway; the company has to "
+                       "be loaded again.");
+    }
 
     std::string amount (gnc_numeric value) const
     {
@@ -565,9 +648,7 @@ struct Company::Impl
     template <typename Work> auto run (Work&& work) -> decltype (work ())
     {
         if (broken)
-            return refuse ("reload-required",
-                           "An earlier command failed halfway; the company "
-                           "has to be loaded again.");
+            return reload ();
         qof_session_pop_error (session);
         gnc_se_set_actor (actor);
         if (!gnc_se_command_begin (book))
@@ -593,6 +674,16 @@ struct Company::Impl
             return refuse ("storage.failed", "The change could not be stored.");
         }
         return result;
+    }
+
+    /* Before the book gets a series of its own choosing, the default
+     * series that it has had without listing it is listed. Otherwise the
+     * vouchers that are in it would be in a series the book lacks. */
+    void list_implied_series ()
+    {
+        if (gnc_se_book_get_series (book).empty ())
+            gnc_se_book_add_series (book, gnc_se_book_get_default_series (book),
+                                    _("Vouchers"), GncSePeriodType::FISCAL_YEAR);
     }
 
     std::vector<Transaction*> all_vouchers () const
@@ -628,6 +719,13 @@ Company::create (const std::string& uri, const NewCompany& company)
     if (company.name.empty ())
         return refuse ("company.name-missing", "The company has no name.",
                        "name");
+    if (!locale_for (company.language))
+        return refuse ("company.language-unknown",
+                       "The language is \"sv\" or \"en\".", "language");
+    if (!process_language.empty () && company.language != process_language)
+        return refuse ("company.language-mismatch",
+                       "The process runs in another language than the "
+                       "company's.", "language");
     start_engine ();
 
     auto impl {std::make_unique<Impl> ()};
@@ -656,6 +754,7 @@ Company::create (const std::string& uri, const NewCompany& company)
     gnc_se_book_set_setting (impl->book, "organisation-number",
                              company.organisation_number);
     gnc_se_book_set_setting (impl->book, "currency", company.currency);
+    gnc_se_book_set_setting (impl->book, "language", company.language);
 
     qof_session_begin (impl->session, uri.c_str (), SESSION_NEW_STORE);
     auto error {qof_session_pop_error (impl->session)};
@@ -676,11 +775,11 @@ Company::create (const std::string& uri, const NewCompany& company)
      * would insert it once more at the next change; what has been loaded
      * it updates. A loaded book is also what the server always runs on. */
     impl.reset ();
-    return open (uri);
+    return open (uri, {});
 }
 
 Result<std::unique_ptr<Company>>
-Company::open (const std::string& uri)
+Company::open (const std::string& uri, const OpenOptions& options)
 {
     if (company_is_open)
         return refuse ("process.busy",
@@ -692,7 +791,9 @@ Company::open (const std::string& uri)
     gnc_set_current_session (impl->session);
     company_is_open = true;
 
-    qof_session_begin (impl->session, uri.c_str (), SESSION_NORMAL_OPEN);
+    qof_session_begin (impl->session, uri.c_str (),
+                       options.break_lock ? SESSION_BREAK_LOCK
+                                          : SESSION_NORMAL_OPEN);
     auto error {qof_session_pop_error (impl->session)};
     if (error == ERR_BACKEND_LOCKED)
         return refuse ("storage.locked",
@@ -721,6 +822,14 @@ Company::open (const std::string& uri)
                        "The company has no currency.");
     impl->fraction = gnc_commodity_get_fraction (impl->currency);
     impl->whole_file = gnc_se_book_get_history_store (impl->book) == nullptr;
+    /* Before anything is written: the history is in the company's
+     * language, and stays that way. */
+    auto language {gnc_se_book_get_setting (impl->book, "language")};
+    if (!process_language.empty () && !language.empty () &&
+        language != process_language)
+        return refuse ("company.language-mismatch",
+                       "The process runs in another language than the "
+                       "company's (" + language + ").");
     /* A new version of the program, and what has changed elsewhere, go
      * into the processing history. */
     gnc_se_command_begin (impl->book);
@@ -735,23 +844,159 @@ Company::set_actor (const std::string& actor)
     m->actor = actor;
 }
 
-CompanyInfo
+bool
+Company::needs_reload () const
+{
+    return m->broken;
+}
+
+Result<CompanyInfo>
 Company::info () const
 {
+    if (m->broken)
+        return Impl::reload ();
     auto lock_date {gnc_se_book_get_lock_date (m->book)};
     auto [month, day] = gnc_se_book_get_fiscal_year_start (m->book);
-    return {id_of (qof_book_get_guid (m->book)),
-            gnc_se_book_get_setting (m->book, "company-name"),
-            gnc_se_book_get_setting (m->book, "organisation-number"),
-            text (gnc_commodity_get_mnemonic (m->currency)),
-            lock_date ? format_date (*lock_date) : "", month, day};
+    auto language {gnc_se_book_get_setting (m->book, "language")};
+    CompanyInfo result {
+        id_of (qof_book_get_guid (m->book)),
+        gnc_se_book_get_setting (m->book, "company-name"),
+        gnc_se_book_get_setting (m->book, "organisation-number"),
+        text (gnc_commodity_get_mnemonic (m->currency)),
+        language.empty () ? "sv" : language,
+        lock_date ? format_date (*lock_date) : "",
+        month,
+        day,
+        gnc_se_book_get_default_series (m->book),
+        deferral_name (gnc_se_book_get_deferral (m->book)),
+        ""};
+    Digest digest;
+    for (const auto& field : {result.id, result.name, result.organisation_number,
+                              result.default_series, result.deferral})
+        digest.add (field);
+    result.etag = digest.etag ();
+    return result;
+}
+
+Result<CompanyInfo>
+Company::update_company (const CompanyChange& change, const std::string& etag)
+{
+    if (m->broken)
+        return Impl::reload ();
+    auto current {info ()};
+    if (!current)
+        return current;
+    if (current->etag != etag)
+        return refuse ("conflict", "The company's details have been changed "
+                                   "by someone else.");
+    if (change.name && change.name->empty ())
+        return refuse ("company.name-missing", "The company has no name.",
+                       "name");
+    if (change.deferral && *change.deferral != "month" &&
+        *change.deferral != "quarter")
+        return refuse ("company.deferral-unknown",
+                       "Posting is put off by \"month\" or by \"quarter\".",
+                       "deferral");
+    if (change.default_series)
+    {
+        auto all {series ()};
+        if (!all || std::none_of (all->begin (), all->end (),
+                                  [&] (const Series& one)
+                                  { return one.code == *change.default_series; }))
+            return refuse ("series.not-found",
+                           "The company has no such voucher series.",
+                           "default_series");
+    }
+
+    return m->run ([&] () -> Result<CompanyInfo> {
+        if (change.name)
+            gnc_se_book_set_setting (m->book, "company-name", *change.name);
+        if (change.organisation_number)
+            gnc_se_book_set_setting (m->book, "organisation-number",
+                                     *change.organisation_number);
+        if (change.deferral)
+            gnc_se_book_set_deferral (m->book, *change.deferral == "quarter"
+                                                   ? GncSeDeferral::QUARTER
+                                                   : GncSeDeferral::MONTH);
+        if (change.default_series &&
+            *change.default_series != gnc_se_book_get_default_series (m->book))
+        {
+            /* The series that has been the default without being listed
+             * becomes one of the book's own first. */
+            m->list_implied_series ();
+            if (!gnc_se_book_set_default_series (m->book, *change.default_series))
+                return refuse ("series.not-found",
+                               "The company has no such voucher series.",
+                               "default_series");
+        }
+        return info ();
+    });
+}
+
+Result<std::vector<Series>>
+Company::series () const
+{
+    if (m->broken)
+        return Impl::reload ();
+    auto standard {gnc_se_book_get_default_series (m->book)};
+    std::vector<Series> result;
+    for (const auto& one : gnc_se_book_get_series (m->book))
+        result.push_back ({one.code, one.description,
+                           period_type_name (one.period_type),
+                           one.code == standard});
+    /* A book that has not posted anything yet has its default series
+     * without having it listed. */
+    if (result.empty ())
+        result.push_back ({standard, _("Vouchers"), "fiscal-year", true});
+    return result;
+}
+
+Result<Series>
+Company::add_series (const NewSeries& series)
+{
+    if (m->broken)
+        return Impl::reload ();
+    GncSePeriodType type;
+    if (series.period_type == "fiscal-year")
+        type = GncSePeriodType::FISCAL_YEAR;
+    else if (series.period_type == "continuous")
+        type = GncSePeriodType::CONTINUOUS;
+    else
+        return refuse ("series.period-type-unknown",
+                       "A series is numbered by \"fiscal-year\" or is "
+                       "\"continuous\".", "period_type");
+    bool valid {!series.code.empty () && series.code.size () <= 8 &&
+                std::all_of (series.code.begin (), series.code.end (),
+                             [] (unsigned char c) { return g_ascii_isalnum (c); })};
+    if (!valid)
+        return refuse ("series.code-invalid",
+                       "The code of a series is at most eight letters and "
+                       "digits.", "code");
+    auto existing {this->series ()};
+    if (existing && std::any_of (existing->begin (), existing->end (),
+                                 [&] (const Series& one)
+                                 { return one.code == series.code; }))
+        return refuse ("series.exists", "The company already has that series.",
+                       "code");
+
+    return m->run ([&] () -> Result<Series> {
+        m->list_implied_series ();
+        if (!gnc_se_book_add_series (m->book, series.code, series.description,
+                                     type))
+            return refuse ("series.code-invalid",
+                           "The series could not be added.", "code");
+        return Series {series.code, series.description, series.period_type,
+                       series.code == gnc_se_book_get_default_series (m->book)};
+    });
 }
 
 /* --- Accounts --------------------------------------------------------- */
 
-std::vector<Account>
+Result<std::vector<Account>>
 Company::accounts () const
 {
+    if (m->broken)
+        return Impl::reload ();
     std::vector<Account> result;
     auto list {gnc_account_get_descendants_sorted (m->root ())};
     for (auto node = list; node; node = node->next)
@@ -763,6 +1008,8 @@ Company::accounts () const
 Result<Account>
 Company::account (const std::string& id) const
 {
+    if (m->broken)
+        return Impl::reload ();
     auto found {m->find_account (id)};
     if (!found)
         return refuse ("account.not-found", "There is no such account.");
@@ -772,6 +1019,8 @@ Company::account (const std::string& id) const
 Result<Account>
 Company::create_account (const NewAccount& account)
 {
+    if (m->broken)
+        return Impl::reload ();
     if (account.name.empty ())
         return refuse ("account.name-missing", "The account has no name.",
                        "name");
@@ -814,6 +1063,8 @@ Result<Account>
 Company::update_account (const std::string& id, const AccountChange& change,
                          const std::string& etag)
 {
+    if (m->broken)
+        return Impl::reload ();
     auto found {m->find_account (id)};
     if (!found)
         return refuse ("account.not-found", "There is no such account.");
@@ -889,6 +1140,8 @@ Company::update_account (const std::string& id, const AccountChange& change,
 Result<void>
 Company::delete_account (const std::string& id, const std::string& etag)
 {
+    if (m->broken)
+        return Impl::reload ();
     auto found {m->find_account (id)};
     if (!found)
         return refuse ("account.not-found", "There is no such account.");
@@ -913,6 +1166,8 @@ Company::delete_account (const std::string& id, const std::string& etag)
 Result<Voucher>
 Company::create_voucher (const NewVoucher& voucher)
 {
+    if (m->broken)
+        return Impl::reload ();
     auto checked {m->check (voucher)};
     if (!checked)
         return std::unexpected (checked.error ());
@@ -932,6 +1187,8 @@ Company::create_voucher (const NewVoucher& voucher)
 Result<Voucher>
 Company::voucher (const std::string& id) const
 {
+    if (m->broken)
+        return Impl::reload ();
     auto found {m->find_voucher (id)};
     if (!found)
         return refuse ("voucher.not-found", "There is no such voucher.");
@@ -941,6 +1198,8 @@ Company::voucher (const std::string& id) const
 Result<Page<Voucher>>
 Company::vouchers (const VoucherQuery& query) const
 {
+    if (m->broken)
+        return Impl::reload ();
     std::optional<GDate> from, to;
     if (!query.from.empty () && !(from = parse_date (query.from)))
         return refuse ("date.invalid", "The date is not a date.", "from");
@@ -1007,6 +1266,8 @@ Result<Voucher>
 Company::update_voucher (const std::string& id, const NewVoucher& voucher,
                          const std::string& etag)
 {
+    if (m->broken)
+        return Impl::reload ();
     auto found {m->find_voucher (id)};
     if (!found)
         return refuse ("voucher.not-found", "There is no such voucher.");
@@ -1044,6 +1305,8 @@ Company::update_voucher (const std::string& id, const NewVoucher& voucher,
 Result<void>
 Company::delete_voucher (const std::string& id, const std::string& etag)
 {
+    if (m->broken)
+        return Impl::reload ();
     auto found {m->find_voucher (id)};
     if (!found)
         return refuse ("voucher.not-found", "There is no such voucher.");
@@ -1068,29 +1331,46 @@ Company::delete_voucher (const std::string& id, const std::string& etag)
 Result<LockPlan>
 Company::plan_lock (const std::string& date) const
 {
+    if (m->broken)
+        return Impl::reload ();
     auto through {parse_date (date)};
     if (!through)
         return refuse ("date.invalid", "The date is not a date.", "date");
     auto plan {gnc_se_plan_lock (m->book, *through)};
     if (!plan.ok)
         return refuse ("lock.refused", plan.error);
-    LockPlan result {date, plan.total, {}};
+    LockPlan result {date, plan.total, {}, ""};
+    Digest digest;
+    digest.add (date);
+    auto lock_date {gnc_se_book_get_lock_date (m->book)};
+    digest.add (lock_date ? format_date (*lock_date) : "");
     for (const auto& group : plan.groups)
+    {
         result.groups.push_back (
             {group.series, group.period, group.count, group.first_number});
+        digest.add (group.series);
+        digest.add (group.period);
+        digest.add (std::to_string (group.count));
+        digest.add (std::to_string (group.first_number));
+    }
+    result.etag = digest.etag ();
     return result;
 }
 
 Result<LockOutcome>
-Company::lock_through (const std::string& date)
+Company::lock_through (const std::string& date, const std::string& plan_etag)
 {
+    if (m->broken)
+        return Impl::reload ();
+    /* Whatever would stop the lock is found before anything is changed,
+     * and so is a plan that is no longer the one that was looked at. */
+    auto plan {plan_lock (date)};
+    if (!plan)
+        return std::unexpected (plan.error ());
+    if (plan->etag != plan_etag)
+        return refuse ("conflict", "What the lock would post has changed "
+                                   "since the plan was made.");
     auto through {parse_date (date)};
-    if (!through)
-        return refuse ("date.invalid", "The date is not a date.", "date");
-    /* Whatever would stop the lock is found before anything is changed. */
-    auto plan {gnc_se_plan_lock (m->book, *through)};
-    if (!plan.ok)
-        return refuse ("lock.refused", plan.error);
 
     return m->run ([&] () -> Result<LockOutcome> {
         auto result {gnc_se_lock_through (m->book, *through, m->actor)};
@@ -1100,19 +1380,23 @@ Company::lock_through (const std::string& date)
     });
 }
 
-Overdue
+Result<Overdue>
 Company::overdue () const
 {
+    if (m->broken)
+        return Impl::reload ();
     GDate today;
     gnc_gdate_set_today (&today);
     auto found {gnc_se_overdue (m->book, today)};
-    return {found.cash, found.other,
-            found.oldest ? format_date (*found.oldest) : ""};
+    return Overdue {found.cash, found.other,
+                    found.oldest ? format_date (*found.oldest) : ""};
 }
 
 Result<Correction>
 Company::correct (const std::string& id, const CorrectionRequest& request)
 {
+    if (m->broken)
+        return Impl::reload ();
     auto found {m->find_voucher (id)};
     if (!found)
         return refuse ("voucher.not-found", "There is no such voucher.");
@@ -1142,9 +1426,11 @@ Company::correct (const std::string& id, const CorrectionRequest& request)
     });
 }
 
-std::vector<FiscalYear>
+Result<std::vector<FiscalYear>>
 Company::fiscal_years () const
 {
+    if (m->broken)
+        return Impl::reload ();
     std::vector<FiscalYear> result;
     for (const auto& year : gnc_se_book_get_fiscal_years (m->book))
         result.push_back (m->to_year (year));
@@ -1154,6 +1440,8 @@ Company::fiscal_years () const
 Result<FiscalYear>
 Company::define_fiscal_year (const std::string& start, const std::string& end)
 {
+    if (m->broken)
+        return Impl::reload ();
     auto first {parse_date (start)};
     auto last {parse_date (end)};
     if (!first)
@@ -1172,6 +1460,8 @@ Company::define_fiscal_year (const std::string& start, const std::string& end)
 Result<LockOutcome>
 Company::close_fiscal_year (const std::string& date)
 {
+    if (m->broken)
+        return Impl::reload ();
     auto within {parse_date (date)};
     if (!within)
         return refuse ("date.invalid", "The date is not a date.", "date");
@@ -1188,8 +1478,11 @@ Company::close_fiscal_year (const std::string& date)
 Result<Voucher>
 Company::result_voucher (const std::string& date,
                          const std::string& result_account,
-                         const std::string& equity_account)
+                         const std::string& equity_account,
+                         const std::string& text)
 {
+    if (m->broken)
+        return Impl::reload ();
     auto within {parse_date (date)};
     if (!within)
         return refuse ("date.invalid", "The date is not a date.", "date");
@@ -1226,7 +1519,7 @@ Company::result_voucher (const std::string& date,
         return refuse ("result.nothing-to-enter",
                        "The year's income and expenses already sum to zero.");
 
-    NewVoucher voucher {format_date (year.end), "Årets resultat " + year.key, "",
+    NewVoucher voucher {format_date (year.end), text, "",
                         {{result_account, m->amount (gnc_numeric_neg (sum)), "",
                           "", "", ""},
                          {equity_account, m->amount (sum), "", "", "", ""}}};
@@ -1235,10 +1528,20 @@ Company::result_voucher (const std::string& date,
 
 /* --- History and checks ----------------------------------------------- */
 
-Page<Event>
+Result<Page<Event>>
 Company::history (int limit, const std::string& after) const
 {
-    auto from {after.empty () ? 0 : g_ascii_strtoll (after.c_str (), nullptr, 10)};
+    if (m->broken)
+        return Impl::reload ();
+    gint64 from = 0;
+    if (!after.empty ())
+    {
+        gchar* end = nullptr;
+        from = g_ascii_strtoll (after.c_str (), &end, 10);
+        if (!end || *end != '\0' || from < 0)
+            return refuse ("cursor.invalid", "The cursor is not one of ours.",
+                           "after");
+    }
     auto count {static_cast<size_t> (std::clamp (limit, 1, 1000))};
     Page<Event> page;
     for (const auto& event : gnc_se_book_get_history (m->book))
@@ -1256,14 +1559,19 @@ Company::history (int limit, const std::string& after) const
     return page;
 }
 
-std::vector<Issue>
-Company::verify () const
+Result<std::vector<Issue>>
+Company::verify ()
 {
-    std::vector<Issue> result;
-    for (const auto& issue : gnc_se_verify (m->book))
-        result.push_back ({issue_code (issue.type), issue.series, issue.period,
-                           issue.number, id_of (&issue.guid)});
-    return result;
+    /* What is found goes into the history, so this is a command. */
+    return m->run ([&] () -> Result<std::vector<Issue>> {
+        auto found {gnc_se_verify (m->book)};
+        gnc_se_history_record_issues (m->book, found);
+        std::vector<Issue> result;
+        for (const auto& issue : found)
+            result.push_back ({issue_code (issue.type), issue.series,
+                               issue.period, issue.number, id_of (&issue.guid)});
+        return result;
+    });
 }
 
 /* --- Reports ---------------------------------------------------------- */
@@ -1271,6 +1579,8 @@ Company::verify () const
 Result<TrialBalance>
 Company::trial_balance (const std::string& from, const std::string& to) const
 {
+    if (m->broken)
+        return Impl::reload ();
     auto first {parse_date (from)};
     auto last {parse_date (to)};
     if (!first)
@@ -1340,9 +1650,25 @@ Company::trial_balance (const std::string& from, const std::string& to) const
 }
 
 Result<Ledger>
-Company::ledger (const std::string& account, const std::string& from,
-                 const std::string& to) const
+Company::ledger (const LedgerQuery& query) const
 {
+    if (m->broken)
+        return Impl::reload ();
+    const auto& account {query.account};
+    const auto& from {query.from};
+    const auto& to {query.to};
+    /* The cursor is how many lines of the period have been given. */
+    size_t skip = 0;
+    if (!query.after.empty ())
+    {
+        gchar* end = nullptr;
+        auto given {g_ascii_strtoll (query.after.c_str (), &end, 10)};
+        if (!end || *end != '\0' || given < 0)
+            return refuse ("cursor.invalid", "The cursor is not one of ours.",
+                           "after");
+        skip = static_cast<size_t> (given);
+    }
+    auto limit {static_cast<size_t> (std::clamp (query.limit, 1, 5000))};
     auto found {m->find_account (account)};
     if (!found)
         return refuse ("account.not-found", "There is no such account.",
@@ -1360,7 +1686,7 @@ Company::ledger (const std::string& account, const std::string& from,
     auto year {gnc_se_book_get_fiscal_year (m->book, *first)};
     auto year_start {gnc_time64_get_day_start_gdate (&year.start)};
 
-    Ledger result {m->to_account (found), from, to, "", "", {}};
+    Ledger result {m->to_account (found), from, to, "", "", {}, ""};
     auto balance {gnc_numeric_zero ()};
     std::vector<const Split*> period;
     for (auto split : xaccAccountGetSplits (found))
@@ -1392,11 +1718,14 @@ Company::ledger (const std::string& account, const std::string& from,
                                                  gnc_se_trans_get_seq (tb));
                       });
     result.opening = m->amount (balance);
-    for (auto split : period)
+    for (size_t place = 0; place < period.size (); ++place)
     {
+        auto split {period[place]};
         auto trans {xaccSplitGetParent (split)};
         auto value {xaccSplitGetValue (split)};
         balance = gnc_numeric_add_fixed (balance, value);
+        if (place < skip || place >= skip + limit)
+            continue;
         auto memo {text (xaccSplitGetMemo (split))};
         result.lines.push_back (
             {id_of (xaccTransGetGUID (trans)), gnc_se_trans_get_voucher (trans),
@@ -1405,6 +1734,8 @@ Company::ledger (const std::string& account, const std::string& from,
              m->amount (value), m->amount (balance)});
     }
     result.closing = m->amount (balance);
+    if (skip + limit < period.size ())
+        result.next = std::to_string (skip + limit);
     return result;
 }
 
