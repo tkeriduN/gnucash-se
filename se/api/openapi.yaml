@@ -1,0 +1,1167 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+#
+# The API of GnuCash SE. This file is the source: the server is tested
+# against it, and the clients' types are generated from it.
+# Design: docs/design/08-bokvard-och-api.md.
+openapi: 3.1.0
+info:
+  title: GnuCash SE
+  version: 1.0.0-draft
+  summary: Bookkeeping for Swedish companies, one company's books at a time.
+  description: |
+    Conventions that hold everywhere:
+
+    - **Identities** are text that the client does not interpret.
+    - **Amounts** are decimal numbers as text (`"1234.50"`), never JSON numbers.
+      In a voucher a positive amount is debit and a negative one credit.
+    - **Dates** are `YYYY-MM-DD`. Points in time are RFC 3339 in UTC.
+    - **Texts for people** (error details, the entries of the processing
+      history) are in the company's language. The `code` of an error is stable
+      and is what a client acts on and translates.
+    - **Changes** to a resource name the `ETag` they started from in
+      `If-Match`. Without it the answer is 428, and if the resource has
+      changed since, 412.
+    - **Creating** takes an optional `Idempotency-Key`: the same key sent
+      again within a day gives the first answer again instead of a second
+      resource.
+    - **Lists** come in pages: `limit`, and `after` with the `next` of the
+      page before.
+    - A request body with a field that is not described here is refused.
+  license:
+    name: AGPL-3.0-or-later
+    identifier: AGPL-3.0-or-later
+servers:
+  - url: /api/v1
+security:
+  - bearer: []
+tags:
+  - name: server
+  - name: company
+  - name: accounts
+  - name: vouchers
+  - name: posting
+  - name: fiscal years
+  - name: history
+  - name: reports
+  - name: events
+
+paths:
+  /health:
+    get:
+      tags: [server]
+      operationId: getHealth
+      summary: Whether the server is ready
+      security: []
+      responses:
+        "200":
+          description: The state of the server.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+
+  /server:
+    get:
+      tags: [server]
+      operationId: getServer
+      summary: The program, its version and where its source code is
+      security: []
+      responses:
+        "200":
+          description: About the program.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServerInfo" }
+
+  /openapi.yaml:
+    get:
+      tags: [server]
+      operationId: getOpenApi
+      summary: This description
+      security: []
+      responses:
+        "200":
+          description: The description of the API.
+          content:
+            application/yaml:
+              schema: { type: string }
+
+  /companies:
+    get:
+      tags: [company]
+      operationId: listCompanies
+      summary: The companies that the caller can reach
+      responses:
+        "200":
+          description: The companies.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CompanyList" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [company]
+      operationId: getCompany
+      summary: The company's details
+      responses:
+        "200":
+          description: The company.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Company" }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      tags: [company]
+      operationId: updateCompany
+      summary: Change the company's details
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CompanyChange" }
+      responses:
+        "200":
+          description: The company as it is now.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Company" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/series:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [company]
+      operationId: listSeries
+      summary: The voucher series
+      responses:
+        "200":
+          description: The series.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SeriesList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [company]
+      operationId: createSeries
+      summary: Add a voucher series
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewSeries" }
+      responses:
+        "201":
+          description: The series.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Series" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/accounts:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [accounts]
+      operationId: listAccounts
+      summary: The whole chart of accounts
+      description: Not in pages; a chart of accounts is a few thousand accounts at most.
+      responses:
+        "200":
+          description: The accounts, in order of number.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [accounts]
+      operationId: createAccount
+      summary: Add an account
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewAccount" }
+      responses:
+        "201":
+          description: The account.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Location: { $ref: "#/components/headers/Location" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/accounts/{account}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/account"
+    get:
+      tags: [accounts]
+      operationId: getAccount
+      summary: One account
+      parameters:
+        - $ref: "#/components/parameters/ifNoneMatch"
+      responses:
+        "200":
+          description: The account.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        "304": { description: The account is as the client has it. }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      tags: [accounts]
+      operationId: updateAccount
+      summary: Change an account
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccountChange" }
+      responses:
+        "200":
+          description: The account as it is now.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [accounts]
+      operationId: deleteAccount
+      summary: Delete an account that has no vouchers
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      responses:
+        "204": { description: The account is gone. }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/vouchers:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [vouchers]
+      operationId: listVouchers
+      summary: Vouchers, by date and then in the order they were entered
+      parameters:
+        - { name: from, in: query, schema: { $ref: "#/components/schemas/Date" }, description: The first date. }
+        - { name: to, in: query, schema: { $ref: "#/components/schemas/Date" }, description: The last date. }
+        - { name: series, in: query, schema: { $ref: "#/components/schemas/SeriesCode" } }
+        - { name: posted, in: query, schema: { type: boolean }, description: Only posted vouchers, or only those that are not. }
+        - { name: account, in: query, schema: { $ref: "#/components/schemas/Id" }, description: Only vouchers with a line on this account. }
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/after"
+      responses:
+        "200":
+          description: One page of vouchers.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VoucherPage" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [vouchers]
+      operationId: createVoucher
+      summary: Enter a voucher
+      description: >
+        The voucher is preliminary until the period it is dated in is posted.
+        Debit and credit must be equal, there are at least two lines, no line
+        is zero, and the date is not in a period that is posted.
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewVoucher" }
+      responses:
+        "201":
+          description: The voucher.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Location: { $ref: "#/components/headers/Location" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Voucher" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/vouchers/{voucher}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/voucher"
+    get:
+      tags: [vouchers]
+      operationId: getVoucher
+      summary: One voucher
+      parameters:
+        - $ref: "#/components/parameters/ifNoneMatch"
+      responses:
+        "200":
+          description: The voucher.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Voucher" }
+        "304": { description: The voucher is as the client has it. }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [vouchers]
+      operationId: replaceVoucher
+      summary: Change a voucher that is not posted
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewVoucher" }
+      responses:
+        "200":
+          description: The voucher as it is now.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Voucher" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [vouchers]
+      operationId: deleteVoucher
+      summary: Delete a voucher that is not posted
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      responses:
+        "204": { description: The voucher is gone. }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/vouchers/{voucher}/correction:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/voucher"
+    post:
+      tags: [vouchers]
+      operationId: createCorrection
+      summary: Correct a posted voucher with a correcting entry
+      description: >
+        Makes a preliminary voucher that reverses the posted one, signed by
+        the caller, and with `with_replacement` a copy of the posted one to
+        put right. The posted voucher itself is never changed.
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CorrectionRequest" }
+      responses:
+        "201":
+          description: The correcting entry, and the replacement if one was asked for.
+          headers:
+            Location: { $ref: "#/components/headers/Location" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Correction" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/lock:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [posting]
+      operationId: getLock
+      summary: How far the books are posted, and what is overdue
+      responses:
+        "200":
+          description: The lock.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LockStatus" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [posting]
+      operationId: lock
+      summary: Post the books through a date
+      description: >
+        Numbers the vouchers through the date in the order they were entered
+        and fixes them. It cannot be undone. The request names the `etag` of
+        the plan it was decided on; if what would be posted has changed since
+        the plan was read, the answer is 412 and nothing is posted.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LockRequest" }
+      responses:
+        "200":
+          description: What was posted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LockOutcome" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/lock/plan:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [posting]
+      operationId: getLockPlan
+      summary: What posting through a date would do
+      parameters:
+        - { name: date, in: query, required: true, schema: { $ref: "#/components/schemas/Date" } }
+      responses:
+        "200":
+          description: The plan.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LockPlan" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/fiscal-years:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [fiscal years]
+      operationId: listFiscalYears
+      summary: The fiscal years
+      responses:
+        "200":
+          description: The years, oldest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FiscalYearList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [fiscal years]
+      operationId: createFiscalYear
+      summary: Define a fiscal year, or move the last day of the latest one
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewFiscalYear" }
+      responses:
+        "201":
+          description: The year.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FiscalYear" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/fiscal-years/{year}/close:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/year"
+    post:
+      tags: [fiscal years]
+      operationId: closeFiscalYear
+      summary: Post the year through its last day and mark it closed
+      responses:
+        "200":
+          description: What was posted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LockOutcome" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/fiscal-years/{year}/result-voucher:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/year"
+    post:
+      tags: [fiscal years]
+      operationId: createResultVoucher
+      summary: Enter the voucher for the year's result
+      description: >
+        Works out the result of the year and enters it between an income or
+        expense account and an equity account, dated the last day of the year.
+        The voucher is preliminary until the year is posted.
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResultVoucherRequest" }
+      responses:
+        "201":
+          description: The voucher.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Location: { $ref: "#/components/headers/Location" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Voucher" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/history:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [history]
+      operationId: listHistory
+      summary: The processing history, oldest first
+      parameters:
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/after"
+      responses:
+        "200":
+          description: One page of entries.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HistoryPage" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/verify:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    post:
+      tags: [history]
+      operationId: verify
+      summary: Check the voucher series and the processing history
+      description: >
+        Checks that the numbering is unbroken and that nothing posted has been
+        changed. What is found is recorded in the processing history, unless
+        it is what was found the last time. May take seconds in large books.
+      responses:
+        "200":
+          description: What is wrong; an empty list if nothing is.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VerifyResult" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/reports/trial-balance:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [reports]
+      operationId: getTrialBalance
+      summary: Opening balance, debit, credit and closing balance per account
+      parameters:
+        - { name: from, in: query, required: true, schema: { $ref: "#/components/schemas/Date" } }
+        - { name: to, in: query, required: true, schema: { $ref: "#/components/schemas/Date" } }
+      responses:
+        "200":
+          description: The trial balance.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrialBalance" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/reports/ledger:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [reports]
+      operationId: getLedger
+      summary: One account's lines for a period, with the balance after each
+      parameters:
+        - { name: account, in: query, required: true, schema: { $ref: "#/components/schemas/Id" } }
+        - { name: from, in: query, required: true, schema: { $ref: "#/components/schemas/Date" } }
+        - { name: to, in: query, required: true, schema: { $ref: "#/components/schemas/Date" } }
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/after"
+      responses:
+        "200":
+          description: One page of the ledger.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ledger" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/events:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [events]
+      operationId: streamEvents
+      summary: What changes, as it changes
+      description: >
+        A stream of server-sent events. Each `change` event names the
+        resources that a command changed; the client reads them again. The
+        `id` of an event is an epoch and a running number. A client that
+        comes back with a `Last-Event-ID` the server no longer knows gets a
+        `reset` event, and reads again everything it shows.
+      parameters:
+        - { name: Last-Event-ID, in: header, schema: { type: string } }
+      responses:
+        "200":
+          description: The stream.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        default: { $ref: "#/components/responses/Problem" }
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: >
+        A book host that is run on its own takes the token it was started
+        with. Behind the gateway, the gateway logs the caller in.
+
+  parameters:
+    company:
+      name: company
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/Id" }
+    account:
+      name: account
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/Id" }
+    voucher:
+      name: voucher
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/Id" }
+    year:
+      name: year
+      in: path
+      required: true
+      description: The key of a fiscal year.
+      schema: { type: string, minLength: 1, maxLength: 16 }
+    limit:
+      name: limit
+      in: query
+      description: The most items wanted; the server may give fewer.
+      schema: { type: integer, minimum: 1, maximum: 1000 }
+    after:
+      name: after
+      in: query
+      description: The `next` of the page before.
+      schema: { type: string, minLength: 1, maxLength: 128 }
+    ifMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: The `ETag` of the resource as the client last read it.
+      schema: { type: string }
+    ifNoneMatch:
+      name: If-None-Match
+      in: header
+      schema: { type: string }
+    idempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: A key of the client's choosing, new for each thing it creates.
+      schema: { type: string, minLength: 8, maxLength: 128, pattern: "^[A-Za-z0-9._~-]+$" }
+
+  headers:
+    ETag:
+      description: The version of the resource, to send back in `If-Match`.
+      schema: { type: string }
+    Location:
+      description: Where the new resource is.
+      schema: { type: string }
+
+  responses:
+    Problem:
+      description: Why the request was refused.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+
+  schemas:
+    Id:
+      type: string
+      minLength: 1
+      maxLength: 64
+      pattern: "^[A-Za-z0-9_-]+$"
+    Date:
+      type: string
+      format: date
+      pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    Time:
+      type: string
+      format: date-time
+    Amount:
+      type: string
+      pattern: "^-?[0-9]+(\\.[0-9]{1,6})?$"
+      examples: ["1234.50", "-99.00"]
+    SeriesCode:
+      type: string
+      pattern: "^[A-Za-z0-9]{1,8}$"
+    ETagValue:
+      type: string
+      description: The same as the `ETag` header of the resource, without the quotes.
+
+    Problem:
+      type: object
+      description: RFC 9457, with a stable `code`.
+      required: [type, title, status, code]
+      additionalProperties: false
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string, description: For people, in the company's language. }
+        code: { type: string, description: "Stable, e.g. `voucher.unbalanced`." }
+        field: { type: string, description: "The part of the request that is wrong, e.g. `lines[0].amount`." }
+        request_id: { type: string }
+
+    Health:
+      type: object
+      required: [status]
+      additionalProperties: false
+      properties:
+        status: { enum: [ok, loading, reload-required] }
+
+    ServerInfo:
+      type: object
+      required: [name, version, license, source]
+      additionalProperties: false
+      properties:
+        name: { type: string }
+        version: { type: string }
+        license: { type: string }
+        source: { type: string, description: Where the source code of this very program is offered. }
+
+    CompanyList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Company" }
+
+    Company:
+      type: object
+      required: [id, name, currency, language, fiscal_year_start, default_series, deferral, etag]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        name: { type: string }
+        organisation_number: { type: string }
+        currency: { type: string, description: The currency the books are kept in. }
+        language: { enum: [sv, en] }
+        lock_date:
+          $ref: "#/components/schemas/Date"
+          description: The books are posted through this date. Absent if nothing is posted.
+        fiscal_year_start:
+          type: string
+          pattern: "^[0-9]{2}-[0-9]{2}$"
+          description: The first day of the fiscal year, `MM-DD`.
+        default_series: { $ref: "#/components/schemas/SeriesCode" }
+        deferral:
+          enum: [month, quarter]
+          description: Posting may be put off until 50 days after the end of the month, or of the quarter.
+        etag: { $ref: "#/components/schemas/ETagValue" }
+
+    CompanyChange:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        organisation_number: { type: string, maxLength: 40 }
+        default_series: { $ref: "#/components/schemas/SeriesCode" }
+        deferral: { enum: [month, quarter] }
+
+    Series:
+      type: object
+      required: [code, description, period_type, is_default]
+      additionalProperties: false
+      properties:
+        code: { $ref: "#/components/schemas/SeriesCode" }
+        description: { type: string }
+        period_type:
+          enum: [fiscal-year, continuous]
+          description: The numbers start again at 1 every fiscal year, or never.
+        is_default: { type: boolean }
+
+    NewSeries:
+      type: object
+      required: [code]
+      additionalProperties: false
+      properties:
+        code: { $ref: "#/components/schemas/SeriesCode" }
+        description: { type: string, maxLength: 200 }
+        period_type: { enum: [fiscal-year, continuous], default: fiscal-year }
+
+    SeriesList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Series" }
+
+    AccountType:
+      enum: [asset, bank, cash, receivable, payable, liability, equity, income, expense]
+
+    Account:
+      type: object
+      required: [id, number, name, type, currency, placeholder, hidden, etag]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        number: { type: string }
+        name: { type: string }
+        type:
+          description: "`other` for an account of a kind that the API does not offer."
+          anyOf:
+            - { $ref: "#/components/schemas/AccountType" }
+            - { const: other }
+        currency: { type: string }
+        parent: { $ref: "#/components/schemas/Id", description: Absent for an account at the top. }
+        description: { type: string }
+        placeholder: { type: boolean, description: "A heading: no vouchers on it." }
+        hidden: { type: boolean }
+        etag: { $ref: "#/components/schemas/ETagValue" }
+
+    NewAccount:
+      type: object
+      required: [name, type]
+      additionalProperties: false
+      properties:
+        number: { type: string, maxLength: 20 }
+        name: { type: string, minLength: 1, maxLength: 200 }
+        type: { $ref: "#/components/schemas/AccountType" }
+        currency: { type: string, description: The company's currency if absent. }
+        parent: { $ref: "#/components/schemas/Id" }
+        description: { type: string, maxLength: 1000 }
+        placeholder: { type: boolean, default: false }
+
+    AccountChange:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        number: { type: string, maxLength: 20 }
+        name: { type: string, minLength: 1, maxLength: 200 }
+        type: { $ref: "#/components/schemas/AccountType" }
+        parent:
+          description: An empty string moves the account to the top.
+          anyOf:
+            - { $ref: "#/components/schemas/Id" }
+            - { const: "" }
+        description: { type: string, maxLength: 1000 }
+        placeholder: { type: boolean }
+        hidden: { type: boolean }
+
+    AccountList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Account" }
+
+    NewVoucherLine:
+      type: object
+      required: [account, amount]
+      additionalProperties: false
+      properties:
+        account: { $ref: "#/components/schemas/Id" }
+        amount:
+          $ref: "#/components/schemas/Amount"
+          description: In the company's currency; positive is debit, negative credit.
+        foreign_amount:
+          $ref: "#/components/schemas/Amount"
+          description: >
+            Needed on an account in another currency, and only there: the
+            amount in the account's currency, with the same sign.
+        text: { type: string, maxLength: 1000 }
+
+    VoucherLine:
+      type: object
+      required: [account, account_number, account_name, amount]
+      additionalProperties: false
+      properties:
+        account: { $ref: "#/components/schemas/Id" }
+        account_number: { type: string }
+        account_name: { type: string }
+        amount: { $ref: "#/components/schemas/Amount" }
+        foreign_amount: { $ref: "#/components/schemas/Amount" }
+        text: { type: string }
+
+    NewVoucher:
+      type: object
+      required: [date, lines]
+      additionalProperties: false
+      properties:
+        date: { $ref: "#/components/schemas/Date" }
+        text: { type: string, maxLength: 1000 }
+        series:
+          $ref: "#/components/schemas/SeriesCode"
+          description: The company's default series if absent.
+        lines:
+          type: array
+          minItems: 2
+          maxItems: 1000
+          items: { $ref: "#/components/schemas/NewVoucherLine" }
+
+    Voucher:
+      type: object
+      required: [id, date, text, series, posted, entered_at, sequence, lines, etag]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        date: { $ref: "#/components/schemas/Date" }
+        text: { type: string }
+        series: { $ref: "#/components/schemas/SeriesCode" }
+        posted: { type: boolean, description: Numbered and fixed; cannot be changed. }
+        period: { type: string, description: "The period of the series, once posted; e.g. `2026`." }
+        number: { type: integer, minimum: 1, description: The number in the series, once posted. }
+        voucher: { type: string, description: "Series and number as they are written, e.g. `A 12`, once posted." }
+        entered_at: { $ref: "#/components/schemas/Time" }
+        sequence: { type: integer, description: Its place in the order of entry. }
+        lines:
+          type: array
+          items: { $ref: "#/components/schemas/VoucherLine" }
+        corrects: { $ref: "#/components/schemas/Id", description: The voucher that this one corrects. }
+        corrected_by: { $ref: "#/components/schemas/Id", description: The voucher that corrects this one. }
+        replaces: { $ref: "#/components/schemas/Id", description: The voucher that this one replaces. }
+        signature: { type: string, description: Who made the correction. }
+        reason: { type: string, description: Why the correction was made. }
+        etag: { $ref: "#/components/schemas/ETagValue" }
+
+    VoucherPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Voucher" }
+        next: { type: string, description: For `after`; absent on the last page. }
+
+    CorrectionRequest:
+      type: object
+      required: [date, reason]
+      additionalProperties: false
+      properties:
+        date: { $ref: "#/components/schemas/Date" }
+        reason: { type: string, minLength: 1, maxLength: 1000 }
+        with_replacement: { type: boolean, default: false }
+
+    Correction:
+      type: object
+      required: [correction]
+      additionalProperties: false
+      properties:
+        correction: { $ref: "#/components/schemas/Voucher" }
+        replacement: { $ref: "#/components/schemas/Voucher" }
+
+    Overdue:
+      type: object
+      required: [cash, other]
+      additionalProperties: false
+      properties:
+        cash: { type: integer, minimum: 0, description: Cash transactions past the next working day. }
+        other: { type: integer, minimum: 0 }
+        oldest: { $ref: "#/components/schemas/Date" }
+
+    LockStatus:
+      type: object
+      required: [overdue]
+      additionalProperties: false
+      properties:
+        lock_date: { $ref: "#/components/schemas/Date" }
+        overdue: { $ref: "#/components/schemas/Overdue" }
+
+    LockGroup:
+      type: object
+      required: [series, period, count, first_number]
+      additionalProperties: false
+      properties:
+        series: { $ref: "#/components/schemas/SeriesCode" }
+        period: { type: string }
+        count: { type: integer, minimum: 1 }
+        first_number: { type: integer, minimum: 1 }
+
+    LockPlan:
+      type: object
+      required: [date, total, groups, etag]
+      additionalProperties: false
+      properties:
+        date: { $ref: "#/components/schemas/Date" }
+        total: { type: integer, minimum: 0, description: The vouchers that would be posted. }
+        groups:
+          type: array
+          items: { $ref: "#/components/schemas/LockGroup" }
+        etag: { $ref: "#/components/schemas/ETagValue" }
+
+    LockRequest:
+      type: object
+      required: [date, plan_etag]
+      additionalProperties: false
+      properties:
+        date: { $ref: "#/components/schemas/Date" }
+        plan_etag: { type: string, description: The `etag` of the plan for the same date. }
+
+    LockOutcome:
+      type: object
+      required: [date, posted]
+      additionalProperties: false
+      properties:
+        date: { $ref: "#/components/schemas/Date" }
+        posted: { type: integer, minimum: 0 }
+
+    FiscalYear:
+      type: object
+      required: [key, start, end, stored, closed]
+      additionalProperties: false
+      properties:
+        key: { type: string, description: "Its name in the voucher series, e.g. `2026`." }
+        start: { $ref: "#/components/schemas/Date" }
+        end: { $ref: "#/components/schemas/Date" }
+        stored: { type: boolean, description: False for a year that is only worked out from the pattern. }
+        closed: { type: boolean }
+        closed_by: { type: string }
+
+    NewFiscalYear:
+      type: object
+      required: [start, end]
+      additionalProperties: false
+      properties:
+        start: { $ref: "#/components/schemas/Date" }
+        end: { $ref: "#/components/schemas/Date" }
+
+    FiscalYearList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/FiscalYear" }
+
+    ResultVoucherRequest:
+      type: object
+      required: [result_account, equity_account, text]
+      additionalProperties: false
+      properties:
+        result_account: { $ref: "#/components/schemas/Id", description: An income or expense account. }
+        equity_account: { $ref: "#/components/schemas/Id" }
+        text: { type: string, minLength: 1, maxLength: 1000 }
+
+    Event:
+      type: object
+      required: [number, at, type, text]
+      additionalProperties: false
+      properties:
+        number: { type: integer, minimum: 1 }
+        at: { $ref: "#/components/schemas/Time" }
+        type: { type: string, description: "E.g. `lock`, `correction`, `account`, `settings`." }
+        signature: { type: string }
+        text: { type: string, description: In the company's language, as it was written. }
+
+    HistoryPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Event" }
+        next: { type: string }
+
+    Issue:
+      type: object
+      required: [code]
+      additionalProperties: false
+      properties:
+        code: { type: string, description: "E.g. `gap`, `changed`, `history-changed`." }
+        series: { type: string }
+        period: { type: string }
+        number: { type: integer }
+        voucher: { $ref: "#/components/schemas/Id" }
+
+    VerifyResult:
+      type: object
+      required: [issues]
+      additionalProperties: false
+      properties:
+        issues:
+          type: array
+          items: { $ref: "#/components/schemas/Issue" }
+
+    TrialBalanceRow:
+      type: object
+      required: [account, number, name, type, opening, debit, credit, closing]
+      additionalProperties: false
+      properties:
+        account: { $ref: "#/components/schemas/Id" }
+        number: { type: string }
+        name: { type: string }
+        type: { type: string }
+        opening:
+          $ref: "#/components/schemas/Amount"
+          description: >
+            Balance sheet accounts: everything before the period. Income and
+            expense accounts: from the start of the fiscal year that the
+            period begins in.
+        debit: { $ref: "#/components/schemas/Amount" }
+        credit: { $ref: "#/components/schemas/Amount", description: As a positive number. }
+        closing: { $ref: "#/components/schemas/Amount" }
+
+    TrialBalance:
+      type: object
+      required: [from, to, currency, rows, debit, credit]
+      additionalProperties: false
+      properties:
+        from: { $ref: "#/components/schemas/Date" }
+        to: { $ref: "#/components/schemas/Date" }
+        currency: { type: string }
+        rows:
+          type: array
+          description: The accounts that have a balance or a movement.
+          items: { $ref: "#/components/schemas/TrialBalanceRow" }
+        debit: { $ref: "#/components/schemas/Amount" }
+        credit: { $ref: "#/components/schemas/Amount" }
+
+    LedgerLine:
+      type: object
+      required: [voucher_id, date, text, amount, balance]
+      additionalProperties: false
+      properties:
+        voucher_id: { $ref: "#/components/schemas/Id" }
+        voucher: { type: string, description: "E.g. `A 12`; absent for one that is not posted." }
+        date: { $ref: "#/components/schemas/Date" }
+        text: { type: string }
+        amount: { $ref: "#/components/schemas/Amount" }
+        balance: { $ref: "#/components/schemas/Amount", description: The account's balance after this line. }
+
+    Ledger:
+      type: object
+      required: [account, from, to, opening, closing, lines]
+      additionalProperties: false
+      properties:
+        account: { $ref: "#/components/schemas/Account" }
+        from: { $ref: "#/components/schemas/Date" }
+        to: { $ref: "#/components/schemas/Date" }
+        opening: { $ref: "#/components/schemas/Amount", description: For the whole period. }
+        closing: { $ref: "#/components/schemas/Amount", description: For the whole period. }
+        lines:
+          type: array
+          items: { $ref: "#/components/schemas/LedgerLine" }
+        next: { type: string }
