@@ -135,7 +135,8 @@ utvecklingsservern, bygge från tom katalog:
   `test-gcse-openapi` (steg 4): **94 av 94**. `test-gnc-se` har 72 testfall, `test-gcse-core` 26 (39 när det
   körs genom `pg-env`, då också mot PostgreSQL).
 - `test-gcse-core` körs som en bokvärd, på svenska och svensk tid. Saknar systemet svenska språkfiler körs det
-  på engelska, om inte `GCSE_REQUIRE_SV` är satt. `test-gcse-openapi` hoppas över utan PyYAML och jsonschema,
+  på engelska, om inte `GCSE_REQUIRE_SV` är satt. `GCSE_TEST_LANGUAGE=en` kör det på engelska även där
+  svenska finns: kör båda vägarna före en push, eftersom upstreams arbetsflöden saknar svenska språkfiler. `test-gcse-openapi` hoppas över utan PyYAML och jsonschema,
   om inte `GCSE_REQUIRE_CONTRACT` är satt. Byggimagen har båda.
 
 ### Med GTK (till och med 2026-11-27)

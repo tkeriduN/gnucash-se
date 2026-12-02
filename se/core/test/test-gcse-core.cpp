@@ -22,7 +22,9 @@ using namespace gcse;
 /* The whole program runs as a book host does: in the company's language
  * and time zone. Where the system lacks Swedish (the workflows inherited
  * from GnuCash install English and French only) it runs in English,
- * unless GCSE_REQUIRE_SV says that Swedish must be there. */
+ * unless GCSE_REQUIRE_SV says that Swedish must be there.
+ * GCSE_TEST_LANGUAGE=en runs it in English where Swedish is at hand, so
+ * that both ways can be tried on one machine. */
 static std::string test_language {"sv"};
 
 class ProcessEnvironment : public ::testing::Environment
@@ -36,8 +38,10 @@ public:
                    "process.timezone-unknown");
         EXPECT_EQ (init_process ({"sv", "../etc/passwd"}).error ().code,
                    "process.timezone-unknown");
-        auto swedish {init_process ({"sv", "Europe/Stockholm"})};
-        if (!swedish && !g_getenv ("GCSE_REQUIRE_SV"))
+        bool english {g_strcmp0 (g_getenv ("GCSE_TEST_LANGUAGE"), "en") == 0};
+        auto swedish {english ? init_process ({"en", "Europe/Stockholm"})
+                              : init_process ({"sv", "Europe/Stockholm"})};
+        if (english || (!swedish && !g_getenv ("GCSE_REQUIRE_SV")))
         {
             test_language = "en";
             ASSERT_TRUE (init_process ({"en", "Europe/Stockholm"}));
@@ -737,9 +741,12 @@ TEST_P (CoreTest, the_process_has_the_companys_language)
                          other, {"X", "", "SEK", 1, 1,
                                  test_language == "sv" ? "en" : "sv"})),
                "company.language-mismatch");
-    EXPECT_EQ (code (init_process ({"sv", "Europe/Stockholm"})), "");
+    /* The process can be set up again while no company is open, not
+     * while one is. */
+    EXPECT_EQ (code (init_process ({test_language, "Europe/Stockholm"})), "");
     ASSERT_NO_FATAL_FAILURE (reopen ());
-    EXPECT_EQ (code (init_process ({"sv", "Europe/Stockholm"})), "process.busy");
+    EXPECT_EQ (code (init_process ({test_language, "Europe/Stockholm"})),
+               "process.busy");
 }
 
 TEST_P (CoreTest, the_companys_details_and_series_are_changed)
