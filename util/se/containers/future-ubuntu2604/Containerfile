@@ -29,6 +29,14 @@ RUN apt-get update \
       libdbd-pgsql postgresql postgresql-client util-linux time valgrind \
  && rm -rf /var/lib/apt/lists/*
 
+# Servern (steg 4): svenska språkfiler, eftersom en bokvärd kör på företagets språk och
+# behandlingshistorikens texter skrivs på det; PyYAML och jsonschema för kontraktstesterna, som
+# kontrollerar serverns svar mot se/api/openapi.yaml.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      language-pack-sv python3-yaml python3-jsonschema \
+ && rm -rf /var/lib/apt/lists/*
+
 # Samma tidszon som upstreams CI; vissa tester är tidszonsberoende.
 ENV TZ=America/Los_Angeles \
     CTEST_OUTPUT_ON_FAILURE=On \
