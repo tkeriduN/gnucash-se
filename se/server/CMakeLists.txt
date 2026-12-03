@@ -9,8 +9,12 @@
 add_library (gcse-http STATIC
   app.cpp
   json-io.cpp
+  session.cpp
+  static.cpp
   gcse-http.hpp
   json-io.hpp
+  session.hpp
+  static.hpp
 )
 set_target_properties (gcse-http PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories (gcse-http PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

@@ -15,11 +15,14 @@
 
 #include <gcse-core.hpp>
 
+#include "session.hpp"
+
 #include <chrono>
 #include <cstdint>
 #include <deque>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -42,6 +45,8 @@ struct Request
     /** The header, or nullptr. @a name is in lower case. */
     const std::string* header (const std::string& name) const;
 };
+
+class StaticFiles;
 
 struct Response
 {
@@ -85,6 +90,7 @@ enum class Permission
     BooksVerify,
     ReportsRead,
     EventsRead,
+    Session, ///< Asking who one is; every role, once logged in.
 };
 
 std::optional<Role> parse_role (const std::string& name);
@@ -92,10 +98,20 @@ const char* role_name (Role role);
 const char* permission_name (Permission permission);
 bool role_has (Role role, Permission permission);
 
+/** How the caller showed who they are. The three are never mixed in
+ *  one request. */
+enum class Login
+{
+    Gateway, ///< Headers that the gateway set, over the Unix socket.
+    Token,   ///< The token that the book host was started with.
+    Browser, ///< The cookie of a session that a one-time code opened.
+};
+
 struct Identity
 {
     std::string user;
     Role role = Role::Reader;
+    Login login = Login::Token;
     std::string request_id;
 };
 
@@ -159,6 +175,11 @@ struct Config
     std::string openapi_file;
     /** Where the source code of this very program is offered. */
     std::string source_url = "https://github.com/tkeriduN/gnucash-se";
+    /** The web client's files, served outside /api. Over TCP only. */
+    std::shared_ptr<const StaticFiles> web;
+    /** Whether a browser can get a session for a one-time code. Over TCP
+     *  only, and never together with trust_headers. */
+    bool web_sessions = false;
 };
 
 /** What a request comes to before the engine is asked: an answer, or a
@@ -191,7 +212,8 @@ struct RouteInfo
 class App
 {
 public:
-    explicit App (Config config);
+    /** @a clock is the clock of the browser sessions, for tests. */
+    explicit App (Config config, Sessions::Clock clock = nullptr);
 
     /** The company that is served. Until it is set, everything but the
      *  server's own information is answered with "company.loading". */
@@ -229,6 +251,7 @@ private:
     bool m_broken = false;
     mutable std::mutex m_state;
     ChangeJournal m_journal;
+    mutable Sessions m_sessions; /* Has a lock of its own. */
     /* Repeated requests; touched on the engine thread only. */
     std::map<std::string, Remembered> m_remembered;
     std::deque<std::string> m_remembered_order;

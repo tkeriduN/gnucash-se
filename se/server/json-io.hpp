@@ -18,6 +18,7 @@
 #include <boost/json.hpp>
 
 #include <expected>
+#include <optional>
 #include <string>
 
 namespace gcse::http
@@ -88,6 +89,19 @@ struct ResultVoucherRequest
     std::string text;
 };
 Read<ResultVoucherRequest> read_result_voucher_request (const std::string& body);
+
+/** A one-time code for a browser session. */
+struct SessionRequest
+{
+    std::string code;
+};
+Read<SessionRequest> read_session_request (const std::string& body);
+
+struct SessionCodeRequest
+{
+    std::optional<int64_t> expires_in; ///< Seconds, 1 to 600.
+};
+Read<SessionCodeRequest> read_session_code_request (const std::string& body);
 
 } // namespace gcse::http
 

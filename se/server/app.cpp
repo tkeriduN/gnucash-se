@@ -8,6 +8,7 @@
 
 #include "gcse-http.hpp"
 #include "json-io.hpp"
+#include "static.hpp"
 
 #include <algorithm>
 #include <array>
@@ -46,18 +47,6 @@ random_hex (size_t bytes)
         text += pair;
     }
     return text;
-}
-
-/* Compares all of both texts whatever they hold, so that how long it
- * takes says nothing about where they differ. */
-bool
-same_secret (const std::string& given, const std::string& expected)
-{
-    unsigned char difference = given.size () == expected.size () ? 0 : 1;
-    for (size_t i = 0; i < expected.size (); ++i)
-        difference |= static_cast<unsigned char> (
-            (i < given.size () ? given[i] : 0) ^ expected[i]);
-    return difference == 0 && !expected.empty ();
 }
 
 /* A fingerprint of a request, to tell a repeated request from another
@@ -192,6 +181,7 @@ permission_name (Permission permission)
     case Permission::BooksVerify: return "books.verify";
     case Permission::ReportsRead: return "reports.read";
     case Permission::EventsRead: return "events.read";
+    case Permission::Session: return "session";
     }
     return "";
 }
@@ -199,7 +189,7 @@ permission_name (Permission permission)
 bool
 role_has (Role role, Permission permission)
 {
-    if (permission == Permission::None)
+    if (permission == Permission::None || permission == Permission::Session)
         return true;
     if (std::find (read_everything.begin (), read_everything.end (),
                    permission) != read_everything.end ())
@@ -233,6 +223,10 @@ status_for (const gcse::Error& error)
         {"cursor.invalid", 400},
         {"request.host", 400},
         {"auth.required", 401},
+        {"session.ended", 401},
+        {"session.code-invalid", 401},
+        {"session.csrf", 403},
+        {"session.unavailable", 404},
         {"auth.forbidden", 403},
         {"request.origin", 403},
         {"not-found", 404},
@@ -313,8 +307,15 @@ drop_body (Response& response)
 void
 finish_response (Response& response, const std::string& request_id)
 {
-    response.headers.emplace_back ("Cache-Control", "no-store");
+    /* Nothing of the books is kept by a browser or a go-between; the
+     * files of the web client say for themselves how long they hold. */
+    if (std::none_of (response.headers.begin (), response.headers.end (),
+                      [] (const auto& header)
+                      { return header.first == "Cache-Control"; }))
+        response.headers.emplace_back ("Cache-Control", "no-store");
     response.headers.emplace_back ("X-Content-Type-Options", "nosniff");
+    /* No page of another site gets to read an answer, whatever it asks. */
+    response.headers.emplace_back ("Cross-Origin-Resource-Policy", "same-origin");
     if (!request_id.empty ())
         response.headers.emplace_back ("X-Request-Id", request_id);
 }
@@ -555,13 +556,23 @@ year_start (gcse::Company& company, const std::string& key)
         gcse::Error {"fiscal-year.not-found", "There is no such fiscal year.", ""});
 }
 
-const std::array<Route, 31> routes_table {{
+const std::array<Route, 35> routes_table {{
     {"GET", "/health", "getHealth", Permission::None, false, false, false,
      nullptr},
     {"GET", "/server", "getServer", Permission::None, false, false, false,
      nullptr},
     {"GET", "/openapi.yaml", "getOpenApi", Permission::None, false, false, false,
      nullptr},
+
+    /* Who the caller is. Answered without the engine, in prepare(). */
+    {"POST", "/session/codes", "createSessionCode", Permission::Session, false,
+     false, true, nullptr},
+    {"POST", "/session", "createSession", Permission::None, false, false, true,
+     nullptr},
+    {"GET", "/session", "getSession", Permission::Session, false, false, false,
+     nullptr},
+    {"DELETE", "/session", "deleteSession", Permission::Session, false, false,
+     false, nullptr},
 
     {"GET", "/companies", "listCompanies", Permission::CompanyRead, false, false,
      false,
@@ -1073,6 +1084,85 @@ finish (Response& response, const std::string& request_id)
     finish_response (response, request_id);
 }
 
+/* The cookie that names a browser's session. The port is in its name
+ * since cookies do not tell ports apart: two book hosts on one machine
+ * would otherwise write over each other's. */
+std::string
+cookie_name (const Config& config)
+{
+    auto colon {config.authority.rfind (':')};
+    return "gcse_session_" +
+        (colon == std::string::npos ? std::string {}
+                                    : config.authority.substr (colon + 1));
+}
+
+/* The value of the cookie @a name in the request, if it is there. */
+std::optional<std::string>
+cookie_value (const Request& request, const std::string& name)
+{
+    auto header {request.header ("cookie")};
+    if (!header)
+        return std::nullopt;
+    std::istringstream cookies {*header};
+    std::string cookie;
+    while (std::getline (cookies, cookie, ';'))
+    {
+        auto start {cookie.find_first_not_of (' ')};
+        auto equals {cookie.find ('=')};
+        if (start == std::string::npos || equals == std::string::npos)
+            continue;
+        if (cookie.substr (start, equals - start) == name)
+            return cookie.substr (equals + 1);
+    }
+    return std::nullopt;
+}
+
+std::string
+session_cookie (const Config& config, const std::string& id)
+{
+    /* Not for scripts to read, not sent along from other sites, and of
+     * no use outside the API. Without Max-Age it ends with the browser. */
+    return cookie_name (config) + "=" + id +
+        "; Path=/api; HttpOnly; SameSite=Strict" + (id.empty () ? "; Max-Age=0" : "");
+}
+
+const char*
+login_name (Login login)
+{
+    switch (login)
+    {
+    case Login::Gateway: return "gateway";
+    case Login::Token: return "token";
+    case Login::Browser: return "browser";
+    }
+    return "token";
+}
+
+/* Who the caller is and what they may do, for the client to show the
+ * right things; the server decides for itself with every request. */
+json::object
+session_json (const Identity& identity, const std::string& csrf)
+{
+    json::array permissions;
+    for (auto permission :
+         {Permission::CompanyRead, Permission::CompanyWrite,
+          Permission::AccountsRead, Permission::AccountsWrite,
+          Permission::VouchersRead, Permission::VouchersWrite,
+          Permission::PostingLock, Permission::PostingCorrect,
+          Permission::FiscalYearsRead, Permission::FiscalYearsWrite,
+          Permission::HistoryRead, Permission::BooksVerify,
+          Permission::ReportsRead, Permission::EventsRead})
+        if (role_has (identity.role, permission))
+            permissions.emplace_back (permission_name (permission));
+    json::object session {{"user", identity.user},
+                          {"role", role_name (identity.role)},
+                          {"login", login_name (identity.login)},
+                          {"permissions", std::move (permissions)}};
+    if (!csrf.empty ())
+        session["csrf_token"] = csrf;
+    return session;
+}
+
 Prepared
 immediately (Response response, const std::string& request_id, bool head)
 {
@@ -1088,7 +1178,10 @@ immediately (Response response, const std::string& request_id, bool head)
 
 /* --- The application -------------------------------------------------- */
 
-App::App (Config config) : m_config {std::move (config)} {}
+App::App (Config config, Sessions::Clock clock)
+    : m_config {std::move (config)}, m_sessions {std::move (clock)}
+{
+}
 
 void
 App::set_company (const std::string& id)
@@ -1185,6 +1278,31 @@ App::prepare (const Request& request) const
         }
     }
 
+    /* A browser gets a session only from a book host that serves one on
+     * its own, over TCP. */
+    bool browsers {m_config.web_sessions && !request.local_socket &&
+                   !m_config.trust_headers};
+
+    /* Outside the API are the files of the web client, for anyone who
+     * can reach the server: they hold no secrets. What is under /api is
+     * the API and never the client, also when there is nothing there. */
+    if (request.path != "/api" && request.path.rfind ("/api/", 0) != 0)
+    {
+        if (!m_config.web || request.local_socket)
+            return fail (404, "not-found", "There is nothing at this address.");
+        if (method != "GET")
+        {
+            auto response {problem (405, "method.not-allowed",
+                                    "The files of the web client are only read.",
+                                    "", request_id)};
+            response.headers.emplace_back ("Allow", "GET, HEAD");
+            return immediately (std::move (response), request_id, head);
+        }
+        return immediately (
+            m_config.web->get (request.path,
+                               etag_in (request.header ("if-none-match"))),
+            request_id, head);
+    }
     if (request.path.compare (0, api_root.size (), api_root) != 0)
         return fail (404, "not-found", "There is nothing at this address.");
     auto path {split_path (request.path.substr (api_root.size ()))};
@@ -1237,6 +1355,33 @@ App::prepare (const Request& request) const
                     {"status", is_broken ? "reload-required"
                                          : ready ? "ok" : "loading"}}),
                 request_id, head);
+        if (operation == "createSession")
+        {
+            /* A one-time code for a session. The page that asks is the
+             * book host's own: no other site logs a browser in here. */
+            if (!browsers)
+                return fail (404, "session.unavailable",
+                             "This book host takes no browser sessions.");
+            if (!request.header ("origin"))
+                return fail (403, "request.origin",
+                             "A browser says where its request comes from.");
+            if (!is_json (request.header ("content-type")))
+                return fail (415, "request.media-type",
+                             "Content-Type: application/json is needed.");
+            auto wanted {read_session_request (request.body)};
+            if (!wanted)
+                return immediately (problem (wanted.error (), request_id),
+                                    request_id, head);
+            auto session {m_sessions.redeem (wanted->code)};
+            if (!session)
+                return fail (401, "session.code-invalid",
+                             "The code is not one that can be used (any more).");
+            Identity who {m_config.user, m_config.role, Login::Browser, request_id};
+            auto response {json_response (201, session_json (who, session->csrf))};
+            response.headers.emplace_back ("Set-Cookie",
+                                           session_cookie (m_config, session->id));
+            return immediately (std::move (response), request_id, head);
+        }
         if (operation == "getServer")
             return immediately (
                 json_response (200, json::object {
@@ -1254,9 +1399,12 @@ App::prepare (const Request& request) const
         return immediately (std::move (response), request_id, head);
     }
 
-    /* Who is it? */
+    /* Who is it? One way of saying so in each request. */
     Identity identity;
     identity.request_id = request_id;
+    std::optional<Sessions::Session> session;
+    auto cookie {browsers ? cookie_value (request, cookie_name (m_config))
+                          : std::nullopt};
     if (trusted)
     {
         auto user {request.header ("x-gcse-user")};
@@ -1267,20 +1415,111 @@ App::prepare (const Request& request) const
                          "The gateway did not say who the caller is.");
         identity.user = *user;
         identity.role = *parsed;
+        identity.login = Login::Gateway;
     }
-    else
+    else if (auto authorization {request.header ("authorization")})
     {
-        auto authorization {request.header ("authorization")};
+        if (cookie)
+            return fail (400, "request.invalid",
+                         "A token and a session cookie in one request are not "
+                         "taken.");
         const std::string scheme {"Bearer "};
-        if (!authorization || authorization->compare (0, scheme.size (), scheme) != 0 ||
+        if (authorization->compare (0, scheme.size (), scheme) != 0 ||
             !same_secret (authorization->substr (scheme.size ()), m_config.token))
             return fail (401, "auth.required", "A valid token is needed.");
         identity.user = m_config.user;
         identity.role = m_config.role;
+        identity.login = Login::Token;
     }
+    else if (cookie)
+    {
+        session = m_sessions.find (*cookie);
+        if (!session)
+            return fail (401, "session.ended", "The session has ended.");
+        if (method != "GET")
+        {
+            /* A browser sends the cookie with whatever a page asks of
+             * this address, also a page of another program on this
+             * machine. So a change has to come from the book host's own
+             * page (another origin was refused above), and carry the
+             * value that only that page can have read. */
+            auto site {request.header ("sec-fetch-site")};
+            if (!request.header ("origin") || (site && *site != "same-origin"))
+                return fail (403, "request.origin",
+                             "A change from a browser comes from the book "
+                             "host's own page.");
+            auto csrf {request.header ("x-gcse-csrf")};
+            if (!csrf || !same_secret (*csrf, session->csrf))
+                return fail (403, "session.csrf",
+                             "X-GCSE-CSRF with the session's value is needed.");
+        }
+        identity.user = m_config.user;
+        identity.role = m_config.role;
+        identity.login = Login::Browser;
+    }
+    else
+        return fail (401, "auth.required", "A valid token is needed.");
     if (!role_has (identity.role, route->permission))
         return fail (403, "auth.forbidden",
                      "The caller's role does not allow this.");
+
+    /* The session itself: answered here, also while the company is
+     * being loaded, so that a client has something to show at once. */
+    if (route->permission == Permission::Session)
+    {
+        std::string operation {route->operation};
+        if (operation == "getSession")
+            return immediately (
+                json_response (200, session_json (identity,
+                                                  session ? session->csrf : "")),
+                request_id, head);
+        if (operation == "deleteSession")
+        {
+            Response response;
+            response.status = 204;
+            if (session)
+            {
+                m_sessions.end (session->id);
+                response.headers.emplace_back ("Set-Cookie",
+                                               session_cookie (m_config, ""));
+            }
+            return immediately (std::move (response), request_id, head);
+        }
+        /* A code for a browser, for the one who holds the token. */
+        if (!browsers)
+            return fail (404, "session.unavailable",
+                         "This book host takes no browser sessions.");
+        if (identity.login != Login::Token)
+            return fail (403, "auth.forbidden",
+                         "Only the holder of the token asks for a code.");
+        SessionCodeRequest wanted;
+        if (!request.body.empty ())
+        {
+            if (!is_json (request.header ("content-type")))
+                return fail (415, "request.media-type",
+                             "Content-Type: application/json is needed.");
+            auto read {read_session_code_request (request.body)};
+            if (!read)
+                return immediately (problem (read.error (), request_id),
+                                    request_id, head);
+            wanted = *read;
+        }
+        auto lifetime {std::chrono::seconds {
+            wanted.expires_in ? *wanted.expires_in
+                              : Sessions::code_lifetime.count ()}};
+        auto code {m_sessions.new_code (lifetime)};
+        if (!code)
+            return fail (503, "server.busy",
+                         "Too many codes are waiting to be used.");
+        return immediately (
+            json_response (201, json::object {
+                {"code", *code},
+                /* In the fragment, which a browser keeps to itself: it
+                 * is not sent to the server and not passed on. */
+                {"url", "http://" + m_config.authority + "/#code=" + *code},
+                {"expires_in", lifetime.count ()}}),
+            request_id, head);
+    }
 
     if (is_broken)
         return fail (503, "reload-required",

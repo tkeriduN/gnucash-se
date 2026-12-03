@@ -126,7 +126,7 @@ only_once (const std::string& name)
     static const std::set<std::string> names {
         "host",          "authorization",   "content-type",   "content-length",
         "transfer-encoding", "if-match",    "if-none-match",  "idempotency-key",
-        "origin",        "last-event-id"};
+        "origin",        "last-event-id",   "cookie"};
     return names.contains (name) || name.rfind ("x-gcse-", 0) == 0;
 }
 

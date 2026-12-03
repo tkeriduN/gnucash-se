@@ -119,15 +119,18 @@ def check(document):
             secured = operation.get("security", document.get("security")) != []
             if secured and "default" not in responses:
                 problem(where, "describes no answer for a refusal")
-            # What creates takes an Idempotency-Key and answers 201.
             names = set()
             for parameter in operation.get("parameters", []):
                 if "$ref" in parameter:
                     parameter = resolve(document, parameter["$ref"])
                 names.add(parameter.get("name"))
-            if "201" in responses and "Idempotency-Key" not in names:
+            # What creates something in a company's books takes an
+            # Idempotency-Key, and what changes a resource there names the
+            # version it started from. (A session is not in the books.)
+            in_the_books = path.startswith("/companies/")
+            if in_the_books and "201" in responses and "Idempotency-Key" not in names:
                 problem(where, "creates something but takes no Idempotency-Key")
-            if method in ("put", "patch", "delete") and "If-Match" not in names:
+            if in_the_books and method in ("put", "patch", "delete") and "If-Match" not in names:
                 problem(where, "changes a resource but takes no If-Match")
     return problems, len(seen), len(schemas)
 
