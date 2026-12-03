@@ -16,7 +16,9 @@
 #include <boost/json.hpp>
 #include <boost/program_options.hpp>
 
+#include <spawn.h>
 #include <sys/random.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -60,6 +62,7 @@ const char* usage_text {
     "       NOUN VERB ...\n"
     "\n"
     "  server info\n"
+    "  open [--print]\n"
     "  company show\n"
     "  company set [--name NAME] [--organisation-number NUMBER]\n"
     "              [--default-series CODE] [--deferral month|quarter]\n"
@@ -105,6 +108,11 @@ const char* usage_text {
     "$XDG_RUNTIME_DIR/gcse/connection.json. The token is read from the\n"
     "connection file or from GCSE_TOKEN. On a Unix socket of a book host that\n"
     "trusts its callers, --user and --role say who is calling.\n"
+    "\n"
+    "\"gcse open\" opens the web client in a browser, logged in: it asks the\n"
+    "server for a one-time code and opens the address with it. With --print,\n"
+    "or where there is no screen, the address is written instead; it is good\n"
+    "once, for five minutes.\n"
     "\n"
     "With --json the server's answers are written as they came.\n"
     "\n"
@@ -537,6 +545,7 @@ public:
             {"report ledger", &Program::report_ledger},
         };
         const std::map<std::string, Command> single {
+            {"open", &Program::open},
             {"history", &Program::history},
             {"verify", &Program::verify},
             {"events", &Program::events},
@@ -766,6 +775,44 @@ private:
                 {"Source", text (info.json, "source")},
                 {"Address", m_client.where ()},
                 {"State", text (health.json, "status")}});
+        return exit_ok;
+    }
+
+    /* The web client, logged in: a one-time code from the server, in an
+     * address that a browser exchanges for a session. */
+    int open ()
+    {
+        no_more (0);
+        bool screen {std::getenv ("DISPLAY") || std::getenv ("WAYLAND_DISPLAY")};
+        bool print {has ("print") || m_json || !screen};
+        /* An address that is read and typed takes longer to use than one
+         * that a browser is handed. */
+        auto made {call ("POST", "/api/v1/session/codes",
+                         json::object {{"expires_in", print ? 300 : 60}})};
+        if (m_json)
+        {
+            std::cout << made.body << "\n";
+            return exit_ok;
+        }
+        auto url {text (made.json, "url")};
+        if (!print)
+        {
+            const char* argv[] {"xdg-open", url.c_str (), nullptr};
+            pid_t child = 0;
+            int status = 0;
+            if (::posix_spawnp (&child, "xdg-open", nullptr, nullptr,
+                                const_cast<char**> (argv), environ) == 0 &&
+                ::waitpid (child, &status, 0) == child && WIFEXITED (status) &&
+                WEXITSTATUS (status) == 0)
+            {
+                std::cout << "The web client is opened in the browser.\n";
+                return exit_ok;
+            }
+        }
+        std::cout << url << "\n";
+        std::cerr << "Open the address in a browser on this machine within "
+                  << text (made.json, "expires_in")
+                  << " seconds; it logs in once.\n";
         return exit_ok;
     }
 
@@ -1482,7 +1529,7 @@ main (int argc, char** argv)
         ("date", value (), "")("text", value (), "")("series", value (), "")
         ("from", value (), "")("to", value (), "")("account", value (), "")
         ("limit", value (), "")("all", "")("stdin", "")("reason", value (), "")
-        ("replace", "")("continuous", "")("result-account", value (), "")
+        ("replace", "")("continuous", "")("print", "")("result-account", value (), "")
         ("equity-account", value (), "")("count", value (), "")
         ("words", po::value<std::vector<std::string>> (), "");
     po::positional_options_description positional;

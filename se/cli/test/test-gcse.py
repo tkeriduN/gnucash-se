@@ -314,6 +314,31 @@ class TheBooks(Cli):
             code, _, error = self.gcse("--server", address, "company", "show", environment=bare)
             self.assertEqual(code, 2, address)
 
+    def test_open(self):
+        # Without a web client to open, the server says so.
+        code, _, error = self.gcse("open", "--print")
+        self.assertEqual(code, 1)
+        self.assertIn("session.unavailable", error)
+
+        self.assertEqual(self.host.stop(), 0)
+        self.host.make_web_root()
+        self.host.start()
+        # No screen here: the address is written, with how long it is good.
+        code, out, error = self.gcse("open")
+        self.assertEqual(code, 0, error)
+        self.assertRegex(out, rf"^{self.host.url}/#code=[0-9a-f]{{64}}\n$")
+        self.assertIn("300 seconds", error)
+        # It logs a browser in, once.
+        one_time = out.strip().split("#code=")[1]
+        headers = {"Origin": self.host.url}
+        made = self.host.request("POST", "/api/v1/session", body={"code": one_time}, headers=headers, login=False)
+        self.assertEqual(made.status, 201, made)
+        again = self.host.request("POST", "/api/v1/session", body={"code": one_time}, headers=headers, login=False)
+        self.assertEqual(again.status, 401)
+        opened = self.json("SessionCode", "open")
+        self.assertEqual(opened["expires_in"], 300)
+        self.assertEqual(self.gcse("open", "extra")[0], 2)
+
     def test_one_who_may_only_read(self):
         self.assertEqual(self.host.stop(), 0)
         self.host.start("--role", "reader")
