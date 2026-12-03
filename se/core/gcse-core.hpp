@@ -54,6 +54,26 @@ template <typename T> struct Page
     std::string next;
 };
 
+/* --- The process ------------------------------------------------------ */
+
+/** What holds for the whole process, since the engine keeps it in
+ *  globals. @a language is "sv" or "en": the language of the texts that
+ *  the engine writes, among them the entries of the processing history,
+ *  which are stored for good. @a timezone is an IANA name; it decides
+ *  which day a point in time belongs to. */
+struct ProcessOptions
+{
+    std::string language = "sv";
+    std::string timezone = "Europe/Stockholm";
+};
+
+/** Set the language, the time zone and the date format of the process.
+ *  Call it once, before any company is created or opened; a program that
+ *  does not call it runs untranslated in the time zone it was started
+ *  in. Refused ("process.locale-missing") if the system lacks the
+ *  language, and ("process.busy") once a company has been opened. */
+Result<void> init_process (const ProcessOptions& options);
+
 /* --- The company ------------------------------------------------------ */
 
 struct NewCompany
@@ -63,17 +83,58 @@ struct NewCompany
     std::string currency = "SEK"; ///< The currency the books are kept in.
     int fiscal_year_start_month = 1;
     int fiscal_year_start_day = 1;
+    std::string language = "sv";  ///< See ProcessOptions; fixed once set.
 };
 
+struct OpenOptions
+{
+    /** Take over a company that still carries the lock of a process that
+     *  is gone. Whoever asks for this must know that no other process
+     *  has the company open. */
+    bool break_lock = false;
+};
+
+/** @a deferral is how long posting may be put off: "month" (50 days
+ *  after the end of the month) or "quarter". */
 struct CompanyInfo
 {
     std::string id;
     std::string name;
     std::string organisation_number;
     std::string currency;
+    std::string language;
     std::string lock_date;       ///< Posted through this date; empty if nothing is.
     int fiscal_year_start_month;
     int fiscal_year_start_day;
+    std::string default_series;
+    std::string deferral;
+    std::string etag;
+};
+
+/** What to change; what is not set stays as it is. */
+struct CompanyChange
+{
+    std::optional<std::string> name;
+    std::optional<std::string> organisation_number;
+    std::optional<std::string> default_series;
+    std::optional<std::string> deferral;
+};
+
+/** A voucher series. @a period_type is "fiscal-year" (the numbers start
+ *  again at 1 every fiscal year) or "continuous". */
+struct Series
+{
+    std::string code;        ///< Letters and digits, at most 8; e.g. "A".
+    std::string description;
+    std::string period_type;
+    bool is_default;
+};
+
+struct NewSeries
+{
+    std::string code;
+    std::string description;
+    std::string period_type = "fiscal-year";
 };
 
 /* --- Accounts --------------------------------------------------------- */
@@ -185,11 +246,15 @@ struct LockGroup
     int64_t first_number;
 };
 
+/** What a lock through @a date would post. A lock cannot be undone, so
+ *  it names the etag of the plan that was looked at, and is refused if
+ *  the plan is no longer the same. */
 struct LockPlan
 {
     std::string date;
     int total;               ///< Vouchers that would be posted.
     std::vector<LockGroup> groups;
+    std::string etag;
 };
 
 struct LockOutcome
@@ -285,6 +350,18 @@ struct LedgerLine
     std::string balance;     ///< The account's balance after this line.
 };
 
+struct LedgerQuery
+{
+    std::string account;
+    std::string from;
+    std::string to;
+    int limit = 500;
+    std::string after;       ///< The cursor from the page before.
+};
+
+/** One page of an account's ledger for a period. @a opening and
+ *  @a closing are for the whole period; each line carries the balance
+ *  after it, whichever page it is on. */
 struct Ledger
 {
     Account account;
@@ -293,10 +370,16 @@ struct Ledger
     std::string opening;
     std::string closing;
     std::vector<LedgerLine> lines;
+    std::string next;        ///< The cursor for the next page; empty at the end.
 };
 
 /* --- The company's books ---------------------------------------------- */
 
+/** One company's books. If a command fails after it has begun to change
+ *  the books, what is in memory is no longer what is stored: from then
+ *  on needs_reload() is true and everything else is refused with
+ *  "reload-required", until the company has been closed and opened
+ *  again. */
 class Company
 {
 public:
@@ -305,17 +388,25 @@ public:
      *  existing, empty database) or "xml:///path". */
     static Result<std::unique_ptr<Company>> create (const std::string& uri,
                                                     const NewCompany& company);
-    static Result<std::unique_ptr<Company>> open (const std::string& uri);
+    static Result<std::unique_ptr<Company>> open (const std::string& uri,
+                                                  const OpenOptions& options = {});
     ~Company ();
     Company (const Company&) = delete;
     Company& operator= (const Company&) = delete;
 
+    bool needs_reload () const;
+
     /** Who the commands that follow are made by; signs what they do. */
     void set_actor (const std::string& actor);
 
-    CompanyInfo info () const;
+    Result<CompanyInfo> info () const;
+    Result<CompanyInfo> update_company (const CompanyChange& change,
+                                        const std::string& etag);
 
-    std::vector<Account> accounts () const;
+    Result<std::vector<Series>> series () const;
+    Result<Series> add_series (const NewSeries& series);
+
+    Result<std::vector<Account>> accounts () const;
     Result<Account> account (const std::string& id) const;
     Result<Account> create_account (const NewAccount& account);
     Result<Account> update_account (const std::string& id,
@@ -333,12 +424,14 @@ public:
     Result<void> delete_voucher (const std::string& id, const std::string& etag);
 
     Result<LockPlan> plan_lock (const std::string& date) const;
-    Result<LockOutcome> lock_through (const std::string& date);
-    Overdue overdue () const;
+    /** @a plan_etag is the etag of the plan for the same date. */
+    Result<LockOutcome> lock_through (const std::string& date,
+                                      const std::string& plan_etag);
+    Result<Overdue> overdue () const;
     Result<Correction> correct (const std::string& id,
                                 const CorrectionRequest& request);
 
-    std::vector<FiscalYear> fiscal_years () const;
+    Result<std::vector<FiscalYear>> fiscal_years () const;
     Result<FiscalYear> define_fiscal_year (const std::string& start,
                                            const std::string& end);
     /** Lock the fiscal year that @a date lies in through its last day and
@@ -346,19 +439,24 @@ public:
     Result<LockOutcome> close_fiscal_year (const std::string& date);
     /** Enter the voucher for the result of the fiscal year that @a date
      *  lies in: between @a result_account (income statement) and
-     *  @a equity_account (balance sheet), dated the last day of the year.
-     *  It is preliminary until the year is locked. */
+     *  @a equity_account (balance sheet), dated the last day of the year,
+     *  with @a text as its text. It is preliminary until the year is
+     *  locked. */
     Result<Voucher> result_voucher (const std::string& date,
                                     const std::string& result_account,
-                                    const std::string& equity_account);
+                                    const std::string& equity_account,
+                                    const std::string& text);
 
-    Page<Event> history (int limit = 100, const std::string& after = "") const;
-    std::vector<Issue> verify () const;
+    Result<Page<Event>> history (int limit = 100,
+                                 const std::string& after = "") const;
+    /** Check the series and the processing history. What is found is
+     *  recorded in the history, unless it is what was found the last
+     *  time. */
+    Result<std::vector<Issue>> verify ();
 
     Result<TrialBalance> trial_balance (const std::string& from,
                                         const std::string& to) const;
-    Result<Ledger> ledger (const std::string& account, const std::string& from,
-                           const std::string& to) const;
+    Result<Ledger> ledger (const LedgerQuery& query) const;
 
 private:
     struct Impl;

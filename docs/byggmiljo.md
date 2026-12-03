@@ -39,8 +39,8 @@ Versioner i imagen (2026-11-24) mot kraven i `README.dependencies` på `future`:
 
 Flera ligger exakt på minimikravet. Höjer upstream kraven behöver imagen byggas om, eller byta bas.
 Imagen innehåller fortfarande GTK och WebKit, eftersom den också används för det fullständiga bygget nedan.
-Utöver upstreams paket har den PostgreSQL 18 och `libdbd-pgsql` (eget lager i Containerfile, tillagt
-2026-11-27). Bygg om imagen med kommandot nedan när Containerfile ändras.
+Utöver upstreams paket har den PostgreSQL 18, `libdbd-pgsql` och valgrind (eget lager i Containerfile,
+tillagt 2026-11-27) samt svenska språkfiler, PyYAML och jsonschema (2026-12-02). Bygg om imagen med kommandot nedan när Containerfile ändras.
 
 ## Kommandon
 
@@ -131,9 +131,13 @@ utvecklingsservern, bygge från tom katalog:
   körde hela motorn och fångade därför en del som motorns egna tester inte gör; det fullständiga bygget på
   synkgrenarna (ovan) kör dem fortfarande.
 - Bygget utan GTK är grönt i CI på macOS och Windows (grenen `chore/drop-gtk-build`, 2026-11-27).
-- Med mätverktyget från steg 1 tillkommer `test-gcse-bench` och med kommandolagret från steg 3
-  `test-gcse-core` (båda bara på Linux): **93 av 93**. `test-gnc-se` har 72 testfall, `test-gcse-core` 20
-  (30 när det körs genom `pg-env`, då också mot PostgreSQL).
+- Med forkens egna tester (bara på Linux): `test-gcse-bench` (steg 1), `test-gcse-core` (steg 3) och
+  `test-gcse-openapi` (steg 4): **94 av 94**. `test-gnc-se` har 72 testfall, `test-gcse-core` 26 (39 när det
+  körs genom `pg-env`, då också mot PostgreSQL).
+- `test-gcse-core` körs som en bokvärd, på svenska och svensk tid. Saknar systemet svenska språkfiler körs det
+  på engelska, om inte `GCSE_REQUIRE_SV` är satt. `GCSE_TEST_LANGUAGE=en` kör det på engelska även där
+  svenska finns: kör båda vägarna före en push, eftersom upstreams arbetsflöden saknar svenska språkfiler. `test-gcse-openapi` hoppas över utan PyYAML och jsonschema,
+  om inte `GCSE_REQUIRE_CONTRACT` är satt. Byggimagen har båda.
 
 ### Med GTK (till och med 2026-11-27)
 
@@ -148,6 +152,10 @@ utvecklingsservern, bygge från tom katalog:
 - Det fullständiga bygget med GTK kör AqBanking-testerna, som lämnar en transaktionslogg i **källträdet**
   (`gnucash/import-export/aqb/test/file-book-hbcislot.gnucash.<tid>.log`). Ta bort den efter testkörningen;
   committa den inte. Bygget utan GTK lämnar inget i källträdet utom `po/POTFILES.in`, som cmake skriver om.
+- **En ändrad `po/sv.po` går inte att bygga om över den gamla språkfilen.** Filerna i `.build/` ärver en
+  åtkomstlista från värden, och `msgfmt` försöker kopiera den till den nya filen, vilket nekas i containern
+  ("Operation not permitted"). Ta bort den gamla först:
+  `rm .build/future/share/locale/sv/LC_MESSAGES/gnucash.mo`, och bygg sedan.
 - `test-backend-dbi` med PostgreSQL (genom `pg-env`) lämnar på samma sätt
   `libgnucash/backend/dbi/test/test-dbi.xml.<tid>.log` i källträdet. Ta bort dem.
 - Testerna skapar tomma kataloger under `~/.local/share/gnucash/` och `~/.config/gnucash/`.

@@ -75,7 +75,7 @@ jobs:
         uses: actions/checkout@v6
       - run: sudo apt-get update
       - name: Install additional dependencies
-        run: sudo apt-get install -y gettext cmake libxslt-dev xsltproc ninja-build libboost-all-dev libgtk-3-dev guile-2.2-dev libgwengui-gtk3-dev libaqbanking-dev libofx-dev libdbi-dev libdbd-sqlite3 libwebkit2gtk-4.1-dev  googletest libdbd-pgsql postgresql postgresql-client
+        run: sudo apt-get install -y gettext cmake libxslt-dev xsltproc ninja-build libboost-all-dev libgtk-3-dev guile-2.2-dev libgwengui-gtk3-dev libaqbanking-dev libofx-dev libdbi-dev libdbd-sqlite3 libwebkit2gtk-4.1-dev  googletest libdbd-pgsql postgresql postgresql-client language-pack-sv python3-yaml python3-jsonschema
       - name: Stop the server that the package starts
         run: sudo systemctl stop postgresql || true
       - name: Configure
@@ -91,7 +91,12 @@ jobs:
       - name: Test with PostgreSQL
         run: |
           cd build
-          sudo ../util/se/pg-env ctest -R "test-backend-dbi|test-gnc-se|test-gcse-core|test-gcse-bench" --output-on-failure
+          sudo --preserve-env=GCSE_REQUIRE_SV,GCSE_REQUIRE_CONTRACT ../util/se/pg-env ctest -R "test-backend-dbi|test-gnc-se|test-gcse-" --output-on-failure
+        env:
+          # Here the Swedish locale and the Python packages are installed,
+          # so a test that falls back or skips for lack of them is a failure.
+          GCSE_REQUIRE_SV: "1"
+          GCSE_REQUIRE_CONTRACT: "1"
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

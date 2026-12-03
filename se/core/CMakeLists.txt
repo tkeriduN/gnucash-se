@@ -12,9 +12,10 @@ target_include_directories (gcse-core
   PRIVATE
     ${CMAKE_SOURCE_DIR}/libgnucash/se
     ${CMAKE_SOURCE_DIR}/libgnucash/engine
+    ${CMAKE_SOURCE_DIR}/libgnucash/core-utils
     ${CMAKE_BINARY_DIR}/common # for config.h
     ${CMAKE_SOURCE_DIR}/common # for platform.h
 )
-target_link_libraries (gcse-core PRIVATE gnc-engine PkgConfig::GLIB2)
+target_link_libraries (gcse-core PRIVATE gnc-engine gnc-core-utils PkgConfig::GLIB2)
 
 add_subdirectory (test)

@@ -19,6 +19,41 @@
 
 using namespace gcse;
 
+/* The whole program runs as a book host does: in the company's language
+ * and time zone. Where the system lacks Swedish (the workflows inherited
+ * from GnuCash install English and French only) it runs in English,
+ * unless GCSE_REQUIRE_SV says that Swedish must be there.
+ * GCSE_TEST_LANGUAGE=en runs it in English where Swedish is at hand, so
+ * that both ways can be tried on one machine. */
+static std::string test_language {"sv"};
+
+class ProcessEnvironment : public ::testing::Environment
+{
+public:
+    void SetUp () override
+    {
+        EXPECT_EQ (init_process ({"tlh", "Europe/Stockholm"}).error ().code,
+                   "process.language-unknown");
+        EXPECT_EQ (init_process ({"sv", "Mars/Olympus_Mons"}).error ().code,
+                   "process.timezone-unknown");
+        EXPECT_EQ (init_process ({"sv", "../etc/passwd"}).error ().code,
+                   "process.timezone-unknown");
+        bool english {g_strcmp0 (g_getenv ("GCSE_TEST_LANGUAGE"), "en") == 0};
+        auto swedish {english ? init_process ({"en", "Europe/Stockholm"})
+                              : init_process ({"sv", "Europe/Stockholm"})};
+        if (english || (!swedish && !g_getenv ("GCSE_REQUIRE_SV")))
+        {
+            test_language = "en";
+            ASSERT_TRUE (init_process ({"en", "Europe/Stockholm"}));
+        }
+        else
+            ASSERT_TRUE (swedish.has_value ()) << swedish.error ().message;
+    }
+};
+
+static const auto process_environment [[maybe_unused]] {
+    ::testing::AddGlobalTestEnvironment (new ProcessEnvironment)};
+
 class CoreTest : public ::testing::TestWithParam<const char*>
 {
 protected:
@@ -36,7 +71,7 @@ protected:
             m_uri = std::string {g_getenv ("GCSE_PG_URL")} + "/" + m_database;
         }
         auto created {Company::create (
-            m_uri, {"Testbolaget AB", "556000-0000", "SEK", 1, 1})};
+            m_uri, {"Testbolaget AB", "556000-0000", "SEK", 1, 1, test_language})};
         ASSERT_TRUE (created.has_value ()) << created.error ().code;
         m_company = std::move (*created);
         m_company->set_actor ("anna");
@@ -111,6 +146,15 @@ protected:
               {m_accounts[credit], "-" + amount, "", "", "", ""}}});
     }
 
+    /* Lock through @a date with the plan as it is now. */
+    Result<LockOutcome> lock (const std::string& date)
+    {
+        auto plan {m_company->plan_lock (date)};
+        if (!plan)
+            return std::unexpected (plan.error ());
+        return m_company->lock_through (date, plan->etag);
+    }
+
     void reopen ()
     {
         m_company.reset ();
@@ -134,7 +178,7 @@ protected:
 
 TEST_P (CoreTest, a_company_is_created_and_opened_again)
 {
-    auto info {m_company->info ()};
+    auto info {*m_company->info ()};
     EXPECT_EQ (info.name, "Testbolaget AB");
     EXPECT_EQ (info.organisation_number, "556000-0000");
     EXPECT_EQ (info.currency, "SEK");
@@ -144,27 +188,27 @@ TEST_P (CoreTest, a_company_is_created_and_opened_again)
 
     /* One company per process. */
     EXPECT_EQ (code (Company::open (m_uri)), "process.busy");
-    EXPECT_EQ (code (Company::create (m_uri, {"X", "", "SEK", 1, 1})),
+    EXPECT_EQ (code (Company::create (m_uri, {"X", "", "SEK", 1, 1, test_language})),
                "process.busy");
 
     ASSERT_NO_FATAL_FAILURE (reopen ());
-    EXPECT_EQ (m_company->info ().name, "Testbolaget AB");
-    EXPECT_EQ (m_company->info ().id, info.id);
-    EXPECT_EQ (m_company->accounts ().size (), 6u);
-    EXPECT_TRUE (m_company->verify ().empty ());
+    EXPECT_EQ (m_company->info ()->name, "Testbolaget AB");
+    EXPECT_EQ (m_company->info ()->id, info.id);
+    EXPECT_EQ (m_company->accounts ()->size (), 6u);
+    EXPECT_TRUE (m_company->verify ()->empty ());
 
     /* The settings that made the company are in its history, and there
      * is already a book where it is. */
-    EXPECT_FALSE (m_company->history ().items.empty ());
+    EXPECT_FALSE (m_company->history ()->items.empty ());
     m_company.reset ();
-    EXPECT_EQ (code (Company::create (m_uri, {"Annat AB", "", "SEK", 1, 1})),
+    EXPECT_EQ (code (Company::create (m_uri, {"Annat AB", "", "SEK", 1, 1, test_language})),
                "storage.exists");
     auto other {"sqlite3://" + std::string {m_dir} + "/other.gnucash"};
-    EXPECT_EQ (code (Company::create (other, {"", "", "SEK", 1, 1})),
+    EXPECT_EQ (code (Company::create (other, {"", "", "SEK", 1, 1, test_language})),
                "company.name-missing");
-    EXPECT_EQ (code (Company::create (other, {"X", "", "XXQ", 1, 1})),
+    EXPECT_EQ (code (Company::create (other, {"X", "", "XXQ", 1, 1, test_language})),
                "currency.unknown");
-    EXPECT_EQ (code (Company::create (other, {"X", "", "SEK", 13, 1})),
+    EXPECT_EQ (code (Company::create (other, {"X", "", "SEK", 13, 1, test_language})),
                "fiscal-year.start-invalid");
     EXPECT_EQ (code (Company::open (other)), "storage.not-found");
     ASSERT_NO_FATAL_FAILURE (reopen ());
@@ -237,10 +281,10 @@ TEST_P (CoreTest, accounts_are_added_changed_and_deleted)
                "conflict");
     EXPECT_TRUE (m_company->delete_account (savings->id, renamed->etag));
     EXPECT_EQ (code (m_company->account (savings->id)), "account.not-found");
-    EXPECT_EQ (m_company->accounts ().size (), 7u);
+    EXPECT_EQ (m_company->accounts ()->size (), 7u);
 
     /* The changes are in the history, signed by who made them. */
-    auto history {m_company->history (1000).items};
+    auto history {m_company->history (1000)->items};
     ASSERT_FALSE (history.empty ());
     EXPECT_EQ (history.back ().type, "account");
     EXPECT_EQ (history.back ().signature, "anna");
@@ -351,7 +395,7 @@ TEST_P (CoreTest, a_preliminary_voucher_is_changed_and_deleted)
                "conflict");
     EXPECT_TRUE (m_company->delete_voucher (first->id, updated->etag));
     EXPECT_EQ (code (m_company->voucher (first->id)), "voucher.not-found");
-    EXPECT_TRUE (m_company->verify ().empty ());
+    EXPECT_TRUE (m_company->verify ()->empty ());
 }
 
 TEST_P (CoreTest, vouchers_are_listed_in_pages)
@@ -444,7 +488,7 @@ TEST_P (CoreTest, posted_vouchers_are_fixed_and_corrected)
     ASSERT_TRUE (rent && sale && later);
 
     EXPECT_EQ (code (m_company->plan_lock ("i går")), "date.invalid");
-    EXPECT_EQ (code (m_company->lock_through ("2999-01-01")), "lock.refused");
+    EXPECT_EQ (code (lock ("2999-01-01")), "lock.refused");
     auto plan {m_company->plan_lock ("2025-01-31")};
     ASSERT_TRUE (plan.has_value ());
     EXPECT_EQ (plan->total, 2);
@@ -452,11 +496,11 @@ TEST_P (CoreTest, posted_vouchers_are_fixed_and_corrected)
     EXPECT_EQ (plan->groups[0].series, "A");
     EXPECT_EQ (plan->groups[0].first_number, 1);
 
-    auto locked {m_company->lock_through ("2025-01-31")};
+    auto locked {lock ("2025-01-31")};
     ASSERT_TRUE (locked.has_value ()) << code (locked);
     EXPECT_EQ (locked->posted, 2);
-    EXPECT_EQ (m_company->info ().lock_date, "2025-01-31");
-    EXPECT_EQ (code (m_company->lock_through ("2025-01-31")), "lock.refused");
+    EXPECT_EQ (m_company->info ()->lock_date, "2025-01-31");
+    EXPECT_EQ (code (lock ("2025-01-31")), "lock.refused");
 
     auto posted {m_company->voucher (rent->id)};
     ASSERT_TRUE (posted.has_value ());
@@ -504,29 +548,29 @@ TEST_P (CoreTest, posted_vouchers_are_fixed_and_corrected)
     EXPECT_EQ (code (m_company->correct (rent->id, {"2025-02-10", "Igen"})),
                "voucher.already-corrected");
 
-    auto history {m_company->history (1000).items};
+    auto history {m_company->history (1000)->items};
     ASSERT_GE (history.size (), 2u);
     EXPECT_EQ (history.back ().type, "correction");
     EXPECT_EQ (history.back ().signature, "anna");
-    EXPECT_TRUE (m_company->verify ().empty ());
+    EXPECT_TRUE (m_company->verify ()->empty ());
 
     ASSERT_NO_FATAL_FAILURE (reopen ());
     EXPECT_EQ (m_company->voucher (rent->id)->voucher, "A 1");
     EXPECT_EQ (m_company->voucher (rent->id)->corrected_by,
                fixed->correction.id);
-    EXPECT_EQ (m_company->info ().lock_date, "2025-01-31");
-    EXPECT_TRUE (m_company->verify ().empty ());
-    auto next {m_company->lock_through ("2025-02-28")};
+    EXPECT_EQ (m_company->info ()->lock_date, "2025-01-31");
+    EXPECT_TRUE (m_company->verify ()->empty ());
+    auto next {lock ("2025-02-28")};
     ASSERT_TRUE (next.has_value ()) << code (next);
     EXPECT_EQ (next->posted, 3);
-    EXPECT_TRUE (m_company->verify ().empty ());
+    EXPECT_TRUE (m_company->verify ()->empty ());
 }
 
 TEST_P (CoreTest, the_history_is_read_in_pages)
 {
     ASSERT_TRUE (enter ("2025-01-10", "Hyra", "5000.00", "5010", "1930"));
-    ASSERT_TRUE (m_company->lock_through ("2025-01-31"));
-    auto all {m_company->history (1000)};
+    ASSERT_TRUE (lock ("2025-01-31"));
+    auto all {*m_company->history (1000)};
     ASSERT_GE (all.items.size (), 3u);
     EXPECT_TRUE (all.next.empty ());
     EXPECT_EQ (all.items.back ().type, "lock");
@@ -535,7 +579,7 @@ TEST_P (CoreTest, the_history_is_read_in_pages)
     std::string after;
     for (int pages = 0; pages < 100; ++pages)
     {
-        auto page {m_company->history (2, after)};
+        auto page {*m_company->history (2, after)};
         EXPECT_LE (page.items.size (), 2u);
         for (const auto& event : page.items)
             numbers.push_back (event.number);
@@ -588,8 +632,8 @@ TEST_P (CoreTest, the_reports_follow_the_fiscal_year)
             EXPECT_EQ (row.closing, "-1000.00");
         }
 
-    auto ledger {m_company->ledger (m_accounts["1930"], "2025-01-01",
-                                    "2025-12-31")};
+    auto ledger {m_company->ledger ({m_accounts["1930"], "2025-01-01",
+                                     "2025-12-31"})};
     ASSERT_TRUE (ledger.has_value ());
     EXPECT_EQ (ledger->account.number, "1930");
     EXPECT_EQ (ledger->opening, "3000.00");
@@ -599,8 +643,25 @@ TEST_P (CoreTest, the_reports_follow_the_fiscal_year)
     EXPECT_EQ (ledger->lines[0].balance, "2600.00");
     EXPECT_EQ (ledger->lines[2].balance, "3200.00");
     EXPECT_EQ (ledger->closing, "3200.00");
-    EXPECT_EQ (code (m_company->ledger ("nope", "2025-01-01", "2025-12-31")),
+    EXPECT_EQ (code (m_company->ledger ({"nope", "2025-01-01", "2025-12-31"})),
                "account.not-found");
+
+    /* In pages: the balance runs on from page to page. */
+    LedgerQuery pages {m_accounts["1930"], "2025-01-01", "2025-12-31", 2, ""};
+    auto first {m_company->ledger (pages)};
+    ASSERT_TRUE (first.has_value ());
+    ASSERT_EQ (first->lines.size (), 2u);
+    EXPECT_EQ (first->opening, "3000.00");
+    EXPECT_EQ (first->closing, "3200.00");
+    EXPECT_FALSE (first->next.empty ());
+    pages.after = first->next;
+    auto second {m_company->ledger (pages)};
+    ASSERT_TRUE (second.has_value ());
+    ASSERT_EQ (second->lines.size (), 1u);
+    EXPECT_EQ (second->lines[0].balance, "3200.00");
+    EXPECT_TRUE (second->next.empty ());
+    pages.after = "x";
+    EXPECT_EQ (code (m_company->ledger (pages)), "cursor.invalid");
 }
 
 TEST_P (CoreTest, a_fiscal_year_gets_its_result_and_is_closed)
@@ -614,18 +675,21 @@ TEST_P (CoreTest, a_fiscal_year_gets_its_result_and_is_closed)
     ASSERT_TRUE (year.has_value ()) << code (year);
     EXPECT_EQ (year->key, "2025");
     EXPECT_FALSE (year->closed);
-    ASSERT_EQ (m_company->fiscal_years ().size (), 1u);
+    ASSERT_EQ (m_company->fiscal_years ()->size (), 1u);
 
     EXPECT_EQ (code (m_company->result_voucher ("2025-06-30", m_accounts["1930"],
-                                                m_accounts["2099"])),
+                                                m_accounts["2099"], "Årets resultat")),
                "result.account-invalid");
     EXPECT_EQ (code (m_company->result_voucher ("2025-06-30", m_accounts["8999"],
-                                                m_accounts["1930"])),
+                                                m_accounts["1930"],
+                                                "Årets resultat")),
                "result.account-invalid");
     auto result {m_company->result_voucher ("2025-06-30", m_accounts["8999"],
-                                            m_accounts["2099"])};
+                                            m_accounts["2099"],
+                                            "Årets resultat 2025")};
     ASSERT_TRUE (result.has_value ()) << code (result);
     EXPECT_EQ (result->date, "2025-12-31");
+    EXPECT_EQ (result->text, "Årets resultat 2025");
     ASSERT_EQ (result->lines.size (), 2u);
     /* A profit of 600: debit on the result account, credit to equity. */
     EXPECT_EQ (result->lines[0].account_number, "8999");
@@ -633,19 +697,168 @@ TEST_P (CoreTest, a_fiscal_year_gets_its_result_and_is_closed)
     EXPECT_EQ (result->lines[1].account_number, "2099");
     EXPECT_EQ (result->lines[1].amount, "-600.00");
     EXPECT_EQ (code (m_company->result_voucher ("2025-06-30", m_accounts["8999"],
-                                                m_accounts["2099"])),
+                                                m_accounts["2099"],
+                                                "Årets resultat")),
                "result.nothing-to-enter");
 
     auto closed {m_company->close_fiscal_year ("2025-06-30")};
     ASSERT_TRUE (closed.has_value ()) << code (closed);
     EXPECT_EQ (closed->date, "2025-12-31");
     EXPECT_EQ (closed->posted, 3);
-    auto years {m_company->fiscal_years ()};
+    auto years {*m_company->fiscal_years ()};
     ASSERT_GE (years.size (), 1u);
     EXPECT_TRUE (years[0].closed);
     EXPECT_EQ (years[0].closed_by, "anna");
-    EXPECT_EQ (m_company->info ().lock_date, "2025-12-31");
-    EXPECT_TRUE (m_company->verify ().empty ());
+    EXPECT_EQ (m_company->info ()->lock_date, "2025-12-31");
+    EXPECT_TRUE (m_company->verify ()->empty ());
+}
+
+TEST_P (CoreTest, the_process_has_the_companys_language)
+{
+    auto info {*m_company->info ()};
+    EXPECT_EQ (info.language, test_language);
+    EXPECT_EQ (info.deferral, "month");
+    EXPECT_EQ (info.default_series, "A");
+
+    /* The texts that the engine writes into the history are in it. */
+    ASSERT_TRUE (enter ("2025-01-10", "Hyra", "100.00", "5010", "1930"));
+    ASSERT_TRUE (lock ("2025-01-31"));
+    auto last {m_company->history (1000)->items.back ()};
+    EXPECT_EQ (last.type, "lock");
+    if (test_language == "sv")
+        EXPECT_NE (last.text.find ("Boken bokfördes till och med 2025-01-31"),
+                   std::string::npos) << last.text;
+    else
+        EXPECT_NE (last.text.find ("The book was posted through 2025-01-31"),
+                   std::string::npos) << last.text;
+
+    /* A company in another language cannot be made or opened here. */
+    m_company.reset ();
+    auto other {"sqlite3://" + std::string {m_dir} + "/other.gnucash"};
+    EXPECT_EQ (code (Company::create (other, {"X", "", "SEK", 1, 1, "tlh"})),
+               "company.language-unknown");
+    EXPECT_EQ (code (Company::create (
+                         other, {"X", "", "SEK", 1, 1,
+                                 test_language == "sv" ? "en" : "sv"})),
+               "company.language-mismatch");
+    /* The process can be set up again while no company is open, not
+     * while one is. */
+    EXPECT_EQ (code (init_process ({test_language, "Europe/Stockholm"})), "");
+    ASSERT_NO_FATAL_FAILURE (reopen ());
+    EXPECT_EQ (code (init_process ({test_language, "Europe/Stockholm"})),
+               "process.busy");
+}
+
+TEST_P (CoreTest, the_companys_details_and_series_are_changed)
+{
+    auto all {m_company->series ()};
+    ASSERT_TRUE (all.has_value ());
+    ASSERT_EQ (all->size (), 1u);
+    EXPECT_EQ ((*all)[0].code, "A");
+    EXPECT_TRUE ((*all)[0].is_default);
+
+    EXPECT_EQ (code (m_company->add_series ({"", "Tom", "fiscal-year"})),
+               "series.code-invalid");
+    EXPECT_EQ (code (m_company->add_series ({"A-1", "Tecken", "fiscal-year"})),
+               "series.code-invalid");
+    EXPECT_EQ (code (m_company->add_series ({"B", "Bank", "weekly"})),
+               "series.period-type-unknown");
+    EXPECT_EQ (code (m_company->add_series ({"A", "Igen", "fiscal-year"})),
+               "series.exists");
+    auto bank {m_company->add_series ({"B", "Bankhändelser", "continuous"})};
+    ASSERT_TRUE (bank.has_value ()) << code (bank);
+    EXPECT_FALSE (bank->is_default);
+    EXPECT_EQ (bank->period_type, "continuous");
+    all = m_company->series ();
+    ASSERT_EQ (all->size (), 2u);
+    EXPECT_EQ ((*all)[0].code, "A");
+    EXPECT_EQ ((*all)[1].code, "B");
+
+    auto info {*m_company->info ()};
+    CompanyChange change;
+    change.name = "Testbolaget i Kungälv AB";
+    change.default_series = "B";
+    change.deferral = "quarter";
+    EXPECT_EQ (code (m_company->update_company (change, "stale")), "conflict");
+    CompanyChange bad;
+    bad.name = "";
+    EXPECT_EQ (code (m_company->update_company (bad, info.etag)),
+               "company.name-missing");
+    bad = {};
+    bad.default_series = "Z";
+    EXPECT_EQ (code (m_company->update_company (bad, info.etag)),
+               "series.not-found");
+    bad = {};
+    bad.deferral = "year";
+    EXPECT_EQ (code (m_company->update_company (bad, info.etag)),
+               "company.deferral-unknown");
+    auto updated {m_company->update_company (change, info.etag)};
+    ASSERT_TRUE (updated.has_value ()) << code (updated);
+    EXPECT_EQ (updated->name, "Testbolaget i Kungälv AB");
+    EXPECT_EQ (updated->default_series, "B");
+    EXPECT_EQ (updated->deferral, "quarter");
+    EXPECT_NE (updated->etag, info.etag);
+    EXPECT_EQ (code (m_company->update_company (change, info.etag)), "conflict");
+
+    /* A voucher goes into the default series unless it names another. */
+    auto in_b {enter ("2025-01-10", "I serie B", "100.00", "5010", "1930")};
+    ASSERT_TRUE (in_b.has_value ());
+    EXPECT_EQ (in_b->series, "B");
+    auto in_a {m_company->create_voucher (
+        {"2025-01-11", "I serie A", "A",
+         {{m_accounts["5010"], "50.00"}, {m_accounts["1930"], "-50.00"}}})};
+    ASSERT_TRUE (in_a.has_value ()) << code (in_a);
+    EXPECT_EQ (in_a->series, "A");
+    ASSERT_TRUE (lock ("2025-01-31"));
+    EXPECT_EQ (m_company->voucher (in_b->id)->voucher, "B 1");
+    EXPECT_EQ (m_company->voucher (in_a->id)->voucher, "A 1");
+
+    ASSERT_NO_FATAL_FAILURE (reopen ());
+    EXPECT_EQ (m_company->info ()->name, "Testbolaget i Kungälv AB");
+    EXPECT_EQ (m_company->info ()->default_series, "B");
+    EXPECT_EQ (m_company->series ()->size (), 2u);
+    EXPECT_TRUE (m_company->verify ()->empty ());
+}
+
+/* A lock cannot be undone, so it is refused when what it would post is
+ * no longer what the plan showed. */
+TEST_P (CoreTest, a_lock_is_made_with_the_plan_that_was_looked_at)
+{
+    ASSERT_TRUE (enter ("2025-01-10", "Hyra", "100.00", "5010", "1930"));
+    auto plan {m_company->plan_lock ("2025-01-31")};
+    ASSERT_TRUE (plan.has_value ());
+    EXPECT_EQ (plan->total, 1);
+    EXPECT_FALSE (plan->etag.empty ());
+
+    /* Someone else enters a voucher in the period meanwhile. */
+    ASSERT_TRUE (enter ("2025-01-20", "Försäljning", "500.00", "1930", "3001"));
+    EXPECT_EQ (code (m_company->lock_through ("2025-01-31", plan->etag)),
+               "conflict");
+    EXPECT_EQ (code (m_company->lock_through ("2025-01-31", "")), "conflict");
+    EXPECT_EQ (m_company->info ()->lock_date, "");
+
+    auto again {m_company->plan_lock ("2025-01-31")};
+    ASSERT_TRUE (again.has_value ());
+    EXPECT_EQ (again->total, 2);
+    EXPECT_NE (again->etag, plan->etag);
+    auto locked {m_company->lock_through ("2025-01-31", again->etag)};
+    ASSERT_TRUE (locked.has_value ()) << code (locked);
+    EXPECT_EQ (locked->posted, 2);
+
+    /* A check that finds nothing adds nothing to the history. */
+    auto before {m_company->history (1000)->items.size ()};
+    EXPECT_TRUE (m_company->verify ()->empty ());
+    EXPECT_EQ (m_company->history (1000)->items.size (), before);
+    EXPECT_FALSE (m_company->needs_reload ());
+    EXPECT_EQ (m_company->overdue ()->cash, 0);
+
+    /* Opening with the lock broken, as after a crash, works on a company
+     * that is not locked too. */
+    m_company.reset ();
+    auto opened {Company::open (m_uri, {true})};
+    ASSERT_TRUE (opened.has_value ()) << code (opened);
+    m_company = std::move (*opened);
+    EXPECT_EQ (m_company->info ()->lock_date, "2025-01-31");
 }
 
 /* SQLite and XML always; PostgreSQL too when a server is at hand

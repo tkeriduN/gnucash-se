@@ -132,12 +132,15 @@ Två fel i GnuCash SQL-backend upptäcktes och hanterades:
 - **En anslutning lämnades öppen** när en bok skapades i en databas som redan fanns. Rättat med en rad i
   `gnc-backend-dbi.cpp` (i avvikelselistan).
 
+Kompletterat i steg 4 ([design 08](08-bokvard-och-api.md), avsnitt 3): nekande av alla anrop när företaget är
+trasigt, processens språk och tidszon (`init_process()`), brytning av lås, serier, ändring av företagets
+uppgifter, sidindelad huvudbok, låsplanens etag, text till verifikationen för årets resultat, och att
+kontrollen för in sina fynd i historiken. Testet har 13 testfall per lagring.
+
 Återstår, och hör till senare steg eller till ett beslut:
 
-- **Felmeddelandena är på engelska** och översätts av klienterna på koden. Texten på verifikationen för årets
-  resultat ("Årets resultat 2025") skrivs av lagret på svenska; den bör komma från anroparen när API:t byggs.
-- **Öppning av ett företag som redan har ett lås** (efter en krasch) nekas med `storage.locked`. Att bryta
-  låset hör till gatewayen, som äger låset per företag (design 05, avsnitt 4.1).
+- **Lagrets egna felmeddelanden är på engelska** och översätts av klienterna på koden; motorns texter
+  (nekanden vid låsning, rättelse och räkenskapsår, och historiken) är på företagets språk.
 - **Listan över verifikationer går igenom alla verifikationer** för varje sida. Det räcker för de storlekar
   som är mätta (design 05); ett register per datum kan läggas till om det behövs.
 - **Rapporterna räknar i bokföringsvalutan** med de belopp som står på raderna. Omräkning av konton i annan

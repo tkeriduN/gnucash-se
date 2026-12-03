@@ -14,7 +14,7 @@ Här ligger allt som GnuCash SE lägger ovanpå bokföringsmotorn. Katalogen fin
 | `server/` | bokvärd och gateway (HTTP, inloggning, behörighet) | planerat |
 | `cli/` | kommandoradsklienten `gcse` | planerat |
 | `web/` | webbklienten (SvelteKit) | planerat |
-| `api/` | `openapi.yaml`, källan för API:t | planerat |
+| `api/` | `openapi.yaml`, källan för API:t, och kontrollen av den ([design 08](../docs/design/08-bokvard-och-api.md)) | finns |
 | `test/` | tester för hela kedjan | planerat |
 | `tools/` | utvecklingsverktyg: `gcse-bench` genererar en bok och mäter motorn med den | finns |
 
