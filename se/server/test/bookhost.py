@@ -36,6 +36,14 @@ def test_language():
 LANGUAGE = test_language()
 
 
+def psql(statement):
+    subprocess.run(
+        ["psql", "-q", "-h", "127.0.0.1", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-c", statement],
+        check=True,
+        timeout=60,
+    )
+
+
 class Answer:
     """What came back: the status, the headers and the body."""
 
@@ -69,11 +77,17 @@ class UnixConnection(http.client.HTTPConnection):
 class BookHost:
     """One gcse-server and the directory its company lives in."""
 
-    def __init__(self, binary, directory=None):
+    def __init__(self, binary, directory=None, postgres=False):
         self.binary = binary
         self.own_directory = directory is None
         self.directory = directory or tempfile.mkdtemp(prefix="gcse-server-")
         self.storage = f"sqlite3://{self.directory}/book.gnucash"
+        self.database = None
+        if postgres:
+            # A new, empty database in the server that util/se/pg-env runs.
+            self.database = f"gcse_{os.getpid()}_{time.monotonic_ns()}"
+            psql(f"CREATE DATABASE {self.database} OWNER gnc")
+            self.storage = f"{os.environ['GCSE_PG_URL']}/{self.database}"
         self.connection_file = os.path.join(self.directory, "connection.json")
         self.log_file = os.path.join(self.directory, "server.log")
         self.process = None
@@ -185,6 +199,9 @@ class BookHost:
             self.process.stdout.close()
             self.log.close()
             self.process = None
+        if self.database:
+            psql(f"DROP DATABASE IF EXISTS {self.database} WITH (FORCE)")
+            self.database = None
         if self.own_directory:
             shutil.rmtree(self.directory, ignore_errors=True)
 

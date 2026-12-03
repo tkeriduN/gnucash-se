@@ -11,6 +11,9 @@ status, the headers and the JSON. The routes that the server has are
 compared with the operations that the description has, both ways, and the
 test fails if an operation of the description was never carried out.
 
+It is done with the books in SQLite, and once more with them in PostgreSQL
+where GCSE_PG_URL says that util/se/pg-env runs one.
+
 Exits with 77 (skipped) where PyYAML or jsonschema is missing, unless
 GCSE_REQUIRE_CONTRACT is set.
 """
@@ -354,23 +357,29 @@ def main():
     with open(description, encoding="utf-8") as file:
         contract = Contract(yaml.safe_load(file))
 
-    host = BookHost(binary)
-    try:
-        problems = compare_routes(host, contract)
-        host.create()
-        host.start()
-        client = Client(host, contract)
-        scenario(host, client)
-        assert host.stop() == 0
+    # The books in SQLite, and in PostgreSQL where util/se/pg-env runs one.
+    storages = ["sqlite3"] + (["postgres"] if os.environ.get("GCSE_PG_URL") else [])
+    problems = []
+    log = ""
+    for storage in storages:
+        host = BookHost(binary, postgres=storage == "postgres")
+        try:
+            if storage == "sqlite3":
+                problems += compare_routes(host, contract)
+            host.create()
+            host.start()
+            client = Client(host, contract)
+            scenario(host, client)
+            assert host.stop() == 0
 
-        # One who may only read: the refusal is as described too.
-        host.start("--role", "reader")
-        client.get("/accounts")
-        client.post("/accounts", {"name": "Kassa", "type": "cash"}, expect=403)
-        assert host.stop() == 0
-    finally:
-        log = host.read_log() if os.path.exists(host.log_file) else ""
-        host.close()
+            # One who may only read: the refusal is as described too.
+            host.start("--role", "reader")
+            client.get("/accounts")
+            client.post("/accounts", {"name": "Kassa", "type": "cash"}, expect=403)
+            assert host.stop() == 0
+        finally:
+            log = host.read_log() if os.path.exists(host.log_file) else ""
+            host.close()
 
     problems += contract.problems
     every = {operation["operationId"] for _, _, _, operation, _ in contract.operations}
@@ -390,7 +399,7 @@ def main():
         print(log[-3000:], file=sys.stderr)
         return 1
     print(f"test-contract: {len(every)} operations carried out and held against the description, "
-          f"refusals with {len(contract.refusals)} statuses")
+          f"refusals with {len(contract.refusals)} statuses, the books in {' and '.join(storages)}")
     return 0
 
 
