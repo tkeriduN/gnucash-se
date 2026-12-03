@@ -200,6 +200,15 @@ StaticFiles::get (const std::string& path, const std::string& if_none_match) con
                                                      "no-referrer");
                       response.headers.emplace_back (
                           "Cross-Origin-Opener-Policy", "same-origin");
+                      /* Not to be shown inside another page (for browsers
+                       * that do not read the policy's frame-ancestors),
+                       * and with no use for what a page can ask of the
+                       * machine it is shown on. */
+                      response.headers.emplace_back ("X-Frame-Options", "DENY");
+                      response.headers.emplace_back (
+                          "Permissions-Policy",
+                          "camera=(), geolocation=(), microphone=(), payment=(), "
+                          "usb=()");
                   }};
     auto decoded {url_decode (path)};
     auto found {m_files.end ()};
