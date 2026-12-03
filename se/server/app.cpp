@@ -303,6 +303,22 @@ problem (const gcse::Error& error, const std::string& request_id)
                     request_id);
 }
 
+void
+drop_body (Response& response)
+{
+    response.content_length = response.body.size ();
+    response.body.clear ();
+}
+
+void
+finish_response (Response& response, const std::string& request_id)
+{
+    response.headers.emplace_back ("Cache-Control", "no-store");
+    response.headers.emplace_back ("X-Content-Type-Options", "nosniff");
+    if (!request_id.empty ())
+        response.headers.emplace_back ("X-Request-Id", request_id);
+}
+
 /* --- Addresses -------------------------------------------------------- */
 
 std::optional<std::string>
@@ -1051,14 +1067,10 @@ valid_request_id (const std::string& id)
                      });
 }
 
-/* What every answer carries. */
 void
 finish (Response& response, const std::string& request_id)
 {
-    response.headers.emplace_back ("Cache-Control", "no-store");
-    response.headers.emplace_back ("X-Content-Type-Options", "nosniff");
-    if (!request_id.empty ())
-        response.headers.emplace_back ("X-Request-Id", request_id);
+    finish_response (response, request_id);
 }
 
 Prepared
@@ -1343,7 +1355,7 @@ App::run (Prepared& prepared, gcse::Company& company)
     auto drop_body {[&] (Response response)
                     {
                         if (prepared.head)
-                            response.body.clear ();
+                            gcse::http::drop_body (response);
                         return response;
                     }};
     if (prepared.response)

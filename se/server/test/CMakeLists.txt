@@ -15,3 +15,16 @@ if (WITH_SQL)
   target_compile_definitions (test-gcse-http PRIVATE
     GCSE_OPENAPI_FILE="${CMAKE_SOURCE_DIR}/se/api/openapi.yaml")
 endif()
+
+# The server as a process: started, called over its sockets and stopped.
+# Only Python's standard library.
+find_package (Python3 COMPONENTS Interpreter)
+if (WITH_SQL AND Python3_Interpreter_FOUND)
+  add_test (NAME test-gcse-server
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-server.py
+            $<TARGET_FILE:gcse-server>)
+  # The environment that gnc_add_test() gives the engine's tests.
+  set_tests_properties (test-gcse-server PROPERTIES
+    ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
+    TIMEOUT 600)
+endif()

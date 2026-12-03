@@ -20,4 +20,21 @@ target_compile_definitions (gcse-http PRIVATE
 )
 target_link_libraries (gcse-http PUBLIC gcse-core gcse-json)
 
+# gcse-server: the sockets, the threads and the program. Boost.Beast and
+# Boost.Asio are used from their headers.
+find_package (Threads REQUIRED)
+add_executable (gcse-server main.cpp server.cpp server.hpp)
+target_compile_definitions (gcse-server PRIVATE
+  GCSE_VERSION="${PROJECT_VERSION}"
+  # Until GnuCash SE is installed anywhere, the description of the API is
+  # read from the source tree; --openapi says otherwise.
+  GCSE_OPENAPI_FILE="${CMAKE_SOURCE_DIR}/se/api/openapi.yaml"
+  BOOST_JSON_NO_LIB
+  BOOST_ASIO_NO_DEPRECATED
+)
+target_link_libraries (gcse-server PRIVATE
+  gcse-http gcse-core gcse-json gnc-engine PkgConfig::GLIB2
+  ${Boost_PROGRAM_OPTIONS_LIBRARY} Threads::Threads)
+add_dependencies (check gcse-server)
+
 add_subdirectory (test)

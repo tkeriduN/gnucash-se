@@ -54,6 +54,8 @@ struct Response
     /** The request asks for the stream of events; the transport takes
      *  over from here. */
     bool event_stream = false;
+    /** The answer to HEAD: the length that the body would have had. */
+    std::optional<size_t> content_length;
 };
 
 /* --- Who the caller is and what they may do --------------------------- */
@@ -238,6 +240,11 @@ Response problem (int status, const std::string& code, const std::string& detail
                   const std::string& field = "",
                   const std::string& request_id = "");
 int status_for (const gcse::Error& error);
+
+/** For the transport, which makes some answers of its own: what every
+ *  answer carries, and the answer to HEAD made of the answer to GET. */
+void finish_response (Response& response, const std::string& request_id);
+void drop_body (Response& response);
 
 /** Percent-decoding and the splitting of a query; for the transport. */
 std::optional<std::string> url_decode (const std::string& text);
