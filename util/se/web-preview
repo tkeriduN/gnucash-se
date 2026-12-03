@@ -1,0 +1,70 @@
+#!/bin/sh
+# Visa webbklienten för granskning: en bokvärd med den byggda klienten på en
+# fast port på den här maskinens 127.0.0.1, med ett provföretag som ligger
+# kvar mellan körningarna (.build/web-preview/).
+#
+#   util/se/web-preview start    starta (i förgrunden; Ctrl-C stoppar)
+#   util/se/web-preview url      skriv ut en adress som loggar in en webbläsare
+#   util/se/web-preview stop     stoppa en som kör
+#
+# Bokvärden lyssnar bara på 127.0.0.1. Från en annan dator nås den genom en
+# SSH-tunnel med SAMMA portnummer i båda ändar (bokvärden svarar bara på sin
+# egen adress):
+#
+#   ssh -L 8743:127.0.0.1:8743 ANVÄNDARE@SERVERN
+#
+# Öppna sedan adressen som "url" skriver ut. Den innehåller en engångskod som
+# gäller i fem minuter; provsidan http://127.0.0.1:8743/dev/components kräver
+# ingen inloggning.
+#
+# Före start: bygg servern (docs/byggmiljo.md) och klienten
+# ((cd se/web && npm ci && npm run build)).
+#
+# Miljövariabler:
+#   WEB_PREVIEW_PORT  porten (standard: 8743)
+#   FUTURE_BUILD      byggkatalog under .build/ (standard: future)
+set -eu
+
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+src=$(CDPATH= cd -- "$here/../.." && pwd)
+port=${WEB_PREVIEW_PORT:-8743}
+build="$src/.build/${FUTURE_BUILD:-future}"
+data="$src/.build/web-preview"
+name=gcse-web-preview
+
+case "${1:-start}" in
+start)
+    [ -x "$build/bin/gcse-server" ] ||
+        { echo "web-preview: $build/bin/gcse-server finns inte; bygg servern först" >&2; exit 1; }
+    [ -f "$src/se/web/build/index.html" ] ||
+        { echo "web-preview: se/web/build finns inte; kör npm run build i se/web först" >&2; exit 1; }
+    mkdir -p "$data"
+    echo "web-preview: http://127.0.0.1:$port/ (provsidan: /dev/components)"
+    echo "web-preview: adress med inloggning: util/se/web-preview url"
+    # Värdens nätverk: med rotlös podman nås annars inte en tjänst som bara
+    # lyssnar på containerns 127.0.0.1.
+    exec podman run --rm --replace --name "$name" --network=host \
+        --cpus 2 -v "$src:$src" -w "$src/se/web" \
+        -e GNC_UNINSTALLED=YES -e GNC_BUILDDIR="$build" \
+        -e GCSE_STORAGE_URI="sqlite3://$data/book.gnucash" \
+        "${WEB_IMAGE:-localhost/gnucash-future-web:ubuntu26.04}" sh -c '
+            set -e
+            [ -f "$2/book.gnucash" ] ||
+                "$1/bin/gcse-server" create --name "Provbolaget AB" \
+                    --organisation-number 556000-0000 > /dev/null
+            exec "$1/bin/gcse-server" serve --listen "127.0.0.1:$3" \
+                --connection-file "$2/connection.json" --web-root build --break-lock
+        ' sh "$build" "$data" "$port"
+    ;;
+url)
+    exec podman exec "$name" "$build/bin/gcse" \
+        --connection-file "$data/connection.json" open --print
+    ;;
+stop)
+    exec podman stop "$name"
+    ;;
+*)
+    echo "web-preview: start, url eller stop" >&2
+    exit 2
+    ;;
+esac

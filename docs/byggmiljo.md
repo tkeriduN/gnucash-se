@@ -123,6 +123,31 @@ Mätprogrammet är `bin/gcse-bench` (`se/tools/gcse-bench.cpp`); resultat och to
 [`design/05-serverarkitektur.md`](design/05-serverarkitektur.md). Mätningen är inget bygge, men den belastar
 en kärna och disken i många minuter: kör den inte samtidigt som ett bygge.
 
+### Webbklienten
+
+Webbklienten ligger i `se/web/` ([design 09](design/09-webbklient.md)); dess egna kommandon står i
+[`se/web/README.md`](../se/web/README.md).
+
+- **Värden** har Node 24 och nätverk: `(cd se/web && npm ci)` installerar beroendena, och lint, typkontroll,
+  enhetstester och bygge kan köras där.
+- **Webbimagen** `localhost/gnucash-future-web:ubuntu26.04` är byggimagen med Node 24 och Playwrights
+  Chromium. Den byggs en gång, efter byggimagen:
+  `podman build -t localhost/gnucash-future-web:ubuntu26.04 util/se/containers/future-web`.
+- **`util/se/web-env KOMMANDO`** kör i webbimagen med `se/web` som arbetskatalog och `GCSE_SERVER_BIN` och
+  `GCSE_CLI_BIN` satta till programmen i byggkatalogen. Testerna i webbläsare körs där:
+
+```sh
+(cd se/web && npm ci && npm run build)
+util/se/web-env npm run test:e2e          # 11 tester, ca 20 s; skärmbilder i se/web/screenshots/
+```
+
+- **`util/se/web-preview start`** visar klienten på serverns 127.0.0.1:8743 med ett provföretag som ligger
+  kvar i `.build/web-preview/`; `url` skriver ut en adress med engångskod och `stop` stoppar. Från en annan
+  dator: `ssh -L 8743:127.0.0.1:8743 …` med samma portnummer i båda ändar.
+- Miljövariabeln `GCSE_SERVER` är upptagen (där läser `gcse` serverns adress); använd den inte till annat.
+- Versionerna av Node och Playwright står på två ställen som ska bytas samtidigt: imagens `Containerfile`
+  och `se/web/package.json`.
+
 ### Hela GnuCash med GTK (bara vid synk)
 
 På en synkgren (`chore/sync-upstream-…`) byggs och testas dessutom hela GnuCash, som kontroll av att det som
