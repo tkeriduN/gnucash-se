@@ -1299,9 +1299,10 @@ App::prepare (const Request& request) const
             return fail (428, "precondition.required",
                          "If-Match with the resource's ETag is needed.");
     }
-    /* Whatever changes something says that it sends JSON. A page on
-     * another site cannot make a browser do that without asking first. */
-    if ((method == "POST" || method == "PUT" || method == "PATCH") &&
+    /* A body is JSON and says so. (A page on another site cannot make
+     * a browser send that without asking first; it is not what keeps
+     * such a page out, the token and the check of Origin are.) */
+    if ((route->takes_body || !request.body.empty ()) &&
         !is_json (request.header ("content-type")))
         return fail (415, "request.media-type",
                      "Content-Type: application/json is needed.");

@@ -27,4 +27,14 @@ if (WITH_SQL AND Python3_Interpreter_FOUND)
   set_tests_properties (test-gcse-server PROPERTIES
     ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
     TIMEOUT 600)
+
+  # The server against the description of its API. Skipped where PyYAML or
+  # jsonschema is missing, as test-gcse-openapi is.
+  add_test (NAME test-gcse-contract
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-contract.py
+            $<TARGET_FILE:gcse-server> ${CMAKE_SOURCE_DIR}/se/api/openapi.yaml)
+  set_tests_properties (test-gcse-contract PROPERTIES
+    ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
+    SKIP_RETURN_CODE 77
+    TIMEOUT 600)
 endif()

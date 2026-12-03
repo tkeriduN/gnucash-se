@@ -1083,8 +1083,9 @@ TEST_F (HttpTest, FiscalYearsHistoryAndReports)
     EXPECT_EQ (call ("POST", "/fiscal-years/1999/close", "{}").status (), 404);
     EXPECT_EQ (call ("POST", "/fiscal-years/2025/close", R"({"force": true})")
                    .status (), 400);
-    EXPECT_EQ (call ("POST", "/fiscal-years/2025/close").status (), 415);
-    auto closed {call ("POST", "/fiscal-years/2025/close", "{}")};
+    EXPECT_EQ (call ("POST", "/fiscal-years/2025/close", "{}",
+                     {{"content-type", "text/plain"}}).status (), 415);
+    auto closed {call ("POST", "/fiscal-years/2025/close")};
     ASSERT_EQ (closed.status (), 200) << closed.response.body;
     EXPECT_EQ (closed.body.as_object ().at ("posted").as_int64 (), 3);
     bool is_closed = false;

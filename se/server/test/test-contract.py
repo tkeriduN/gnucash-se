@@ -1,0 +1,398 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+"""The book host against the description of its API.
+
+    test-contract.py PATH/TO/gcse-server PATH/TO/openapi.yaml
+
+Every request that the test sends and every answer that it gets is held
+against se/api/openapi.yaml: the address, the parameters, the body, the
+status, the headers and the JSON. The routes that the server has are
+compared with the operations that the description has, both ways, and the
+test fails if an operation of the description was never carried out.
+
+Exits with 77 (skipped) where PyYAML or jsonschema is missing, unless
+GCSE_REQUIRE_CONTRACT is set.
+"""
+
+import json
+import os
+import re
+import sys
+
+try:
+    import yaml
+    from jsonschema import Draft202012Validator
+except ImportError as error:
+    print(f"test-contract: {error}", file=sys.stderr)
+    sys.exit(1 if os.environ.get("GCSE_REQUIRE_CONTRACT") else 77)
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bookhost import BookHost  # noqa: E402
+
+METHODS = ("get", "put", "post", "delete", "patch")
+ROOT = "/api/v1"
+
+
+class Contract:
+    """The description, and what has been held against it so far."""
+
+    def __init__(self, document):
+        self.document = document
+        self.operations = []
+        self.problems = []
+        self.carried_out = set()   # operationIds answered as described, not refused.
+        self.refusals = set()      # Statuses of the refusals that were validated.
+        self.queries_used = set()  # (operationId, name).
+        for template, item in document["paths"].items():
+            pattern = re.compile(
+                "^" + re.sub(r"\\\{[^}]+\\\}", "([^/]+)", re.escape(template)) + "$"
+            )
+            for method in METHODS:
+                if method in item:
+                    parameters = [
+                        self.resolve(parameter)
+                        for parameter in item.get("parameters", []) + item[method].get("parameters", [])
+                    ]
+                    self.operations.append((method.upper(), template, pattern, item[method], parameters))
+
+    def resolve(self, node):
+        while isinstance(node, dict) and "$ref" in node:
+            target = self.document
+            for part in node["$ref"][2:].split("/"):
+                target = target[part]
+            node = target
+        return node
+
+    def errors(self, schema, value):
+        """Why the value does not fit the schema; empty if it does."""
+        # The references of the schema are read from the description.
+        whole = {"components": self.document["components"], **schema}
+        return [
+            f"{'/'.join(str(part) for part in error.absolute_path) or '(the whole)'}: {error.message}"
+            for error in Draft202012Validator(whole).iter_errors(value)
+        ]
+
+    def find(self, method, path):
+        for candidate_method, template, pattern, operation, parameters in self.operations:
+            if candidate_method == method and pattern.match(path):
+                return template, operation, parameters
+        return None
+
+    def check(self, method, target, headers, body, answer):
+        """Hold one request and its answer against the description."""
+        path, _, query = target.partition("?")
+        where = f"{method} {path} -> {answer.status}"
+        assert path.startswith(ROOT), path
+        found = self.find(method, path[len(ROOT):])
+        if not found:
+            self.problems.append(f"{where}: the description has no such operation")
+            return
+        template, operation, parameters = found
+        operation_id = operation["operationId"]
+        where = f"{operation_id} ({where})"
+        problem = lambda what: self.problems.append(f"{where}: {what}")  # noqa: E731
+        accepted = answer.status < 400
+
+        # The request, when the server took it: it is as described.
+        sent = {name.lower() for name in headers}
+        declared_queries = {p["name"]: p for p in parameters if p["in"] == "query"}
+        given = dict(pair.partition("=")[::2] for pair in query.split("&") if pair)
+        for name in given:
+            if name not in declared_queries:
+                problem(f"the query parameter {name} is not described")
+            self.queries_used.add((operation_id, name))
+        if accepted:
+            for parameter in parameters:
+                if not parameter.get("required"):
+                    continue
+                if parameter["in"] == "header" and parameter["name"].lower() not in sent:
+                    problem(f"taken without the required header {parameter['name']}")
+                if parameter["in"] == "query" and parameter["name"] not in given:
+                    problem(f"taken without the required parameter {parameter['name']}")
+            described = operation.get("requestBody")
+            if described:
+                schema = described["content"]["application/json"]["schema"]
+                for error in self.errors(schema, body):
+                    problem(f"the server took a body that is not as described: {error}")
+            elif body not in (None, {}):
+                problem("the server took a body where none is described")
+
+        # The answer.
+        responses = operation["responses"]
+        response = responses.get(str(answer.status))
+        refusal = response is None
+        if refusal:
+            response = responses.get("default")
+            if response is None:
+                problem("the status is not described")
+                return
+        response = self.resolve(response)
+        for name in response.get("headers", {}):
+            if name.lower() not in answer.headers:
+                problem(f"the header {name} is missing")
+        content = response.get("content")
+        media_type = answer.headers.get("content-type", "").split(";")[0]
+        if not content:
+            if answer.body:
+                problem("a body where none is described")
+        elif media_type not in content:
+            problem(f"the content type {media_type!r} is not described")
+        elif "json" in media_type:
+            for error in self.errors(content[media_type]["schema"], answer.json):
+                problem(f"the body is not as described: {error}")
+            if refusal and answer.json.get("status") != answer.status:
+                problem("the status in the body is not the status of the answer")
+        for name in ("cache-control", "x-content-type-options"):
+            if name not in answer.headers:
+                problem(f"the header {name} is missing")
+        if refusal:
+            self.refusals.add(answer.status)
+        else:
+            self.carried_out.add(operation_id)
+
+
+class Client:
+    """Calls the book host, and holds every call against the contract."""
+
+    def __init__(self, host, contract):
+        self.host = host
+        self.contract = contract
+
+    def call(self, method, path, body=None, headers=None, expect=None, login=True):
+        if not path.startswith("/api"):
+            path = self.host.base + path
+        headers = dict(headers or {})
+        answer = self.host.request(method, path, body=body, headers=headers, login=login)
+        self.contract.check(method, path, self.host.headers(headers, login), body, answer)
+        if expect is not None and answer.status != expect:
+            raise AssertionError(f"{method} {path}: expected {expect}, got {answer}")
+        return answer
+
+    def get(self, path, expect=200, **arguments):
+        return self.call("GET", path, expect=expect, **arguments)
+
+    def post(self, path, body=None, expect=201, **arguments):
+        return self.call("POST", path, body=body, expect=expect, **arguments)
+
+
+def compare_routes(host, contract):
+    """What the server routes and what the description has: the same."""
+    code, out, error = host.run("routes", "--json")
+    assert code == 0, error
+    served = {(route["method"], route["path"]): route for route in json.loads(out)}
+    described = {(method, template): (operation, parameters)
+                 for method, template, _, operation, parameters in contract.operations}
+    problems = []
+    for key in sorted(set(served) - set(described)):
+        problems.append(f"{key[0]} {key[1]}: the server has it, the description does not")
+    for key in sorted(set(described) - set(served)):
+        problems.append(f"{key[0]} {key[1]}: the description has it, the server does not")
+    for key in sorted(set(served) & set(described)):
+        route = served[key]
+        operation, parameters = described[key]
+        where = f"{key[0]} {key[1]}"
+        if route["operation"] != operation["operationId"]:
+            problems.append(f"{where}: {route['operation']} in the server, "
+                            f"{operation['operationId']} in the description")
+        headers = {p["name"]: p for p in parameters if p["in"] == "header"}
+        if route["if_match"] != bool(headers.get("If-Match", {}).get("required")):
+            problems.append(f"{where}: the server and the description differ on If-Match")
+        if route["idempotency_key"] != ("Idempotency-Key" in headers):
+            problems.append(f"{where}: the server and the description differ on Idempotency-Key")
+        secured = operation.get("security", contract.document.get("security")) != []
+        if secured != bool(route["permission"]):
+            problems.append(f"{where}: the server and the description differ on whether a login is needed")
+    return problems
+
+
+def scenario(host, client):
+    """Every operation of the API, carried out at least once."""
+    get, post, call = client.get, client.post, client.call
+
+    # The server itself; no login.
+    get("/api/v1/health", login=False)
+    get("/api/v1/server", login=False)
+    description = get("/api/v1/openapi.yaml", login=False)
+    assert yaml.safe_load(description.body)["openapi"].startswith("3.1")
+
+    # The company and its series.
+    companies = get("/api/v1/companies")
+    assert [company["id"] for company in companies.json["items"]] == [host.company]
+    company = get("")
+    call("PATCH", "", {"name": "Kontraktsbolaget AB", "organisation_number": "556111-1111",
+                       "deferral": "quarter"},
+         headers={"If-Match": company.headers["etag"]}, expect=200)
+    post("/series", {"code": "B", "description": "Bank", "period_type": "continuous"},
+         headers={"Idempotency-Key": "series-B-0001"})
+    post("/series", {"code": "K"})
+    assert len(get("/series").json["items"]) == 3
+    company = get("")
+    call("PATCH", "", {"default_series": "A"}, headers={"If-Match": company.json["etag"]}, expect=200)
+
+    # The chart of accounts.
+    accounts = {}
+    for number, name, kind in (("1930", "Företagskonto", "bank"), ("2099", "Årets resultat", "equity"),
+                               ("3001", "Försäljning", "income"), ("5010", "Lokalhyra", "expense"),
+                               ("8999", "Årets resultat", "expense")):
+        accounts[number] = post("/accounts", {"number": number, "name": name, "type": kind}).json["id"]
+    heading = post("/accounts", {"number": "19", "name": "Kassa och bank", "type": "asset",
+                                 "placeholder": True, "description": "Rubrik"})
+    euro = post("/accounts", {"number": "1940", "name": "Eurokonto", "type": "bank", "currency": "EUR",
+                              "parent": heading.json["id"]},
+                headers={"Idempotency-Key": "account-1940-0001"})
+    assert euro.json["parent"] == heading.json["id"]
+    assert len(get("/accounts").json["items"]) == 7
+    one = get(f"/accounts/{euro.json['id']}")
+    get(f"/accounts/{euro.json['id']}", expect=304, headers={"If-None-Match": one.headers["etag"]})
+    changed = call("PATCH", f"/accounts/{euro.json['id']}",
+                   {"name": "Valutakonto EUR", "description": "Euro", "hidden": False, "number": "1941",
+                    "type": "bank", "placeholder": False, "parent": heading.json["id"]},
+                   headers={"If-Match": one.headers["etag"]}, expect=200)
+    spare = post("/accounts", {"name": "Tillfälligt", "type": "asset"})
+    call("DELETE", f"/accounts/{spare.json['id']}", headers={"If-Match": spare.headers["etag"]}, expect=204)
+
+    # Vouchers, in a year that has ended so that it can be closed.
+    def voucher(date, amount, debit="5010", credit="1930", **more):
+        return {"date": date, "text": "Hyra",
+                "lines": [{"account": accounts[debit], "amount": amount, "text": "Lokal"},
+                          {"account": accounts[credit], "amount": "-" + amount}], **more}
+
+    first = post("/vouchers", voucher("2025-01-15", "12000.00"), headers={"Idempotency-Key": "voucher-0001"})
+    post("/vouchers", voucher("2025-01-15", "12000.00"), headers={"Idempotency-Key": "voucher-0001"})
+    post("/vouchers", voucher("2025-01-20", "25000.00", "1930", "3001", series="B"))
+    # In another currency: the amount in the books and the amount on the account.
+    foreign = post("/vouchers", {"date": "2025-01-25", "text": "Växling",
+                                 "lines": [{"account": changed.json["id"], "amount": "1150.00",
+                                            "foreign_amount": "100.00"},
+                                           {"account": accounts["1930"], "amount": "-1150.00"}]})
+    assert foreign.json["lines"][0]["foreign_amount"] == "100.00"
+    draft = post("/vouchers", voucher("2025-02-10", "300.00"))
+    replaced = call("PUT", f"/vouchers/{draft.json['id']}", voucher("2025-02-11", "350.00"),
+                    headers={"If-Match": draft.headers["etag"]}, expect=200)
+    read = get(f"/vouchers/{draft.json['id']}")
+    assert read.json["etag"] == replaced.json["etag"]
+    get(f"/vouchers/{draft.json['id']}", expect=304, headers={"If-None-Match": read.headers["etag"]})
+    removed = post("/vouchers", voucher("2025-02-12", "1.00"))
+    call("DELETE", f"/vouchers/{removed.json['id']}", headers={"If-Match": removed.json["etag"]}, expect=204)
+
+    page = get("/vouchers?limit=2")
+    assert len(page.json["items"]) == 2
+    get(f"/vouchers?limit=2&after={page.json['next']}")
+    get(f"/vouchers?from=2025-01-01&to=2025-01-31&series=A&posted=false&account={accounts['1930']}")
+
+    # Posting, and correcting what is posted.
+    get("/lock")
+    plan = get("/lock/plan?date=2025-01-31")
+    assert plan.json["total"] == 3
+    post("/lock", {"date": "2025-01-31", "plan_etag": plan.json["etag"]}, expect=200)
+    assert get("/lock").json["lock_date"] == "2025-01-31"
+    assert get(f"/vouchers/{first.json['id']}").json["voucher"] == "A 1"
+    assert len(get("/vouchers?posted=true").json["items"]) == 3
+    corrected = post(f"/vouchers/{first.json['id']}/correction",
+                     {"date": "2025-02-01", "reason": "Fel belopp", "with_replacement": True},
+                     headers={"Idempotency-Key": "correction-0001"})
+    assert corrected.json["replacement"]["replaces"] == first.json["id"]
+    post(f"/vouchers/{foreign.json['id']}/correction", {"date": "2025-02-01", "reason": "Fel dag"})
+
+    # The fiscal year: defined, its result entered, closed.
+    get("/fiscal-years")
+    year = post("/fiscal-years", {"start": "2025-01-01", "end": "2025-12-31"})
+    assert year.json["key"] == "2025"
+    post("/fiscal-years/2025/result-voucher",
+         {"result_account": accounts["8999"], "equity_account": accounts["2099"], "text": "Årets resultat"},
+         headers={"Idempotency-Key": "result-2025-0001"})
+    call("POST", "/fiscal-years/2025/close", expect=200)
+    assert [y["closed"] for y in get("/fiscal-years").json["items"] if y["key"] == "2025"] == [True]
+
+    # The history, the check and the reports.
+    history = get("/history?limit=3")
+    assert len(history.json["items"]) == 3
+    get(f"/history?limit=3&after={history.json['next']}")
+    assert call("POST", "/verify", expect=200).json == {"issues": []}
+    balance = get("/reports/trial-balance?from=2025-01-01&to=2025-12-31")
+    assert balance.json["debit"] == balance.json["credit"]
+    ledger = get(f"/reports/ledger?account={accounts['1930']}&from=2025-01-01&to=2025-12-31&limit=2")
+    get(f"/reports/ledger?account={accounts['1930']}&from=2025-01-01&to=2025-12-31&limit=2"
+        f"&after={ledger.json['next']}")
+    get(f"/reports/ledger?account={changed.json['id']}&from=2025-01-01&to=2025-12-31")
+
+    # The stream of events.
+    stream = host.events()
+    try:
+        client.contract.check("GET", host.base + "/events", host.headers(), None,
+                              type("Stream", (), {"status": stream.status, "headers": stream.headers,
+                                                  "body": b"", "json": None})())
+        assert "id" in stream.next()
+    finally:
+        stream.close()
+
+    # Refusals, each in the form that the description gives them.
+    get("/accounts", expect=401, login=False)
+    get("/vouchers/none", expect=404)
+    get("/vouchers?limit=0", expect=400)
+    get("/reports/trial-balance", expect=400)
+    post("/vouchers", {"date": "2026-01-15", "lines": [], "colour": "red"}, expect=400)
+    post("/vouchers", voucher("2026-01-15", "100.00") | {"date": "2026-02-30"}, expect=422)
+    post("/vouchers", voucher("2025-06-01", "100.00"), expect=409)
+    post("/series", {"code": "B"}, expect=409)
+    post("/accounts", b"<account/>", expect=415, headers={"Content-Type": "application/xml"})
+    call("PATCH", f"/accounts/{accounts['1930']}", {"name": "Bank"}, expect=428)
+    call("PATCH", f"/accounts/{accounts['1930']}", {"name": "Bank"}, headers={"If-Match": '"stale"'},
+         expect=412)
+    call("DELETE", f"/accounts/{accounts['1930']}", expect=409,
+         headers={"If-Match": get(f"/accounts/{accounts['1930']}").headers["etag"]})
+    post("/lock", {"date": "2026-01-31", "plan_etag": "stale"}, expect=412)
+    post("/vouchers", voucher("2026-03-01", "5.00"), expect=422, headers={"Idempotency-Key": "voucher-0001"})
+
+
+def main():
+    if len(sys.argv) != 3:
+        print(__doc__, file=sys.stderr)
+        return 2
+    binary, description = os.path.abspath(sys.argv[1]), sys.argv[2]
+    with open(description, encoding="utf-8") as file:
+        contract = Contract(yaml.safe_load(file))
+
+    host = BookHost(binary)
+    try:
+        problems = compare_routes(host, contract)
+        host.create()
+        host.start()
+        client = Client(host, contract)
+        scenario(host, client)
+        assert host.stop() == 0
+
+        # One who may only read: the refusal is as described too.
+        host.start("--role", "reader")
+        client.get("/accounts")
+        client.post("/accounts", {"name": "Kassa", "type": "cash"}, expect=403)
+        assert host.stop() == 0
+    finally:
+        log = host.read_log() if os.path.exists(host.log_file) else ""
+        host.close()
+
+    problems += contract.problems
+    every = {operation["operationId"] for _, _, _, operation, _ in contract.operations}
+    for missing in sorted(every - contract.carried_out):
+        problems.append(f"{missing}: never carried out by this test")
+    for _, _, _, operation, parameters in contract.operations:
+        for parameter in parameters:
+            if parameter["in"] == "query" and (operation["operationId"], parameter["name"]) not in contract.queries_used:
+                problems.append(f"{operation['operationId']}: the parameter {parameter['name']} was never used")
+    for status in (400, 401, 403, 404, 409, 412, 415, 422, 428):
+        if status not in contract.refusals:
+            problems.append(f"no refusal with the status {status} was held against the description")
+
+    for problem in problems:
+        print(f"test-contract: {problem}", file=sys.stderr)
+    if problems:
+        print(log[-3000:], file=sys.stderr)
+        return 1
+    print(f"test-contract: {len(every)} operations carried out and held against the description, "
+          f"refusals with {len(contract.refusals)} statuses")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
