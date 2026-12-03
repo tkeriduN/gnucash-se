@@ -26,5 +26,14 @@ export default defineConfig({
 		locale: 'sv-SE',
 		timezoneId: 'Europe/Stockholm'
 	},
-	projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }]
+	projects: [
+		{
+			name: 'chromium',
+			use: {
+				...devices['Desktop Chrome'],
+				// Pictures for people to look at are taken sharper: GCSE_PICTURE_SCALE=2.
+				deviceScaleFactor: Number(process.env.GCSE_PICTURE_SCALE ?? 1)
+			}
+		}
+	]
 });

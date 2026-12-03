@@ -58,5 +58,6 @@ exec nice -n 19 podman run --rm $tty $net \
     -e GCSE_SERVER_BIN="$build/bin/gcse-server" \
     -e GCSE_CLI_BIN="$build/bin/gcse" \
     -e CI="${CI:-}" \
+    -e GCSE_PICTURE_SCALE="${GCSE_PICTURE_SCALE:-1}" \
     -e LANG=C.UTF-8 \
     "$image" "$@"
