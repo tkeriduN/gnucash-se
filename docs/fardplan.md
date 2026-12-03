@@ -169,7 +169,7 @@ Storlek: S, M, L, XL. Varje steg börjar med en designskiss i `docs/design/`.
 | **2** (byggt 2026-11-27, [design 06](design/06-motorn-for-server.md)) | Motorn för server | Kommandotransaktion i SQL-backenden, aktör per kommando, löpnummer per registrering (`se/seq`), fasta inställningar och språk per bokvärd. Historiken till egna tabeller om K0 kräver det | M | De sista nya krokarna i motorn. Bör vara klart före upstreams frysning |
 | **3** (byggt 2026-11-27, [design 07](design/07-kommandolager.md)) | Kommandolager v1 | Kontoplan, verifikation med flervaluta, lås, rättelse, räkenskapsår med bokslutsomföring, historik, frågor för rapporterna | L | Att motorns egenheter läcker ut i API:t |
 | **4** (byggt 2026-12-03, [design 08](design/08-bokvard-och-api.md)) | Bokvärd, API v1 och CLI | HTTP-server, OpenAPI, ETag, kontraktstester, `gcse` | L | Handskriven HTTP-kod |
-| 5 | Webbklient | 5a: designsystem, inloggning, kontoplan, tangentbordsdriven verifikationsregistrering. 5b: rapporter, lås, rättelse, historik, räkenskapsår, inställningar | XL | Omfånget |
+| **5** (pågår, [design 09](design/09-webbklient.md)) | Webbklient | 5a: designsystem, inloggning, kontoplan, tangentbordsdriven verifikationsregistrering. 5b: rapporter, lås, rättelse, historik, räkenskapsår, inställningar | XL | Omfånget |
 | 6 | Gateway | Kontrolldatabas, lokala konton, sessioner, API-nycklar, roller, företagsregister, start och stopp av bokvärdar | L | Säkerhetskod |
 | K1 | Kontrollpunkt för motorn | Beslut: behåll eller byt motor bakom API:t | S | – |
 | 7 | Underlag | Uppladdning, lagring, koppling till verifikation, regler för underlag på låsta verifikationer | M | – |
