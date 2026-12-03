@@ -67,10 +67,30 @@ Utvecklingsservern delas med produktionssiter: högst 4 jobb och ett bygge i tag
 ```sh
 cd .build/future
 ../../util/se/future-env ../../util/se/pg-env \
-    ctest -R "test-backend-dbi|test-gnc-se|test-gcse-core" --output-on-failure
+    ctest -R "test-backend-dbi|test-gnc-se|test-gcse-" --output-on-failure
 ```
 
-Samma sak körs i CI-jobbet "GnuCash SE with PostgreSQL" (`se-ci.yml`).
+Samma sak körs i CI-jobbet "GnuCash SE with PostgreSQL" (`se-ci.yml`). Genom `pg-env` kör `test-gcse-core`
+också sina PostgreSQL-fall, och `test-gcse-contract` utför hela API:t en gång till med boken i PostgreSQL.
+
+### Bokvärden och `gcse`
+
+Programmen hamnar i `bin/gcse-server` och `bin/gcse` (bara på Linux, `WITH_SE_SERVER`). Fyra tester hör till
+dem ([design 08](design/08-bokvard-och-api.md), avsnitt 9):
+
+```sh
+../../util/se/future-env ctest -R "test-gcse-(http|server|contract|cli)" --output-on-failure
+../../util/se/future-env sh -c 'GCSE_TEST_LANGUAGE=en ctest -R test-gcse- --output-on-failure'
+```
+
+- `test-gcse-http` är gtest utan nätverk. De tre andra är Python och startar `gcse-server` som process på
+  127.0.0.1 (containern har inget nätverk utåt, men loopback finns). `test-gcse-server` och `test-gcse-cli`
+  klarar sig med Pythons standardbibliotek; `test-gcse-contract` hoppas över utan PyYAML och jsonschema, om
+  inte `GCSE_REQUIRE_CONTRACT` är satt.
+- Testhjälpen `se/server/test/bookhost.py` startar och stoppar bokvärden. Ett skalskript som startar en
+  bokvärd i bakgrunden i containern måste själv stoppa den (`kill $!`; `kill %1` fungerar inte i `sh`), annars
+  blir containern stående.
+- Provkörning för hand står i [`se/README.md`](../se/README.md).
 
 **Mät i ett optimerat bygge.** Standardbygget i `.build/future` har ingen byggtyp och därmed ingen
 kompilatoroptimering; det är bra för felsökning men flera gånger långsammare i allt som är beräkning.
@@ -131,13 +151,16 @@ utvecklingsservern, bygge från tom katalog:
   körde hela motorn och fångade därför en del som motorns egna tester inte gör; det fullständiga bygget på
   synkgrenarna (ovan) kör dem fortfarande.
 - Bygget utan GTK är grönt i CI på macOS och Windows (grenen `chore/drop-gtk-build`, 2026-11-27).
-- Med forkens egna tester (bara på Linux): `test-gcse-bench` (steg 1), `test-gcse-core` (steg 3) och
-  `test-gcse-openapi` (steg 4): **94 av 94**. `test-gnc-se` har 72 testfall, `test-gcse-core` 26 (39 när det
-  körs genom `pg-env`, då också mot PostgreSQL).
-- `test-gcse-core` körs som en bokvärd, på svenska och svensk tid. Saknar systemet svenska språkfiler körs det
-  på engelska, om inte `GCSE_REQUIRE_SV` är satt. `GCSE_TEST_LANGUAGE=en` kör det på engelska även där
-  svenska finns: kör båda vägarna före en push, eftersom upstreams arbetsflöden saknar svenska språkfiler. `test-gcse-openapi` hoppas över utan PyYAML och jsonschema,
-  om inte `GCSE_REQUIRE_CONTRACT` är satt. Byggimagen har båda.
+- Med forkens egna tester (bara på Linux): `test-gcse-bench` (steg 1), `test-gcse-core` (steg 3) och från
+  steg 4 `test-gcse-openapi`, `test-gcse-http`, `test-gcse-server`, `test-gcse-contract` och `test-gcse-cli`:
+  **98 av 98** (uppmätt 2026-12-03 på `feat/book-host`; testerna tar ca 35 s, varav `test-gcse-server` är det
+  längsta). `test-gnc-se` har 72 testfall, `test-gcse-core` 26 (39 när det körs genom `pg-env`, då också mot
+  PostgreSQL), `test-gcse-http` 20, `test-gcse-server` 26 och `test-gcse-cli` 6.
+- `test-gcse-core` och servertesterna körs som en bokvärd, på svenska och svensk tid. Saknar systemet svenska
+  språkfiler körs de på engelska, om inte `GCSE_REQUIRE_SV` är satt. `GCSE_TEST_LANGUAGE=en` kör dem på
+  engelska även där svenska finns: kör båda vägarna före en push, eftersom upstreams arbetsflöden saknar
+  svenska språkfiler. `test-gcse-openapi` och `test-gcse-contract` hoppas över utan PyYAML och jsonschema, om
+  inte `GCSE_REQUIRE_CONTRACT` är satt. Byggimagen har båda.
 
 ### Med GTK (till och med 2026-11-27)
 
