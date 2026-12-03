@@ -1378,12 +1378,17 @@ App::run (Prepared& prepared, gcse::Company& company)
         while (!m_remembered_order.empty ())
         {
             auto oldest {m_remembered.find (m_remembered_order.front ())};
+            /* For a day, and no more of them than fit in a set space. */
             if (oldest != m_remembered.end () &&
                 now - oldest->second.at < std::chrono::hours {24} &&
-                m_remembered.size () <= 10000)
+                m_remembered.size () <= 10000 &&
+                m_remembered_bytes <= 32 * 1024 * 1024)
                 break;
             if (oldest != m_remembered.end ())
+            {
+                m_remembered_bytes -= oldest->second.response.body.size ();
                 m_remembered.erase (oldest);
+            }
             m_remembered_order.pop_front ();
         }
         if (auto found {m_remembered.find (prepared.idempotency_key)};
@@ -1444,6 +1449,7 @@ App::run (Prepared& prepared, gcse::Company& company)
         m_remembered[prepared.idempotency_key] = {prepared.fingerprint, response,
                                                   now};
         m_remembered_order.push_back (prepared.idempotency_key);
+        m_remembered_bytes += response.body.size ();
     }
     finish (response, request_id);
     return drop_body (std::move (response));

@@ -83,8 +83,7 @@ wrong_use (const std::string& what)
 void
 log_line (json::object entry)
 {
-    entry["time"] = rfc3339 (static_cast<int64_t> (std::time (nullptr)));
-    std::cerr << json::serialize (entry) << std::endl;
+    log_event (std::move (entry));
 }
 
 int

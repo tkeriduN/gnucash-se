@@ -81,8 +81,10 @@ namespace
 
 std::mutex log_mutex;
 
+} // namespace
+
 void
-write_log (json::object entry)
+log_event (json::object entry)
 {
     auto now {std::chrono::duration_cast<std::chrono::seconds> (
         std::chrono::system_clock::now ().time_since_epoch ())};
@@ -90,6 +92,9 @@ write_log (json::object entry)
     std::lock_guard lock {log_mutex};
     std::cerr << json::serialize (entry) << std::endl;
 }
+
+namespace
+{
 
 double
 milliseconds (Clock::duration duration)
@@ -572,7 +577,7 @@ private:
             entry["engine_us"] = static_cast<int64_t> (m_engine * 1000);
         }
         m_queue = m_engine = -1;
-        write_log (std::move (entry));
+        log_event (std::move (entry));
     }
 
     Server::Impl& m_server;
@@ -708,7 +713,7 @@ Server::Impl::begin_stop ()
         return;
     stopping = true;
     if (limits.log)
-        write_log ({{"event", "stopping"}});
+        log_event ({{"event", "stopping"}});
     beast::error_code ignored;
     tcp_acceptor.close (ignored);
     unix_acceptor.close (ignored);

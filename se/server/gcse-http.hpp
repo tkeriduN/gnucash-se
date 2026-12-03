@@ -232,6 +232,7 @@ private:
     /* Repeated requests; touched on the engine thread only. */
     std::map<std::string, Remembered> m_remembered;
     std::deque<std::string> m_remembered_order;
+    size_t m_remembered_bytes = 0;
 };
 
 /** A problem answer (RFC 9457) with the status that the code maps to. */

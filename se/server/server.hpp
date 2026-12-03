@@ -12,6 +12,8 @@
 
 #include "gcse-http.hpp"
 
+#include <boost/json.hpp>
+
 #include <chrono>
 #include <cstdint>
 #include <expected>
@@ -48,6 +50,10 @@ struct Limits
     std::chrono::milliseconds drain {10000};  ///< For what is under way at a stop.
     bool log = true;            ///< A line of JSON per request on standard error.
 };
+
+/** A line of the log: the entry and the time, as JSON on standard
+ *  error. Any thread. Never a body, a token or where the books are. */
+void log_event (boost::json::object entry);
 
 class Server
 {
