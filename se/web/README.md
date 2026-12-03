@@ -8,15 +8,15 @@ SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 Webbklienten för GnuCash SE: statiska filer (SvelteKit i SPA-läge) som talar med en bokvärd genom API v1 och
 ingenting annat. Design: [`docs/design/09-webbklient.md`](../../docs/design/09-webbklient.md).
 
-| Katalog | Innehåll |
-|---|---|
-| `src/routes/` | vyerna: `/` (start), `/c/[company]/…` (ett företag), `/dev/components` (provsidan för designsystemet) |
-| `src/lib/api/` | datalagret; `schema.d.ts` genereras ur `../api/openapi.yaml` (`npm run api`) |
-| `src/lib/i18n/` | texterna: `sv.ts` är källan, `en.ts` måste ha samma form |
-| `src/lib/components/ui/` | komponenter ur shadcn-svelte (MIT, se `LICENSE` där), anpassade här |
-| `src/lib/components/app/` | klientens egna delar: skalet, kommandopaletten, inloggningssidan |
-| `tests/e2e/` | Playwright mot en riktig `gcse-server` |
-| `scripts/` | `licenses.js` (licenskontrollen), `web-settings.js` (körs efter bygget) |
+| Katalog                   | Innehåll                                                                                              |
+| ------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `src/routes/`             | vyerna: `/` (start), `/c/[company]/…` (ett företag), `/dev/components` (provsidan för designsystemet) |
+| `src/lib/api/`            | datalagret; `schema.d.ts` genereras ur `../api/openapi.yaml` (`npm run api`)                          |
+| `src/lib/i18n/`           | texterna: `sv.ts` är källan, `en.ts` måste ha samma form                                              |
+| `src/lib/components/ui/`  | komponenter ur shadcn-svelte (MIT, se `LICENSE` där), anpassade här                                   |
+| `src/lib/components/app/` | klientens egna delar: skalet, kommandopaletten, inloggningssidan                                      |
+| `tests/e2e/`              | Playwright mot en riktig `gcse-server`                                                                |
+| `scripts/`                | `licenses.js` (licenskontrollen), `web-settings.js` (körs efter bygget)                               |
 
 ## Kommandon
 
