@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+/** @file json-io.hpp
+ *  @brief The command layer's types as the JSON of the API, both ways.
+ *
+ *  Out: a value that is missing is left out, never "" or null, so that
+ *  what se/api/openapi.yaml says is required can be relied on. In: a
+ *  field that the description does not have, or one of the wrong type,
+ *  is refused with the error "request.invalid" and the field's name.
+ */
+
+#ifndef GCSE_JSON_IO_HPP
+#define GCSE_JSON_IO_HPP
+
+#include <gcse-core.hpp>
+
+#include <boost/json.hpp>
+
+#include <expected>
+#include <string>
+
+namespace gcse::http
+{
+
+/* --- Out -------------------------------------------------------------- */
+
+boost::json::object to_json (const gcse::CompanyInfo& company);
+boost::json::object to_json (const gcse::Series& series);
+boost::json::object to_json (const gcse::Account& account);
+boost::json::object to_json (const gcse::Voucher& voucher);
+boost::json::object to_json (const gcse::LockPlan& plan);
+boost::json::object to_json (const gcse::LockOutcome& outcome);
+boost::json::object to_json (const gcse::Overdue& overdue);
+boost::json::object to_json (const gcse::Correction& correction);
+boost::json::object to_json (const gcse::FiscalYear& year);
+boost::json::object to_json (const gcse::Event& event);
+boost::json::object to_json (const gcse::Issue& issue);
+boost::json::object to_json (const gcse::TrialBalance& balance);
+boost::json::object to_json (const gcse::Ledger& ledger);
+
+/** {"items": [...]}, and "next" when there is another page. */
+template <typename T>
+boost::json::object
+list_json (const std::vector<T>& items, const std::string& next = "")
+{
+    boost::json::array array;
+    for (const auto& item : items)
+        array.push_back (to_json (item));
+    boost::json::object object {{"items", std::move (array)}};
+    if (!next.empty ())
+        object["next"] = next;
+    return object;
+}
+
+/** A point in time as RFC 3339 in UTC. */
+std::string rfc3339 (int64_t seconds);
+
+/* --- In --------------------------------------------------------------- */
+
+template <typename T> using Read = std::expected<T, gcse::Error>;
+
+Read<gcse::CompanyChange> read_company_change (const std::string& body);
+Read<gcse::NewSeries> read_new_series (const std::string& body);
+Read<gcse::NewAccount> read_new_account (const std::string& body);
+Read<gcse::AccountChange> read_account_change (const std::string& body);
+Read<gcse::NewVoucher> read_new_voucher (const std::string& body);
+Read<gcse::CorrectionRequest> read_correction_request (const std::string& body);
+
+struct LockRequest
+{
+    std::string date;
+    std::string plan_etag;
+};
+Read<LockRequest> read_lock_request (const std::string& body);
+
+struct NewFiscalYear
+{
+    std::string start;
+    std::string end;
+};
+Read<NewFiscalYear> read_new_fiscal_year (const std::string& body);
+
+struct ResultVoucherRequest
+{
+    std::string result_account;
+    std::string equity_account;
+    std::string text;
+};
+Read<ResultVoucherRequest> read_result_voucher_request (const std::string& body);
+
+} // namespace gcse::http
+
+#endif /* GCSE_JSON_IO_HPP */

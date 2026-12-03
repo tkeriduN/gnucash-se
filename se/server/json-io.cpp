@@ -1,0 +1,552 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+#include "json-io.hpp"
+
+#include <cstdio>
+#include <ctime>
+#include <set>
+#include <utility>
+
+namespace json = boost::json;
+
+namespace gcse::http
+{
+
+namespace
+{
+
+void
+put (json::object& object, const char* key, const std::string& value)
+{
+    if (!value.empty ())
+        object[key] = value;
+}
+
+json::object
+line_json (const gcse::VoucherLine& line)
+{
+    json::object object {{"account", line.account},
+                         {"account_number", line.account_number},
+                         {"account_name", line.account_name},
+                         {"amount", line.amount}};
+    put (object, "foreign_amount", line.foreign_amount);
+    put (object, "text", line.text);
+    return object;
+}
+
+/* Reads the fields of one object, and remembers the first thing that is
+ * wrong with it. */
+class ObjectReader
+{
+public:
+    ObjectReader (const json::value& value, std::string prefix = "")
+        : m_prefix {std::move (prefix)}
+    {
+        if (value.is_object ())
+            m_object = &value.as_object ();
+        else
+            fail ("", "A JSON object is expected.");
+    }
+
+    /** A text; empty if the field is absent and not required. */
+    std::string string (const char* key, bool required, size_t longest = 1000)
+    {
+        auto found {find (key, required)};
+        if (!found)
+            return "";
+        if (!found->is_string ())
+        {
+            fail (key, "A text is expected.");
+            return "";
+        }
+        std::string text {found->as_string ()};
+        if (text.size () > longest)
+            fail (key, "The text is too long.");
+        return text;
+    }
+
+    std::optional<std::string> optional_string (const char* key,
+                                                size_t longest = 1000)
+    {
+        m_seen.insert (key);
+        if (!m_object || !m_object->contains (key))
+            return std::nullopt;
+        return string (key, true, longest);
+    }
+
+    std::optional<bool> optional_bool (const char* key)
+    {
+        auto found {find (key, false)};
+        if (!found)
+            return std::nullopt;
+        if (!found->is_bool ())
+        {
+            fail (key, "true or false is expected.");
+            return std::nullopt;
+        }
+        return found->as_bool ();
+    }
+
+    const json::array* array (const char* key, bool required)
+    {
+        auto found {find (key, required)};
+        if (!found)
+            return nullptr;
+        if (!found->is_array ())
+        {
+            fail (key, "A list is expected.");
+            return nullptr;
+        }
+        return &found->as_array ();
+    }
+
+    /** Refuse a field that was not asked for. */
+    void no_others ()
+    {
+        if (m_object && !m_error)
+            for (const auto& member : *m_object)
+                if (!m_seen.contains (std::string {member.key ()}))
+                {
+                    fail (std::string {member.key ()}.c_str (),
+                          "There is no such field.");
+                    break;
+                }
+    }
+
+    /** Whether all is well, and no field is one that was not asked for. */
+    bool finish ()
+    {
+        no_others ();
+        return !m_error;
+    }
+
+    std::string field (const std::string& key) const
+    {
+        return m_prefix.empty () || key.empty ()
+                   ? m_prefix + key
+                   : m_prefix + "." + key;
+    }
+
+    void fail (const char* key, const std::string& message)
+    {
+        if (!m_error)
+            m_error = gcse::Error {"request.invalid", message, field (key)};
+    }
+
+    void take (const std::optional<gcse::Error>& error)
+    {
+        if (!m_error && error)
+            m_error = error;
+    }
+
+    const std::optional<gcse::Error>& error () const { return m_error; }
+
+private:
+    const json::value* find (const char* key, bool required)
+    {
+        m_seen.insert (key);
+        if (!m_object)
+            return nullptr;
+        auto found {m_object->if_contains (key)};
+        if (!found && required)
+            fail (key, "The field is needed.");
+        return found;
+    }
+
+    const json::object* m_object {};
+    std::string m_prefix;
+    std::set<std::string> m_seen;
+    std::optional<gcse::Error> m_error;
+};
+
+/* The body as JSON. Nesting is limited: the deepest thing the API takes
+ * is an object with a list of objects. */
+std::expected<json::value, gcse::Error>
+parse (const std::string& body)
+{
+    json::parse_options options;
+    options.max_depth = 16;
+    boost::system::error_code failure;
+    auto value = json::parse (body, failure, {}, options);
+    if (failure)
+        return std::unexpected (gcse::Error {
+            "request.invalid", "The body is not JSON: " + failure.message (), ""});
+    return value;
+}
+
+template <typename T, typename Fill>
+Read<T>
+read (const std::string& body, Fill&& fill)
+{
+    auto value {parse (body)};
+    if (!value)
+        return std::unexpected (value.error ());
+    ObjectReader reader {*value};
+    T result {};
+    fill (reader, result);
+    if (!reader.finish ())
+        return std::unexpected (*reader.error ());
+    return result;
+}
+
+} // namespace
+
+std::string
+rfc3339 (int64_t seconds)
+{
+    auto time {static_cast<std::time_t> (seconds)};
+    std::tm parts {};
+    gmtime_r (&time, &parts);
+    char buffer[32];
+    std::strftime (buffer, sizeof buffer, "%Y-%m-%dT%H:%M:%SZ", &parts);
+    return buffer;
+}
+
+/* --- Out -------------------------------------------------------------- */
+
+json::object
+to_json (const gcse::CompanyInfo& company)
+{
+    char start[8];
+    std::snprintf (start, sizeof start, "%02d-%02d",
+                   company.fiscal_year_start_month % 100,
+                   company.fiscal_year_start_day % 100);
+    json::object object {{"id", company.id},
+                         {"name", company.name},
+                         {"currency", company.currency},
+                         {"language", company.language},
+                         {"fiscal_year_start", start},
+                         {"default_series", company.default_series},
+                         {"deferral", company.deferral},
+                         {"etag", company.etag}};
+    put (object, "organisation_number", company.organisation_number);
+    put (object, "lock_date", company.lock_date);
+    return object;
+}
+
+json::object
+to_json (const gcse::Series& series)
+{
+    return {{"code", series.code},
+            {"description", series.description},
+            {"period_type", series.period_type},
+            {"is_default", series.is_default}};
+}
+
+json::object
+to_json (const gcse::Account& account)
+{
+    json::object object {{"id", account.id},
+                         {"number", account.number},
+                         {"name", account.name},
+                         {"type", account.type},
+                         {"currency", account.currency},
+                         {"placeholder", account.placeholder},
+                         {"hidden", account.hidden},
+                         {"etag", account.etag}};
+    put (object, "parent", account.parent);
+    put (object, "description", account.description);
+    return object;
+}
+
+json::object
+to_json (const gcse::Voucher& voucher)
+{
+    json::array lines;
+    for (const auto& line : voucher.lines)
+        lines.push_back (line_json (line));
+    json::object object {{"id", voucher.id},
+                         {"date", voucher.date},
+                         {"text", voucher.text},
+                         {"series", voucher.series},
+                         {"posted", voucher.posted},
+                         {"entered_at", rfc3339 (voucher.entered)},
+                         {"sequence", voucher.sequence},
+                         {"lines", std::move (lines)},
+                         {"etag", voucher.etag}};
+    if (voucher.posted)
+    {
+        put (object, "period", voucher.period);
+        if (voucher.number > 0)
+            object["number"] = voucher.number;
+        put (object, "voucher", voucher.voucher);
+    }
+    put (object, "corrects", voucher.corrects);
+    put (object, "corrected_by", voucher.corrected_by);
+    put (object, "replaces", voucher.replaces);
+    put (object, "signature", voucher.signature);
+    put (object, "reason", voucher.reason);
+    return object;
+}
+
+json::object
+to_json (const gcse::LockPlan& plan)
+{
+    json::array groups;
+    for (const auto& group : plan.groups)
+        groups.push_back (json::object {{"series", group.series},
+                                        {"period", group.period},
+                                        {"count", group.count},
+                                        {"first_number", group.first_number}});
+    return {{"date", plan.date},
+            {"total", plan.total},
+            {"groups", std::move (groups)},
+            {"etag", plan.etag}};
+}
+
+json::object
+to_json (const gcse::LockOutcome& outcome)
+{
+    return {{"date", outcome.date}, {"posted", outcome.posted}};
+}
+
+json::object
+to_json (const gcse::Overdue& overdue)
+{
+    json::object object {{"cash", overdue.cash}, {"other", overdue.other}};
+    put (object, "oldest", overdue.oldest);
+    return object;
+}
+
+json::object
+to_json (const gcse::Correction& correction)
+{
+    json::object object {{"correction", to_json (correction.correction)}};
+    if (correction.replacement)
+        object["replacement"] = to_json (*correction.replacement);
+    return object;
+}
+
+json::object
+to_json (const gcse::FiscalYear& year)
+{
+    json::object object {{"key", year.key},
+                         {"start", year.start},
+                         {"end", year.end},
+                         {"stored", year.stored},
+                         {"closed", year.closed}};
+    put (object, "closed_by", year.closed_by);
+    return object;
+}
+
+json::object
+to_json (const gcse::Event& event)
+{
+    json::object object {{"number", event.number},
+                         {"at", rfc3339 (event.time)},
+                         {"type", event.type},
+                         {"text", event.text}};
+    put (object, "signature", event.signature);
+    return object;
+}
+
+json::object
+to_json (const gcse::Issue& issue)
+{
+    json::object object {{"code", issue.code}};
+    put (object, "series", issue.series);
+    put (object, "period", issue.period);
+    if (issue.number != 0)
+        object["number"] = issue.number;
+    put (object, "voucher", issue.voucher);
+    return object;
+}
+
+json::object
+to_json (const gcse::TrialBalance& balance)
+{
+    json::array rows;
+    for (const auto& row : balance.rows)
+        rows.push_back (json::object {{"account", row.account},
+                                      {"number", row.number},
+                                      {"name", row.name},
+                                      {"type", row.type},
+                                      {"opening", row.opening},
+                                      {"debit", row.debit},
+                                      {"credit", row.credit},
+                                      {"closing", row.closing}});
+    return {{"from", balance.from},
+            {"to", balance.to},
+            {"currency", balance.currency},
+            {"rows", std::move (rows)},
+            {"debit", balance.debit},
+            {"credit", balance.credit}};
+}
+
+json::object
+to_json (const gcse::Ledger& ledger)
+{
+    json::array lines;
+    for (const auto& line : ledger.lines)
+    {
+        json::object object {{"voucher_id", line.voucher_id},
+                             {"date", line.date},
+                             {"text", line.text},
+                             {"amount", line.amount},
+                             {"balance", line.balance}};
+        put (object, "voucher", line.voucher);
+        lines.push_back (std::move (object));
+    }
+    json::object object {{"account", to_json (ledger.account)},
+                         {"from", ledger.from},
+                         {"to", ledger.to},
+                         {"opening", ledger.opening},
+                         {"closing", ledger.closing},
+                         {"lines", std::move (lines)}};
+    put (object, "next", ledger.next);
+    return object;
+}
+
+/* --- In --------------------------------------------------------------- */
+
+Read<gcse::CompanyChange>
+read_company_change (const std::string& body)
+{
+    return read<gcse::CompanyChange> (
+        body, [] (ObjectReader& in, gcse::CompanyChange& out)
+        {
+            out.name = in.optional_string ("name", 200);
+            out.organisation_number = in.optional_string ("organisation_number", 40);
+            out.default_series = in.optional_string ("default_series", 8);
+            out.deferral = in.optional_string ("deferral", 16);
+            in.no_others ();
+            if (!out.name && !out.organisation_number && !out.default_series &&
+                !out.deferral)
+                in.fail ("", "There is nothing to change.");
+        });
+}
+
+Read<gcse::NewSeries>
+read_new_series (const std::string& body)
+{
+    return read<gcse::NewSeries> (
+        body, [] (ObjectReader& in, gcse::NewSeries& out)
+        {
+            out.code = in.string ("code", true, 8);
+            out.description = in.string ("description", false, 200);
+            if (auto type {in.optional_string ("period_type", 16)})
+                out.period_type = *type;
+        });
+}
+
+Read<gcse::NewAccount>
+read_new_account (const std::string& body)
+{
+    return read<gcse::NewAccount> (
+        body, [] (ObjectReader& in, gcse::NewAccount& out)
+        {
+            out.number = in.string ("number", false, 20);
+            out.name = in.string ("name", true, 200);
+            out.type = in.string ("type", true, 16);
+            out.currency = in.string ("currency", false, 16);
+            out.parent = in.string ("parent", false, 64);
+            out.description = in.string ("description", false, 1000);
+            out.placeholder = in.optional_bool ("placeholder").value_or (false);
+        });
+}
+
+Read<gcse::AccountChange>
+read_account_change (const std::string& body)
+{
+    return read<gcse::AccountChange> (
+        body, [] (ObjectReader& in, gcse::AccountChange& out)
+        {
+            out.number = in.optional_string ("number", 20);
+            out.name = in.optional_string ("name", 200);
+            out.type = in.optional_string ("type", 16);
+            out.parent = in.optional_string ("parent", 64);
+            out.description = in.optional_string ("description", 1000);
+            out.placeholder = in.optional_bool ("placeholder");
+            out.hidden = in.optional_bool ("hidden");
+            in.no_others ();
+            if (!out.number && !out.name && !out.type && !out.parent &&
+                !out.description && !out.placeholder && !out.hidden)
+                in.fail ("", "There is nothing to change.");
+        });
+}
+
+Read<gcse::NewVoucher>
+read_new_voucher (const std::string& body)
+{
+    return read<gcse::NewVoucher> (
+        body, [] (ObjectReader& in, gcse::NewVoucher& out)
+        {
+            out.date = in.string ("date", true, 10);
+            out.text = in.string ("text", false, 1000);
+            out.series = in.string ("series", false, 8);
+            auto lines {in.array ("lines", true)};
+            if (!lines)
+                return;
+            if (lines->size () > 1000)
+            {
+                in.fail ("lines", "A voucher has at most a thousand lines.");
+                return;
+            }
+            for (size_t i = 0; i < lines->size (); ++i)
+            {
+                ObjectReader line {(*lines)[i],
+                                   in.field ("lines[" + std::to_string (i) + "]")};
+                gcse::VoucherLine made {};
+                made.account = line.string ("account", true, 64);
+                /* An amount is text, so that no digit is lost on the way. */
+                made.amount = line.string ("amount", true, 32);
+                made.foreign_amount = line.string ("foreign_amount", false, 32);
+                made.text = line.string ("text", false, 1000);
+                line.finish ();
+                in.take (line.error ());
+                out.lines.push_back (std::move (made));
+            }
+        });
+}
+
+Read<gcse::CorrectionRequest>
+read_correction_request (const std::string& body)
+{
+    return read<gcse::CorrectionRequest> (
+        body, [] (ObjectReader& in, gcse::CorrectionRequest& out)
+        {
+            out.date = in.string ("date", true, 10);
+            out.reason = in.string ("reason", true, 1000);
+            if (out.reason.empty () && !in.error ())
+                in.fail ("reason", "A correction says why it is made.");
+            out.with_replacement =
+                in.optional_bool ("with_replacement").value_or (false);
+        });
+}
+
+Read<LockRequest>
+read_lock_request (const std::string& body)
+{
+    return read<LockRequest> (body, [] (ObjectReader& in, LockRequest& out)
+                              {
+                                  out.date = in.string ("date", true, 10);
+                                  out.plan_etag = in.string ("plan_etag", true, 64);
+                              });
+}
+
+Read<NewFiscalYear>
+read_new_fiscal_year (const std::string& body)
+{
+    return read<NewFiscalYear> (body, [] (ObjectReader& in, NewFiscalYear& out)
+                                {
+                                    out.start = in.string ("start", true, 10);
+                                    out.end = in.string ("end", true, 10);
+                                });
+}
+
+Read<ResultVoucherRequest>
+read_result_voucher_request (const std::string& body)
+{
+    return read<ResultVoucherRequest> (
+        body, [] (ObjectReader& in, ResultVoucherRequest& out)
+        {
+            out.result_account = in.string ("result_account", true, 64);
+            out.equity_account = in.string ("equity_account", true, 64);
+            out.text = in.string ("text", true, 1000);
+            if (out.text.empty () && !in.error ())
+                in.fail ("text", "The voucher needs a text.");
+        });
+}
+
+} // namespace gcse::http

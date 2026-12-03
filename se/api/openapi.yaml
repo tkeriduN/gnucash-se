@@ -719,7 +719,7 @@ components:
         type: { type: string }
         title: { type: string }
         status: { type: integer }
-        detail: { type: string, description: For people, in the company's language. }
+        detail: { type: string, description: "For people, in the company's language." }
         code: { type: string, description: "Stable, e.g. `voucher.unbalanced`." }
         field: { type: string, description: "The part of the request that is wrong, e.g. `lines[0].amount`." }
         request_id: { type: string }

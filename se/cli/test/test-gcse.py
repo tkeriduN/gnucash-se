@@ -1,0 +1,378 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+"""gcse, the command line client, against a running book host.
+
+    test-gcse.py PATH/TO/gcse PATH/TO/gcse-server PATH/TO/openapi.yaml
+
+What gcse writes, what it ends with, and that what it writes with --json
+is the server's answer as the description of the API has it (checked
+where PyYAML and jsonschema are at hand).
+"""
+
+import json
+import os
+import subprocess
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "server", "test"))
+from bookhost import BookHost  # noqa: E402
+
+try:
+    import yaml
+    from jsonschema import Draft202012Validator
+except ImportError:
+    if os.environ.get("GCSE_REQUIRE_CONTRACT"):
+        raise
+    yaml = None
+
+GCSE = SERVER = DESCRIPTION = None
+
+
+class Cli(unittest.TestCase):
+    listen = "127.0.0.1:0"
+    arguments = ()
+
+    def setUp(self):
+        self.host = BookHost(SERVER)
+        self.addCleanup(self.host.close)
+        self.host.create()
+        self.host.start(*self.arguments, listen=self.listen_address())
+        self.environment = {
+            name: value for name, value in os.environ.items() if not name.startswith("GCSE_") or name == "GCSE_REQUIRE_CONTRACT"
+        }
+        self.environment.pop("XDG_RUNTIME_DIR", None)
+        self.environment["GCSE_CONNECTION_FILE"] = self.host.connection_file
+
+    def listen_address(self):
+        return self.listen
+
+    def gcse(self, *arguments, stdin=None, environment=None):
+        """Run gcse; (code, standard out, standard error)."""
+        done = subprocess.run(
+            [GCSE, *arguments],
+            env=self.environment if environment is None else environment,
+            input=stdin,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            stdin=subprocess.DEVNULL if stdin is None else None,
+        )
+        return done.returncode, done.stdout, done.stderr
+
+    def ok(self, *arguments, **more):
+        code, out, error = self.gcse(*arguments, **more)
+        self.assertEqual(code, 0, f"{arguments}: {error}")
+        self.assertEqual(error, "", arguments)
+        return out
+
+    def json(self, schema, *arguments, **more):
+        """Run with --json; the answer, held against the schema of that name."""
+        value = json.loads(self.ok("--json", *arguments, **more))
+        if yaml and schema:
+            with open(DESCRIPTION, encoding="utf-8") as file:
+                document = yaml.safe_load(file)
+            whole = {"components": document["components"], "$ref": f"#/components/schemas/{schema}"}
+            errors = [error.message for error in Draft202012Validator(whole).iter_errors(value)]
+            self.assertEqual(errors, [], arguments)
+        return value
+
+    def add_accounts(self):
+        for number, name, kind in (
+            ("1930", "Företagskonto", "bank"),
+            ("2099", "Årets resultat", "equity"),
+            ("3001", "Försäljning", "income"),
+            ("5010", "Lokalhyra", "expense"),
+            ("8999", "Årets resultat", "expense"),
+        ):
+            self.ok("account", "add", "--number", number, "--name", name, "--type", kind)
+
+
+class TheBooks(Cli):
+    def test_a_year_of_bookkeeping(self):
+        # The server and the company.
+        info = self.ok("server", "info")
+        self.assertIn("GnuCash SE", info)
+        self.assertIn("AGPL-3.0-or-later", info)
+        self.assertIn("State:   ok", info)
+        self.assertIn("Testbolaget AB", self.ok("company", "show"))
+        company = self.json("Company", "company", "set", "--name", "Kommandobolaget AB", "--deferral", "quarter")
+        self.assertEqual(company["name"], "Kommandobolaget AB")
+        self.assertEqual(self.json("Company", "company", "show")["deferral"], "quarter")
+
+        self.assertIn("Series B added.", self.ok("series", "add", "B", "--description", "Bank", "--continuous"))
+        series = self.json("SeriesList", "series", "list")
+        self.assertEqual([one["code"] for one in series["items"]], ["A", "B"])
+        self.assertIn("continuous", self.ok("series", "list"))
+
+        # The chart of accounts, by number.
+        self.add_accounts()
+        heading = self.json("Account", "account", "add", "--number", "19", "--name", "Kassa och bank",
+                            "--type", "asset", "--placeholder")
+        self.assertTrue(heading["placeholder"])
+        euro = self.json("Account", "account", "add", "--number", "1940", "--name", "Eurokonto", "--type", "bank",
+                         "--currency", "EUR", "--parent", "19")
+        self.assertEqual(euro["parent"], heading["id"])
+        listing = self.ok("account", "list")
+        self.assertIn("1930    Företagskonto   bank", listing)
+        self.assertIn("heading", listing)
+        self.assertLess(listing.index("1930"), listing.index("5010"))
+        shown = self.ok("account", "show", "1940")
+        self.assertIn("Under:    19 Kassa och bank", shown)
+        changed = self.json("Account", "account", "set", "1940", "--name", "Valutakonto", "--hidden=yes")
+        self.assertEqual((changed["name"], changed["hidden"]), ("Valutakonto", True))
+        self.assertFalse(self.json("Account", "account", "set", "1940", "--hidden=no")["hidden"])
+        self.ok("account", "add", "--number", "1999", "--name", "Tillfälligt", "--type", "asset")
+        self.assertIn("Account 1999 removed.", self.ok("account", "rm", "1999"))
+        self.assertEqual(len(self.json("AccountList", "account", "list")["items"]), 7)
+
+        # Vouchers.
+        made = self.ok("voucher", "add", "--date", "2025-01-15", "--text", "Hyra januari",
+                       "5010:12000", "1930:-12000")
+        self.assertIn("Voucher: not posted", made)
+        self.assertIn("5010     Lokalhyra      12000.00", made)
+        first = self.json("Voucher", "voucher", "add", "--date", "2025-01-20", "--text", "Försäljning",
+                          "--series", "B", "1930:2500,50", "3001:-2500,50")
+        self.assertEqual(first["lines"][0]["amount"], "2500.50")
+        foreign = self.json("Voucher", "voucher", "add", "--date", "2025-01-25", "--text", "Växling",
+                            "1940:1150@100", "1930:-1150")
+        self.assertEqual(foreign["lines"][0]["foreign_amount"], "100.00")
+        whole = {"date": "2025-02-10", "text": "Från fil",
+                 "lines": [{"account": first["lines"][0]["account"], "amount": "10.00"},
+                           {"account": first["lines"][1]["account"], "amount": "-10.00"}]}
+        draft = self.json("Voucher", "voucher", "add", "--stdin", stdin=json.dumps(whole))
+        self.assertEqual(draft["text"], "Från fil")
+
+        # Changed and removed from the version that is there: gcse
+        # reads it and names it itself.
+        replaced = self.json("Voucher", "voucher", "set", draft["id"], "--date", "2025-02-11",
+                             "--text", "Ändrad", "5010:20", "1930:-20")
+        self.assertEqual((replaced["date"], replaced["id"]), ("2025-02-11", draft["id"]))
+        self.assertIn("Ändrad", self.ok("voucher", "show", draft["id"]))
+        self.assertIn("Voucher removed.", self.ok("voucher", "rm", draft["id"]))
+
+        listing = self.ok("voucher", "list")
+        self.assertEqual(len(listing.splitlines()), 4)
+        self.assertIn("2025-01-15  -        12000.00  Hyra januari", listing)
+        self.assertEqual(len(self.json("VoucherPage", "voucher", "list", "--account", "3001")["items"]), 1)
+        self.assertEqual(len(self.json("VoucherPage", "voucher", "list", "--from", "2025-01-16",
+                                       "--to", "2025-01-31", "--posted=no")["items"]), 2)
+        paged = self.ok("voucher", "list", "--limit", "2")
+        self.assertIn("There are more", paged)
+        self.assertEqual(len(self.ok("voucher", "list", "--limit", "2", "--all").splitlines()), 4)
+
+        # Posting: shown, asked about, done.
+        self.assertIn("nothing is posted", self.ok("lock", "status"))
+        plan = self.ok("lock", "plan", "2025-01-31")
+        self.assertIn("Through 2025-01-31: 3 vouchers to post.", plan)
+        self.assertEqual(self.json("LockPlan", "lock", "plan", "2025-01-31")["total"], 3)
+        code, out, error = self.gcse("lock", "run", "2025-01-31")
+        self.assertEqual(code, 2)
+        self.assertIn("--yes", error)
+        code, out, error = self.gcse("lock", "run", "2025-01-31", stdin="n\n")
+        self.assertEqual(code, 2)  # Not a terminal: nobody to ask.
+        self.assertIn("3 vouchers posted through 2025-01-31.", self.ok("lock", "run", "2025-01-31", "--yes"))
+        self.assertEqual(self.json("LockStatus", "lock", "status")["lock_date"], "2025-01-31")
+        self.assertIn("A 1", self.ok("voucher", "list", "--posted"))
+
+        # What is posted is corrected.
+        posted = self.json("VoucherPage", "voucher", "list", "--series", "A", "--posted")["items"][0]
+        code, out, error = self.gcse("voucher", "rm", posted["id"])
+        self.assertEqual(code, 5)
+        self.assertIn("voucher.posted", error)
+        corrected = self.ok("voucher", "correct", posted["id"], "--date", "2025-02-01",
+                            "--reason", "Fel belopp", "--replace")
+        self.assertIn("Reason:   Fel belopp", corrected)
+        self.assertIn("A copy to put right:", corrected)
+        other = self.json("VoucherPage", "voucher", "list", "--series", "B", "--posted")["items"][0]
+        correction = self.json("Correction", "voucher", "correct", other["id"], "--date", "2025-02-01",
+                               "--reason", "Fel dag")
+        self.assertEqual(correction["correction"]["corrects"], other["id"])
+
+        # The fiscal year.
+        self.assertIn("Fiscal year 2025 (2025-01-01 to 2025-12-31) added.",
+                      self.ok("year", "add", "2025-01-01", "2025-12-31"))
+        result = self.json("Voucher", "year", "result", "2025", "--result-account", "8999",
+                           "--equity-account", "2099")
+        self.assertEqual(result["date"], "2025-12-31")
+        code, _, error = self.gcse("year", "close", "2025")
+        self.assertEqual(code, 2)
+        self.assertIn("Fiscal year 2025 closed", self.ok("year", "close", "2025", "--yes"))
+        years = self.ok("year", "list")
+        self.assertIn("2025  2025-01-01  2025-12-31  closed", years)
+        self.assertTrue(self.json("FiscalYearList", "year", "list")["items"])
+
+        # The history, the check and the reports.
+        history = self.ok("history", "--limit", "3")
+        self.assertIn("There is more", history)
+        self.assertEqual(len(history.splitlines()), 5)
+        self.assertGreater(len(self.ok("history", "--all").splitlines()), 10)
+        self.assertEqual(len(self.json("HistoryPage", "history", "--limit", "2")["items"]), 2)
+        self.assertEqual(self.ok("verify"), "The books are in order.\n")
+        self.assertEqual(self.json("VerifyResult", "verify"), {"issues": []})
+        balance = self.ok("report", "trial-balance", "2025-01-01", "2025-12-31")
+        self.assertIn("Trial balance 2025-01-01 to 2025-12-31, SEK", balance)
+        self.assertIn("1930", balance)
+        self.json("TrialBalance", "report", "trial-balance", "2025-01-01", "2025-12-31")
+        ledger = self.ok("report", "ledger", "1930", "2025-01-01", "2025-12-31")
+        self.assertIn("1930 Företagskonto, 2025-01-01 to 2025-12-31", ledger)
+        self.assertIn("Opening balance", ledger)
+        self.assertIn("Closing balance", ledger)
+        self.json("Ledger", "report", "ledger", "1930", "2025-01-01", "2025-12-31")
+
+    def test_refusals_and_how_it_ends(self):
+        self.add_accounts()
+        # Wrong use: nothing is sent.
+        for arguments in (
+            (),
+            ("fly",),
+            ("voucher",),
+            ("voucher", "fly"),
+            ("account", "add", "--name", "X"),
+            ("account", "show"),
+            ("account", "show", "1930", "1940"),
+            ("account", "set", "1930"),
+            ("account", "set", "1930", "--hidden=maybe"),
+            ("voucher", "add", "--date", "2026-01-15"),
+            ("voucher", "add", "--date", "2026-01-15", "5010"),
+            ("voucher", "add", "5010:1", "1930:-1"),
+            ("voucher", "correct", "x", "--date", "2026-01-15"),
+            ("report", "ledger", "1930"),
+            ("company", "set"),
+            ("--unknown", "company", "show"),
+        ):
+            code, out, error = self.gcse(*arguments)
+            self.assertEqual(code, 2, arguments)
+            self.assertEqual(out, "", arguments)
+            self.assertTrue(error.startswith("gcse: "), arguments)
+        self.assertEqual(self.gcse("--help")[0], 0)
+        self.assertIn("voucher add", self.gcse("--help")[1])
+        self.assertIn("gcse (GnuCash SE)", self.gcse("--version")[1])
+
+        # Refused by the server: its own words, its code, and the field.
+        code, out, error = self.gcse("voucher", "add", "--date", "2026-02-30", "5010:1", "1930:-1")
+        self.assertEqual(code, 1)
+        self.assertIn("(date.invalid, date)", error)
+        code, out, error = self.gcse("voucher", "add", "--date", "2026-01-15", "5010:1", "1930:-2")
+        self.assertEqual(code, 1)
+        self.assertIn("voucher.unbalanced", error)
+        code, out, error = self.gcse("voucher", "add", "--date", "2026-01-15", "5010:1", "4711:-1")
+        self.assertEqual(code, 1)
+        self.assertIn("There is no account 4711.", error)
+        code, out, error = self.gcse("voucher", "show", "none")
+        self.assertEqual(code, 1)
+        self.assertIn("voucher.not-found", error)
+        code, out, error = self.gcse("series", "add", "A")
+        self.assertEqual(code, 5)
+        self.assertIn("series.exists", error)
+        # With --json the refusal is the server's answer too.
+        code, out, error = self.gcse("--json", "series", "add", "A")
+        self.assertEqual(code, 5)
+        self.assertEqual(error, "")
+        problem = json.loads(out)
+        self.assertEqual((problem["status"], problem["code"]), (409, "series.exists"))
+        code, out, error = self.gcse("--company", "another", "account", "list")
+        self.assertEqual(code, 1)
+        self.assertIn("company.not-found", error)
+
+    def test_finding_the_server(self):
+        token = self.host.token
+        bare = {name: value for name, value in self.environment.items() if not name.startswith("GCSE_")}
+        # Nothing says where the server is.
+        code, _, error = self.gcse("company", "show", environment=bare)
+        self.assertEqual(code, 2)
+        self.assertIn("Which server?", error)
+        # A flag, the environment, and the usual place.
+        self.assertIn("Testbolaget", self.ok("--connection-file", self.host.connection_file, "company", "show",
+                                             environment=bare))
+        self.assertIn("Testbolaget", self.ok("company", "show",
+                                             environment={**bare, "GCSE_SERVER": self.host.url, "GCSE_TOKEN": token}))
+        runtime = os.path.join(self.host.directory, "runtime")
+        os.makedirs(os.path.join(runtime, "gcse"))
+        os.symlink(self.host.connection_file, os.path.join(runtime, "gcse", "connection.json"))
+        self.assertIn("Testbolaget", self.ok("company", "show", environment={**bare, "XDG_RUNTIME_DIR": runtime}))
+        self.assertIn("Testbolaget", self.ok("--company", self.host.company, "company", "show"))
+
+        # Without the token, or with a wrong one: not logged in.
+        code, _, error = self.gcse("--server", self.host.url, "company", "show", environment=bare)
+        self.assertEqual(code, 4)
+        self.assertIn("auth.required", error)
+        code, _, error = self.gcse("company", "show",
+                                   environment={**bare, "GCSE_SERVER": self.host.url, "GCSE_TOKEN": "0" * 64})
+        self.assertEqual(code, 4)
+        # The token never appears in what gcse writes.
+        self.assertNotIn(token, self.ok("server", "info") + self.ok("--json", "server", "info"))
+
+        # A server that is not there, and one on another machine.
+        code, _, error = self.gcse("--server", "http://127.0.0.1:1", "company", "show", environment=bare)
+        self.assertEqual(code, 3)
+        self.assertIn("No contact with the server", error)
+        code, _, error = self.gcse("--connection-file", "/nonexistent/connection.json", "company", "show")
+        self.assertEqual(code, 3)
+        for address in ("http://example.com:8080", "https://127.0.0.1:8080", "127.0.0.1:8080"):
+            code, _, error = self.gcse("--server", address, "company", "show", environment=bare)
+            self.assertEqual(code, 2, address)
+
+    def test_one_who_may_only_read(self):
+        self.assertEqual(self.host.stop(), 0)
+        self.host.start("--role", "reader")
+        self.assertIn("Testbolaget", self.ok("company", "show"))
+        code, _, error = self.gcse("account", "add", "--name", "Kassa", "--type", "cash")
+        self.assertEqual(code, 4)
+        self.assertIn("auth.forbidden", error)
+
+    def test_events(self):
+        self.add_accounts()
+        listener = subprocess.Popen(
+            [GCSE, "--json", "events", "--count", "2"],
+            env=self.environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        try:
+            # It listens once the server has one more stream; until
+            # then a change could pass unheard, so wait for it to connect.
+            import time
+            for _ in range(100):
+                if '"path":"' + self.host.base + '/events"' in self.host.read_log():
+                    break
+                time.sleep(0.05)
+            self.ok("voucher", "add", "--date", "2026-01-15", "5010:1", "1930:-1")
+            self.ok("series", "add", "C")
+            out, error = listener.communicate(timeout=30)
+        finally:
+            listener.kill()
+        self.assertEqual(listener.returncode, 0, error)
+        events = [json.loads(line) for line in out.splitlines()]
+        self.assertEqual(events[0], {"event": "change", "data": {"resources": ["vouchers"]}})
+        self.assertEqual(events[1]["data"]["resources"], ["series", "history"])
+
+
+class OverTheUnixSocket(Cli):
+    arguments = ("--trust-headers",)
+
+    def listen_address(self):
+        return "unix:" + os.path.join(self.host.directory, "host.sock")
+
+    def test_the_caller_says_who_it_is(self):
+        server = "unix:" + self.host.socket_path
+        self.environment.pop("GCSE_CONNECTION_FILE")
+        self.assertIn("Testbolaget", self.ok("--server", server, "company", "show"))
+        self.ok("--server", server, "--user", "anna", "--role", "accountant",
+                "account", "add", "--number", "1910", "--name", "Kassa", "--type", "cash")
+        history = self.ok("--server", server, "history", "--all")
+        self.assertIn("anna", history)
+        code, _, error = self.gcse("--server", server, "--role", "reader",
+                                   "account", "add", "--name", "Bank", "--type", "bank")
+        self.assertEqual(code, 4)
+        code, _, error = self.gcse("--server", server, "--role", "root", "company", "show")
+        self.assertEqual(code, 4)
+        code, _, error = self.gcse("--server", "unix:/nonexistent/host.sock", "company", "show")
+        self.assertEqual(code, 3)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 4:
+        print(__doc__, file=sys.stderr)
+        sys.exit(2)
+    GCSE, SERVER, DESCRIPTION = (os.path.abspath(sys.argv.pop(1)) for _ in range(3))
+    unittest.main(verbosity=2)

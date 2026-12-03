@@ -1,8 +1,9 @@
 # Design 08 – bokvärden, API v1 och `gcse`
 
-Status: **utkast 2026-12-02** (steg 4 i [färdplanen](../fardplan.md)). API:t är beskrivet i
+Status: **byggt 2026-12-03** (steg 4 i [färdplanen](../fardplan.md)). API:t är beskrivet i
 [`se/api/openapi.yaml`](../../se/api/openapi.yaml) och kommandolagret är kompletterat för det (grenen
-`feat/api-design`). Servern och kommandoradsklienten är inte byggda än (grenen `feat/book-host`). Bygger på
+`feat/api-design`); bokvärden och kommandoradsklienten är byggda mot beskrivningen (grenen `feat/book-host`).
+Avsnitt 9 säger var det som byggdes skiljer sig från skissen. Bygger på
 [design 05](05-serverarkitektur.md), avsnitt 4–5, och [design 07](07-kommandolager.md).
 
 ## 1. Vad steget bygger
@@ -165,15 +166,16 @@ Varje anrop i ruttabellen har en rättighet, och ett test jämför hela matrisen
 
 ```
 gcse-server create --name NAMN [--organisation-number NR] [--currency SEK]
-                   [--fiscal-year-start MM-DD] [--language sv]
+                   [--fiscal-year-start MM-DD] [--language sv] [--timezone Europe/Stockholm]
 gcse-server serve  --listen unix:SÖKVÄG | 127.0.0.1:PORT
                    [--trust-headers] [--connection-file FIL] [--user NAMN --role ROLL]
                    [--language sv] [--timezone Europe/Stockholm] [--break-lock]
-gcse-server routes --json
+                   [--heartbeat SEKUNDER] [--openapi FIL] [--quiet]
+gcse-server routes [--json]
 ```
 
 Lagringsadressen ges i miljövariabeln `GCSE_STORAGE_URI` eller i en fil (`--storage-uri-file`); på
-kommandoraden godtas bara en adress utan lösenord. När bokvärden lyssnar skriver den en rad JSON på standard ut
+kommandoraden (`--storage`) godtas bara en adress utan lösenord. När bokvärden lyssnar skriver den en rad JSON på standard ut
 (adress, företag, epok). Token skrivs aldrig ut, bara till `--connection-file` (rättigheter 0600), där `gcse`
 läser den. Loggen är rader av JSON utan kroppar, utan `Authorization` och utan lagringsadress.
 
@@ -195,12 +197,17 @@ finns redan eller är inte en SE-bok, 6 kan inte lyssna.
 gcse [--server ADRESS] [--connection-file FIL] [--company ID] [--json] SUBSTANTIV VERB …
 ```
 
+`gcse --help` listar alla kommandon med sina flaggor.
+
 Underkommandon: `company show|set`, `account list|show|add|set|rm`,
 `voucher list|show|add|set|rm|correct`, `series list|add`, `lock status|plan|run`,
 `year list|add|close|result`, `history`, `verify`, `report trial-balance|ledger`, `events`, `server info`.
 
 - Hittar servern genom flagga, sedan `GCSE_SERVER` och `GCSE_CONNECTION_FILE`, sedan
-  `$XDG_RUNTIME_DIR/gcse/connection.json`.
+  `$XDG_RUNTIME_DIR/gcse/connection.json`. Token läses ur anslutningsfilen eller `GCSE_TOKEN`. Bara en
+  server på den egna maskinen godtas (`http://127.0.0.1:PORT` eller `unix:SÖKVÄG`), eftersom token annars
+  skulle gå oskyddad över nätet. Mot en Unix-socket som litar på sina anropare anger `--user` och `--role`
+  vem som anropar.
 - `gcse voucher add --date 2026-01-15 --text Hyra 5010:12000 1930:-12000`: kontonummer slås upp mot
   kontoplanen. Alternativt en hel verifikation som JSON på standard in.
 - `set` och `rm` hämtar resursens `etag` och skickar `If-Match` själva. `lock run` läser planen, visar den och
@@ -218,7 +225,7 @@ Underkommandon: `company show|set`, `account list|show|add|set|rm`,
 | Kärnan `gcse-http` | gtest utan nätverk, mot ett riktigt företag i SQLite: routning, JSON med fel per fält, statuskoder, villkor, idempotens, rollmatrisen, token, `Host` och `Origin`, journalen |
 | Hela bokvärden | Python (bara standardbiblioteket), kört av ctest: startar `gcse-server` och kör registrera, låsa, rätta, rapport, kontroll, omstart. SIGTERM, avbruten process och `--break-lock`. Råa anslutningar för gränserna |
 | Kontrakt | Python med PyYAML och jsonschema: varje begäran och svar kontrolleras mot `openapi.yaml`; serverns rutter jämförs åt båda håll mot beskrivningen; testet faller om ett anrop i beskrivningen aldrig har körts |
-| `gcse` | samma testmiljö: utdata med `--json` mot scheman, avslutningskoder |
+| `gcse` | `test-gcse-cli`, samma testmiljö: ett helt räkenskapsår genom kommandona, utdata med `--json` mot scheman, avslutningskoder, hur servern hittas, Unix-socket |
 
 Python-testerna hoppas över där paketen saknas (upstreams arbetsflöden), och kommandolagrets tester körs på
 engelska där systemet saknar svenska språkfiler. Forkens eget arbetsflöde kräver båda delarna
@@ -237,6 +244,14 @@ engelska där systemet saknar svenska språkfiler. Forkens eget arbetsflöde kr�
 - **Språket kan inte bytas** för ett företag som har en historik; texterna där är skrivna för gott.
 - **En motortråd:** en kontroll (upp till 3 s i en stor bok) eller en stor låsning (2 s) stoppar allt annat i
   företaget så länge. Mäts med `Server-Timing`.
+- **Bokvärdens och kommandolagrets egna feltexter är på engelska.** Bara motorns texter (nekanden,
+  behandlingshistoriken) är på företagets språk. Beslutet 2026-12-02 var att serverns texter är på företagets
+  språk; det som återstår är att föra kommandolagrets och bokvärdens `detail`-texter genom gettext och
+  översätta dem (`po/sv.po`). Klienterna kan redan översätta på `code`.
+- **Avslutning med kod 3** (företaget måste läsas in igen) är byggd men inte provad som process: inget test
+  kan i dag få ett företag i SQLite att gå sönder på beställning. Kärnans del (`set_broken`, 503) är testad.
+- **`--openapi` pekar som standard in i källträdet.** GnuCash SE installeras inte än; paketeringen (steg 15)
+  ger filen en plats.
 
 ## 8. Ordlista
 
@@ -254,3 +269,34 @@ engelska där systemet saknar svenska språkfiler. Forkens eget arbetsflöde kr�
 | verify, issue | kontroll, avvikelse |
 | trial balance, ledger | saldobalans, huvudbok |
 | deferral | senareläggning av bokföringen (50 dagar efter månadens eller kvartalets slut) |
+
+## 9. Som byggt (2026-12-03)
+
+API:t är oförändrat mot gren A, med en rättelse i beskrivningen: `Problem.detail` hade en beskrivning med
+kommatecken som YAML läste som två nycklar.
+
+| Område | Vad som byggdes, där skissen var tyst eller sade annat |
+|---|---|
+| `Content-Type` | `application/json` krävs när anropet har en kropp. Anrop utan kropp i beskrivningen (`…/close`, `…/verify`) tas utan huvudet; kontraktstestet visade att skissens "varje POST" inte stämde med beskrivningen. Skyddet mot sidor på andra webbplatser är token och kontrollen av `Origin`, inte detta huvud |
+| `Idempotency-Key` | Bara lyckade svar sparas (nyckel + användare, 24 timmar, högst 10 000 svar och 32 MiB). Ett nekat anrop gjorde ingenting och får skickas igen med samma nyckel när det är rätt. Samma nyckel med en annan begäran ger 422 `idempotency.key-reused`. Svaret vid upprepning bär `Idempotent-Replay: true` |
+| `If-None-Match` | 304 på de två resurser beskrivningen anger: ett konto och en verifikation |
+| HEAD och OPTIONS | Härleds ur ruttabellen: HEAD svarar som GET utan kropp (med `Content-Length`), OPTIONS med `Allow` |
+| Huvuden som anges två gånger | `Host`, `Authorization`, `Content-Type`, `Content-Length`, `Transfer-Encoding`, `If-Match`, `If-None-Match`, `Idempotency-Key`, `Origin`, `Last-Event-ID` och alla `X-GCSE-*` nekas (400) om de förekommer mer än en gång |
+| Nekade anrop i transporten | Efter ett svar som transporten själv ger (431, 413, 400) stängs anslutningen, men först sedan klienten har fått svaret: bokvärden slutar skriva, tar emot i upp till två sekunder och stänger sedan |
+| Händelseströmmen | En ny lyssnare får först en rad med bara `id:` (läget att fortsätta från). `change` bär `{"resources": […]}`, `reset` bär `{}`. Hjärtslaget är en kommentarsrad. Journalen håller de 1 024 senaste ändringarna; en lyssnare som inte läser stängs när 1 MiB väntar på den. Svaret avslutas med att anslutningen stängs (`Connection: close`) |
+| Logg | En rad JSON per anrop på standard fel: `event`, `time`, `method`, `path` (utan frågedel), `status`, `request_id`, `user`, `us` (mikrosekunder), `queue_us`, `engine_us`. Dessutom `listening`, `stopping`, `stopped` och `error` |
+| Klart-raden | `{"event":"ready","url":…,"company":…,"epoch":…}` på standard ut när företaget är inläst. Anslutningsfilen (`{"url", "token"}`) skrivs redan när bokvärden lyssnar, och tas bort när den avslutas |
+| Filrättigheter | Processen sätter `umask 077`: boken (SQLite), anslutningsfilen och socketfilen kan bara läsas av användaren som kör bokvärden |
+| Unix-socket utan `--trust-headers` | Tillåtet: då gäller token, och huvudena nekas som över TCP |
+| `gcse` | Ett anrop som bara läser, eller som bär en nyckel, görs om en gång om svaret går förlorat på vägen. `verify` avslutar med kod 5 när kontrollen hittar något. `lock run` och `year close` visar planen och frågar; utan terminal krävs `--yes` |
+| CI | Inget eget jobb för servern. Testerna heter `test-gcse-*` och körs av `check` i de ärvda arbetsflödena (Ubuntu, ASAN, Arch, täckning) och av jobbet "GnuCash SE with PostgreSQL", som också kräver svenska och kontraktspaketen och kör kontraktstestet mot både SQLite och PostgreSQL |
+
+Tester (alla körs av `ninja check`):
+
+| Test | Innehåll |
+|---|---|
+| `test-gcse-http` | 20 testfall utan nätverk, mot ett företag i SQLite |
+| `test-gcse-server` | 26 testfall mot processen: kedjan med omstart, 80 samtidiga registreringar, token, `Host`/`Origin`, gränser och råa anslutningar, Unix-socket, händelseström, start och avslut (koderna 0, 1, 2, 4, 5, 6), lås efter avbruten process |
+| `test-gcse-contract` | Alla 31 anrop i beskrivningen utförda och jämförda med den, nekanden med nio statuskoder, rutter jämförda åt båda håll, varje frågeparameter använd |
+| `test-gcse-cli` | 6 testfall mot en bokvärd |
+

@@ -1,0 +1,610 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+"""The book host as a process: gcse-server started, called and stopped.
+
+    test-server.py PATH/TO/gcse-server
+
+What a request is answered with is tested without sockets in
+test-gcse-http; here is what only a process shows: the sockets, the
+limits, the two ways to listen, the stream of events, how it starts and
+how it ends.
+"""
+
+import json
+import os
+import signal
+import socket
+import stat
+import sys
+import threading
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bookhost import LANGUAGE, BookHost  # noqa: E402
+
+BINARY = None
+
+
+def voucher(accounts, date, amount, debit="5010", credit="1930", text="Hyra"):
+    return {
+        "date": date,
+        "text": text,
+        "lines": [
+            {"account": accounts[debit], "amount": amount},
+            {"account": accounts[credit], "amount": "-" + amount},
+        ],
+    }
+
+
+def add_accounts(host):
+    accounts = {}
+    for number, name, kind in (
+        ("1930", "Företagskonto", "bank"),
+        ("2099", "Årets resultat", "equity"),
+        ("3001", "Försäljning", "income"),
+        ("5010", "Lokalhyra", "expense"),
+    ):
+        made = host.post("/accounts", {"number": number, "name": name, "type": kind})
+        assert made.status == 201, made
+        accounts[number] = made.json["id"]
+    return accounts
+
+
+class Served(unittest.TestCase):
+    """A company that is being served for the length of each test."""
+
+    arguments = ()
+    listen = "127.0.0.1:0"
+
+    def setUp(self):
+        self.host = BookHost(BINARY)
+        self.addCleanup(self.host.close)
+        self.host.create()
+        self.host.start(*self.arguments, listen=self.listen_address())
+
+    def listen_address(self):
+        return self.listen
+
+
+class TheBooks(Served):
+    def test_from_entry_to_report_and_over_a_restart(self):
+        host = self.host
+        self.assertEqual(host.get("/api/v1/health", login=False).json, {"status": "ok"})
+        server = host.get("/api/v1/server", login=False).json
+        self.assertEqual(server["license"], "AGPL-3.0-or-later")
+        description = host.get("/api/v1/openapi.yaml", login=False)
+        self.assertEqual(description.status, 200)
+        self.assertIn(b"openapi: 3.1", description.body)
+
+        accounts = add_accounts(host)
+        first = host.post("/vouchers", voucher(accounts, "2026-01-15", "12000.00"))
+        second = host.post("/vouchers", voucher(accounts, "2026-01-20", "800.00"))
+        later = host.post("/vouchers", voucher(accounts, "2026-02-15", "12000.00"))
+        for made in (first, second, later):
+            self.assertEqual(made.status, 201, made)
+            self.assertIn("server-timing", made.headers)
+        self.assertEqual(first.headers["location"], f"{host.base}/vouchers/{first.json['id']}")
+
+        # Post January.
+        plan = host.get("/lock/plan?date=2026-01-31")
+        self.assertEqual(plan.json["total"], 2)
+        locked = host.post("/lock", {"date": "2026-01-31", "plan_etag": plan.json["etag"]})
+        self.assertEqual(locked.status, 200, locked)
+        self.assertEqual(locked.json["posted"], 2)
+        posted = host.get(f"/vouchers/{first.json['id']}")
+        self.assertEqual(posted.json["voucher"], "A 1")
+
+        # What is posted is corrected, not changed.
+        refused = host.request(
+            "PUT",
+            f"/vouchers/{first.json['id']}",
+            body=voucher(accounts, "2026-01-15", "1.00"),
+            headers={"If-Match": posted.headers["etag"]},
+        )
+        self.assertEqual((refused.status, refused.code), (409, "voucher.posted"))
+        corrected = host.post(
+            f"/vouchers/{first.json['id']}/correction",
+            {"date": "2026-02-01", "reason": "Fel belopp", "with_replacement": True},
+        )
+        self.assertEqual(corrected.status, 201, corrected)
+        self.assertEqual(corrected.json["correction"]["signature"], "local")
+
+        # A voucher that is not posted is changed and removed.
+        etag = later.headers["etag"]
+        self.assertEqual(host.request("DELETE", f"/vouchers/{later.json['id']}").status, 428)
+        changed = host.request(
+            "PUT",
+            f"/vouchers/{later.json['id']}",
+            body=voucher(accounts, "2026-02-16", "12500.00"),
+            headers={"If-Match": etag},
+        )
+        self.assertEqual(changed.status, 200, changed)
+        stale = host.request("DELETE", f"/vouchers/{later.json['id']}", headers={"If-Match": etag})
+        self.assertEqual((stale.status, stale.code), (412, "conflict"))
+
+        # Reading again what has not changed.
+        # (The correction changed the voucher: it now names what corrects it.)
+        old = host.get(f"/vouchers/{first.json['id']}", headers={"If-None-Match": posted.headers["etag"]})
+        self.assertEqual(old.status, 200)
+        self.assertEqual(old.json["corrected_by"], corrected.json["correction"]["id"])
+        again = host.get(f"/vouchers/{first.json['id']}", headers={"If-None-Match": old.headers["etag"]})
+        self.assertEqual(again.status, 304)
+        self.assertEqual(again.body, b"")
+        head = host.request("HEAD", "/vouchers")
+        self.assertEqual(head.status, 200)
+        self.assertEqual(head.body, b"")
+        self.assertGreater(int(head.headers["content-length"]), 100)
+
+        balance = host.get("/reports/trial-balance?from=2026-01-01&to=2026-12-31").json
+        self.assertEqual(balance["debit"], balance["credit"])
+        ledger = host.get(f"/reports/ledger?from=2026-01-01&to=2026-12-31&account={accounts['1930']}")
+        self.assertEqual(ledger.status, 200, ledger)
+        self.assertEqual(host.request("POST", "/verify", body={}).json, {"issues": []})
+        history = host.get("/history").json["items"]
+        self.assertTrue(any(event.get("signature") == "local" for event in history))
+
+        # Stopped and started again, the books are what they were.
+        before = {
+            "company": host.get("").json,
+            "vouchers": host.get("/vouchers").json,
+            "balance": balance,
+            "ledger": ledger.json,
+            "history": host.get("/history").json,
+        }
+        epoch = host.ready["epoch"]
+        self.assertEqual(host.stop(), 0)
+        self.assertFalse(os.path.exists(host.connection_file))
+        host.start()
+        self.assertNotEqual(host.ready["epoch"], epoch)
+        after = {
+            "company": host.get("").json,
+            "vouchers": host.get("/vouchers").json,
+            "balance": host.get("/reports/trial-balance?from=2026-01-01&to=2026-12-31").json,
+            "ledger": host.get(
+                f"/reports/ledger?from=2026-01-01&to=2026-12-31&account={accounts['1930']}"
+            ).json,
+            "history": host.get("/history").json,
+        }
+        self.assertEqual(before, after)
+        self.assertEqual(host.request("POST", "/verify", body={}).json, {"issues": []})
+
+    def test_many_at_once_are_done_one_at_a_time(self):
+        host = self.host
+        accounts = add_accounts(host)
+        statuses = []
+
+        def enter(worker):
+            for number in range(10):
+                made = host.post(
+                    "/vouchers",
+                    voucher(accounts, "2026-03-01", f"{worker * 100 + number + 1}.00"),
+                    headers={"Idempotency-Key": f"worker-{worker}-voucher-{number}"},
+                )
+                statuses.append(made.status)
+
+        workers = [threading.Thread(target=enter, args=(worker,)) for worker in range(8)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
+        self.assertEqual(statuses, [201] * 80)
+        self.assertEqual(len(host.get("/vouchers?limit=1000").json["items"]), 80)
+        # The same again changes nothing: every answer is the first one.
+        again = host.post(
+            "/vouchers",
+            voucher(accounts, "2026-03-01", "1.00"),
+            headers={"Idempotency-Key": "worker-0-voucher-0"},
+        )
+        self.assertEqual(again.status, 201)
+        self.assertEqual(again.headers.get("idempotent-replay"), "true")
+        self.assertEqual(len(host.get("/vouchers?limit=1000").json["items"]), 80)
+        plan = host.get("/lock/plan?date=2026-03-31").json
+        locked = host.post("/lock", {"date": "2026-03-31", "plan_etag": plan["etag"]})
+        self.assertEqual(locked.json["posted"], 80)
+        self.assertEqual(host.request("POST", "/verify", body={}).json, {"issues": []})
+
+    def test_several_requests_on_one_connection(self):
+        connection = self.host.connection()
+        try:
+            for _ in range(3):
+                answer = self.host.get("/accounts", connection=connection)
+                self.assertEqual(answer.status, 200)
+                self.assertNotEqual(answer.headers.get("connection"), "close")
+            missing = self.host.get("/vouchers/none", connection=connection)
+            self.assertEqual(missing.status, 404)
+            self.assertEqual(self.host.get("/accounts", connection=connection).status, 200)
+        finally:
+            connection.close()
+
+
+class TheToken(Served):
+    def test_who_may_call(self):
+        host = self.host
+        self.assertEqual(stat.S_IMODE(os.stat(host.connection_file).st_mode), 0o600)
+        self.assertEqual(len(host.token), 64)
+        self.assertEqual(host.get("/accounts").status, 200)
+
+        none = host.get("/accounts", login=False)
+        self.assertEqual((none.status, none.code), (401, "auth.required"))
+        self.assertEqual(none.headers["www-authenticate"], "Bearer")
+        wrong = host.get("/accounts", login=False, headers={"Authorization": "Bearer " + "0" * 64})
+        self.assertEqual(wrong.status, 401)
+
+        # The headers that the gateway uses are not taken over TCP.
+        forged = host.get("/accounts", headers={"X-GCSE-Role": "administrator"})
+        self.assertEqual((forged.status, forged.code), (400, "request.invalid"))
+
+        # A page somewhere else that found the port: neither by another
+        # name for the machine, nor from the page's own origin.
+        other_host = host.get("/accounts", headers={"Host": "evil.example"})
+        self.assertEqual((other_host.status, other_host.code), (400, "request.host"))
+        other_origin = host.get("/accounts", headers={"Origin": "https://evil.example"})
+        self.assertEqual((other_origin.status, other_origin.code), (403, "request.origin"))
+        self.assertNotIn("access-control-allow-origin", other_origin.headers)
+
+        # Neither the token nor where the books are is ever written out.
+        log = host.read_log()
+        self.assertIn('"event":"request"', log)
+        self.assertNotIn(host.token, log)
+        self.assertNotIn(host.token, json.dumps(host.ready))
+        self.assertNotIn("book.gnucash", log)
+        self.assertNotIn("Bearer", log)
+
+    def test_the_role_given_at_the_start(self):
+        self.assertEqual(self.host.stop(), 0)
+        self.host.start("--user", "greta", "--role", "reader")
+        self.assertEqual(self.host.get("/accounts").status, 200)
+        refused = self.host.post("/accounts", {"name": "Kassa", "type": "cash"})
+        self.assertEqual((refused.status, refused.code), (403, "auth.forbidden"))
+
+
+class TheLimits(Served):
+    def request_line(self, extra=b"", method=b"GET", path=None, body=b""):
+        path = path or (self.host.base + "/accounts").encode()
+        return (
+            method + b" " + path + b" HTTP/1.1\r\n"
+            b"Host: 127.0.0.1:" + str(self.host.port).encode() + b"\r\n"
+            b"Authorization: Bearer " + self.host.token.encode() + b"\r\n" + extra + b"\r\n" + body
+        )
+
+    def status(self, received):
+        self.assertTrue(received.startswith(b"HTTP/1.1 "), received[:200])
+        return int(received[9:12])
+
+    def test_a_request_that_is_well_formed(self):
+        received = self.host.raw(self.request_line(b"Connection: close\r\n"))
+        self.assertEqual(self.status(received), 200)
+
+    def test_what_is_too_large(self):
+        large_header = self.request_line(b"X-Padding: " + b"a" * 20000 + b"\r\n")
+        received = self.host.raw(large_header)
+        self.assertEqual(self.status(received), 431)
+        self.assertIn(b"request.too-large", received)
+
+        large_body = self.request_line(
+            b"Content-Type: application/json\r\nContent-Length: 2000000\r\n",
+            method=b"POST",
+            body=b"x" * 2000000,
+        )
+        received = self.host.raw(large_body)
+        self.assertEqual(self.status(received), 413)
+        self.assertIn(b"request.too-large", received)
+        # The server is as it was.
+        self.assertEqual(self.host.get("/accounts").status, 200)
+
+    def test_a_body_with_two_lengths(self):
+        # What a go-between and the server could cut in two places.
+        smuggled = self.request_line(
+            b"Content-Type: application/json\r\n"
+            b"Content-Length: 4\r\n"
+            b"Transfer-Encoding: chunked\r\n",
+            method=b"POST",
+            body=b"0\r\n\r\nGET /api/v1/health HTTP/1.1\r\nHost: x\r\n\r\n",
+        )
+        received = self.host.raw(smuggled)
+        self.assertEqual(self.status(received), 400)
+        self.assertEqual(received.count(b"HTTP/1.1 "), 1)
+
+        twice = self.request_line(b"Content-Length: 2\r\nContent-Length: 3\r\n", method=b"POST", body=b"{}")
+        self.assertEqual(self.status(self.host.raw(twice)), 400)
+
+    def test_two_requests_sent_at_once(self):
+        one = self.request_line()
+        received = self.host.raw(one + one)
+        self.assertEqual(self.status(received), 400)
+        self.assertEqual(received.count(b"HTTP/1.1 "), 1)
+
+    def test_what_is_not_http(self):
+        self.assertEqual(self.status(self.host.raw(b"\x16\x03\x01\x02\x00\x01\x00\r\n\r\n")), 400)
+        self.assertEqual(self.status(self.host.raw(b"GET http://x/ HTTP/1.1\r\nHost: x\r\n\r\n")), 400)
+        self.assertEqual(self.host.raw(b"", half_close=True), b"")
+
+    def test_a_header_given_twice(self):
+        for name in (b"Host", b"Authorization", b"If-Match"):
+            twice = self.request_line(name + b": x\r\n" + (name + b": y\r\n" if name == b"If-Match" else b""))
+            self.assertEqual(self.status(self.host.raw(twice)), 400, name)
+        harmless = self.request_line(b"Accept: a\r\nAccept: b\r\nConnection: close\r\n")
+        self.assertEqual(self.status(self.host.raw(harmless)), 200)
+
+    def test_an_address_that_cannot_be_read(self):
+        bad = self.request_line(path=(self.host.base + "/vouchers?from=%zz").encode())
+        self.assertEqual(self.status(self.host.raw(bad)), 400)
+
+
+class TheUnixSocket(Served):
+    arguments = ("--trust-headers",)
+
+    def listen_address(self):
+        return "unix:" + os.path.join(self.host.directory, "host.sock")
+
+    def test_the_gateway_says_who_calls(self):
+        host = self.host
+        path = host.socket_path
+        self.assertTrue(stat.S_ISSOCK(os.stat(path).st_mode))
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+        self.assertEqual(host.ready["url"], "unix:" + path)
+
+        nobody = host.get("/accounts")
+        self.assertEqual((nobody.status, nobody.code), (401, "auth.required"))
+        self.assertEqual(host.get("/api/v1/health").json, {"status": "ok"})
+
+        host.user = ("anna", "accountant")
+        made = host.post("/accounts", {"number": "1910", "name": "Kassa", "type": "cash"})
+        self.assertEqual(made.status, 201, made)
+        answer = host.get("/accounts", headers={"X-GCSE-Request-Id": "gateway-7"})
+        self.assertEqual(answer.headers["x-request-id"], "gateway-7")
+        self.assertIn('"request_id":"gateway-7"', host.read_log())
+        self.assertIn('"user":"anna"', host.read_log())
+        self.assertTrue(
+            any(event.get("signature") == "anna" for event in host.get("/history").json["items"])
+        )
+
+        host.user = ("greta", "reader")
+        refused = host.post("/accounts", {"number": "1920", "name": "Plusgiro", "type": "bank"})
+        self.assertEqual((refused.status, refused.code), (403, "auth.forbidden"))
+        host.user = ("greta", "root")
+        self.assertEqual(host.get("/accounts").status, 401)
+
+        # Another book host on the same socket is refused; this one stays.
+        second = BookHost(BINARY, host.directory)
+        second.log_file = os.path.join(host.directory, "second.log")
+        second.start("--trust-headers", listen="unix:" + path, wait=False)
+        self.assertEqual(second.wait(), 6)
+        host.user = ("anna", "accountant")
+        self.assertEqual(host.get("/accounts").status, 200)
+
+        self.assertEqual(host.stop(), 0)
+        self.assertFalse(os.path.exists(path))
+
+    def test_a_socket_file_that_was_left_behind(self):
+        host = self.host
+        path = host.socket_path
+        self.assertEqual(host.stop(signal.SIGKILL), -signal.SIGKILL)
+        self.assertTrue(os.path.exists(path))
+        host.start("--trust-headers", "--break-lock", listen="unix:" + path)
+        host.user = ("anna", "reader")
+        self.assertEqual(host.get("/accounts").status, 200)
+
+
+class TheEvents(Served):
+    arguments = ("--heartbeat", "1")
+
+    def test_what_changes_is_told(self):
+        host = self.host
+        accounts = add_accounts(host)
+        stream = host.events()
+        self.addCleanup(stream.close)
+        self.assertEqual(stream.status, 200)
+        self.assertEqual(stream.headers["content-type"], "text/event-stream")
+        self.assertEqual(stream.headers["cache-control"], "no-store")
+
+        # Where a new listener starts from.
+        start = stream.next()
+        self.assertEqual(set(start), {"id"})
+        epoch = host.ready["epoch"]
+        self.assertTrue(start["id"].startswith(epoch + "-"))
+
+        made = host.post("/vouchers", voucher(accounts, "2026-01-15", "100.00"))
+        event = stream.next_event()
+        self.assertEqual(event["event"], "change")
+        self.assertEqual(json.loads(event["data"]), {"resources": ["vouchers"]})
+        first_change = event["id"]
+
+        # A request that was refused and one that only reads change nothing.
+        host.post("/vouchers", voucher(accounts, "2026-02-30", "100.00"))
+        host.get("/vouchers")
+        plan = host.get("/lock/plan?date=2026-01-31").json
+        host.post("/lock", {"date": "2026-01-31", "plan_etag": plan["etag"]})
+        event = stream.next_event()
+        self.assertEqual(event["event"], "change")
+        self.assertIn("lock", json.loads(event["data"])["resources"])
+        self.assertIn("history", json.loads(event["data"])["resources"])
+
+        # The connection is kept alive while nothing happens.
+        beat = stream.next()
+        self.assertEqual(beat, {"comment": ""})
+
+        # A client that was away gets what it missed.
+        back = host.events(last_event_id=first_change)
+        self.addCleanup(back.close)
+        missed = back.next_event()
+        self.assertEqual(missed["event"], "change")
+        self.assertIn("lock", json.loads(missed["data"])["resources"])
+
+        # One that asks to go on from what the server does not have,
+        # reads everything again.
+        for unknown in ("0000000000000000-1", epoch + "-999", "nonsense"):
+            lost = host.events(last_event_id=unknown)
+            self.addCleanup(lost.close)
+            reset = lost.next_event()
+            self.assertEqual(reset["event"], "reset", unknown)
+            self.assertTrue(reset["id"].startswith(epoch + "-"))
+        self.assertIsNotNone(made)
+
+    def test_who_may_listen(self):
+        refused = self.host.connection()
+        self.addCleanup(refused.close)
+        refused.request("GET", self.host.base + "/events")
+        self.assertEqual(refused.getresponse().status, 401)
+
+    def test_a_stop_ends_the_streams(self):
+        stream = self.host.events()
+        self.addCleanup(stream.close)
+        stream.next()
+        self.assertEqual(self.host.stop(), 0)
+        while True:
+            if stream.next() is None:
+                break
+
+
+class HowItStartsAndEnds(unittest.TestCase):
+    def setUp(self):
+        self.host = BookHost(BINARY)
+        self.addCleanup(self.host.close)
+
+    def test_wrong_use(self):
+        host = self.host
+        for arguments in (
+            (),
+            ("fly",),
+            ("serve",),
+            ("serve", "--listen", "0.0.0.0:8080", "--connection-file", "x"),
+            ("serve", "--listen", "192.168.1.1:8080", "--connection-file", "x"),
+            ("serve", "--listen", "127.0.0.1:99999", "--connection-file", "x"),
+            ("serve", "--listen", "127.0.0.1:0"),
+            ("serve", "--listen", "127.0.0.1:0", "--trust-headers"),
+            ("serve", "--listen", "127.0.0.1:0", "--connection-file", "x", "--role", "root"),
+            ("serve", "--listen", "127.0.0.1:0", "--connection-file", "x", "--unknown"),
+            ("create",),
+            ("create", "--name", "X", "--fiscal-year-start", "July"),
+        ):
+            code, out, error = host.run(*arguments)
+            self.assertEqual(code, 2, arguments)
+            self.assertEqual(out, "", arguments)
+            self.assertIn("gcse-server", error)
+        # Where the books are must be said, and never with a password
+        # on the command line.
+        code, _, error = host.run("create", "--name", "X", storage=False)
+        self.assertEqual(code, 2)
+        code, _, error = host.run(
+            "create", "--name", "X", "--storage", "postgres://gnc:hemligt@127.0.0.1/gcse", storage=False
+        )
+        self.assertEqual(code, 2)
+        self.assertNotIn("hemligt", error)
+        self.assertEqual(host.run("--help")[0], 0)
+
+    def test_routes(self):
+        code, out, _ = self.host.run("routes", "--json")
+        self.assertEqual(code, 0)
+        routes = json.loads(out)
+        self.assertEqual(len(routes), 31)
+        self.assertIn(
+            {
+                "method": "POST",
+                "path": "/companies/{company}/vouchers",
+                "operation": "createVoucher",
+                "permission": "vouchers.write",
+                "if_match": False,
+                "idempotency_key": True,
+            },
+            routes,
+        )
+        self.assertIn("createVoucher", self.host.run("routes")[1])
+
+    def test_create(self):
+        host = self.host
+        company = host.create("Provbolaget AB", "--fiscal-year-start", "07-01")
+        self.assertEqual(company["name"], "Provbolaget AB")
+        self.assertEqual(company["fiscal_year_start"], "07-01")
+        self.assertEqual(company["currency"], "SEK")
+        # The books are for the user that the server runs as.
+        self.assertEqual(stat.S_IMODE(os.stat(host.storage[len("sqlite3://"):]).st_mode), 0o600)
+        # There already: nothing is written over.
+        code, _, error = host.run("create", "--name", "Ett annat")
+        self.assertEqual(code, 5, error)
+        host.start()
+        self.assertEqual(host.get("").json["name"], "Provbolaget AB")
+
+    def test_the_storage_given_in_a_file(self):
+        host = self.host
+        uri_file = os.path.join(host.directory, "storage")
+        with open(uri_file, "w", encoding="utf-8") as file:
+            file.write(host.storage + "\n")
+        code, out, error = host.run("create", "--name", "Filbolaget", "--storage-uri-file", uri_file, storage=False)
+        self.assertEqual(code, 0, error)
+        code, _, _ = host.run(
+            "create", "--name", "X", "--storage-uri-file", uri_file, "--storage", host.storage, storage=False
+        )
+        self.assertEqual(code, 2)
+
+    def test_storage_that_is_not_there(self):
+        self.host.start(wait=False)
+        self.assertEqual(self.host.wait(), 5)
+        self.assertIn('"code":"storage.not-found"', self.host.read_log())
+        self.assertFalse(os.path.exists(self.host.connection_file))
+
+    def test_a_port_that_is_taken(self):
+        taken = socket.socket()
+        self.addCleanup(taken.close)
+        taken.bind(("127.0.0.1", 0))
+        taken.listen(1)
+        self.host.create()
+        self.host.start(listen=f"127.0.0.1:{taken.getsockname()[1]}", wait=False)
+        self.assertEqual(self.host.wait(), 6)
+
+    def test_a_company_that_another_process_has(self):
+        host = self.host
+        host.create()
+        host.start()
+        second = BookHost(BINARY, host.directory)
+        second.connection_file = os.path.join(host.directory, "second.json")
+        second.log_file = os.path.join(host.directory, "second.log")
+        second.start(wait=False)
+        self.assertEqual(second.wait(), 4)
+        self.assertIn('"code":"storage.locked"', second.read_log())
+        # The first one is not disturbed, and lets go when it is stopped.
+        self.assertEqual(host.get("/accounts").status, 200)
+        self.assertEqual(host.stop(signal.SIGINT), 0)
+        second.start()
+        self.assertEqual(second.get("/accounts").status, 200)
+        self.assertEqual(second.stop(), 0)
+
+    def test_a_process_that_was_killed_leaves_its_lock(self):
+        host = self.host
+        host.create()
+        host.start()
+        accounts = add_accounts(host)
+        made = host.post("/vouchers", voucher(accounts, "2026-01-15", "100.00"))
+        self.assertEqual(made.status, 201)
+        self.assertEqual(host.stop(signal.SIGKILL), -signal.SIGKILL)
+
+        host.start(wait=False)
+        self.assertEqual(host.wait(), 4)
+        # Whoever knows that no other process has the company takes it over.
+        host.start("--break-lock")
+        # What was answered was stored.
+        self.assertEqual(host.get(f"/vouchers/{made.json['id']}").status, 200)
+        self.assertEqual(host.stop(), 0)
+        host.start()
+        self.assertEqual(host.stop(), 0)
+
+    @unittest.skipUnless(LANGUAGE == "sv", "the system has no Swedish")
+    def test_the_language_of_the_company(self):
+        # The texts that are stored for good are in the company's
+        # language: a process in another language does not serve it.
+        host = self.host
+        host.create("English Ltd", "--language", "en")
+        host.start(wait=False)
+        self.assertEqual(host.wait(), 1)
+        self.assertIn("company.language-mismatch", host.read_log())
+        host.start("--language", "en")
+        self.assertEqual(host.get("").json["language"], "en")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        print(__doc__, file=sys.stderr)
+        sys.exit(2)
+    BINARY = os.path.abspath(sys.argv.pop(1))
+    unittest.main(verbosity=2)

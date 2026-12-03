@@ -11,14 +11,36 @@ Här ligger allt som GnuCash SE lägger ovanpå bokföringsmotorn. Katalogen fin
 |---|---|---|
 | `cmake/` | forkens standardvärden för bygget (`SeDefaults.cmake`) | finns |
 | `core/` | kommandolagret `gcse-core`: ett företags bokföring som kommandon och frågor, det enda som anropar motorn ([design 07](../docs/design/07-kommandolager.md)) | finns |
-| `server/` | bokvärd och gateway (HTTP, inloggning, behörighet) | planerat |
-| `cli/` | kommandoradsklienten `gcse` | planerat |
+| `common/` | det som servern och `gcse` delar: Boost.JSON kompilerad i en fil | finns |
+| `server/` | bokvärden `gcse-server`: ett företags bokföring över HTTP ([design 08](../docs/design/08-bokvard-och-api.md)). Gatewayen (konton, sessioner, flera företag) kommer i steg 6 | bokvärden finns |
+| `cli/` | kommandoradsklienten `gcse`, som talar med en bokvärd genom API:t | finns |
 | `web/` | webbklienten (SvelteKit) | planerat |
 | `api/` | `openapi.yaml`, källan för API:t, och kontrollen av den ([design 08](../docs/design/08-bokvard-och-api.md)) | finns |
 | `test/` | tester för hela kedjan | planerat |
 | `tools/` | utvecklingsverktyg: `gcse-bench` genererar en bok och mäter motorn med den | finns |
 
 Planen står i [`../docs/fardplan.md`](../docs/fardplan.md).
+
+## Prova
+
+Från byggkatalogen, i byggmiljön (`docs/byggmiljo.md`):
+
+```sh
+export GNC_UNINSTALLED=YES GNC_BUILDDIR=$PWD            # motorns lagringsmoduler hittas i byggträdet
+export GCSE_STORAGE_URI=sqlite3:///tmp/prov/bok.gnucash
+bin/gcse-server create --name "Provbolaget AB"
+bin/gcse-server serve --listen 127.0.0.1:8080 --connection-file /tmp/prov/anslutning.json &
+
+export GCSE_CONNECTION_FILE=/tmp/prov/anslutning.json
+bin/gcse account add --number 1930 --name Företagskonto --type bank
+bin/gcse account add --number 5010 --name Lokalhyra --type expense
+bin/gcse voucher add --date 2026-01-15 --text "Hyra januari" 5010:12000 1930:-12000
+bin/gcse lock run 2026-01-31
+bin/gcse report trial-balance 2026-01-01 2026-12-31
+```
+
+`gcse --help` och `gcse-server --help` visar resten. Bokvärden lyssnar bara på den egna maskinen; den som
+anropar visar den token som står i anslutningsfilen.
 
 ## Licens
 

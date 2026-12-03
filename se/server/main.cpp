@@ -1,0 +1,469 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+/** @file main.cpp
+ *  @brief gcse-server, the book host: one company's books over HTTP.
+ *
+ *      gcse-server create --name NAME [...]
+ *      gcse-server serve --listen unix:PATH | 127.0.0.1:PORT [...]
+ *      gcse-server routes [--json]
+ *
+ *  Where the books are stored is given in the environment variable
+ *  GCSE_STORAGE_URI or in a file, since the address of a database holds
+ *  a password and a command line is there for all to read.
+ *  Design: docs/design/08-bokvard-och-api.md, section 4.6.
+ */
+
+#include "gcse-http.hpp"
+#include "json-io.hpp"
+#include "server.hpp"
+
+#include <boost/json.hpp>
+#include <boost/program_options.hpp>
+
+#include <fcntl.h>
+#include <sys/random.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <fstream>
+#include <iostream>
+
+namespace po = boost::program_options;
+namespace json = boost::json;
+using namespace gcse::http;
+
+namespace
+{
+
+/* How the process ends. */
+enum Exit
+{
+    exit_ok = 0,
+    exit_failed = 1,
+    exit_usage = 2,
+    exit_reload = 3,  /* The company has to be loaded again: start me again. */
+    exit_locked = 4,  /* Another process has the company. */
+    exit_storage = 5, /* The storage is missing, exists already or is not ours. */
+    exit_listen = 6,
+};
+
+const char* usage_text {
+    "gcse-server, the book host of GnuCash SE: one company's books over HTTP.\n"
+    "\n"
+    "  gcse-server create --name NAME [--organisation-number NUMBER]\n"
+    "                     [--currency SEK] [--fiscal-year-start MM-DD]\n"
+    "                     [--language sv] [--timezone Europe/Stockholm]\n"
+    "  gcse-server serve  --listen unix:PATH | 127.0.0.1:PORT\n"
+    "                     [--connection-file FILE] [--user NAME] [--role ROLE]\n"
+    "                     [--trust-headers] [--break-lock]\n"
+    "                     [--language sv] [--timezone Europe/Stockholm]\n"
+    "  gcse-server routes [--json]\n"
+    "\n"
+    "Where the books are stored: the environment variable GCSE_STORAGE_URI,\n"
+    "or --storage-uri-file FILE, or --storage URI for an address without a\n"
+    "password (sqlite3:///PATH, xml:///PATH, postgres://USER@HOST/DATABASE).\n"
+    "\n"
+    "It ends with 0, or: 1 failure, 2 wrong use, 3 the company has to be\n"
+    "loaded again (start it again), 4 the company is locked by another\n"
+    "process, 5 the storage is missing, exists already or is not a GnuCash SE\n"
+    "company, 6 cannot listen.\n"};
+
+int
+wrong_use (const std::string& what)
+{
+    std::cerr << "gcse-server: " << what << "\n\n" << usage_text;
+    return exit_usage;
+}
+
+/* A line of the log: JSON, as the lines about the requests are. */
+void
+log_line (json::object entry)
+{
+    log_event (std::move (entry));
+}
+
+int
+exit_for (const gcse::Error& error)
+{
+    if (error.code == "storage.locked")
+        return exit_locked;
+    if (error.code.rfind ("storage.", 0) == 0 ||
+        error.code == "company.not-gnucash-se")
+        return exit_storage;
+    return exit_failed;
+}
+
+/* Whether the address carries a password: scheme://user:password@host. */
+bool
+has_password (const std::string& uri)
+{
+    auto scheme {uri.find ("://")};
+    if (scheme == std::string::npos)
+        return false;
+    auto rest {uri.substr (scheme + 3)};
+    auto authority {rest.substr (0, rest.find ('/'))};
+    auto at {authority.rfind ('@')};
+    return at != std::string::npos &&
+        authority.substr (0, at).find (':') != std::string::npos;
+}
+
+void
+add_storage_options (po::options_description& options)
+{
+    options.add_options ()
+        ("storage", po::value<std::string> (), "")
+        ("storage-uri-file", po::value<std::string> (), "")
+        ("language", po::value<std::string> ()->default_value ("sv"), "")
+        ("timezone", po::value<std::string> ()->default_value ("Europe/Stockholm"),
+         "");
+}
+
+/* Where the books are; an error text for the user if that is not said
+ * in a way that is taken. */
+std::expected<std::string, std::string>
+storage_uri (const po::variables_map& given)
+{
+    if (given.count ("storage") && given.count ("storage-uri-file"))
+        return std::unexpected ("--storage and --storage-uri-file are two answers "
+                                "to one question.");
+    if (given.count ("storage-uri-file"))
+    {
+        std::ifstream file {given["storage-uri-file"].as<std::string> ()};
+        std::string uri;
+        if (!file || !std::getline (file, uri) || uri.empty ())
+            return std::unexpected ("The file of --storage-uri-file cannot be read.");
+        return uri;
+    }
+    if (given.count ("storage"))
+    {
+        auto uri {given["storage"].as<std::string> ()};
+        if (has_password (uri))
+            return std::unexpected (
+                "An address with a password is not taken on the command line, "
+                "where every user of the machine can read it. Use "
+                "GCSE_STORAGE_URI or --storage-uri-file.");
+        return uri;
+    }
+    if (auto uri {std::getenv ("GCSE_STORAGE_URI")}; uri && *uri)
+        return std::string {uri};
+    return std::unexpected ("Where the books are stored is not said.");
+}
+
+std::optional<po::variables_map>
+parse (int argc, char** argv, const po::options_description& options,
+       std::string& problem)
+{
+    po::variables_map given;
+    try
+    {
+        po::store (po::command_line_parser (argc, argv).options (options).run (),
+                   given);
+        po::notify (given);
+    }
+    catch (const po::error& error)
+    {
+        problem = error.what ();
+        return std::nullopt;
+    }
+    return given;
+}
+
+/* --- routes ----------------------------------------------------------- */
+
+int
+routes (int argc, char** argv)
+{
+    po::options_description options;
+    options.add_options () ("json", "");
+    std::string problem;
+    auto given {parse (argc, argv, options, problem)};
+    if (!given)
+        return wrong_use (problem);
+    if (given->count ("json"))
+    {
+        json::array all;
+        for (const auto& route : App::routes ())
+            all.push_back (json::object {
+                {"method", route.method},
+                {"path", route.path},
+                {"operation", route.operation},
+                {"permission", route.permission},
+                {"if_match", route.if_match},
+                {"idempotency_key", route.idempotency_key}});
+        std::cout << json::serialize (all) << std::endl;
+        return exit_ok;
+    }
+    for (const auto& route : App::routes ())
+        std::printf ("%-7s %-58s %-20s %s\n", route.method.c_str (),
+                     route.path.c_str (), route.operation.c_str (),
+                     route.permission.c_str ());
+    return exit_ok;
+}
+
+/* --- create ----------------------------------------------------------- */
+
+int
+create (int argc, char** argv)
+{
+    po::options_description options;
+    add_storage_options (options);
+    options.add_options ()
+        ("name", po::value<std::string> (), "")
+        ("organisation-number", po::value<std::string> ()->default_value (""), "")
+        ("currency", po::value<std::string> ()->default_value ("SEK"), "")
+        ("fiscal-year-start", po::value<std::string> ()->default_value ("01-01"), "");
+    std::string problem;
+    auto given {parse (argc, argv, options, problem)};
+    if (!given)
+        return wrong_use (problem);
+    if (!given->count ("name"))
+        return wrong_use ("The company needs a name: --name.");
+    auto uri {storage_uri (*given)};
+    if (!uri)
+        return wrong_use (uri.error ());
+
+    gcse::NewCompany company;
+    company.name = (*given)["name"].as<std::string> ();
+    company.organisation_number = (*given)["organisation-number"].as<std::string> ();
+    company.currency = (*given)["currency"].as<std::string> ();
+    company.language = (*given)["language"].as<std::string> ();
+    auto start {(*given)["fiscal-year-start"].as<std::string> ()};
+    if (start.size () != 5 || start[2] != '-' ||
+        start.find_first_not_of ("0123456789-") != std::string::npos)
+        return wrong_use ("--fiscal-year-start is a month and a day: MM-DD.");
+    company.fiscal_year_start_month = std::stoi (start.substr (0, 2));
+    company.fiscal_year_start_day = std::stoi (start.substr (3, 2));
+
+    auto ready {gcse::init_process (
+        {company.language, (*given)["timezone"].as<std::string> ()})};
+    if (!ready)
+    {
+        std::cerr << "gcse-server: " << ready.error ().code << ": "
+                  << ready.error ().message << "\n";
+        return exit_failed;
+    }
+    auto created {gcse::Company::create (*uri, company)};
+    if (!created)
+    {
+        std::cerr << "gcse-server: " << created.error ().code << ": "
+                  << created.error ().message << "\n";
+        return exit_for (created.error ());
+    }
+    auto info {(*created)->info ()};
+    if (!info)
+    {
+        std::cerr << "gcse-server: " << info.error ().code << "\n";
+        return exit_failed;
+    }
+    std::cout << json::serialize (to_json (*info)) << std::endl;
+    return exit_ok;
+}
+
+/* --- serve ------------------------------------------------------------ */
+
+/* The token that a caller over TCP shows: 256 bits from the system. */
+std::string
+new_token ()
+{
+    unsigned char bytes[32];
+    if (::getrandom (bytes, sizeof bytes, 0) != static_cast<ssize_t> (sizeof bytes))
+        return "";
+    std::string token;
+    char pair[3];
+    for (auto byte : bytes)
+    {
+        std::snprintf (pair, sizeof pair, "%02x", byte);
+        token += pair;
+    }
+    return token;
+}
+
+/* A file that this user alone can read, from the moment it exists. */
+bool
+write_private (const std::string& path, const std::string& content)
+{
+    ::unlink (path.c_str ());
+    auto file {::open (path.c_str (),
+                       O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600)};
+    if (file < 0)
+        return false;
+    bool written {::fchmod (file, 0600) == 0 &&
+                  ::write (file, content.data (), content.size ()) ==
+                      static_cast<ssize_t> (content.size ())};
+    return (::close (file) == 0) && written;
+}
+
+struct RemoveAtExit
+{
+    std::string path;
+    ~RemoveAtExit ()
+    {
+        if (!path.empty ())
+            ::unlink (path.c_str ());
+    }
+};
+
+int
+serve (int argc, char** argv)
+{
+    po::options_description options;
+    add_storage_options (options);
+    options.add_options ()
+        ("listen", po::value<std::string> (), "")
+        ("trust-headers", "")
+        ("connection-file", po::value<std::string> (), "")
+        ("user", po::value<std::string> ()->default_value ("local"), "")
+        ("role", po::value<std::string> ()->default_value ("administrator"), "")
+        ("break-lock", "")
+        ("openapi", po::value<std::string> ()->default_value (GCSE_OPENAPI_FILE), "")
+        ("heartbeat", po::value<int> ()->default_value (25), "")
+        ("quiet", "");
+    std::string problem;
+    auto given {parse (argc, argv, options, problem)};
+    if (!given)
+        return wrong_use (problem);
+    auto option {[&] (const char* name)
+                 { return (*given)[name].as<std::string> (); }};
+
+    if (!given->count ("listen"))
+        return wrong_use ("Where to listen is not said: --listen.");
+    auto where {parse_listen (option ("listen"))};
+    if (!where)
+        return wrong_use ("--listen takes unix:PATH or 127.0.0.1:PORT; the book "
+                          "host listens on this machine alone.");
+    Config config;
+    config.trust_headers = given->count ("trust-headers") > 0;
+    if (config.trust_headers && !where->unix_socket)
+        return wrong_use ("--trust-headers is for a Unix socket: over TCP any "
+                          "program on the machine could say that it is anyone.");
+    auto role {parse_role (option ("role"))};
+    if (!role)
+        return wrong_use ("--role is administrator, accountant, clerk or reader.");
+    config.user = option ("user");
+    config.role = *role;
+    config.openapi_file = option ("openapi");
+    if (config.user.empty ())
+        return wrong_use ("--user is empty.");
+    if (!config.trust_headers && !given->count ("connection-file"))
+        return wrong_use ("--connection-file says where the token is written "
+                          "that callers show; without it nobody could call.");
+    auto heartbeat {(*given)["heartbeat"].as<int> ()};
+    if (heartbeat < 1 || heartbeat > 3600)
+        return wrong_use ("--heartbeat is a number of seconds.");
+    auto uri {storage_uri (*given)};
+    if (!uri)
+        return wrong_use (uri.error ());
+
+    auto fail {[] (const gcse::Error& error)
+               {
+                   log_line ({{"event", "error"},
+                              {"code", error.code},
+                              {"detail", error.message}});
+                   return exit_for (error);
+               }};
+    auto ready {gcse::init_process ({option ("language"), option ("timezone")})};
+    if (!ready)
+        return fail (ready.error ());
+
+    Limits limits;
+    limits.heartbeat = std::chrono::seconds {heartbeat};
+    limits.log = !given->count ("quiet");
+
+    /* The order matters at the end: the server's thread uses the
+     * application, so the server goes first. */
+    std::optional<App> app;
+    RemoveAtExit connection_file;
+    Server server {limits};
+    auto address {server.listen (*where)};
+    if (!address)
+    {
+        log_line ({{"event", "error"},
+                   {"code", "listen.failed"},
+                   {"detail", address.error ()}});
+        return exit_listen;
+    }
+    auto url {where->unix_socket ? "unix:" + *address : "http://" + *address};
+    if (!where->unix_socket)
+        config.authority = *address;
+    if (!config.trust_headers)
+    {
+        config.token = new_token ();
+        if (config.token.empty ())
+            return fail ({"token.failed", "The system gave no random numbers.", ""});
+    }
+    if (given->count ("connection-file"))
+    {
+        json::object connection {{"url", url}};
+        if (!config.token.empty ())
+            connection["token"] = config.token;
+        if (!write_private (option ("connection-file"),
+                            json::serialize (connection) + "\n"))
+            return fail ({"connection-file.failed",
+                          "The connection file cannot be written.", ""});
+        connection_file.path = option ("connection-file");
+    }
+    app.emplace (config);
+    /* Answering starts before the company is read, so that a caller is
+     * told that it is being loaded instead of being left waiting. */
+    server.start (*app);
+    if (limits.log)
+        log_line ({{"event", "listening"}, {"url", url}});
+
+    gcse::OpenOptions how;
+    how.break_lock = given->count ("break-lock") > 0;
+    auto opened {gcse::Company::open (*uri, how)};
+    if (!opened)
+        return fail (opened.error ());
+    auto info {(*opened)->info ()};
+    if (!info)
+        return fail (info.error ());
+    app->set_company (info->id);
+    /* For whoever started the book host: it is ready. Never the token. */
+    std::cout << json::serialize (json::object {
+                     {"event", "ready"},
+                     {"url", url},
+                     {"company", info->id},
+                     {"epoch", app->journal ().epoch ()}})
+              << std::endl;
+
+    auto code {server.run (**opened)};
+    /* Closing the company saves nothing new, and lets go of its lock. */
+    opened->reset ();
+    if (limits.log)
+        log_line ({{"event", "stopped"}, {"code", code}});
+    return code;
+}
+
+} // namespace
+
+int
+main (int argc, char** argv)
+{
+    std::string command {argc > 1 ? argv[1] : ""};
+    /* What this process makes is a company's books, a token, a socket:
+     * for the user it runs as, and nobody else. */
+    ::umask (0077);
+    if (command == "--help" || command == "-h" || command == "help")
+    {
+        std::cout << usage_text;
+        return exit_ok;
+    }
+    if (command == "--version")
+    {
+        std::cout << "gcse-server (GnuCash SE) " << GCSE_VERSION << "\n";
+        return exit_ok;
+    }
+    /* The command is argv[0] of its own options. */
+    if (command == "routes")
+        return routes (argc - 1, argv + 1);
+    if (command == "create")
+        return create (argc - 1, argv + 1);
+    if (command == "serve")
+        return serve (argc - 1, argv + 1);
+    return wrong_use (command.empty () ? "No command is given."
+                                       : "There is no command " + command + ".");
+}
