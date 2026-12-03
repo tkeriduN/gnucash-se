@@ -1,0 +1,1446 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+/** @file app.cpp
+ *  @brief Routing, login, permissions, preconditions and the routes of
+ *  API v1. Design: docs/design/08-bokvard-och-api.md.
+ */
+
+#include "gcse-http.hpp"
+#include "json-io.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstdio>
+#include <expected>
+#include <fstream>
+#include <random>
+#include <sstream>
+
+namespace json = boost::json;
+
+namespace gcse::http
+{
+
+/* --- Small things ----------------------------------------------------- */
+
+const std::string*
+Request::header (const std::string& name) const
+{
+    auto found {headers.find (name)};
+    return found == headers.end () ? nullptr : &found->second;
+}
+
+namespace
+{
+
+std::string
+random_hex (size_t bytes)
+{
+    std::random_device device;
+    std::string text;
+    char pair[3];
+    for (size_t i = 0; i < bytes; ++i)
+    {
+        std::snprintf (pair, sizeof pair, "%02x", device () & 0xffU);
+        text += pair;
+    }
+    return text;
+}
+
+/* Compares all of both texts whatever they hold, so that how long it
+ * takes says nothing about where they differ. */
+bool
+same_secret (const std::string& given, const std::string& expected)
+{
+    unsigned char difference = given.size () == expected.size () ? 0 : 1;
+    for (size_t i = 0; i < expected.size (); ++i)
+        difference |= static_cast<unsigned char> (
+            (i < given.size () ? given[i] : 0) ^ expected[i]);
+    return difference == 0 && !expected.empty ();
+}
+
+/* A fingerprint of a request, to tell a repeated request from another
+ * one that reuses its key. Not a secret. */
+std::string
+fingerprint_of (const Request& request)
+{
+    uint64_t hash = 1469598103934665603ULL;
+    auto mix {[&hash] (const std::string& text)
+              {
+                  for (unsigned char c : text)
+                      hash = (hash ^ c) * 1099511628211ULL;
+                  hash = (hash ^ 0xffU) * 1099511628211ULL;
+              }};
+    mix (request.method);
+    mix (request.path);
+    mix (request.body);
+    return std::to_string (hash);
+}
+
+const char*
+reason (int status)
+{
+    switch (status)
+    {
+    case 200: return "OK";
+    case 201: return "Created";
+    case 204: return "No Content";
+    case 304: return "Not Modified";
+    case 400: return "Bad Request";
+    case 401: return "Unauthorized";
+    case 403: return "Forbidden";
+    case 404: return "Not Found";
+    case 405: return "Method Not Allowed";
+    case 409: return "Conflict";
+    case 412: return "Precondition Failed";
+    case 413: return "Content Too Large";
+    case 415: return "Unsupported Media Type";
+    case 422: return "Unprocessable Content";
+    case 428: return "Precondition Required";
+    case 431: return "Request Header Fields Too Large";
+    case 503: return "Service Unavailable";
+    default: return "Error";
+    }
+}
+
+Response
+json_response (int status, const json::value& value)
+{
+    Response response;
+    response.status = status;
+    response.headers.emplace_back ("Content-Type", "application/json");
+    response.body = json::serialize (value);
+    return response;
+}
+
+void
+set_etag (Response& response, const std::string& etag)
+{
+    response.headers.emplace_back ("ETag", "\"" + etag + "\"");
+}
+
+/* The etag in If-Match or If-None-Match: one value, strong or weak. */
+std::string
+etag_in (const std::string* header)
+{
+    if (!header)
+        return "";
+    auto value {*header};
+    if (value.rfind ("W/", 0) == 0)
+        value.erase (0, 2);
+    if (value.size () >= 2 && value.front () == '"' && value.back () == '"')
+        value = value.substr (1, value.size () - 2);
+    return value;
+}
+
+struct RolePermissions
+{
+    Role role;
+    std::vector<Permission> permissions;
+};
+
+const std::vector<Permission> read_everything {
+    Permission::CompanyRead,     Permission::AccountsRead,
+    Permission::VouchersRead,    Permission::FiscalYearsRead,
+    Permission::ReportsRead,     Permission::EventsRead};
+
+} // namespace
+
+/* --- Roles and permissions -------------------------------------------- */
+
+std::optional<Role>
+parse_role (const std::string& name)
+{
+    for (auto role : {Role::Administrator, Role::Accountant, Role::Clerk,
+                      Role::Reader})
+        if (name == role_name (role))
+            return role;
+    return std::nullopt;
+}
+
+const char*
+role_name (Role role)
+{
+    switch (role)
+    {
+    case Role::Administrator: return "administrator";
+    case Role::Accountant: return "accountant";
+    case Role::Clerk: return "clerk";
+    case Role::Reader: return "reader";
+    }
+    return "reader";
+}
+
+const char*
+permission_name (Permission permission)
+{
+    switch (permission)
+    {
+    case Permission::None: return "";
+    case Permission::CompanyRead: return "company.read";
+    case Permission::CompanyWrite: return "company.write";
+    case Permission::AccountsRead: return "accounts.read";
+    case Permission::AccountsWrite: return "accounts.write";
+    case Permission::VouchersRead: return "vouchers.read";
+    case Permission::VouchersWrite: return "vouchers.write";
+    case Permission::PostingLock: return "posting.lock";
+    case Permission::PostingCorrect: return "posting.correct";
+    case Permission::FiscalYearsRead: return "fiscal-years.read";
+    case Permission::FiscalYearsWrite: return "fiscal-years.write";
+    case Permission::HistoryRead: return "history.read";
+    case Permission::BooksVerify: return "books.verify";
+    case Permission::ReportsRead: return "reports.read";
+    case Permission::EventsRead: return "events.read";
+    }
+    return "";
+}
+
+bool
+role_has (Role role, Permission permission)
+{
+    if (permission == Permission::None)
+        return true;
+    if (std::find (read_everything.begin (), read_everything.end (),
+                   permission) != read_everything.end ())
+        return true;
+    switch (permission)
+    {
+    case Permission::VouchersWrite:
+        return role != Role::Reader;
+    case Permission::AccountsWrite:
+    case Permission::PostingLock:
+    case Permission::PostingCorrect:
+    case Permission::FiscalYearsWrite:
+    case Permission::BooksVerify:
+        return role == Role::Administrator || role == Role::Accountant;
+    case Permission::HistoryRead:
+        return role != Role::Clerk;
+    case Permission::CompanyWrite:
+        return role == Role::Administrator;
+    default:
+        return false;
+    }
+}
+
+/* --- Problems --------------------------------------------------------- */
+
+int
+status_for (const gcse::Error& error)
+{
+    static const std::map<std::string, int> known {
+        {"request.invalid", 400},
+        {"cursor.invalid", 400},
+        {"request.host", 400},
+        {"auth.required", 401},
+        {"auth.forbidden", 403},
+        {"request.origin", 403},
+        {"not-found", 404},
+        {"method.not-allowed", 405},
+        {"account.number-taken", 409},
+        {"account.in-use", 409},
+        {"account.has-children", 409},
+        {"series.exists", 409},
+        {"voucher.posted", 409},
+        {"voucher.not-posted", 409},
+        {"voucher.already-corrected", 409},
+        {"voucher.date-locked", 409},
+        {"voucher.refused", 409},
+        {"lock.refused", 409},
+        {"correction.refused", 409},
+        {"fiscal-year.refused", 409},
+        {"result.nothing-to-enter", 409},
+        {"conflict", 412},
+        {"request.too-large", 413},
+        {"request.media-type", 415},
+        {"precondition.required", 428},
+        {"company.loading", 503},
+        {"server.busy", 503},
+        {"reload-required", 503},
+        {"storage.failed", 503},
+    };
+    if (auto found {known.find (error.code)}; found != known.end ())
+        return found->second;
+    /* "There is no such ...": the resource in the address (404), or an
+     * identity inside the request that leads nowhere (422). */
+    const std::string suffix {".not-found"};
+    if (error.code.size () > suffix.size () &&
+        error.code.compare (error.code.size () - suffix.size (), suffix.size (),
+                            suffix) == 0)
+        return error.field.empty () ? 404 : 422;
+    return 422;
+}
+
+Response
+problem (int status, const std::string& code, const std::string& detail,
+         const std::string& field, const std::string& request_id)
+{
+    json::object body {{"type", "about:blank"},
+                       {"title", reason (status)},
+                       {"status", status},
+                       {"code", code}};
+    if (!detail.empty ())
+        body["detail"] = detail;
+    if (!field.empty ())
+        body["field"] = field;
+    if (!request_id.empty ())
+        body["request_id"] = request_id;
+    Response response;
+    response.status = status;
+    response.headers.emplace_back ("Content-Type", "application/problem+json");
+    if (status == 503)
+        response.headers.emplace_back ("Retry-After", "1");
+    if (status == 401)
+        response.headers.emplace_back ("WWW-Authenticate", "Bearer");
+    response.body = json::serialize (body);
+    return response;
+}
+
+Response
+problem (const gcse::Error& error, const std::string& request_id)
+{
+    return problem (status_for (error), error.code, error.message, error.field,
+                    request_id);
+}
+
+/* --- Addresses -------------------------------------------------------- */
+
+std::optional<std::string>
+url_decode (const std::string& text)
+{
+    std::string decoded;
+    for (size_t i = 0; i < text.size (); ++i)
+    {
+        if (text[i] == '%')
+        {
+            if (i + 2 >= text.size ())
+                return std::nullopt;
+            auto digit {[] (char c) -> int
+                        {
+                            if (c >= '0' && c <= '9') return c - '0';
+                            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+                            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+                            return -1;
+                        }};
+            auto high {digit (text[i + 1])};
+            auto low {digit (text[i + 2])};
+            if (high < 0 || low < 0 || (high == 0 && low == 0))
+                return std::nullopt;
+            decoded += static_cast<char> (high * 16 + low);
+            i += 2;
+        }
+        else if (text[i] == '+')
+            decoded += ' ';
+        else
+            decoded += text[i];
+    }
+    return decoded;
+}
+
+std::optional<std::map<std::string, std::string>>
+parse_query (const std::string& query)
+{
+    std::map<std::string, std::string> result;
+    std::istringstream stream {query};
+    std::string pair;
+    while (std::getline (stream, pair, '&'))
+    {
+        if (pair.empty ())
+            continue;
+        auto equals {pair.find ('=')};
+        auto name {url_decode (pair.substr (0, equals))};
+        auto value {url_decode (equals == std::string::npos
+                                    ? ""
+                                    : pair.substr (equals + 1))};
+        if (!name || !value || name->empty ())
+            return std::nullopt;
+        result[*name] = *value;
+    }
+    return result;
+}
+
+/* --- The stream of events --------------------------------------------- */
+
+ChangeJournal::ChangeJournal () : m_epoch {random_hex (8)} {}
+
+void
+ChangeJournal::append (std::vector<std::string> resources)
+{
+    std::function<void ()> listener;
+    {
+        std::lock_guard lock {m_mutex};
+        m_entries.push_back ({m_next++, std::move (resources)});
+        /* What is kept is enough for a client that was away for a
+         * moment; one that was away longer reads everything again. */
+        while (m_entries.size () > 1024)
+            m_entries.pop_front ();
+        listener = m_listener;
+    }
+    if (listener)
+        listener ();
+}
+
+std::string
+ChangeJournal::id_of (uint64_t number) const
+{
+    return m_epoch + "-" + std::to_string (number);
+}
+
+uint64_t
+ChangeJournal::latest () const
+{
+    std::lock_guard lock {m_mutex};
+    return m_next - 1;
+}
+
+std::optional<std::vector<ChangeJournal::Entry>>
+ChangeJournal::since (const std::string& last_id) const
+{
+    std::lock_guard lock {m_mutex};
+    if (last_id.empty ())
+        return std::vector<Entry> {};
+    auto dash {last_id.rfind ('-')};
+    if (dash == std::string::npos || last_id.substr (0, dash) != m_epoch)
+        return std::nullopt;
+    uint64_t last = 0;
+    for (char c : last_id.substr (dash + 1))
+    {
+        if (c < '0' || c > '9')
+            return std::nullopt;
+        last = last * 10 + static_cast<uint64_t> (c - '0');
+    }
+    if (last >= m_next)
+        return std::nullopt;
+    /* Everything after "last" must still be there. */
+    auto oldest {m_entries.empty () ? m_next : m_entries.front ().number};
+    if (last + 1 < oldest)
+        return std::nullopt;
+    std::vector<Entry> result;
+    for (const auto& entry : m_entries)
+        if (entry.number > last)
+            result.push_back (entry);
+    return result;
+}
+
+void
+ChangeJournal::on_append (std::function<void ()> listener)
+{
+    std::lock_guard lock {m_mutex};
+    m_listener = std::move (listener);
+}
+
+/* --- The routes ------------------------------------------------------- */
+
+namespace
+{
+
+struct Context
+{
+    const Request& request;
+    std::vector<std::string> params; /* {company}, then the others. */
+    std::string company;             /* The path up to the company. */
+    std::string etag;                /* From If-Match. */
+    const Config& config;
+};
+
+using Made = std::expected<Prepared::Work, Response>;
+using Handler = Made (*) (const Context&);
+
+struct Route
+{
+    const char* method;
+    const char* path;      /* As in openapi.yaml. */
+    const char* operation;
+    Permission permission;
+    bool if_match;
+    bool idempotency_key;
+    bool takes_body;
+    Handler handler;
+};
+
+/* An answer made of a result of the command layer. */
+template <typename T>
+Response
+answer (const gcse::Result<T>& result, int status = 200)
+{
+    if (!result)
+        return problem (result.error ());
+    return json_response (status, to_json (*result));
+}
+
+template <typename T>
+Response
+answer_with_etag (const gcse::Result<T>& result, int status = 200)
+{
+    auto response {answer (result, status)};
+    if (result)
+        set_etag (response, result->etag);
+    return response;
+}
+
+Response
+no_content (const gcse::Result<void>& result)
+{
+    if (!result)
+        return problem (result.error ());
+    Response response;
+    response.status = 204;
+    return response;
+}
+
+std::unexpected<Response>
+refuse (const gcse::Error& error)
+{
+    return std::unexpected (problem (error));
+}
+
+std::unexpected<Response>
+bad_query (const char* name, const char* detail)
+{
+    return std::unexpected (problem (400, "request.invalid", detail, name));
+}
+
+std::string
+query (const Context& context, const char* name)
+{
+    auto found {context.request.query.find (name)};
+    return found == context.request.query.end () ? "" : found->second;
+}
+
+/* "limit", or the default; nothing if it is not a number in range. */
+std::optional<int>
+limit_of (const Context& context, int fallback)
+{
+    auto text {query (context, "limit")};
+    if (text.empty ())
+        return fallback;
+    if (text.size () > 4 ||
+        !std::all_of (text.begin (), text.end (),
+                      [] (char c) { return c >= '0' && c <= '9'; }))
+        return std::nullopt;
+    auto value {std::stoi (text)};
+    if (value < 1 || value > 1000)
+        return std::nullopt;
+    return value;
+}
+
+/* The date that stands for a fiscal year in the command layer: its
+ * first day. */
+gcse::Result<std::string>
+year_start (gcse::Company& company, const std::string& key)
+{
+    auto years {company.fiscal_years ()};
+    if (!years)
+        return std::unexpected (years.error ());
+    for (const auto& year : *years)
+        if (year.key == key)
+            return year.start;
+    return std::unexpected (
+        gcse::Error {"fiscal-year.not-found", "There is no such fiscal year.", ""});
+}
+
+const std::array<Route, 31> routes_table {{
+    {"GET", "/health", "getHealth", Permission::None, false, false, false,
+     nullptr},
+    {"GET", "/server", "getServer", Permission::None, false, false, false,
+     nullptr},
+    {"GET", "/openapi.yaml", "getOpenApi", Permission::None, false, false, false,
+     nullptr},
+
+    {"GET", "/companies", "listCompanies", Permission::CompanyRead, false, false,
+     false,
+     [] (const Context&) -> Made
+     {
+         return [] (gcse::Company& company)
+         {
+             auto info {company.info ()};
+             if (!info)
+                 return problem (info.error ());
+             return json_response (
+                 200, json::object {{"items", json::array {to_json (*info)}}});
+         };
+     }},
+    {"GET", "/companies/{company}", "getCompany", Permission::CompanyRead, false,
+     false, false,
+     [] (const Context&) -> Made
+     {
+         return [] (gcse::Company& company)
+         { return answer_with_etag (company.info ()); };
+     }},
+    {"PATCH", "/companies/{company}", "updateCompany", Permission::CompanyWrite,
+     true, false, true,
+     [] (const Context& context) -> Made
+     {
+         auto change {read_company_change (context.request.body)};
+         if (!change)
+             return refuse (change.error ());
+         return [change = *change, etag = context.etag] (gcse::Company& company)
+         {
+             auto response {
+                 answer_with_etag (company.update_company (change, etag))};
+             response.changed = {"company", "series", "history"};
+             return response;
+         };
+     }},
+
+    {"GET", "/companies/{company}/series", "listSeries", Permission::CompanyRead,
+     false, false, false,
+     [] (const Context&) -> Made
+     {
+         return [] (gcse::Company& company)
+         {
+             auto all {company.series ()};
+             if (!all)
+                 return problem (all.error ());
+             return json_response (200, list_json (*all));
+         };
+     }},
+    {"POST", "/companies/{company}/series", "createSeries",
+     Permission::CompanyWrite, false, true, true,
+     [] (const Context& context) -> Made
+     {
+         auto series {read_new_series (context.request.body)};
+         if (!series)
+             return refuse (series.error ());
+         return [series = *series] (gcse::Company& company)
+         {
+             auto response {answer (company.add_series (series), 201)};
+             response.changed = {"series", "history"};
+             return response;
+         };
+     }},
+
+    {"GET", "/companies/{company}/accounts", "listAccounts",
+     Permission::AccountsRead, false, false, false,
+     [] (const Context&) -> Made
+     {
+         return [] (gcse::Company& company)
+         {
+             auto all {company.accounts ()};
+             if (!all)
+                 return problem (all.error ());
+             return json_response (200, list_json (*all));
+         };
+     }},
+    {"POST", "/companies/{company}/accounts", "createAccount",
+     Permission::AccountsWrite, false, true, true,
+     [] (const Context& context) -> Made
+     {
+         auto account {read_new_account (context.request.body)};
+         if (!account)
+             return refuse (account.error ());
+         return [account = *account, base = context.company] (
+                    gcse::Company& company)
+         {
+             auto made {company.create_account (account)};
+             auto response {answer_with_etag (made, 201)};
+             if (made)
+             {
+                 response.headers.emplace_back ("Location",
+                                                base + "/accounts/" + made->id);
+                 response.changed = {"accounts", "history"};
+             }
+             return response;
+         };
+     }},
+    {"GET", "/companies/{company}/accounts/{account}", "getAccount",
+     Permission::AccountsRead, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         return [id = context.params[1]] (gcse::Company& company)
+         { return answer_with_etag (company.account (id)); };
+     }},
+    {"PATCH", "/companies/{company}/accounts/{account}", "updateAccount",
+     Permission::AccountsWrite, true, false, true,
+     [] (const Context& context) -> Made
+     {
+         auto change {read_account_change (context.request.body)};
+         if (!change)
+             return refuse (change.error ());
+         return [change = *change, id = context.params[1],
+                 etag = context.etag] (gcse::Company& company)
+         {
+             auto response {
+                 answer_with_etag (company.update_account (id, change, etag))};
+             response.changed = {"accounts", "accounts/" + id, "history"};
+             return response;
+         };
+     }},
+    {"DELETE", "/companies/{company}/accounts/{account}", "deleteAccount",
+     Permission::AccountsWrite, true, false, false,
+     [] (const Context& context) -> Made
+     {
+         return [id = context.params[1], etag = context.etag] (
+                    gcse::Company& company)
+         {
+             auto response {no_content (company.delete_account (id, etag))};
+             response.changed = {"accounts", "accounts/" + id, "history"};
+             return response;
+         };
+     }},
+
+    {"GET", "/companies/{company}/vouchers", "listVouchers",
+     Permission::VouchersRead, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         gcse::VoucherQuery wanted;
+         wanted.from = query (context, "from");
+         wanted.to = query (context, "to");
+         wanted.series = query (context, "series");
+         wanted.account = query (context, "account");
+         wanted.after = query (context, "after");
+         auto posted {query (context, "posted")};
+         if (posted == "true")
+             wanted.posted = true;
+         else if (posted == "false")
+             wanted.posted = false;
+         else if (!posted.empty ())
+             return bad_query ("posted", "true or false is expected.");
+         auto limit {limit_of (context, 100)};
+         if (!limit)
+             return bad_query ("limit", "A number from 1 to 1000 is expected.");
+         wanted.limit = *limit;
+         return [wanted] (gcse::Company& company)
+         {
+             auto page {company.vouchers (wanted)};
+             if (!page)
+                 return problem (page.error ());
+             return json_response (200, list_json (page->items, page->next));
+         };
+     }},
+    {"POST", "/companies/{company}/vouchers", "createVoucher",
+     Permission::VouchersWrite, false, true, true,
+     [] (const Context& context) -> Made
+     {
+         auto voucher {read_new_voucher (context.request.body)};
+         if (!voucher)
+             return refuse (voucher.error ());
+         return [voucher = *voucher, base = context.company] (
+                    gcse::Company& company)
+         {
+             auto made {company.create_voucher (voucher)};
+             auto response {answer_with_etag (made, 201)};
+             if (made)
+             {
+                 response.headers.emplace_back ("Location",
+                                                base + "/vouchers/" + made->id);
+                 response.changed = {"vouchers"};
+             }
+             return response;
+         };
+     }},
+    {"GET", "/companies/{company}/vouchers/{voucher}", "getVoucher",
+     Permission::VouchersRead, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         return [id = context.params[1]] (gcse::Company& company)
+         { return answer_with_etag (company.voucher (id)); };
+     }},
+    {"PUT", "/companies/{company}/vouchers/{voucher}", "replaceVoucher",
+     Permission::VouchersWrite, true, false, true,
+     [] (const Context& context) -> Made
+     {
+         auto voucher {read_new_voucher (context.request.body)};
+         if (!voucher)
+             return refuse (voucher.error ());
+         return [voucher = *voucher, id = context.params[1],
+                 etag = context.etag] (gcse::Company& company)
+         {
+             auto response {
+                 answer_with_etag (company.update_voucher (id, voucher, etag))};
+             response.changed = {"vouchers", "vouchers/" + id};
+             return response;
+         };
+     }},
+    {"DELETE", "/companies/{company}/vouchers/{voucher}", "deleteVoucher",
+     Permission::VouchersWrite, true, false, false,
+     [] (const Context& context) -> Made
+     {
+         return [id = context.params[1], etag = context.etag] (
+                    gcse::Company& company)
+         {
+             auto response {no_content (company.delete_voucher (id, etag))};
+             response.changed = {"vouchers", "vouchers/" + id};
+             return response;
+         };
+     }},
+    {"POST", "/companies/{company}/vouchers/{voucher}/correction",
+     "createCorrection", Permission::PostingCorrect, false, true, true,
+     [] (const Context& context) -> Made
+     {
+         auto wanted {read_correction_request (context.request.body)};
+         if (!wanted)
+             return refuse (wanted.error ());
+         return [wanted = *wanted, id = context.params[1],
+                 base = context.company] (gcse::Company& company)
+         {
+             auto made {company.correct (id, wanted)};
+             auto response {answer (made, 201)};
+             if (made)
+             {
+                 response.headers.emplace_back (
+                     "Location", base + "/vouchers/" + made->correction.id);
+                 response.changed = {"vouchers", "vouchers/" + id, "history"};
+             }
+             return response;
+         };
+     }},
+
+    {"GET", "/companies/{company}/lock", "getLock", Permission::CompanyRead,
+     false, false, false,
+     [] (const Context&) -> Made
+     {
+         return [] (gcse::Company& company)
+         {
+             auto info {company.info ()};
+             auto overdue {company.overdue ()};
+             if (!info)
+                 return problem (info.error ());
+             if (!overdue)
+                 return problem (overdue.error ());
+             json::object body {{"overdue", to_json (*overdue)}};
+             if (!info->lock_date.empty ())
+                 body["lock_date"] = info->lock_date;
+             return json_response (200, body);
+         };
+     }},
+    {"POST", "/companies/{company}/lock", "lock", Permission::PostingLock, false,
+     false, true,
+     [] (const Context& context) -> Made
+     {
+         auto wanted {read_lock_request (context.request.body)};
+         if (!wanted)
+             return refuse (wanted.error ());
+         return [wanted = *wanted] (gcse::Company& company)
+         {
+             auto response {
+                 answer (company.lock_through (wanted.date, wanted.plan_etag))};
+             response.changed = {"lock", "company", "vouchers", "fiscal-years",
+                                 "history"};
+             return response;
+         };
+     }},
+    {"GET", "/companies/{company}/lock/plan", "getLockPlan",
+     Permission::PostingLock, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         auto date {query (context, "date")};
+         if (date.empty ())
+             return bad_query ("date", "The date to post through is needed.");
+         return [date] (gcse::Company& company)
+         { return answer (company.plan_lock (date)); };
+     }},
+
+    {"GET", "/companies/{company}/fiscal-years", "listFiscalYears",
+     Permission::FiscalYearsRead, false, false, false,
+     [] (const Context&) -> Made
+     {
+         return [] (gcse::Company& company)
+         {
+             auto all {company.fiscal_years ()};
+             if (!all)
+                 return problem (all.error ());
+             return json_response (200, list_json (*all));
+         };
+     }},
+    {"POST", "/companies/{company}/fiscal-years", "createFiscalYear",
+     Permission::FiscalYearsWrite, false, true, true,
+     [] (const Context& context) -> Made
+     {
+         auto wanted {read_new_fiscal_year (context.request.body)};
+         if (!wanted)
+             return refuse (wanted.error ());
+         return [wanted = *wanted] (gcse::Company& company)
+         {
+             auto response {answer (
+                 company.define_fiscal_year (wanted.start, wanted.end), 201)};
+             response.changed = {"fiscal-years", "history"};
+             return response;
+         };
+     }},
+    {"POST", "/companies/{company}/fiscal-years/{year}/close", "closeFiscalYear",
+     Permission::FiscalYearsWrite, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         return [key = context.params[1]] (gcse::Company& company)
+         {
+             auto start {year_start (company, key)};
+             if (!start)
+                 return problem (start.error ());
+             auto response {answer (company.close_fiscal_year (*start))};
+             response.changed = {"lock", "company", "vouchers", "fiscal-years",
+                                 "history"};
+             return response;
+         };
+     }},
+    {"POST", "/companies/{company}/fiscal-years/{year}/result-voucher",
+     "createResultVoucher", Permission::FiscalYearsWrite, false, true, true,
+     [] (const Context& context) -> Made
+     {
+         auto wanted {read_result_voucher_request (context.request.body)};
+         if (!wanted)
+             return refuse (wanted.error ());
+         return [wanted = *wanted, key = context.params[1],
+                 base = context.company] (gcse::Company& company)
+         {
+             auto start {year_start (company, key)};
+             if (!start)
+                 return problem (start.error ());
+             auto made {company.result_voucher (*start, wanted.result_account,
+                                                wanted.equity_account,
+                                                wanted.text)};
+             auto response {answer_with_etag (made, 201)};
+             if (made)
+             {
+                 response.headers.emplace_back ("Location",
+                                                base + "/vouchers/" + made->id);
+                 response.changed = {"vouchers"};
+             }
+             return response;
+         };
+     }},
+
+    {"GET", "/companies/{company}/history", "listHistory",
+     Permission::HistoryRead, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         auto limit {limit_of (context, 100)};
+         if (!limit)
+             return bad_query ("limit", "A number from 1 to 1000 is expected.");
+         return [limit = *limit, after = query (context, "after")] (
+                    gcse::Company& company)
+         {
+             auto page {company.history (limit, after)};
+             if (!page)
+                 return problem (page.error ());
+             return json_response (200, list_json (page->items, page->next));
+         };
+     }},
+    {"POST", "/companies/{company}/verify", "verify", Permission::BooksVerify,
+     false, false, false,
+     [] (const Context&) -> Made
+     {
+         return [] (gcse::Company& company)
+         {
+             auto issues {company.verify ()};
+             if (!issues)
+                 return problem (issues.error ());
+             json::array found;
+             for (const auto& issue : *issues)
+                 found.push_back (to_json (issue));
+             auto response {json_response (
+                 200, json::object {{"issues", std::move (found)}})};
+             if (!issues->empty ())
+                 response.changed = {"history"};
+             return response;
+         };
+     }},
+
+    {"GET", "/companies/{company}/reports/trial-balance", "getTrialBalance",
+     Permission::ReportsRead, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         auto from {query (context, "from")};
+         auto to {query (context, "to")};
+         if (from.empty ())
+             return bad_query ("from", "The first date is needed.");
+         if (to.empty ())
+             return bad_query ("to", "The last date is needed.");
+         return [from, to] (gcse::Company& company)
+         { return answer (company.trial_balance (from, to)); };
+     }},
+    {"GET", "/companies/{company}/reports/ledger", "getLedger",
+     Permission::ReportsRead, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         gcse::LedgerQuery wanted;
+         wanted.account = query (context, "account");
+         wanted.from = query (context, "from");
+         wanted.to = query (context, "to");
+         wanted.after = query (context, "after");
+         if (wanted.account.empty ())
+             return bad_query ("account", "The account is needed.");
+         if (wanted.from.empty ())
+             return bad_query ("from", "The first date is needed.");
+         if (wanted.to.empty ())
+             return bad_query ("to", "The last date is needed.");
+         auto limit {limit_of (context, 500)};
+         if (!limit)
+             return bad_query ("limit", "A number from 1 to 1000 is expected.");
+         wanted.limit = *limit;
+         return [wanted] (gcse::Company& company)
+         { return answer (company.ledger (wanted)); };
+     }},
+
+    {"GET", "/companies/{company}/events", "streamEvents",
+     Permission::EventsRead, false, false, false, nullptr},
+}};
+
+const std::string api_root {"/api/v1"};
+
+/* The parts between the slashes; a slash at the end leaves an empty
+ * part there, so that "/accounts/" is not "/accounts". */
+std::vector<std::string>
+split_path (const std::string& path)
+{
+    std::vector<std::string> parts;
+    size_t start = 0;
+    while (true)
+    {
+        auto slash {path.find ('/', start)};
+        parts.push_back (path.substr (start, slash - start));
+        if (slash == std::string::npos)
+            break;
+        start = slash + 1;
+    }
+    return parts;
+}
+
+/* Whether the path is one of the route's, and its parameters if so. */
+std::optional<std::vector<std::string>>
+match (const Route& route, const std::vector<std::string>& path)
+{
+    auto pattern {split_path (route.path)};
+    if (pattern.size () != path.size ())
+        return std::nullopt;
+    std::vector<std::string> params;
+    for (size_t i = 0; i < pattern.size (); ++i)
+    {
+        if (!pattern[i].empty () && pattern[i].front () == '{')
+        {
+            auto value {url_decode (path[i])};
+            if (!value || value->empty () || value->size () > 64)
+                return std::nullopt;
+            params.push_back (*value);
+        }
+        else if (pattern[i] != path[i])
+            return std::nullopt;
+    }
+    return params;
+}
+
+bool
+is_json (const std::string* content_type)
+{
+    return content_type &&
+        (*content_type == "application/json" ||
+         content_type->rfind ("application/json;", 0) == 0);
+}
+
+bool
+valid_key (const std::string& key)
+{
+    return key.size () >= 8 && key.size () <= 128 &&
+        std::all_of (key.begin (), key.end (), [] (unsigned char c)
+                     {
+                         return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+                                (c >= 'A' && c <= 'Z') || c == '.' || c == '_' ||
+                                c == '~' || c == '-';
+                     });
+}
+
+bool
+valid_request_id (const std::string& id)
+{
+    return !id.empty () && id.size () <= 64 &&
+        std::all_of (id.begin (), id.end (), [] (unsigned char c)
+                     {
+                         return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+                                (c >= 'A' && c <= 'Z') || c == '.' || c == '_' ||
+                                c == '-';
+                     });
+}
+
+/* What every answer carries. */
+void
+finish (Response& response, const std::string& request_id)
+{
+    response.headers.emplace_back ("Cache-Control", "no-store");
+    response.headers.emplace_back ("X-Content-Type-Options", "nosniff");
+    if (!request_id.empty ())
+        response.headers.emplace_back ("X-Request-Id", request_id);
+}
+
+Prepared
+immediately (Response response, const std::string& request_id, bool head)
+{
+    Prepared prepared;
+    finish (response, request_id);
+    prepared.response = std::move (response);
+    prepared.identity.request_id = request_id;
+    prepared.head = head;
+    return prepared;
+}
+
+} // namespace
+
+/* --- The application -------------------------------------------------- */
+
+App::App (Config config) : m_config {std::move (config)} {}
+
+void
+App::set_company (const std::string& id)
+{
+    std::lock_guard lock {m_state};
+    m_company = id;
+    m_ready = true;
+}
+
+void
+App::set_broken ()
+{
+    std::lock_guard lock {m_state};
+    m_broken = true;
+}
+
+bool
+App::broken () const
+{
+    std::lock_guard lock {m_state};
+    return m_broken;
+}
+
+std::vector<RouteInfo>
+App::routes ()
+{
+    std::vector<RouteInfo> result;
+    for (const auto& route : routes_table)
+        result.push_back ({route.method, route.path, route.operation,
+                           permission_name (route.permission), route.if_match,
+                           route.idempotency_key});
+    return result;
+}
+
+Prepared
+App::prepare (const Request& request) const
+{
+    std::string company;
+    bool ready = false;
+    bool is_broken = false;
+    {
+        std::lock_guard lock {m_state};
+        company = m_company;
+        ready = m_ready;
+        is_broken = m_broken;
+    }
+
+    /* The request's own id is only believed from the gateway. */
+    std::string request_id;
+    if (request.local_socket && m_config.trust_headers)
+        if (auto given {request.header ("x-gcse-request-id")};
+            given && valid_request_id (*given))
+            request_id = *given;
+    if (request_id.empty ())
+        request_id = random_hex (8);
+
+    bool head {request.method == "HEAD"};
+    auto method {head ? std::string {"GET"} : request.method};
+    auto fail {[&] (int status, const char* code, const char* detail,
+                    const char* field = "")
+               {
+                   return immediately (
+                       problem (status, code, detail, field, request_id),
+                       request_id, head);
+               }};
+
+    /* Which transport says who the caller is; the two are never mixed. */
+    bool trusted {request.local_socket && m_config.trust_headers};
+    if (!trusted)
+    {
+        for (auto name : {"x-gcse-user", "x-gcse-role", "x-gcse-request-id"})
+            if (request.header (name))
+                return fail (400, "request.invalid",
+                             "Headers that name the caller are only taken from "
+                             "the gateway.");
+        if (!request.local_socket)
+        {
+            /* A page somewhere else must not reach the book host through
+             * the user's browser: the request has to be addressed to the
+             * book host by its own address, and come from nowhere else. */
+            auto host {request.header ("host")};
+            auto port {m_config.authority.substr (
+                std::min (m_config.authority.size (),
+                          m_config.authority.rfind (':')))};
+            if (!host || (*host != m_config.authority &&
+                          *host != "localhost" + port))
+                return fail (400, "request.host",
+                             "The request is not addressed to this server.");
+            if (auto origin {request.header ("origin")};
+                origin && *origin != "http://" + m_config.authority &&
+                *origin != "http://localhost" + port)
+                return fail (403, "request.origin",
+                             "Requests from other sites are not taken.");
+        }
+    }
+
+    if (request.path.compare (0, api_root.size (), api_root) != 0)
+        return fail (404, "not-found", "There is nothing at this address.");
+    auto path {split_path (request.path.substr (api_root.size ()))};
+
+    const Route* route = nullptr;
+    std::vector<std::string> params;
+    std::string allowed;
+    for (const auto& candidate : routes_table)
+    {
+        auto matched {match (candidate, path)};
+        if (!matched)
+            continue;
+        if (!allowed.empty ())
+            allowed += ", ";
+        allowed += candidate.method;
+        if (method == candidate.method)
+        {
+            route = &candidate;
+            params = *matched;
+        }
+    }
+    if (allowed.empty ())
+        return fail (404, "not-found", "There is nothing at this address.");
+    if (allowed.find ("GET") != std::string::npos)
+        allowed += ", HEAD";
+    allowed += ", OPTIONS";
+    if (method == "OPTIONS")
+    {
+        Response response;
+        response.status = 204;
+        response.headers.emplace_back ("Allow", allowed);
+        return immediately (std::move (response), request_id, false);
+    }
+    if (!route)
+    {
+        auto response {problem (405, "method.not-allowed",
+                                "The method is not one that this address takes.",
+                                "", request_id)};
+        response.headers.emplace_back ("Allow", allowed);
+        return immediately (std::move (response), request_id, head);
+    }
+
+    /* The server's own information, for anyone who can reach it. */
+    if (route->permission == Permission::None)
+    {
+        std::string operation {route->operation};
+        if (operation == "getHealth")
+            return immediately (
+                json_response (200, json::object {
+                    {"status", is_broken ? "reload-required"
+                                         : ready ? "ok" : "loading"}}),
+                request_id, head);
+        if (operation == "getServer")
+            return immediately (
+                json_response (200, json::object {
+                    {"name", "GnuCash SE"},
+                    {"version", GCSE_VERSION},
+                    {"license", "AGPL-3.0-or-later"},
+                    {"source", m_config.source_url}}),
+                request_id, head);
+        std::ifstream file {m_config.openapi_file, std::ios::binary};
+        if (!file)
+            return fail (404, "not-found", "The description is not installed.");
+        Response response;
+        response.headers.emplace_back ("Content-Type", "application/yaml");
+        response.body.assign (std::istreambuf_iterator<char> {file}, {});
+        return immediately (std::move (response), request_id, head);
+    }
+
+    /* Who is it? */
+    Identity identity;
+    identity.request_id = request_id;
+    if (trusted)
+    {
+        auto user {request.header ("x-gcse-user")};
+        auto role {request.header ("x-gcse-role")};
+        auto parsed {role ? parse_role (*role) : std::nullopt};
+        if (!user || user->empty () || user->size () > 200 || !parsed)
+            return fail (401, "auth.required",
+                         "The gateway did not say who the caller is.");
+        identity.user = *user;
+        identity.role = *parsed;
+    }
+    else
+    {
+        auto authorization {request.header ("authorization")};
+        const std::string scheme {"Bearer "};
+        if (!authorization || authorization->compare (0, scheme.size (), scheme) != 0 ||
+            !same_secret (authorization->substr (scheme.size ()), m_config.token))
+            return fail (401, "auth.required", "A valid token is needed.");
+        identity.user = m_config.user;
+        identity.role = m_config.role;
+    }
+    if (!role_has (identity.role, route->permission))
+        return fail (403, "auth.forbidden",
+                     "The caller's role does not allow this.");
+
+    if (is_broken)
+        return fail (503, "reload-required",
+                     "The company has to be loaded again.");
+    if (!ready)
+        return fail (503, "company.loading", "The company is being loaded.");
+    if (std::string {route->path}.find ("{company}") != std::string::npos &&
+        params[0] != company)
+        return fail (404, "company.not-found", "There is no such company here.");
+
+    std::string etag;
+    if (route->if_match)
+    {
+        etag = etag_in (request.header ("if-match"));
+        if (etag.empty () || etag == "*")
+            return fail (428, "precondition.required",
+                         "If-Match with the resource's ETag is needed.");
+    }
+    /* Whatever changes something says that it sends JSON. A page on
+     * another site cannot make a browser do that without asking first. */
+    if ((method == "POST" || method == "PUT" || method == "PATCH") &&
+        !is_json (request.header ("content-type")))
+        return fail (415, "request.media-type",
+                     "Content-Type: application/json is needed.");
+    if (!route->takes_body && !request.body.empty () && request.body != "{}")
+        return fail (400, "request.invalid", "No body is expected.");
+
+    Prepared prepared;
+    prepared.identity = identity;
+    prepared.head = head;
+    /* The resources that a client keeps and asks about again. */
+    if (std::string operation {route->operation};
+        operation == "getAccount" || operation == "getVoucher")
+        prepared.if_none_match = etag_in (request.header ("if-none-match"));
+    if (route->idempotency_key)
+        if (auto key {request.header ("idempotency-key")})
+        {
+            if (!valid_key (*key))
+                return fail (400, "request.invalid",
+                             "The Idempotency-Key is 8 to 128 letters, digits "
+                             "and . _ ~ -.", "Idempotency-Key");
+            prepared.idempotency_key = identity.user + "\n" + *key;
+            prepared.fingerprint = fingerprint_of (request);
+        }
+
+    if (std::string {route->operation} == "streamEvents")
+    {
+        Response response;
+        response.event_stream = true;
+        prepared.response = std::move (response);
+        return prepared;
+    }
+
+    Context context {request, params,
+                     api_root + "/companies/" + company, etag, m_config};
+    auto made {route->handler (context)};
+    if (!made)
+    {
+        auto response {std::move (made.error ())};
+        finish (response, request_id);
+        prepared.response = std::move (response);
+        return prepared;
+    }
+    prepared.work = std::move (*made);
+    return prepared;
+}
+
+Response
+App::run (Prepared& prepared, gcse::Company& company)
+{
+    const auto& request_id {prepared.identity.request_id};
+    auto drop_body {[&] (Response response)
+                    {
+                        if (prepared.head)
+                            response.body.clear ();
+                        return response;
+                    }};
+    if (prepared.response)
+        return drop_body (std::move (*prepared.response));
+    if (broken ())
+    {
+        auto response {problem (503, "reload-required",
+                                "The company has to be loaded again.", "",
+                                request_id)};
+        finish (response, request_id);
+        return drop_body (std::move (response));
+    }
+
+    /* The same request again, as after a lost answer: the first answer
+     * again, and nothing done twice. */
+    auto now {std::chrono::steady_clock::now ()};
+    if (!prepared.idempotency_key.empty ())
+    {
+        while (!m_remembered_order.empty ())
+        {
+            auto oldest {m_remembered.find (m_remembered_order.front ())};
+            if (oldest != m_remembered.end () &&
+                now - oldest->second.at < std::chrono::hours {24} &&
+                m_remembered.size () <= 10000)
+                break;
+            if (oldest != m_remembered.end ())
+                m_remembered.erase (oldest);
+            m_remembered_order.pop_front ();
+        }
+        if (auto found {m_remembered.find (prepared.idempotency_key)};
+            found != m_remembered.end ())
+        {
+            if (found->second.fingerprint != prepared.fingerprint)
+            {
+                auto response {problem (
+                    422, "idempotency.key-reused",
+                    "The Idempotency-Key was used for another request.",
+                    "Idempotency-Key", request_id)};
+                finish (response, request_id);
+                return response;
+            }
+            auto response {found->second.response};
+            response.headers.emplace_back ("Idempotent-Replay", "true");
+            response.changed.clear ();
+            finish (response, request_id);
+            return response;
+        }
+    }
+
+    company.set_actor (prepared.identity.user);
+    auto response {prepared.work (company)};
+    company.set_actor ("");
+    if (company.needs_reload ())
+        set_broken ();
+
+    if (response.status >= 400)
+    {
+        /* A problem made in the routes does not know the request's id. */
+        response.changed.clear ();
+        std::error_code failure;
+        auto parsed = json::parse (response.body, failure);
+        if (!failure && parsed.is_object ())
+        {
+            parsed.as_object ()["request_id"] = request_id;
+            response.body = json::serialize (parsed);
+        }
+    }
+    else if (!prepared.if_none_match.empty ())
+    {
+        for (const auto& [name, value] : response.headers)
+            if (name == "ETag" && value == "\"" + prepared.if_none_match + "\"")
+            {
+                response.status = 304;
+                response.body.clear ();
+                break;
+            }
+    }
+
+    if (response.status < 300 && !response.changed.empty ())
+        m_journal.append (response.changed);
+    /* Only what was done is remembered: a request that was refused did
+     * nothing, and may be sent again with the same key once it is right. */
+    if (!prepared.idempotency_key.empty () && response.status < 300)
+    {
+        m_remembered[prepared.idempotency_key] = {prepared.fingerprint, response,
+                                                  now};
+        m_remembered_order.push_back (prepared.idempotency_key);
+    }
+    finish (response, request_id);
+    return drop_body (std::move (response));
+}
+
+Response
+App::handle (const Request& request, gcse::Company& company)
+{
+    auto prepared {prepare (request)};
+    return run (prepared, company);
+}
+
+} // namespace gcse::http
