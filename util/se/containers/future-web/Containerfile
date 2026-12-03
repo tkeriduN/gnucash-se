@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+#
+# Byggmiljön för GnuCash SE med det webbklienten behöver: Node för bygget och
+# Playwrights Chromium för testerna i webbläsare. Bygger på byggimagen, så att
+# samma container kan köra både gcse-server och testerna mot den.
+#
+#   podman build -t localhost/gnucash-future-web:ubuntu26.04 util/se/containers/future-web
+#
+# Versionerna är låsta: Node hämtas från nodejs.org och kontrolleras mot sin
+# kontrollsumma, och Playwright är samma version som i se/web/package.json
+# (webbläsaren hör ihop med den). Byt båda ställena samtidigt.
+
+FROM localhost/gnucash-future:ubuntu26.04
+
+ARG NODE_VERSION=24.21.0
+ARG NODE_SHA256=fd8e59d5a511510f6a298afb548f18c7d2b1be404d8b4a27d94fbe49f56cb2d6
+ARG PLAYWRIGHT_VERSION=1.65.2
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl xz-utils \
+ && curl -fsSLo /tmp/node.tar.xz \
+      "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
+ && echo "${NODE_SHA256}  /tmp/node.tar.xz" | sha256sum -c - \
+ && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 --no-same-owner \
+ && rm /tmp/node.tar.xz \
+ && rm -rf /var/lib/apt/lists/*
+
+# Webbläsaren ligger utanför källträdet och hemkatalogen, så att den finns
+# kvar oavsett vilken katalog som monteras.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers \
+    npm_config_update_notifier=false \
+    npm_config_fund=false
+
+RUN apt-get update \
+ && npx --yes "playwright@${PLAYWRIGHT_VERSION}" install --with-deps chromium \
+ && rm -rf /var/lib/apt/lists/* /root/.npm

@@ -1,0 +1,62 @@
+#!/bin/sh
+# Kör ett kommando i webbmiljön för GnuCash SE: byggimagen med Node och
+# Playwrights Chromium. Arbetskatalogen är se/web.
+#
+#   util/se/web-env npm run check
+#   util/se/web-env npm run test:e2e
+#   util/se/web-env                  (utan argument: interaktivt skal)
+#
+# Samma container kan köra gcse-server ur byggkatalogen (.build/future om
+# inget annat anges) och webbläsartesterna mot den: GNC_UNINSTALLED och
+# GNC_BUILDDIR är satta, och GCSE_SERVER_BIN och GCSE_CLI_BIN pekar ut
+# programmen. (GCSE_SERVER är upptaget: där läser gcse serverns adress.)
+#
+# Beroendena installeras på värden, som har nätverk och samma Node:
+#   (cd se/web && npm ci)
+# Containern har inget nätverk utåt om inte WEB_NET=1 är satt.
+#
+# Image byggs en gång, efter byggimagen:
+#   podman build -t localhost/gnucash-future-web:ubuntu26.04 util/se/containers/future-web
+#
+# Miljövariabler:
+#   GNUCASH_SRC   källträd (standard: repots rot)
+#   WEB_IMAGE     image (standard: localhost/gnucash-future-web:ubuntu26.04)
+#   FUTURE_BUILD  byggkatalog under källträdets .build/ (standard: future)
+#   WEB_NET       sätt till 1 för nätverk i containern, eller till host för
+#                 värdens nätverk (det web-preview använder)
+#   FUTURE_CPUS   antal processorer containern får använda (standard: 4)
+set -eu
+
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+src=${GNUCASH_SRC:-$(CDPATH= cd -- "$here/../.." && pwd)}
+image=${WEB_IMAGE:-localhost/gnucash-future-web:ubuntu26.04}
+build="$src/.build/${FUTURE_BUILD:-future}"
+
+[ -f "$src/se/web/package.json" ] ||
+    { echo "web-env: hittar ingen webbklient i $src/se/web" >&2; exit 1; }
+
+case "${WEB_NET:-0}" in
+    0)    net="--network=none" ;;
+    host) net="--network=host" ;;
+    *)    net="" ;;
+esac
+
+tty=""
+[ -t 0 ] && [ -t 1 ] && tty="-it"
+
+[ $# -gt 0 ] || set -- bash
+
+# Chromium behöver mer delat minne än containerns standard.
+# shellcheck disable=SC2086
+exec nice -n 19 podman run --rm $tty $net \
+    --cpus "${FUTURE_CPUS:-4}" \
+    --shm-size=1g \
+    -v "$src:$src" \
+    -w "$src/se/web" \
+    -e GNC_UNINSTALLED=YES \
+    -e GNC_BUILDDIR="$build" \
+    -e GCSE_SERVER_BIN="$build/bin/gcse-server" \
+    -e GCSE_CLI_BIN="$build/bin/gcse" \
+    -e CI="${CI:-}" \
+    -e LANG=C.UTF-8 \
+    "$image" "$@"
