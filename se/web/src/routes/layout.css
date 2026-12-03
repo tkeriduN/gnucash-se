@@ -1,0 +1,177 @@
+/*
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ * SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+ *
+ * The design tokens of GnuCash SE and the base styles. The components
+ * under src/lib/components/ui come from shadcn-svelte (MIT) and read these
+ * tokens. Design: docs/design/09-webbklient.md, section 5.
+ */
+
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn-svelte/tailwind.css';
+@import '@fontsource-variable/inter/wght.css';
+
+/*
+ * "dark:" follows the colour scheme that is in force: the system's, unless
+ * the user has chosen one, which the <meta name="color-scheme"> then says
+ * (src/lib/theme.svelte.ts). No class is set by a script, so the page is
+ * right also before, and without, any script.
+ */
+@custom-variant dark {
+	@media (prefers-color-scheme: dark) {
+		:root:not(:has(> head > meta[name='color-scheme'][content='light'])) & {
+			@slot;
+		}
+	}
+	@media (prefers-color-scheme: light) {
+		:root:has(> head > meta[name='color-scheme'][content='dark']) & {
+			@slot;
+		}
+	}
+}
+
+:root {
+	color-scheme: light dark;
+
+	&:has(> head > meta[name='color-scheme'][content='dark']) {
+		color-scheme: dark;
+	}
+	&:has(> head > meta[name='color-scheme'][content='light']) {
+		color-scheme: light;
+	}
+
+	/* Each token is a pair: light, then dark. Neutral surfaces with a
+	 * faint cool cast, and one accent: the green of a ledger. */
+	--background: light-dark(oklch(0.995 0.002 200), oklch(0.17 0.008 220));
+	--foreground: light-dark(oklch(0.2 0.012 230), oklch(0.96 0.004 220));
+	--card: light-dark(oklch(1 0 0), oklch(0.21 0.009 220));
+	--card-foreground: var(--foreground);
+	--popover: light-dark(oklch(1 0 0), oklch(0.23 0.01 220));
+	--popover-foreground: var(--foreground);
+	--primary: light-dark(oklch(0.43 0.085 172), oklch(0.78 0.11 172));
+	--primary-foreground: light-dark(oklch(0.99 0.005 172), oklch(0.18 0.03 172));
+	--secondary: light-dark(oklch(0.955 0.005 220), oklch(0.27 0.01 220));
+	--secondary-foreground: var(--foreground);
+	--muted: light-dark(oklch(0.965 0.004 220), oklch(0.25 0.009 220));
+	--muted-foreground: light-dark(oklch(0.46 0.012 230), oklch(0.74 0.01 220));
+	--accent: light-dark(oklch(0.95 0.018 172), oklch(0.29 0.03 172));
+	--accent-foreground: var(--foreground);
+	--destructive: light-dark(oklch(0.5 0.19 27), oklch(0.74 0.16 25));
+	--success: light-dark(oklch(0.45 0.11 150), oklch(0.78 0.14 150));
+	--warning: light-dark(oklch(0.5 0.12 70), oklch(0.82 0.13 80));
+	--border: light-dark(oklch(0.9 0.005 220), oklch(0.32 0.01 220));
+	--input: light-dark(oklch(0.84 0.007 220), oklch(0.38 0.012 220));
+	--ring: light-dark(oklch(0.55 0.1 172), oklch(0.72 0.11 172));
+	--chart-1: var(--primary);
+	--chart-2: light-dark(oklch(0.55 0.1 250), oklch(0.72 0.11 250));
+	--chart-3: light-dark(oklch(0.6 0.12 70), oklch(0.8 0.12 80));
+	--chart-4: light-dark(oklch(0.5 0.14 320), oklch(0.74 0.12 320));
+	--chart-5: light-dark(oklch(0.5 0.02 230), oklch(0.7 0.02 230));
+	--radius: 0.5rem;
+	--sidebar: light-dark(oklch(0.975 0.004 220), oklch(0.195 0.009 220));
+	--sidebar-foreground: var(--foreground);
+	--sidebar-primary: var(--primary);
+	--sidebar-primary-foreground: var(--primary-foreground);
+	--sidebar-accent: light-dark(oklch(0.93 0.012 190), oklch(0.28 0.02 190));
+	--sidebar-accent-foreground: var(--foreground);
+	--sidebar-border: var(--border);
+	--sidebar-ring: var(--ring);
+
+	/* The form controls and scrollbars that the browser draws itself. */
+	accent-color: var(--primary);
+}
+
+@theme inline {
+	--font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+	--font-mono: ui-monospace, 'SFMono-Regular', 'Menlo', 'Consolas', monospace;
+	--color-sidebar-ring: var(--sidebar-ring);
+	--color-sidebar-border: var(--sidebar-border);
+	--color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+	--color-sidebar-accent: var(--sidebar-accent);
+	--color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+	--color-sidebar-primary: var(--sidebar-primary);
+	--color-sidebar-foreground: var(--sidebar-foreground);
+	--color-sidebar: var(--sidebar);
+	--color-chart-5: var(--chart-5);
+	--color-chart-4: var(--chart-4);
+	--color-chart-3: var(--chart-3);
+	--color-chart-2: var(--chart-2);
+	--color-chart-1: var(--chart-1);
+	--color-ring: var(--ring);
+	--color-input: var(--input);
+	--color-border: var(--border);
+	--color-warning: var(--warning);
+	--color-success: var(--success);
+	--color-destructive: var(--destructive);
+	--color-accent-foreground: var(--accent-foreground);
+	--color-accent: var(--accent);
+	--color-muted-foreground: var(--muted-foreground);
+	--color-muted: var(--muted);
+	--color-secondary-foreground: var(--secondary-foreground);
+	--color-secondary: var(--secondary);
+	--color-primary-foreground: var(--primary-foreground);
+	--color-primary: var(--primary);
+	--color-popover-foreground: var(--popover-foreground);
+	--color-popover: var(--popover);
+	--color-card-foreground: var(--card-foreground);
+	--color-card: var(--card);
+	--color-foreground: var(--foreground);
+	--color-background: var(--background);
+	--radius-sm: calc(var(--radius) * 0.6);
+	--radius-md: calc(var(--radius) * 0.8);
+	--radius-lg: var(--radius);
+	--radius-xl: calc(var(--radius) * 1.4);
+	--radius-2xl: calc(var(--radius) * 1.8);
+	--radius-3xl: calc(var(--radius) * 2.2);
+	--radius-4xl: calc(var(--radius) * 2.6);
+}
+
+@layer base {
+	* {
+		@apply border-border outline-ring/50;
+	}
+	html {
+		@apply font-sans;
+		/* If Inter has not arrived, or never does, the fallback is set to
+		 * the same x-height: text keeps its size and nothing jumps. */
+		font-size-adjust: from-font;
+		/* What gets the focus is never hidden under a header that sticks. */
+		scroll-padding-block: 4rem 2rem;
+	}
+	body {
+		@apply bg-background text-foreground;
+		font-feature-settings:
+			'cv05' 1,
+			'cv08' 1;
+	}
+	/* The focus is always seen, also where a component forgets to say so. */
+	:focus-visible {
+		outline: 2px solid var(--ring);
+		outline-offset: 2px;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		*,
+		::before,
+		::after {
+			animation-duration: 0.01ms !important;
+			animation-iteration-count: 1 !important;
+			transition-duration: 0.01ms !important;
+			scroll-behavior: auto !important;
+		}
+	}
+	@media (forced-colors: active) {
+		:focus-visible {
+			outline: 2px solid Highlight;
+		}
+	}
+}
+
+@layer utilities {
+	/* Amounts: digits of one width, so that columns line up. */
+	.amount {
+		font-variant-numeric: tabular-nums;
+		text-align: end;
+		white-space: nowrap;
+	}
+}

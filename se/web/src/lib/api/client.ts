@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+import createClient, { type Middleware } from 'openapi-fetch';
+import type { components, paths } from './schema';
+
+/**
+ * The one way from the web client to the books: API v1, with the types
+ * that are generated from se/api/openapi.yaml (npm run api).
+ */
+export type Schemas = components['schemas'];
+
+/** A refusal from the server, or no answer at all (status 0). */
+export class ApiError extends Error {
+	readonly status: number;
+	/** The server's stable code; what the client acts on and translates. */
+	readonly code: string;
+	/** The server's own words, in the company's language. */
+	readonly detail: string;
+	/** The part of the request that is wrong, e.g. "lines[2].amount". */
+	readonly field: string;
+	readonly requestId: string;
+
+	constructor(status: number, problem: Partial<Schemas['Problem']> = {}) {
+		super(problem.code ?? `HTTP ${status}`);
+		this.name = 'ApiError';
+		this.status = status;
+		this.code = problem.code ?? (status === 0 ? 'network' : 'unknown');
+		this.detail = problem.detail ?? '';
+		this.field = problem.field ?? '';
+		this.requestId = problem.request_id ?? '';
+	}
+}
+
+/** The value that the session gave for requests that change something. */
+let csrfToken = '';
+export function setCsrfToken(token: string) {
+	csrfToken = token;
+}
+
+/** Called when the server says that the session is over. */
+let onSessionEnded: () => void = () => {};
+export function whenSessionEnds(handler: () => void) {
+	onSessionEnded = handler;
+}
+
+const middleware: Middleware = {
+	onRequest({ request }) {
+		// With a session cookie the server takes a change only from its own
+		// page, which shows it by sending back the value it was given.
+		if (request.method !== 'GET' && request.method !== 'HEAD' && csrfToken)
+			request.headers.set('X-GCSE-CSRF', csrfToken);
+		return request;
+	}
+};
+
+/** A client for the API. The arguments are for tests; the usual client asks
+ *  the server that the page came from, with the browser's own fetch. */
+export function createApi(fetch?: typeof globalThis.fetch, baseUrl = '/api/v1') {
+	const client = createClient<paths>({ baseUrl, credentials: 'same-origin', fetch });
+	client.use(middleware);
+	return client;
+}
+
+export const api = createApi();
+
+type Outcome<T> = { data?: T; error?: unknown; response: Response };
+
+/** The answer, or an ApiError: every call goes through here. */
+export async function unwrap<T>(call: Promise<Outcome<T>>): Promise<T> {
+	let outcome: Outcome<T>;
+	try {
+		outcome = await call;
+	} catch {
+		throw new ApiError(0);
+	}
+	const { data, error, response } = outcome;
+	if (response.ok) return data as T;
+	const failure = new ApiError(
+		response.status,
+		typeof error === 'object' && error !== null ? error : {}
+	);
+	if (failure.code === 'session.ended') onSessionEnded();
+	throw failure;
+}
+
+/** A key for a request that creates something, so that asking again after
+ *  a lost answer does not create it twice. */
+export function idempotencyKey(): string {
+	return crypto.randomUUID();
+}
