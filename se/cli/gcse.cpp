@@ -1,0 +1,1536 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+/** @file gcse.cpp
+ *  @brief gcse, the command line client of GnuCash SE. Everything it
+ *  does, it does through the API of a book host; it knows nothing of
+ *  the engine. Design: docs/design/08-bokvard-och-api.md, section 5.
+ */
+
+#include <boost/asio/connect.hpp>
+#include <boost/asio/io_context.hpp>
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/local/stream_protocol.hpp>
+#include <boost/beast/core.hpp>
+#include <boost/beast/http.hpp>
+#include <boost/json.hpp>
+#include <boost/program_options.hpp>
+
+#include <sys/random.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <map>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace asio = boost::asio;
+namespace beast = boost::beast;
+namespace bhttp = boost::beast::http;
+namespace json = boost::json;
+namespace po = boost::program_options;
+
+namespace
+{
+
+/* How the process ends. */
+enum Exit
+{
+    exit_ok = 0,
+    exit_refused = 1,    /* The server said no: what was asked is wrong. */
+    exit_usage = 2,
+    exit_no_contact = 3,
+    exit_not_allowed = 4, /* Not logged in, or not allowed to. */
+    exit_conflict = 5,    /* The state of the books does not allow it. */
+    exit_server = 6,
+};
+
+const char* usage_text {
+    "gcse, the command line client of GnuCash SE.\n"
+    "\n"
+    "  gcse [--server ADDRESS] [--connection-file FILE] [--company ID] [--json]\n"
+    "       NOUN VERB ...\n"
+    "\n"
+    "  server info\n"
+    "  company show\n"
+    "  company set [--name NAME] [--organisation-number NUMBER]\n"
+    "              [--default-series CODE] [--deferral month|quarter]\n"
+    "  series list\n"
+    "  series add CODE [--description TEXT] [--continuous]\n"
+    "  account list\n"
+    "  account show ACCOUNT\n"
+    "  account add --name NAME --type TYPE [--number NUMBER] [--currency CODE]\n"
+    "              [--parent ACCOUNT] [--description TEXT] [--placeholder]\n"
+    "  account set ACCOUNT [--name NAME] [--number NUMBER] [--type TYPE]\n"
+    "              [--parent ACCOUNT] [--description TEXT]\n"
+    "              [--placeholder=yes|no] [--hidden=yes|no]\n"
+    "  account rm ACCOUNT\n"
+    "  voucher list [--from DATE] [--to DATE] [--series CODE] [--posted=yes|no]\n"
+    "               [--account ACCOUNT] [--limit N] [--all]\n"
+    "  voucher show ID\n"
+    "  voucher add --date DATE [--text TEXT] [--series CODE] ACCOUNT:AMOUNT ...\n"
+    "  voucher add --stdin            (a whole voucher as JSON on standard in)\n"
+    "  voucher set ID --date DATE [--text TEXT] [--series CODE] ACCOUNT:AMOUNT ...\n"
+    "  voucher rm ID\n"
+    "  voucher correct ID --date DATE --reason TEXT [--replace]\n"
+    "  lock status\n"
+    "  lock plan DATE\n"
+    "  lock run DATE [--yes]\n"
+    "  year list\n"
+    "  year add START END\n"
+    "  year result KEY --result-account ACCOUNT --equity-account ACCOUNT\n"
+    "                  [--text TEXT]\n"
+    "  year close KEY [--yes]\n"
+    "  history [--limit N] [--all]\n"
+    "  verify\n"
+    "  report trial-balance FROM TO\n"
+    "  report ledger ACCOUNT FROM TO\n"
+    "  events [--count N]\n"
+    "\n"
+    "An ACCOUNT is an account's number or its id. An amount is positive for\n"
+    "debit and negative for credit: 5010:12000 1930:-12000. On an account in\n"
+    "another currency the amount there follows an @: 1940:1150@100.\n"
+    "\n"
+    "The server is found through --server (http://127.0.0.1:PORT or\n"
+    "unix:PATH) or --connection-file, then the environment variables\n"
+    "GCSE_SERVER and GCSE_CONNECTION_FILE, then\n"
+    "$XDG_RUNTIME_DIR/gcse/connection.json. The token is read from the\n"
+    "connection file or from GCSE_TOKEN. On a Unix socket of a book host that\n"
+    "trusts its callers, --user and --role say who is calling.\n"
+    "\n"
+    "With --json the server's answers are written as they came.\n"
+    "\n"
+    "It ends with 0, or: 1 refused, 2 wrong use, 3 no contact with the server,\n"
+    "4 not logged in or not allowed, 5 the state of the books does not allow\n"
+    "it, 6 the server failed.\n"};
+
+/* Something that ends the program: a message and the code to end with. */
+struct Failure
+{
+    int code;
+    std::string message;
+};
+
+[[noreturn]] void
+wrong_use (const std::string& what)
+{
+    throw Failure {exit_usage, what + " (gcse --help shows how.)"};
+}
+
+/* --- The connection --------------------------------------------------- */
+
+struct Target
+{
+    bool unix_socket = false;
+    std::string path;  /* The socket. */
+    std::string host;
+    std::string port;
+    std::string token;
+    std::string user;  /* For a Unix socket that trusts its callers. */
+    std::string role;
+};
+
+struct Reply
+{
+    int status = 0;
+    std::map<std::string, std::string> headers; /* Names in lower case. */
+    std::string body;
+    json::value json;
+
+    bool ok () const { return status >= 200 && status < 300; }
+    std::string header (const std::string& name) const
+    {
+        auto found {headers.find (name)};
+        return found == headers.end () ? "" : found->second;
+    }
+};
+
+/* "http://127.0.0.1:PORT" or "unix:PATH". The token goes over the
+ * connection as it is, so only this machine is taken. */
+Target
+parse_server (const std::string& address)
+{
+    Target target;
+    const std::string unix_prefix {"unix:"};
+    const std::string http_prefix {"http://"};
+    if (address.rfind (unix_prefix, 0) == 0)
+    {
+        target.unix_socket = true;
+        target.path = address.substr (unix_prefix.size ());
+        if (target.path.empty ())
+            wrong_use ("The address of the server names no socket.");
+        return target;
+    }
+    if (address.rfind (http_prefix, 0) != 0)
+        wrong_use ("The address of the server is http://127.0.0.1:PORT or "
+                   "unix:PATH.");
+    auto rest {address.substr (http_prefix.size ())};
+    if (!rest.empty () && rest.back () == '/')
+        rest.pop_back ();
+    auto colon {rest.rfind (':')};
+    target.host = rest.substr (0, colon);
+    target.port = colon == std::string::npos ? "80" : rest.substr (colon + 1);
+    if (target.host != "127.0.0.1" && target.host != "localhost")
+        throw Failure {exit_usage,
+                       "Only a server on this machine is taken: the token would "
+                       "cross the network unprotected."};
+    if (target.port.empty () ||
+        target.port.find_first_not_of ("0123456789") != std::string::npos)
+        wrong_use ("The address of the server has no port.");
+    return target;
+}
+
+std::string
+random_key ()
+{
+    unsigned char bytes[16];
+    if (::getrandom (bytes, sizeof bytes, 0) != static_cast<ssize_t> (sizeof bytes))
+        throw Failure {exit_refused, "The system gave no random numbers."};
+    std::string key;
+    char pair[3];
+    for (auto byte : bytes)
+    {
+        std::snprintf (pair, sizeof pair, "%02x", byte);
+        key += pair;
+    }
+    return key;
+}
+
+using Headers = std::vector<std::pair<std::string, std::string>>;
+
+class Client
+{
+public:
+    explicit Client (Target target) : m_target {std::move (target)} {}
+
+    /* One request on a connection of its own. */
+    Reply request (const std::string& method, const std::string& path,
+                   const std::string& body = "", const Headers& headers = {})
+    {
+        auto message {make (method, path, body, headers)};
+        bool repeatable {method == "GET" ||
+                         std::any_of (headers.begin (), headers.end (),
+                                      [] (const auto& header)
+                                      { return header.first == "Idempotency-Key"; })};
+        /* An answer that was lost on the way: what only reads, or names
+         * its key, can be asked again without anything being done twice. */
+        for (int attempt = 0;; ++attempt)
+        {
+            bool sent = false;
+            try
+            {
+                return m_target.unix_socket
+                           ? exchange<asio::local::stream_protocol> (message, sent)
+                           : exchange<asio::ip::tcp> (message, sent);
+            }
+            catch (const beast::system_error& error)
+            {
+                if (sent && repeatable && attempt == 0)
+                    continue;
+                throw Failure {exit_no_contact,
+                               "No contact with the server (" + where () + "): " +
+                                   error.code ().message ()};
+            }
+        }
+    }
+
+    /* The stream of events: @a block is called with each block of lines
+     * until it says false or the server closes. */
+    Reply stream (const std::string& path,
+                  const std::function<bool (const std::string&)>& block)
+    {
+        try
+        {
+            return m_target.unix_socket
+                       ? listen<asio::local::stream_protocol> (path, block)
+                       : listen<asio::ip::tcp> (path, block);
+        }
+        catch (const beast::system_error& error)
+        {
+            throw Failure {exit_no_contact,
+                           "No contact with the server (" + where () + "): " +
+                               error.code ().message ()};
+        }
+    }
+
+    std::string where () const
+    {
+        return m_target.unix_socket
+                   ? "unix:" + m_target.path
+                   : "http://" + m_target.host + ":" + m_target.port;
+    }
+
+private:
+    bhttp::request<bhttp::string_body> make (const std::string& method,
+                                              const std::string& path,
+                                              const std::string& body,
+                                              const Headers& headers) const
+    {
+        bhttp::request<bhttp::string_body> message;
+        message.method_string (method);
+        message.target (path);
+        message.version (11);
+        message.set (bhttp::field::host,
+                     m_target.unix_socket ? "localhost"
+                                          : m_target.host + ":" + m_target.port);
+        message.set (bhttp::field::user_agent, "gcse");
+        message.set (bhttp::field::connection, "close");
+        if (!m_target.token.empty ())
+            message.set (bhttp::field::authorization, "Bearer " + m_target.token);
+        else if (m_target.unix_socket)
+        {
+            message.set ("X-GCSE-User", m_target.user);
+            message.set ("X-GCSE-Role", m_target.role);
+        }
+        for (const auto& [name, value] : headers)
+            message.set (name, value);
+        if (!body.empty ())
+        {
+            message.set (bhttp::field::content_type, "application/json");
+            message.body () = body;
+            message.prepare_payload ();
+        }
+        return message;
+    }
+
+    template <typename Protocol>
+    void connect (beast::basic_stream<Protocol>& stream)
+    {
+        stream.expires_after (std::chrono::seconds {30});
+        if constexpr (std::is_same_v<Protocol, asio::ip::tcp>)
+        {
+            asio::ip::tcp::resolver resolver {m_context};
+            stream.connect (resolver.resolve (m_target.host, m_target.port));
+        }
+        else
+            stream.connect (asio::local::stream_protocol::endpoint {m_target.path});
+    }
+
+    template <typename Protocol>
+    Reply exchange (const bhttp::request<bhttp::string_body>& message, bool& sent)
+    {
+        beast::basic_stream<Protocol> stream {m_context};
+        connect (stream);
+        /* A check of the books or a large lock takes its time. */
+        stream.expires_after (std::chrono::seconds {300});
+        bhttp::write (stream, message);
+        sent = true;
+        beast::flat_buffer buffer;
+        bhttp::response_parser<bhttp::string_body> parser;
+        parser.body_limit (256 * 1024 * 1024);
+        bhttp::read (stream, buffer, parser);
+        return reply (parser.get ());
+    }
+
+    template <typename Protocol>
+    Reply listen (const std::string& path,
+                  const std::function<bool (const std::string&)>& block)
+    {
+        beast::basic_stream<Protocol> stream {m_context};
+        connect (stream);
+        auto message {make ("GET", path, "", {{"Accept", "text/event-stream"}})};
+        bhttp::write (stream, message);
+        beast::flat_buffer buffer;
+        bhttp::response_parser<bhttp::string_body> parser;
+        parser.body_limit (boost::none);
+        bhttp::read_header (stream, buffer, parser);
+        if (parser.get ().result_int () != 200)
+        {
+            bhttp::read (stream, buffer, parser);
+            return reply (parser.get ());
+        }
+        /* The stream goes on for as long as someone listens. */
+        stream.expires_never ();
+        std::string pending;
+        beast::error_code failure;
+        while (!parser.is_done ())
+        {
+            bhttp::read_some (stream, buffer, parser, failure);
+            if (failure)
+                break;
+            pending += parser.get ().body ();
+            parser.get ().body ().clear ();
+            for (auto end {pending.find ("\n\n")}; end != std::string::npos;
+                 end = pending.find ("\n\n"))
+            {
+                auto lines {pending.substr (0, end)};
+                pending.erase (0, end + 2);
+                if (!block (lines))
+                {
+                    Reply done;
+                    done.status = 200;
+                    return done;
+                }
+            }
+        }
+        Reply ended;
+        ended.status = 200;
+        return ended;
+    }
+
+    static Reply reply (const bhttp::response<bhttp::string_body>& message)
+    {
+        Reply reply;
+        reply.status = static_cast<int> (message.result_int ());
+        for (const auto& field : message)
+        {
+            std::string name {field.name_string ()};
+            std::transform (name.begin (), name.end (), name.begin (),
+                            [] (unsigned char c) { return std::tolower (c); });
+            reply.headers[name] = std::string {field.value ()};
+        }
+        reply.body = message.body ();
+        if (reply.header ("content-type").find ("json") != std::string::npos)
+        {
+            std::error_code failure;
+            reply.json = json::parse (reply.body, failure);
+        }
+        return reply;
+    }
+
+    Target m_target;
+    asio::io_context m_context;
+};
+
+/* --- Output ----------------------------------------------------------- */
+
+/* A field of an object as text; "" if it is not there. */
+std::string
+text (const json::value& value, const char* name)
+{
+    if (!value.is_object ())
+        return "";
+    auto found {value.as_object ().if_contains (name)};
+    if (!found)
+        return "";
+    if (found->is_string ())
+        return std::string {found->as_string ()};
+    if (found->is_bool ())
+        return found->as_bool () ? "yes" : "no";
+    return json::serialize (*found);
+}
+
+const json::array&
+list (const json::value& value, const char* name)
+{
+    static const json::array none;
+    if (!value.is_object ())
+        return none;
+    auto found {value.as_object ().if_contains (name)};
+    return found && found->is_array () ? found->as_array () : none;
+}
+
+/* "1 voucher", "3 vouchers". */
+std::string
+vouchers (const std::string& count)
+{
+    return count + (count == "1" ? " voucher" : " vouchers");
+}
+
+/* How many places the text takes on a line: its characters, not its bytes. */
+size_t
+width (const std::string& value)
+{
+    return static_cast<size_t> (
+        std::count_if (value.begin (), value.end (),
+                       [] (unsigned char c) { return (c & 0xC0) != 0x80; }));
+}
+
+/* Rows in columns. A column whose name ends in ">" is set to the right. */
+void
+table (std::vector<std::string> names, const std::vector<std::vector<std::string>>& rows)
+{
+    std::vector<bool> right (names.size ());
+    std::vector<size_t> widths (names.size ());
+    for (size_t i = 0; i < names.size (); ++i)
+    {
+        if (!names[i].empty () && names[i].back () == '>')
+        {
+            right[i] = true;
+            names[i].pop_back ();
+        }
+        widths[i] = width (names[i]);
+    }
+    for (const auto& row : rows)
+        for (size_t i = 0; i < row.size () && i < widths.size (); ++i)
+            widths[i] = std::max (widths[i], width (row[i]));
+    auto print {[&] (const std::vector<std::string>& row)
+                {
+                    std::string line;
+                    for (size_t i = 0; i < names.size (); ++i)
+                    {
+                        auto cell {i < row.size () ? row[i] : std::string {}};
+                        std::string padding (widths[i] - width (cell), ' ');
+                        line += right[i] ? padding + cell : cell + padding;
+                        if (i + 1 < names.size ())
+                            line += "  ";
+                    }
+                    line.erase (line.find_last_not_of (' ') + 1);
+                    std::cout << line << "\n";
+                }};
+    print (names);
+    for (const auto& row : rows)
+        print (row);
+}
+
+void
+pairs (const std::vector<std::pair<std::string, std::string>>& fields)
+{
+    size_t longest = 0;
+    for (const auto& [name, value] : fields)
+        if (!value.empty ())
+            longest = std::max (longest, width (name));
+    for (const auto& [name, value] : fields)
+        if (!value.empty ())
+            std::cout << name << ":" << std::string (longest - width (name) + 1, ' ')
+                      << value << "\n";
+}
+
+/* --- The program ------------------------------------------------------ */
+
+class Program
+{
+public:
+    Program (const po::variables_map& given, std::vector<std::string> words)
+        : m_given {given}, m_words {std::move (words)},
+          m_json {given.count ("json") > 0}, m_client {find_server ()}
+    {
+    }
+
+    int run ()
+    {
+        auto noun {word (0, "what to work with")};
+        using Command = int (Program::*) ();
+        const std::map<std::string, Command> commands {
+            {"server info", &Program::server_info},
+            {"company show", &Program::company_show},
+            {"company set", &Program::company_set},
+            {"series list", &Program::series_list},
+            {"series add", &Program::series_add},
+            {"account list", &Program::account_list},
+            {"account show", &Program::account_show},
+            {"account add", &Program::account_add},
+            {"account set", &Program::account_set},
+            {"account rm", &Program::account_rm},
+            {"voucher list", &Program::voucher_list},
+            {"voucher show", &Program::voucher_show},
+            {"voucher add", &Program::voucher_add},
+            {"voucher set", &Program::voucher_set},
+            {"voucher rm", &Program::voucher_rm},
+            {"voucher correct", &Program::voucher_correct},
+            {"lock status", &Program::lock_status},
+            {"lock plan", &Program::lock_plan},
+            {"lock run", &Program::lock_run},
+            {"year list", &Program::year_list},
+            {"year add", &Program::year_add},
+            {"year result", &Program::year_result},
+            {"year close", &Program::year_close},
+            {"report trial-balance", &Program::report_trial_balance},
+            {"report ledger", &Program::report_ledger},
+        };
+        const std::map<std::string, Command> single {
+            {"history", &Program::history},
+            {"verify", &Program::verify},
+            {"events", &Program::events},
+        };
+        if (auto found {single.find (noun)}; found != single.end ())
+        {
+            m_first = 1;
+            return (this->*found->second) ();
+        }
+        auto verb {word (1, "what to do with the " + noun)};
+        auto found {commands.find (noun + " " + verb)};
+        if (found == commands.end ())
+            wrong_use ("There is no command \"" + noun + " " + verb + "\".");
+        m_first = 2;
+        return (this->*found->second) ();
+    }
+
+private:
+    /* --- Finding the server and the company --- */
+
+    Target find_server ()
+    {
+        auto environment {[] (const char* name) -> std::string
+                          {
+                              auto value {std::getenv (name)};
+                              return value ? value : "";
+                          }};
+        std::string server {option ("server")};
+        std::string file {option ("connection-file")};
+        if (server.empty () && file.empty ())
+        {
+            server = environment ("GCSE_SERVER");
+            file = environment ("GCSE_CONNECTION_FILE");
+        }
+        if (server.empty () && file.empty ())
+            if (auto runtime {environment ("XDG_RUNTIME_DIR")}; !runtime.empty ())
+                if (auto usual {runtime + "/gcse/connection.json"};
+                    ::access (usual.c_str (), R_OK) == 0)
+                    file = usual;
+        std::string token {environment ("GCSE_TOKEN")};
+        if (server.empty ())
+        {
+            if (file.empty ())
+                throw Failure {exit_usage,
+                               "Which server? Give --server or --connection-file "
+                               "(gcse --help shows how)."};
+            std::ifstream in {file};
+            std::stringstream content;
+            content << in.rdbuf ();
+            std::error_code failure;
+            auto connection = json::parse (content.str (), failure);
+            if (!in || failure || text (connection, "url").empty ())
+                throw Failure {exit_no_contact,
+                               "The connection file " + file + " cannot be read; "
+                               "is the server running?"};
+            server = text (connection, "url");
+            if (auto given {text (connection, "token")}; !given.empty ())
+                token = given;
+        }
+        auto target {parse_server (server)};
+        target.token = token;
+        target.user = option ("user");
+        if (target.user.empty ())
+            target.user = environment ("USER");
+        if (target.user.empty ())
+            target.user = "local";
+        target.role = option ("role");
+        if (target.role.empty ())
+            target.role = "administrator";
+        return target;
+    }
+
+    /* The path of the company: the one named, or the only one there is. */
+    const std::string& base ()
+    {
+        if (!m_base.empty ())
+            return m_base;
+        auto company {option ("company")};
+        if (company.empty ())
+            if (auto named {std::getenv ("GCSE_COMPANY")})
+                company = named;
+        if (company.empty ())
+        {
+            auto all {call ("GET", "/api/v1/companies")};
+            const auto& items {list (all.json, "items")};
+            if (items.size () != 1)
+                throw Failure {exit_usage,
+                               "The server has several companies; say which with "
+                               "--company."};
+            company = text (items[0], "id");
+        }
+        m_base = "/api/v1/companies/" + company;
+        return m_base;
+    }
+
+    /* --- Calling --- */
+
+    /* A call that must succeed: a refusal ends the program with the
+     * server's own words. */
+    Reply call (const std::string& method, const std::string& path,
+                const json::value& body = nullptr, const Headers& headers = {})
+    {
+        auto reply {m_client.request (
+            method, path, body.is_null () ? "" : json::serialize (body), headers)};
+        if (reply.ok () || reply.status == 304)
+            return reply;
+        refuse (reply);
+    }
+
+    [[noreturn]] void refuse (const Reply& reply)
+    {
+        int code {reply.status == 401 || reply.status == 403   ? exit_not_allowed
+                  : reply.status == 409 || reply.status == 412 ? exit_conflict
+                  : reply.status >= 500                        ? exit_server
+                                                               : exit_refused};
+        if (m_json && !reply.body.empty ())
+        {
+            std::cout << reply.body << "\n";
+            throw Failure {code, ""};
+        }
+        auto detail {text (reply.json, "detail")};
+        auto problem {text (reply.json, "code")};
+        auto field {text (reply.json, "field")};
+        std::string message {detail.empty () ? "The server answered " +
+                                                   std::to_string (reply.status) + "."
+                                             : detail};
+        if (!problem.empty ())
+            message += " (" + problem + (field.empty () ? "" : ", " + field) + ")";
+        throw Failure {code, message};
+    }
+
+    /* With --json the answer as it came; true if that was done. */
+    bool raw (const Reply& reply) const
+    {
+        if (m_json)
+            std::cout << reply.body << "\n";
+        return m_json;
+    }
+
+    /* --- Arguments --- */
+
+    std::string option (const char* name) const
+    {
+        return m_given.count (name) ? m_given[name].as<std::string> () : "";
+    }
+
+    bool has (const char* name) const { return m_given.count (name) > 0; }
+
+    std::string need (const char* name) const
+    {
+        if (!has (name))
+            wrong_use (std::string {"--"} + name + " is needed.");
+        return option (name);
+    }
+
+    /* "yes" or "no" as true or false. */
+    bool yes_no (const char* name) const
+    {
+        auto value {option (name)};
+        if (value == "yes" || value == "true")
+            return true;
+        if (value == "no" || value == "false")
+            return false;
+        wrong_use (std::string {"--"} + name + " is yes or no.");
+    }
+
+    std::string word (size_t index, const std::string& what) const
+    {
+        if (index >= m_words.size ())
+            wrong_use ("It is not said " + what + ".");
+        return m_words[index];
+    }
+
+    /* The words after the command. */
+    std::string argument (size_t index, const std::string& what) const
+    {
+        return word (m_first + index, what);
+    }
+
+    size_t arguments () const
+    {
+        return m_words.size () > m_first ? m_words.size () - m_first : 0;
+    }
+
+    void no_more (size_t expected) const
+    {
+        if (arguments () > expected)
+            wrong_use ("\"" + m_words[m_first + expected] + "\" is one word too many.");
+    }
+
+    /* --- Accounts by number --- */
+
+    const json::array& accounts ()
+    {
+        if (!m_accounts)
+            m_accounts = call ("GET", base () + "/accounts").json;
+        return list (*m_accounts, "items");
+    }
+
+    /* The id of the account with this number, or with this id. */
+    std::string account_id (const std::string& reference)
+    {
+        for (const auto& account : accounts ())
+            if (text (account, "number") == reference)
+                return text (account, "id");
+        for (const auto& account : accounts ())
+            if (text (account, "id") == reference)
+                return reference;
+        throw Failure {exit_refused, "There is no account " + reference + "."};
+    }
+
+    /* --- The commands --- */
+
+    int server_info ()
+    {
+        no_more (0);
+        auto info {call ("GET", "/api/v1/server")};
+        auto health {call ("GET", "/api/v1/health")};
+        if (m_json)
+        {
+            json::object both {{"server", info.json}, {"health", health.json}};
+            std::cout << json::serialize (both) << "\n";
+            return exit_ok;
+        }
+        pairs ({{"Program", text (info.json, "name") + " " + text (info.json, "version")},
+                {"License", text (info.json, "license")},
+                {"Source", text (info.json, "source")},
+                {"Address", m_client.where ()},
+                {"State", text (health.json, "status")}});
+        return exit_ok;
+    }
+
+    void show_company (const json::value& company)
+    {
+        pairs ({{"Company", text (company, "name")},
+                {"Organisation number", text (company, "organisation_number")},
+                {"Id", text (company, "id")},
+                {"Currency", text (company, "currency")},
+                {"Language", text (company, "language")},
+                {"Fiscal year starts", text (company, "fiscal_year_start")},
+                {"Default series", text (company, "default_series")},
+                {"Posting may wait", text (company, "deferral")},
+                {"Posted through", text (company, "lock_date")}});
+    }
+
+    int company_show ()
+    {
+        no_more (0);
+        auto company {call ("GET", base ())};
+        if (!raw (company))
+            show_company (company.json);
+        return exit_ok;
+    }
+
+    int company_set ()
+    {
+        no_more (0);
+        json::object change;
+        for (auto [name, field] :
+             {std::pair {"name", "name"},
+              std::pair {"organisation-number", "organisation_number"},
+              std::pair {"default-series", "default_series"},
+              std::pair {"deferral", "deferral"}})
+            if (has (name))
+                change[field] = option (name);
+        if (change.empty ())
+            wrong_use ("Nothing to change is given.");
+        auto current {call ("GET", base ())};
+        auto changed {call ("PATCH", base (), change,
+                            {{"If-Match", current.header ("etag")}})};
+        if (!raw (changed))
+            show_company (changed.json);
+        return exit_ok;
+    }
+
+    int series_list ()
+    {
+        no_more (0);
+        auto all {call ("GET", base () + "/series")};
+        if (raw (all))
+            return exit_ok;
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& series : list (all.json, "items"))
+            rows.push_back ({text (series, "code"), text (series, "period_type"),
+                             text (series, "is_default") == "yes" ? "default" : "",
+                             text (series, "description")});
+        table ({"Code", "Numbered", "", "Description"}, rows);
+        return exit_ok;
+    }
+
+    int series_add ()
+    {
+        json::object series {{"code", argument (0, "the code of the series")}};
+        no_more (1);
+        if (has ("description"))
+            series["description"] = option ("description");
+        if (has ("continuous"))
+            series["period_type"] = "continuous";
+        auto made {call ("POST", base () + "/series", series,
+                         {{"Idempotency-Key", random_key ()}})};
+        if (!raw (made))
+            std::cout << "Series " << text (made.json, "code") << " added.\n";
+        return exit_ok;
+    }
+
+    int account_list ()
+    {
+        no_more (0);
+        auto all {call ("GET", base () + "/accounts")};
+        if (raw (all))
+            return exit_ok;
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& account : list (all.json, "items"))
+        {
+            std::string notes;
+            if (text (account, "placeholder") == "yes")
+                notes += "heading ";
+            if (text (account, "hidden") == "yes")
+                notes += "hidden ";
+            rows.push_back ({text (account, "number"), text (account, "name"),
+                             text (account, "type"), text (account, "currency"),
+                             notes});
+        }
+        std::sort (rows.begin (), rows.end ());
+        table ({"Number", "Name", "Type", "Currency", ""}, rows);
+        return exit_ok;
+    }
+
+    void show_account (const json::value& account)
+    {
+        std::string parent;
+        if (auto id {text (account, "parent")}; !id.empty ())
+            for (const auto& other : accounts ())
+                if (text (other, "id") == id)
+                    parent = text (other, "number") + " " + text (other, "name");
+        pairs ({{"Number", text (account, "number")},
+                {"Name", text (account, "name")},
+                {"Type", text (account, "type")},
+                {"Currency", text (account, "currency")},
+                {"Under", parent},
+                {"Description", text (account, "description")},
+                {"Heading", text (account, "placeholder")},
+                {"Hidden", text (account, "hidden")},
+                {"Id", text (account, "id")}});
+    }
+
+    int account_show ()
+    {
+        auto id {account_id (argument (0, "which account"))};
+        no_more (1);
+        auto account {call ("GET", base () + "/accounts/" + id)};
+        if (!raw (account))
+            show_account (account.json);
+        return exit_ok;
+    }
+
+    int account_add ()
+    {
+        no_more (0);
+        json::object account {{"name", need ("name")}, {"type", need ("type")}};
+        for (auto name : {"number", "currency", "description"})
+            if (has (name))
+                account[name] = option (name);
+        if (has ("parent"))
+            account["parent"] = account_id (option ("parent"));
+        if (has ("placeholder"))
+            account["placeholder"] = yes_no ("placeholder");
+        auto made {call ("POST", base () + "/accounts", account,
+                         {{"Idempotency-Key", random_key ()}})};
+        if (!raw (made))
+            show_account (made.json);
+        return exit_ok;
+    }
+
+    int account_set ()
+    {
+        auto id {account_id (argument (0, "which account"))};
+        no_more (1);
+        json::object change;
+        for (auto name : {"number", "name", "type", "description"})
+            if (has (name))
+                change[name] = option (name);
+        if (has ("parent"))
+            change["parent"] = account_id (option ("parent"));
+        for (auto name : {"placeholder", "hidden"})
+            if (has (name))
+                change[name] = yes_no (name);
+        if (change.empty ())
+            wrong_use ("Nothing to change is given.");
+        auto current {call ("GET", base () + "/accounts/" + id)};
+        auto changed {call ("PATCH", base () + "/accounts/" + id, change,
+                            {{"If-Match", current.header ("etag")}})};
+        m_accounts.reset ();
+        if (!raw (changed))
+            show_account (changed.json);
+        return exit_ok;
+    }
+
+    int account_rm ()
+    {
+        auto reference {argument (0, "which account")};
+        auto id {account_id (reference)};
+        no_more (1);
+        auto current {call ("GET", base () + "/accounts/" + id)};
+        call ("DELETE", base () + "/accounts/" + id, nullptr,
+              {{"If-Match", current.header ("etag")}});
+        if (!m_json)
+            std::cout << "Account " << reference << " removed.\n";
+        return exit_ok;
+    }
+
+    /* What a voucher comes to: the sum of its debits. */
+    static std::string voucher_sum (const json::value& voucher)
+    {
+        /* The amounts are text, to be added as text: in units of a
+         * millionth, which is as fine as the API goes. */
+        long long sum = 0;
+        for (const auto& line : list (voucher, "lines"))
+        {
+            auto amount {text (line, "amount")};
+            if (amount.empty () || amount.front () == '-')
+                continue;
+            auto point {amount.find ('.')};
+            auto whole {amount.substr (0, point)};
+            auto fraction {point == std::string::npos ? "" : amount.substr (point + 1)};
+            fraction.resize (6, '0');
+            sum += std::stoll (whole) * 1000000 + std::stoll (fraction);
+        }
+        char result[64];
+        std::snprintf (result, sizeof result, "%lld.%02lld", sum / 1000000,
+                       sum % 1000000 / 10000);
+        return result;
+    }
+
+    int voucher_list ()
+    {
+        no_more (0);
+        std::string query;
+        auto add {[&query] (const std::string& name, const std::string& value)
+                  { query += (query.empty () ? "?" : "&") + name + "=" + value; }};
+        for (auto name : {"from", "to", "series"})
+            if (has (name))
+                add (name, option (name));
+        if (has ("posted"))
+            add ("posted", yes_no ("posted") ? "true" : "false");
+        if (has ("account"))
+            add ("account", account_id (option ("account")));
+        if (has ("limit"))
+            add ("limit", option ("limit"));
+        std::vector<std::vector<std::string>> rows;
+        std::string after;
+        while (true)
+        {
+            auto page {call ("GET", base () + "/vouchers" + query +
+                                        (after.empty () ? ""
+                                                        : (query.empty () ? "?" : "&") +
+                                                              std::string {"after="} +
+                                                              after))};
+            raw (page);
+            for (const auto& voucher : list (page.json, "items"))
+                rows.push_back ({text (voucher, "date"),
+                                 text (voucher, "voucher").empty ()
+                                     ? "-"
+                                     : text (voucher, "voucher"),
+                                 voucher_sum (voucher), text (voucher, "text"),
+                                 text (voucher, "id")});
+            after = text (page.json, "next");
+            if (after.empty () || !has ("all"))
+                break;
+        }
+        if (m_json)
+            return exit_ok;
+        table ({"Date", "Voucher", "Amount>", "Text", "Id"}, rows);
+        if (!after.empty ())
+            std::cout << "(There are more; --all shows every one.)\n";
+        return exit_ok;
+    }
+
+    void show_voucher (const json::value& voucher)
+    {
+        pairs ({{"Voucher", text (voucher, "voucher").empty ()
+                                ? "not posted"
+                                : text (voucher, "voucher")},
+                {"Date", text (voucher, "date")},
+                {"Text", text (voucher, "text")},
+                {"Series", text (voucher, "series")},
+                {"Entered", text (voucher, "entered_at")},
+                {"Corrects", text (voucher, "corrects")},
+                {"Corrected by", text (voucher, "corrected_by")},
+                {"Replaces", text (voucher, "replaces")},
+                {"Signed", text (voucher, "signature")},
+                {"Reason", text (voucher, "reason")},
+                {"Id", text (voucher, "id")}});
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& line : list (voucher, "lines"))
+        {
+            auto amount {text (line, "amount")};
+            bool credit {!amount.empty () && amount.front () == '-'};
+            rows.push_back ({text (line, "account_number"),
+                             text (line, "account_name"),
+                             credit ? "" : amount, credit ? amount.substr (1) : "",
+                             text (line, "foreign_amount"), text (line, "text")});
+        }
+        std::cout << "\n";
+        table ({"Account", "Name", "Debit>", "Credit>", "Foreign>", "Text"}, rows);
+    }
+
+    int voucher_show ()
+    {
+        auto voucher {call ("GET", base () + "/vouchers/" +
+                                       argument (0, "which voucher"))};
+        no_more (1);
+        if (!raw (voucher))
+            show_voucher (voucher.json);
+        return exit_ok;
+    }
+
+    /* The voucher that the command line describes, from the word
+     * @a first on: ACCOUNT:AMOUNT[@FOREIGN] for each line. */
+    json::value described_voucher (size_t first)
+    {
+        if (has ("stdin"))
+        {
+            no_more (first);
+            std::stringstream content;
+            content << std::cin.rdbuf ();
+            std::error_code failure;
+            auto voucher = json::parse (content.str (), failure);
+            if (failure)
+                wrong_use ("What came on standard in is not JSON.");
+            return voucher;
+        }
+        json::object voucher {{"date", need ("date")}};
+        if (has ("text"))
+            voucher["text"] = option ("text");
+        if (has ("series"))
+            voucher["series"] = option ("series");
+        json::array lines;
+        for (size_t i = first; i < arguments (); ++i)
+        {
+            auto spec {argument (i, "")};
+            auto colon {spec.find (':')};
+            if (colon == std::string::npos || colon == 0 || colon + 1 == spec.size ())
+                wrong_use ("\"" + spec + "\" is not a line: ACCOUNT:AMOUNT is "
+                           "expected.");
+            auto amount {spec.substr (colon + 1)};
+            std::replace (amount.begin (), amount.end (), ',', '.');
+            json::object line {{"account", account_id (spec.substr (0, colon))}};
+            if (auto at {amount.find ('@')}; at != std::string::npos)
+            {
+                line["foreign_amount"] = amount.substr (at + 1);
+                amount.erase (at);
+            }
+            line["amount"] = amount;
+            lines.push_back (std::move (line));
+        }
+        if (lines.empty ())
+            wrong_use ("The voucher has no lines: ACCOUNT:AMOUNT for each.");
+        voucher["lines"] = std::move (lines);
+        return voucher;
+    }
+
+    int voucher_add ()
+    {
+        auto voucher {described_voucher (0)};
+        auto made {call ("POST", base () + "/vouchers", voucher,
+                         {{"Idempotency-Key", random_key ()}})};
+        if (!raw (made))
+            show_voucher (made.json);
+        return exit_ok;
+    }
+
+    int voucher_set ()
+    {
+        auto id {argument (0, "which voucher")};
+        auto voucher {described_voucher (1)};
+        auto current {call ("GET", base () + "/vouchers/" + id)};
+        auto changed {call ("PUT", base () + "/vouchers/" + id, voucher,
+                            {{"If-Match", current.header ("etag")}})};
+        if (!raw (changed))
+            show_voucher (changed.json);
+        return exit_ok;
+    }
+
+    int voucher_rm ()
+    {
+        auto id {argument (0, "which voucher")};
+        no_more (1);
+        auto current {call ("GET", base () + "/vouchers/" + id)};
+        call ("DELETE", base () + "/vouchers/" + id, nullptr,
+              {{"If-Match", current.header ("etag")}});
+        if (!m_json)
+            std::cout << "Voucher removed.\n";
+        return exit_ok;
+    }
+
+    int voucher_correct ()
+    {
+        auto id {argument (0, "which voucher")};
+        no_more (1);
+        json::object request {{"date", need ("date")}, {"reason", need ("reason")}};
+        if (has ("replace"))
+            request["with_replacement"] = true;
+        auto made {call ("POST", base () + "/vouchers/" + id + "/correction",
+                         request, {{"Idempotency-Key", random_key ()}})};
+        if (raw (made))
+            return exit_ok;
+        show_voucher (made.json.as_object ().at ("correction"));
+        if (auto replacement {made.json.as_object ().if_contains ("replacement")})
+        {
+            std::cout << "\nA copy to put right:\n";
+            show_voucher (*replacement);
+        }
+        return exit_ok;
+    }
+
+    int lock_status ()
+    {
+        no_more (0);
+        auto status {call ("GET", base () + "/lock")};
+        if (raw (status))
+            return exit_ok;
+        auto posted {text (status.json, "lock_date")};
+        const auto& overdue {status.json.as_object ().at ("overdue")};
+        pairs ({{"Posted through", posted.empty () ? "nothing is posted" : posted},
+                {"Overdue, cash", text (overdue, "cash")},
+                {"Overdue, other", text (overdue, "other")},
+                {"Oldest overdue", text (overdue, "oldest")}});
+        return exit_ok;
+    }
+
+    void show_plan (const json::value& plan)
+    {
+        std::cout << "Through " << text (plan, "date") << ": "
+                  << vouchers (text (plan, "total")) << " to post.\n";
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& group : list (plan, "groups"))
+            rows.push_back ({text (group, "series"), text (group, "period"),
+                             text (group, "count"), text (group, "first_number")});
+        if (!rows.empty ())
+            table ({"Series", "Period", "Vouchers>", "First number>"}, rows);
+    }
+
+    int lock_plan ()
+    {
+        auto date {argument (0, "through which date")};
+        no_more (1);
+        auto plan {call ("GET", base () + "/lock/plan?date=" + date)};
+        if (!raw (plan))
+            show_plan (plan.json);
+        return exit_ok;
+    }
+
+    /* Posting cannot be undone: asked for once more, unless --yes. */
+    void confirm (const std::string& question)
+    {
+        if (has ("yes"))
+            return;
+        if (!::isatty (STDIN_FILENO))
+            throw Failure {exit_usage,
+                           "This cannot be undone, and there is nobody to ask: "
+                           "give --yes to go ahead."};
+        std::cerr << question << " This cannot be undone. [y/N] ";
+        std::string answer;
+        std::getline (std::cin, answer);
+        if (answer != "y" && answer != "Y" && answer != "yes")
+            throw Failure {exit_refused, "Nothing was done."};
+    }
+
+    int lock_run ()
+    {
+        auto date {argument (0, "through which date")};
+        no_more (1);
+        auto plan {call ("GET", base () + "/lock/plan?date=" + date)};
+        if (!m_json)
+            show_plan (plan.json);
+        confirm ("Post " + vouchers (text (plan.json, "total")) + " through " + date +
+                 "?");
+        /* The plan that was shown is the plan that is carried out: if
+         * something came in between, the server says so and posts nothing. */
+        auto done {call ("POST", base () + "/lock",
+                         json::object {{"date", date},
+                                       {"plan_etag", text (plan.json, "etag")}})};
+        if (!raw (done))
+            std::cout << vouchers (text (done.json, "posted")) << " posted through "
+                      << text (done.json, "date") << ".\n";
+        return exit_ok;
+    }
+
+    int year_list ()
+    {
+        no_more (0);
+        auto years {call ("GET", base () + "/fiscal-years")};
+        if (raw (years))
+            return exit_ok;
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& year : list (years.json, "items"))
+            rows.push_back ({text (year, "key"), text (year, "start"),
+                             text (year, "end"),
+                             text (year, "closed") == "yes"
+                                 ? "closed" + (text (year, "closed_by").empty ()
+                                                   ? std::string {}
+                                                   : " by " + text (year, "closed_by"))
+                                 : text (year, "stored") == "yes" ? "open"
+                                                                  : "not defined"});
+        table ({"Year", "From", "To", ""}, rows);
+        return exit_ok;
+    }
+
+    int year_add ()
+    {
+        json::object year {{"start", argument (0, "the first day of the year")},
+                           {"end", argument (1, "the last day of the year")}};
+        no_more (2);
+        auto made {call ("POST", base () + "/fiscal-years", year,
+                         {{"Idempotency-Key", random_key ()}})};
+        if (!raw (made))
+            std::cout << "Fiscal year " << text (made.json, "key") << " ("
+                      << text (made.json, "start") << " to "
+                      << text (made.json, "end") << ") added.\n";
+        return exit_ok;
+    }
+
+    int year_result ()
+    {
+        auto key {argument (0, "which fiscal year")};
+        no_more (1);
+        json::object request {
+            {"result_account", account_id (need ("result-account"))},
+            {"equity_account", account_id (need ("equity-account"))},
+            {"text", has ("text") ? option ("text") : "Årets resultat"}};
+        auto made {call ("POST", base () + "/fiscal-years/" + key + "/result-voucher",
+                         request, {{"Idempotency-Key", random_key ()}})};
+        if (!raw (made))
+            show_voucher (made.json);
+        return exit_ok;
+    }
+
+    int year_close ()
+    {
+        auto key {argument (0, "which fiscal year")};
+        no_more (1);
+        std::string end;
+        for (const auto& year : list (call ("GET", base () + "/fiscal-years").json,
+                                      "items"))
+            if (text (year, "key") == key)
+                end = text (year, "end");
+        if (end.empty ())
+            throw Failure {exit_refused, "There is no fiscal year " + key + "."};
+        auto plan {call ("GET", base () + "/lock/plan?date=" + end)};
+        if (!m_json)
+            show_plan (plan.json);
+        confirm ("Close the fiscal year " + key + "?");
+        auto done {call ("POST", base () + "/fiscal-years/" + key + "/close")};
+        if (!raw (done))
+            std::cout << "Fiscal year " << key << " closed; "
+                      << vouchers (text (done.json, "posted")) << " posted.\n";
+        return exit_ok;
+    }
+
+    int history ()
+    {
+        no_more (0);
+        std::vector<std::vector<std::string>> rows;
+        std::string after;
+        std::string limit {has ("limit") ? "limit=" + option ("limit") : ""};
+        while (true)
+        {
+            std::string query {limit};
+            if (!after.empty ())
+                query += (query.empty () ? "" : "&") + std::string {"after="} + after;
+            auto page {call ("GET", base () + "/history" +
+                                        (query.empty () ? "" : "?" + query))};
+            raw (page);
+            for (const auto& event : list (page.json, "items"))
+                rows.push_back ({text (event, "number"), text (event, "at"),
+                                 text (event, "signature"), text (event, "type"),
+                                 text (event, "text")});
+            after = text (page.json, "next");
+            if (after.empty () || !has ("all"))
+                break;
+        }
+        if (m_json)
+            return exit_ok;
+        table ({"No>", "When", "By", "What", "Text"}, rows);
+        if (!after.empty ())
+            std::cout << "(There is more; --all shows everything.)\n";
+        return exit_ok;
+    }
+
+    int verify ()
+    {
+        no_more (0);
+        auto result {call ("POST", base () + "/verify")};
+        const auto& issues {list (result.json, "issues")};
+        if (raw (result))
+            return issues.empty () ? exit_ok : exit_conflict;
+        if (issues.empty ())
+        {
+            std::cout << "The books are in order.\n";
+            return exit_ok;
+        }
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& issue : issues)
+            rows.push_back ({text (issue, "code"), text (issue, "series"),
+                             text (issue, "period"), text (issue, "number"),
+                             text (issue, "voucher")});
+        table ({"Finding", "Series", "Period", "Number>", "Voucher"}, rows);
+        return exit_conflict;
+    }
+
+    int report_trial_balance ()
+    {
+        auto from {argument (0, "from which date")};
+        auto to {argument (1, "to which date")};
+        no_more (2);
+        auto report {call ("GET", base () + "/reports/trial-balance?from=" + from +
+                                      "&to=" + to)};
+        if (raw (report))
+            return exit_ok;
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& row : list (report.json, "rows"))
+            rows.push_back ({text (row, "number"), text (row, "name"),
+                             text (row, "opening"), text (row, "debit"),
+                             text (row, "credit"), text (row, "closing")});
+        rows.push_back ({"", "", "", text (report.json, "debit"),
+                         text (report.json, "credit"), ""});
+        std::cout << "Trial balance " << text (report.json, "from") << " to "
+                  << text (report.json, "to") << ", "
+                  << text (report.json, "currency") << "\n\n";
+        table ({"Account", "Name", "Opening>", "Debit>", "Credit>", "Closing>"}, rows);
+        return exit_ok;
+    }
+
+    int report_ledger ()
+    {
+        auto account {account_id (argument (0, "which account"))};
+        auto from {argument (1, "from which date")};
+        auto to {argument (2, "to which date")};
+        no_more (3);
+        std::vector<std::vector<std::string>> rows;
+        std::string after;
+        json::value first;
+        while (true)
+        {
+            auto page {call ("GET", base () + "/reports/ledger?account=" + account +
+                                        "&from=" + from + "&to=" + to +
+                                        (after.empty () ? "" : "&after=" + after))};
+            raw (page);
+            if (first.is_null ())
+                first = page.json;
+            for (const auto& line : list (page.json, "lines"))
+                rows.push_back ({text (line, "date"),
+                                 text (line, "voucher").empty () ? "-"
+                                                                 : text (line, "voucher"),
+                                 text (line, "text"), text (line, "amount"),
+                                 text (line, "balance")});
+            after = text (page.json, "next");
+            if (after.empty ())
+                break;
+        }
+        if (m_json)
+            return exit_ok;
+        const auto& described {first.as_object ().at ("account")};
+        std::cout << text (described, "number") << " " << text (described, "name")
+                  << ", " << text (first, "from") << " to " << text (first, "to")
+                  << "\n\n";
+        rows.insert (rows.begin (), {"", "", "Opening balance", "", text (first, "opening")});
+        rows.push_back ({"", "", "Closing balance", "", text (first, "closing")});
+        table ({"Date", "Voucher", "Text", "Amount>", "Balance>"}, rows);
+        return exit_ok;
+    }
+
+    int events ()
+    {
+        no_more (0);
+        long remaining {has ("count") ? std::stol (option ("count")) : -1};
+        auto reply {m_client.stream (
+            base () + "/events",
+            [&] (const std::string& block)
+            {
+                std::string event, data;
+                std::istringstream lines {block};
+                std::string line;
+                while (std::getline (lines, line))
+                {
+                    if (line.rfind ("event:", 0) == 0)
+                        event = line.substr (line.find_first_not_of (' ', 6));
+                    else if (line.rfind ("data:", 0) == 0)
+                        data = line.substr (line.find_first_not_of (' ', 5));
+                }
+                if (event.empty ())
+                    return true; /* A heartbeat, or where the stream starts. */
+                if (m_json)
+                    std::cout << json::serialize (json::object {
+                                     {"event", event},
+                                     {"data", json::parse (data)}})
+                              << std::endl;
+                else if (event == "change")
+                {
+                    std::string resources;
+                    for (const auto& resource :
+                         list (json::parse (data), "resources"))
+                        resources += " " + std::string {resource.as_string ()};
+                    std::cout << "changed:" << resources << std::endl;
+                }
+                else
+                    std::cout << event << std::endl;
+                return remaining < 0 || --remaining > 0;
+            })};
+        if (!reply.ok ())
+            refuse (reply);
+        return exit_ok;
+    }
+
+    const po::variables_map& m_given;
+    std::vector<std::string> m_words;
+    bool m_json;
+    Client m_client;
+    std::string m_base;
+    size_t m_first = 0;
+    std::optional<json::value> m_accounts;
+};
+
+} // namespace
+
+int
+main (int argc, char** argv)
+{
+    po::options_description options;
+    auto value {[] { return po::value<std::string> (); }};
+    options.add_options ()
+        ("help,h", "")("version", "")("json", "")("yes,y", "")
+        ("server", value (), "")("connection-file", value (), "")
+        ("company", value (), "")("user", value (), "")("role", value (), "")
+        ("name", value (), "")("number", value (), "")("type", value (), "")
+        ("currency", value (), "")("parent", value (), "")
+        ("description", value (), "")("organisation-number", value (), "")
+        ("default-series", value (), "")("deferral", value (), "")
+        ("placeholder", value ()->implicit_value ("yes"), "")
+        ("hidden", value ()->implicit_value ("yes"), "")
+        ("posted", value ()->implicit_value ("yes"), "")
+        ("date", value (), "")("text", value (), "")("series", value (), "")
+        ("from", value (), "")("to", value (), "")("account", value (), "")
+        ("limit", value (), "")("all", "")("stdin", "")("reason", value (), "")
+        ("replace", "")("continuous", "")("result-account", value (), "")
+        ("equity-account", value (), "")("count", value (), "")
+        ("words", po::value<std::vector<std::string>> (), "");
+    po::positional_options_description positional;
+    positional.add ("words", -1);
+    po::variables_map given;
+    try
+    {
+        po::store (po::command_line_parser (argc, argv)
+                       .options (options)
+                       .positional (positional)
+                       .run (),
+                   given);
+        po::notify (given);
+    }
+    catch (const po::error& error)
+    {
+        std::cerr << "gcse: " << error.what () << " (gcse --help shows how.)\n";
+        return exit_usage;
+    }
+    if (given.count ("help"))
+    {
+        std::cout << usage_text;
+        return exit_ok;
+    }
+    if (given.count ("version"))
+    {
+        std::cout << "gcse (GnuCash SE) " << GCSE_VERSION << "\n";
+        return exit_ok;
+    }
+    try
+    {
+        std::vector<std::string> words;
+        if (given.count ("words"))
+            words = given["words"].as<std::vector<std::string>> ();
+        if (words.empty ())
+            wrong_use ("No command is given.");
+        Program program {given, std::move (words)};
+        return program.run ();
+    }
+    catch (const Failure& failure)
+    {
+        if (!failure.message.empty ())
+            std::cerr << "gcse: " << failure.message << "\n";
+        return failure.code;
+    }
+    catch (const std::exception& error)
+    {
+        std::cerr << "gcse: " << error.what () << "\n";
+        return exit_refused;
+    }
+}
