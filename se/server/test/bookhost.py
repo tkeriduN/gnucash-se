@@ -110,6 +110,10 @@ class BookHost:
 
     def run(self, *arguments, storage=True):
         """Run gcse-server to its end; (code, standard out, standard error)."""
+        # Where the system has no Swedish, every company is an English one;
+        # a test that names no language must not depend on which it is.
+        if arguments and arguments[0] in ("create", "serve") and "--language" not in arguments:
+            arguments = (*arguments, "--language", LANGUAGE)
         done = subprocess.run(
             [self.binary, *arguments],
             env=self.environment(storage),
@@ -120,8 +124,6 @@ class BookHost:
         return done.returncode, done.stdout, done.stderr
 
     def create(self, name="Testbolaget AB", *arguments):
-        if "--language" not in arguments:
-            arguments = (*arguments, "--language", LANGUAGE)
         code, out, error = self.run(
             "create", "--name", name, "--organisation-number", "556000-0000", *arguments
         )

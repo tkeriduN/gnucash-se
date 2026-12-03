@@ -80,8 +80,15 @@ dem ([design 08](design/08-bokvard-och-api.md), avsnitt 9):
 
 ```sh
 ../../util/se/future-env ctest -R "test-gcse-(http|server|contract|cli)" --output-on-failure
-../../util/se/future-env sh -c 'GCSE_TEST_LANGUAGE=en ctest -R test-gcse- --output-on-failure'
+../../util/se/future-env sh -c 'mkdir -p /tmp/no-locales &&
+    LOCPATH=/tmp/no-locales ctest -R test-gcse- --output-on-failure'      # som en maskin utan svenska
 ```
+
+Den andra raden är den som motsvarar upstreams arbetsflöden, som saknar svenska språkfiler: med en tom
+`LOCPATH` hittar varken testerna eller de processer de startar någon annan locale än `C.UTF-8`.
+`GCSE_TEST_LANGUAGE=en` räcker inte som kontroll: den väljer engelska i testerna, men en `gcse-server` som
+ett test startar utan `--language` hittar ändå svenskan i byggimagen. (2026-12-03 var fyra jobb röda av just
+det.) Kör raden före varje push.
 
 - `test-gcse-http` är gtest utan nätverk. De tre andra är Python och startar `gcse-server` som process på
   127.0.0.1 (containern har inget nätverk utåt, men loopback finns). `test-gcse-server` och `test-gcse-cli`
@@ -158,8 +165,8 @@ utvecklingsservern, bygge från tom katalog:
   PostgreSQL), `test-gcse-http` 20, `test-gcse-server` 26 och `test-gcse-cli` 6.
 - `test-gcse-core` och servertesterna körs som en bokvärd, på svenska och svensk tid. Saknar systemet svenska
   språkfiler körs de på engelska, om inte `GCSE_REQUIRE_SV` är satt. `GCSE_TEST_LANGUAGE=en` kör dem på
-  engelska även där svenska finns: kör båda vägarna före en push, eftersom upstreams arbetsflöden saknar
-  svenska språkfiler. `test-gcse-openapi` och `test-gcse-contract` hoppas över utan PyYAML och jsonschema, om
+  engelska även där svenska finns. Kör också testerna med en tom `LOCPATH` före en push (se "Bokvärden och
+  `gcse`" ovan), eftersom upstreams arbetsflöden saknar svenska språkfiler. `test-gcse-openapi` och `test-gcse-contract` hoppas över utan PyYAML och jsonschema, om
   inte `GCSE_REQUIRE_CONTRACT` är satt. Byggimagen har båda.
 
 ### Med GTK (till och med 2026-11-27)
