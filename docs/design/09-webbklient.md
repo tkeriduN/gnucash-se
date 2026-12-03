@@ -1,7 +1,8 @@
 # Design 09 – webbklienten
 
-Status: **utkast 2026-12-03** (steg 5 i [färdplanen](../fardplan.md)). Avsnitt 3 (bokvärdens del) byggs i
-grenen `feat/web-session`; resten byggs i grenarna i avsnitt 9 och granskas av Isak efter den andra. Bygger på
+Status: **utkast 2026-12-03** (steg 5 i [färdplanen](../fardplan.md)). Avsnitt 3 (bokvärdens del) är byggt i
+grenen `feat/web-session` (3.3 säger hur); resten byggs i grenarna i avsnitt 9 och granskas av Isak efter den
+andra. Bygger på
 [design 05](05-serverarkitektur.md), avsnitt 4, och [design 08](08-bokvard-och-api.md).
 
 ## 1. Vad steget bygger
@@ -104,6 +105,29 @@ En webbläsare kan inte visa en token ur en fil. I lokalt läge byter den i stä
   när bokvärden startas om; klienten visar då att sessionen är slut och behåller ett påbörjat utkast (4.4).
 - Sessionsanropen besvaras utan motorn och innan företaget är inläst, så att klienten är framme direkt och
   kan visa att boken läses in (kravet på högst 3 sekunder, design 05).
+
+### 3.3 Som byggt (gren A1)
+
+| Del | Var |
+|---|---|
+| Statiska filer | `se/server/static.hpp/.cpp` (`StaticFiles`), inläst av `main.cpp` vid `--web-root`; kroken i `App::prepare` (`se/server/app.cpp`) direkt efter kontrollen av `Host` och `Origin` |
+| Sessioner | `se/server/session.hpp/.cpp` (`Sessions`, med injicerbar klocka för testerna); inloggningssätten (`Login`: gateway, token, webbläsare) avgörs på ett ställe i `App::prepare` |
+| API | Fyra anrop i `se/api/openapi.yaml` (nu 35) och scheman `Session`, `SessionCode`, `NewSessionCode`, `SessionRequest`; parametern `X-GCSE-CSRF` |
+| `gcse open` | `se/cli/gcse.cpp`: öppnar med `xdg-open` där det finns en skärm, annars (och med `--print`) skrivs adressen ut och koden gäller i fem minuter |
+
+- `POST /session/codes` och `POST /session` svarar 201. Reglerna "det som skapar tar `Idempotency-Key`" och
+  "det som ändrar tar `If-Match`" gäller resurser i ett företags bok (`/companies/…`), inte sessionen;
+  kontrollen av beskrivningen (`check-openapi.py`) säger nu det.
+- Nya felkoder: `session.code-invalid` (401; koden är fel, använd eller för gammal), `session.ended` (401;
+  kakan pekar på en session som inte finns längre), `session.csrf` (403; CSRF-värdet saknas eller är fel) och
+  `session.unavailable` (404; bokvärden serverar ingen webbklient). `request.origin` (403) ges också när en
+  ändring med kaka saknar `Origin` eller har `Sec-Fetch-Site` annat än `same-origin`.
+- Bara token-innehavaren får begära koder; en webbläsarsession kan inte skapa fler sessioner.
+- En adress med `..` eller `//` ger 404 också när den saknar filändelse, i stället för klientens sida.
+- Alla svar, även API:ts, bär nu `Cross-Origin-Resource-Policy: same-origin`.
+- Tester: `test-gcse-http` 27 testfall (sju nya: filer, kontroll av `gcse-web.json`, sessionslagret, och fyra
+  med en webbläsare mot kärnan), `test-gcse-server` 33 (sju nya mot processen), `test-gcse-contract` utför
+  alla 35 anrop, `test-gcse-cli` provar `gcse open`.
 
 ## 4. Webbprojektet (`se/web/`)
 

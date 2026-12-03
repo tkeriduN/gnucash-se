@@ -233,7 +233,8 @@ engelska där systemet saknar svenska språkfiler. Forkens eget arbetsflöde kr�
 
 ## 7. Det som inte ingår, och skulder
 
-- Webbläsarinloggning i lokalt läge (engångskod till kaka) och statiska filer: steg 5.
+- Webbläsarinloggning i lokalt läge (engångskod till kaka) och statiska filer: steg 5, byggt 2026-12-03
+  ([design 09](09-webbklient.md), avsnitt 3). API:t har därmed 35 anrop.
 - Konton, sessioner, API-nycklar, lås per företag, start och stopp av bokvärdar: steg 6.
 - Närvaro och konfliktvisning i webbklienten: steg 13. Windows och macOS: steg 15.
 - **Idempotens överlever inte en omstart.** Nycklarna ligger i minnet. En krasch mellan att ett kommando har
