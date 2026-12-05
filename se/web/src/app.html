@@ -1,0 +1,24 @@
+<!doctype html>
+<!--
+SPDX-License-Identifier: AGPL-3.0-or-later
+SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+-->
+<html lang="sv">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="text-scale" content="scale" />
+		<meta name="color-scheme" content="light dark" />
+		<!-- Before the first paint: the theme and the language that the
+		     user chose last time. A file of its own, since the server's
+		     content security policy lets no script in that is written
+		     into the page. Not a module, and not deferred. -->
+		<script src="%sveltekit.assets%/theme.js"></script>
+		<link rel="icon" href="%sveltekit.assets%/favicon.svg" type="image/svg+xml" />
+		<title>GnuCash SE</title>
+		%sveltekit.head%
+	</head>
+	<body data-sveltekit-preload-data="hover">
+		<div class="contents">%sveltekit.body%</div>
+	</body>
+</html>

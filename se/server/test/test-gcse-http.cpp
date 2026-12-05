@@ -1357,6 +1357,9 @@ TEST (Http, StaticFiles)
     EXPECT_EQ (header_of (index, "Cache-Control"), "no-cache");
     EXPECT_EQ (header_of (index, "Referrer-Policy"), "no-referrer");
     EXPECT_EQ (header_of (index, "Cross-Origin-Opener-Policy"), "same-origin");
+    EXPECT_EQ (header_of (index, "X-Frame-Options"), "DENY");
+    EXPECT_NE (header_of (index, "Permissions-Policy").find ("camera=()"),
+               std::string::npos);
     auto policy {header_of (index, "Content-Security-Policy")};
     EXPECT_EQ (policy,
                "default-src 'self'; script-src 'self'; style-src 'self'; "
@@ -1812,6 +1815,29 @@ TEST_F (BrowserTest, OtherPagesCannotUseTheSession)
     EXPECT_EQ (browser ("PUT", "/vouchers/x", "{}", {{"x-gcse-csrf", ""}}).status (),
                403);
     EXPECT_EQ (browser ("GET", "/accounts").items ().size (), 6U);
+
+    /* A page of another site is refused whatever it asks, reading too,
+     * and before anything is said about a login. A request that a person
+     * typed, or that no browser made, says "none" or nothing. */
+    for (auto site : {"cross-site", "same-site"})
+    {
+        auto reading {browser ("GET", "/accounts", "", {{"sec-fetch-site", site}})};
+        EXPECT_EQ (reading.status (), 403) << site;
+        EXPECT_EQ (reading.code (), "request.origin") << site;
+        EXPECT_EQ (browser ("GET", "/api/v1/session", "",
+                            {{"sec-fetch-site", site}, {"cookie", "x=y"}})
+                       .status (), 403) << site;
+    }
+    EXPECT_EQ (browser ("GET", "/accounts", "", {{"sec-fetch-site", "none"}})
+                   .status (), 200);
+    EXPECT_EQ (tcp ("GET", "/accounts", {{"authorization", "Bearer " + token},
+                                         {"sec-fetch-site", "cross-site"}})
+                   .status (), 403);
+    /* The client itself may be opened from anywhere: by a link, say. */
+    auto opened {request ("GET", "/api/v1/health", "",
+                          {{"host", authority}, {"sec-fetch-site", "cross-site"}})};
+    opened.path = "/";
+    EXPECT_EQ (m_app->handle (opened, *m_company).status, 200);
 
     /* The same request from the book host's own page goes through. */
     EXPECT_EQ (browser ("POST", "/accounts", other,

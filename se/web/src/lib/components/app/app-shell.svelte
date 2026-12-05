@@ -1,0 +1,188 @@
+<!--
+SPDX-License-Identifier: AGPL-3.0-or-later
+SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+The frame around every view of a company: the sidebar with the views, the
+header with search, and who is logged in.
+-->
+<script lang="ts">
+	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
+	import LogOutIcon from '@lucide/svelte/icons/log-out';
+	import SearchIcon from '@lucide/svelte/icons/search';
+	import UserIcon from '@lucide/svelte/icons/user';
+	import type { Snippet } from 'svelte';
+	import { page } from '$app/state';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import { Kbd } from '#lib/components/ui/kbd/index.js';
+	import * as Sidebar from '#lib/components/ui/sidebar/index.js';
+	import { company } from '#lib/company.svelte.js';
+	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { session } from '#lib/session.svelte.js';
+	import CommandPalette from './command-palette.svelte';
+	import { destinations as allDestinations } from './nav.js';
+	import PreferencesMenu from './preferences-menu.svelte';
+	import ShortcutsDialog from './shortcuts-dialog.svelte';
+
+	let { companyId, children }: { companyId: string; children: Snippet } = $props();
+
+	const t = $derived(i18n.t);
+	const destinations = $derived(
+		allDestinations(companyId).filter(
+			(destination) => !destination.permission || session.can(destination.permission)
+		)
+	);
+	/* The view that is shown: the longest address that the page's begins with. */
+	const current = $derived(
+		destinations
+			.filter(
+				(destination) =>
+					page.url.pathname === destination.href ||
+					page.url.pathname.startsWith(destination.href + '/')
+			)
+			.sort((a, b) => b.href.length - a.href.length)[0]?.id
+	);
+
+	let sidebarOpen = $state(readSidebar());
+	let paletteOpen = $state(false);
+	let shortcutsOpen = $state(false);
+
+	function readSidebar(): boolean {
+		try {
+			return localStorage.getItem('gcse-sidebar') !== 'false';
+		} catch {
+			return true;
+		}
+	}
+
+	function onkeydown(event: KeyboardEvent) {
+		if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+		if (event.key === 'k') {
+			event.preventDefault();
+			paletteOpen = !paletteOpen;
+		} else if (event.key === '/') {
+			event.preventDefault();
+			shortcutsOpen = !shortcutsOpen;
+		}
+	}
+</script>
+
+<svelte:window {onkeydown} />
+
+<Sidebar.Provider bind:open={sidebarOpen}>
+	<Sidebar.Root collapsible="icon">
+		<Sidebar.Header>
+			<div class="flex flex-col gap-0.5 px-2 py-1 group-data-[collapsible=icon]:hidden">
+				<span class="text-xs text-muted-foreground">{t.app.name}</span>
+				<span class="truncate text-sm font-semibold">{company.info?.name ?? t.app.loading}</span>
+			</div>
+		</Sidebar.Header>
+		<Sidebar.Content>
+			<Sidebar.Group>
+				<Sidebar.GroupContent>
+					<nav aria-label={t.nav.main}>
+						<Sidebar.Menu>
+							{#each destinations as destination (destination.id)}
+								{@const Icon = destination.icon}
+								<Sidebar.MenuItem>
+									<Sidebar.MenuButton
+										isActive={current === destination.id}
+										tooltipContent={destination.label(t)}
+									>
+										{#snippet child({ props })}
+											<!-- eslint-disable svelte/no-navigation-without-resolve -- resolved in nav.ts -->
+											<a
+												href={destination.href}
+												{...props}
+												aria-current={current === destination.id ? 'page' : undefined}
+											>
+												<Icon aria-hidden="true" />
+												<span>{destination.label(t)}</span>
+											</a>
+											<!-- eslint-enable svelte/no-navigation-without-resolve -->
+										{/snippet}
+									</Sidebar.MenuButton>
+								</Sidebar.MenuItem>
+							{/each}
+						</Sidebar.Menu>
+					</nav>
+				</Sidebar.GroupContent>
+			</Sidebar.Group>
+		</Sidebar.Content>
+		<Sidebar.Footer>
+			{#if company.server}
+				<!-- Whoever uses the program over a network is offered its source
+				     (AGPL, section 13). -->
+				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- another site -->
+				<a
+					class="flex items-center gap-1.5 px-2 py-1 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden hover:text-foreground"
+					href={company.server.source}
+					rel="noreferrer external"
+				>
+					<ExternalLinkIcon class="size-3" aria-hidden="true" />
+					{t.app.source} · {company.server.version}
+				</a>
+			{/if}
+			<!-- eslint-disable svelte/no-navigation-without-resolve -- a file, not a view -->
+			<a
+				class="px-2 pb-1 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden hover:text-foreground"
+				href="/third-party-notices.txt"
+			>
+				{t.app.notices}
+			</a>
+			<!-- eslint-enable svelte/no-navigation-without-resolve -->
+		</Sidebar.Footer>
+		<Sidebar.Rail />
+	</Sidebar.Root>
+	<Sidebar.Inset>
+		<header
+			class="sticky top-0 z-10 flex h-12 shrink-0 items-center gap-2 border-b bg-background/95 px-3"
+		>
+			<Sidebar.Trigger />
+			<Button
+				variant="outline"
+				size="sm"
+				class="w-64 justify-start gap-2 text-muted-foreground max-sm:w-auto"
+				onclick={() => (paletteOpen = true)}
+			>
+				<SearchIcon aria-hidden="true" />
+				<span class="max-sm:sr-only">{t.palette.open}</span>
+				<Kbd class="ml-auto max-sm:hidden">Ctrl K</Kbd>
+			</Button>
+			<div class="ml-auto flex items-center gap-1">
+				<PreferencesMenu />
+				<DropdownMenu.Root>
+					<DropdownMenu.Trigger>
+						{#snippet child({ props })}
+							<Button {...props} variant="ghost" size="sm" class="gap-2">
+								<UserIcon aria-hidden="true" />
+								<span class="max-sm:sr-only">{session.user}</span>
+							</Button>
+						{/snippet}
+					</DropdownMenu.Trigger>
+					<DropdownMenu.Content align="end" class="w-56">
+						<DropdownMenu.Group>
+							<DropdownMenu.Label>
+								<span class="block text-xs font-normal text-muted-foreground">
+									{t.session.signedInAs}
+								</span>
+								{session.user} · {t.session.roles[session.role]}
+							</DropdownMenu.Label>
+						</DropdownMenu.Group>
+						<DropdownMenu.Separator />
+						<DropdownMenu.Item onSelect={() => session.signOut()}>
+							<LogOutIcon aria-hidden="true" />
+							{t.session.signOut}
+						</DropdownMenu.Item>
+					</DropdownMenu.Content>
+				</DropdownMenu.Root>
+			</div>
+		</header>
+		<main id="main" tabindex="-1" class="flex-1 p-4 outline-none md:p-6">
+			{@render children()}
+		</main>
+	</Sidebar.Inset>
+</Sidebar.Provider>
+
+<CommandPalette bind:open={paletteOpen} {destinations} onShortcuts={() => (shortcutsOpen = true)} />
+<ShortcutsDialog bind:open={shortcutsOpen} />

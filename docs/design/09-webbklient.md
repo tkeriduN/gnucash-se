@@ -1,8 +1,8 @@
 # Design 09 – webbklienten
 
-Status: **utkast 2026-12-03** (steg 5 i [färdplanen](../fardplan.md)). Avsnitt 3 (bokvärdens del) är byggt i
-grenen `feat/web-session` (3.3 säger hur); resten byggs i grenarna i avsnitt 9 och granskas av Isak efter den
-andra. Bygger på
+Status: **utkast 2026-12-03** (steg 5 i [färdplanen](../fardplan.md)). Byggt hittills: bokvärdens del
+(`feat/web-session`, avsnitt 3.3) och stommen med designsystem, inloggning och skal (`feat/web-foundation`,
+avsnitt 5.3). Här granskar Isak utseende och skiss; därefter byggs resten enligt avsnitt 9. Bygger på
 [design 05](05-serverarkitektur.md), avsnitt 4, och [design 08](08-bokvard-och-api.md).
 
 ## 1. Vad steget bygger
@@ -198,15 +198,57 @@ Unlicense). Skriptet skriver också `THIRD-PARTY-NOTICES`. Licenstexterna ligger
 - Egna designtokens (CSS-variabler) för färg, typografi, avstånd och täthet. Bokföring är tabeller och
   siffror: tätt men luftigt nog att läsa, tabellsiffror (`font-variant-numeric: tabular-nums`), belopp
   högerställda.
-- Ljust och mörkt läge; systemets val är utgångsläget. Temat sätts av ett litet skript i egen fil före första
-  målningen (inget inbäddat skript, för policyn i 3.1).
+- Ljust och mörkt läge; systemets val är utgångsläget. Färgerna är par (`light-dark()`), och sidan följer
+  `color-scheme`; ett eget val ligger i `<meta name="color-scheme">` och sätts av ett litet skript i egen fil
+  före första målningen (inget inbäddat skript, för policyn i 3.1). Ingen klass sätts av skript, så sidan är
+  rätt även innan skripten har körts.
 - Inter, självhostad. Lucide-ikoner. Inga resurser hämtas från andra servrar.
 - WCAG 2.2 AA: kontrast, synligt fokus som inte skyms av klistrade rubriker, tryckytor minst 24 px,
   `prefers-reduced-motion`, `forced-colors`. Varje vy kontrolleras med axe i testerna.
 - **Tangentbordet först.** Allt går att göra utan mus. Kommandopalett (Ctrl+K) för att gå till en vy eller
-  utföra en åtgärd, och en hjälpruta (`?`) med kortkommandona. Inga kortkommandon på en ensam bokstav.
+  utföra en åtgärd, och en hjälpruta (Ctrl+/) med kortkommandona. Inga kortkommandon på en ensam tangent: en
+  sådan skulle slå till medan någon skriver eller talar till datorn.
 - **Provsidan** `/dev/components` visar varje komponent i båda teman och på båda språken. Den är underlaget
   för Isaks granskning och för skärmbilderna.
+
+### 5.3 Som byggt (gren A2)
+
+| Del | Var |
+|---|---|
+| Stomme | `se/web/`: SvelteKit 3.4, Svelte 5.60, Vite 8, Tailwind 4.3, TypeScript 6.0 (projektmallens val; `openapi-typescript` 7 anger TypeScript 5 som sitt krav men körs här med projektets), allt med exakta versioner i `package.json` |
+| Designsystem | `src/routes/layout.css` (tokens), 25 komponenter ur shadcn-svelte 1.8 (förinställningen "nova", tät) under `src/lib/components/ui/`, Inter, Lucide |
+| Språk, tema | `src/lib/i18n/` (`sv.ts`, `en.ts`), `src/lib/theme.svelte.ts`, `static/theme.js` |
+| Datalager, session | `src/lib/api/client.ts`, `src/lib/session.svelte.ts`, `src/lib/company.svelte.ts` |
+| Skal | `src/lib/components/app/`: sidofält, kommandopalett (Ctrl+K), tangentbordshjälp (Ctrl+/), meny för tema och språk, inloggningssida |
+| Vyer | `/` (vidare till företaget), `/c/[company]` (översikt), platshållare för kontoplan och verifikationer, `/dev/components` (provsidan) |
+| Byggmiljö | imagen `gnucash-future-web` (`util/se/containers/future-web/`: Node 24.21, Playwright 1.65 med Chromium), `util/se/web-env`, `util/se/web-preview` |
+| CI | jobben "GnuCash SE web client" och "GnuCash SE web client in a browser" i `se-ci.yml` |
+
+- **Det som kopierades in ändrades på fyra ställen:** fasta engelska texter ("Close", "Toggle Sidebar") tas ur
+  språkkatalogerna; sidofältet minns sitt läge i `localStorage` i stället för i en kaka (som annars skulle
+  skickas till servern); sidofältets innehållsyta är inte längre ett `<main>` (vyn är det); och
+  kommandopalettens namn ligger inne i dialogen. Biblioteket `mode-watcher` används inte; temat sköts enligt
+  5.2.
+- **Menyn för tema och språk stannar öppen** efter ett val, så att båda kan ställas in i ett svep.
+- **Innehållspolicyn i praktiken:** ett inbäddat skript (SvelteKits start) släpps in genom sin kontrollsumma,
+  och `style`-attribut tillåts (`style-src-attr 'unsafe-inline'`), eftersom komponenterna sätter mått och
+  lägen på elementen. Stilmallar och skript i övrigt bara från servern själv. Inga brott mot policyn i
+  testerna.
+- **Härdning i bokvärden som följde med:** API-anrop med `Sec-Fetch-Site` annat än `same-origin` eller `none`
+  nekas (403) innan någon inloggning prövas, vad de än gäller; statiska svar bär `X-Frame-Options: DENY` och
+  en `Permissions-Policy` som stänger av kamera, mikrofon, plats, betalning och USB.
+- **Licenskontrollen:** 291 paket i det låsta trädet, alla på listan (227 MIT, 24 Apache-2.0, 14 MPL-2.0,
+  10 ISC, 8 BSD-2-Clause, 3 BlueOak-1.0.0, 2 BSD-3-Clause, och ett vardera av OFL-1.1, Python-2.0, 0BSD och
+  "MIT OR CC0-1.0"). Ett paket, `svelte-toolbelt`, anger ingen licens i `package.json`; det levereras med
+  MIT-licensens text och är kontrollerat för hand. `THIRD-PARTY-NOTICES` och Inters licens följer med den
+  byggda klienten.
+- **Tester:** 83 enhetstester (bland annat att språken har samma texter och att varje felkod i serverns
+  källkod har en text på båda språken) och 11 tester i Chromium mot en riktig bokvärd: inloggning med
+  engångskod, utloggning, en session som servern inte längre känner, tangentbordet, tema och språk,
+  provsidan i fyra kombinationer. Varje test kontrolleras med axe (WCAG 2.2 AA) och faller på brott mot
+  innehållspolicyn.
+- **Inte gjort än:** utvecklingsserver med snabb omladdning (Vite) mot en bokvärd; i dag byggs klienten och
+  serveras av `gcse-server`.
 
 ## 6. Vyer i 5a
 

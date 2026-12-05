@@ -1305,6 +1305,15 @@ App::prepare (const Request& request) const
     }
     if (request.path.compare (0, api_root.size (), api_root) != 0)
         return fail (404, "not-found", "There is nothing at this address.");
+    /* A browser says where a request comes from. The API is asked by the
+     * book host's own page or by a program that is no browser (which
+     * says nothing); a page of another site is refused before anything
+     * is said about who is logged in. */
+    if (auto site {request.header ("sec-fetch-site")};
+        !request.local_socket && site && *site != "same-origin" &&
+        *site != "none")
+        return fail (403, "request.origin",
+                     "Requests from other sites are not taken.");
     auto path {split_path (request.path.substr (api_root.size ()))};
 
     const Route* route = nullptr;
