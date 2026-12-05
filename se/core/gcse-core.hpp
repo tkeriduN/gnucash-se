@@ -237,6 +237,46 @@ struct VoucherQuery
     bool descending = false; ///< The latest first; the cursor goes on that way.
 };
 
+/* --- Voucher templates ------------------------------------------------ */
+
+/** One line of a voucher template. @a share says where the line gets its
+ *  amount when the template is used with an amount: "amount" (@a value,
+ *  always the same), "percent" (@a value percent of the amount) or "rest"
+ *  (what the other lines leave, on the side that makes the voucher
+ *  balance). @a side is "debit" or "credit"; a rest line has none.
+ *  @a value is a positive decimal number; a rest line has none. */
+struct TemplateLine
+{
+    std::string account;
+    std::string side;
+    std::string share;
+    std::string value;
+    std::string text;
+    /* Filled in when read, ignored when written: */
+    std::string account_number;
+    std::string account_name;
+};
+
+/** A voucher to start from. It has at least two lines and at most
+ *  Company::most_template_lines, exactly one of them a rest line. */
+struct NewVoucherTemplate
+{
+    std::string name;        ///< At most 60 characters; no two are the same.
+    std::string text;        ///< The text of the voucher.
+    std::string series;      ///< Empty: the series that is the default then.
+    std::vector<TemplateLine> lines;
+};
+
+struct VoucherTemplate
+{
+    std::string id;
+    std::string name;
+    std::string text;
+    std::string series;
+    std::vector<TemplateLine> lines;
+    std::string etag;
+};
+
 /* --- Posting, correcting, fiscal years -------------------------------- */
 
 struct LockGroup
@@ -413,6 +453,8 @@ public:
     Result<Account> update_account (const std::string& id,
                                     const AccountChange& change,
                                     const std::string& etag);
+    /** Refused for an account that has accounts under it, vouchers, or a
+     *  voucher template that uses it. */
     Result<void> delete_account (const std::string& id, const std::string& etag);
 
     Result<Voucher> create_voucher (const NewVoucher& voucher);
@@ -423,6 +465,18 @@ public:
                                     const NewVoucher& voucher,
                                     const std::string& etag);
     Result<void> delete_voucher (const std::string& id, const std::string& etag);
+
+    static constexpr size_t most_template_lines = 40;
+
+    /** The company's voucher templates, by name. */
+    Result<std::vector<VoucherTemplate>> templates () const;
+    Result<VoucherTemplate> voucher_template (const std::string& id) const;
+    Result<VoucherTemplate> create_template (const NewVoucherTemplate& made);
+    Result<VoucherTemplate> update_template (const std::string& id,
+                                             const NewVoucherTemplate& made,
+                                             const std::string& etag);
+    Result<void> delete_template (const std::string& id,
+                                  const std::string& etag);
 
     Result<LockPlan> plan_lock (const std::string& date) const;
     /** @a plan_etag is the etag of the plan for the same date. */

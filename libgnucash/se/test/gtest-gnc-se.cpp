@@ -1262,6 +1262,92 @@ TEST_F (SeHistoryTest, settings_are_recorded_when_they_change)
     EXPECT_TRUE (gnc_se_verify (m_book).empty ());
 }
 
+TEST_F (SeHistoryTest, templates_are_kept_and_recorded_by_name)
+{
+    EXPECT_TRUE (gnc_se_book_get_templates (m_book).empty ());
+    auto rent {gnc_se_book_set_template (m_book, "", "Hyra", "1;Hyra;;")};
+    ASSERT_EQ (rent.size (), 32u);
+    auto wages {gnc_se_book_set_template (m_book, "", "Löner åäö", "1;;L;")};
+    ASSERT_EQ (wages.size (), 32u);
+    EXPECT_NE (rent, wages);
+
+    /* Refused: no name, another one's name, a line break, an identity
+     * that leads nowhere, and more than a slot holds. */
+    EXPECT_EQ (gnc_se_book_set_template (m_book, "", "", "1;;;"), "");
+    EXPECT_EQ (gnc_se_book_set_template (m_book, "", "Hyra", "1;;;"), "");
+    EXPECT_EQ (gnc_se_book_set_template (m_book, wages, "Hyra", "1;;;"), "");
+    EXPECT_EQ (gnc_se_book_set_template (m_book, "", "Två\nrader", "1;;;"), "");
+    EXPECT_EQ (gnc_se_book_set_template (m_book, "", "Tabb", "1;\t;;"), "");
+    EXPECT_EQ (gnc_se_book_set_template (m_book, std::string (32, '0'), "Ny",
+                                         "1;;;"), "");
+    EXPECT_EQ (gnc_se_book_set_template (m_book, "not-an-id", "Ny", "1;;;"), "");
+    EXPECT_EQ (gnc_se_book_set_template (
+                   m_book, "", "Stor",
+                   std::string (GNC_SE_TEMPLATE_MOST_BYTES - 3, 'x')), "");
+    EXPECT_EQ (gnc_se_book_set_template (
+                   m_book, "", "Stor",
+                   std::string (GNC_SE_TEMPLATE_MOST_BYTES - 4, 'x')).size (),
+               32u);
+
+    auto all {gnc_se_book_get_templates (m_book)};
+    ASSERT_EQ (all.size (), 3u);
+    auto one {gnc_se_book_get_template (m_book, wages)};
+    ASSERT_TRUE (one);
+    EXPECT_EQ (one->id, wages);
+    EXPECT_EQ (one->name, "Löner åäö");
+    EXPECT_EQ (one->body, "1;;L;");
+    EXPECT_FALSE (gnc_se_book_get_template (m_book, std::string (32, '0')));
+
+    /* The same again is no change; a new body and a new name are. */
+    EXPECT_EQ (gnc_se_book_set_template (m_book, rent, "Hyra", "1;Hyra;;"), rent);
+    EXPECT_EQ (gnc_se_book_set_template (m_book, rent, "Hyra", "1;Lokalhyra;;"),
+               rent);
+    EXPECT_EQ (gnc_se_book_set_template (m_book, rent, "Lokalhyra",
+                                         "1;Lokalhyra;;"), rent);
+    EXPECT_EQ (gnc_se_book_get_template (m_book, rent)->name, "Lokalhyra");
+    EXPECT_EQ (gnc_se_book_get_template (m_book, rent)->body, "1;Lokalhyra;;");
+
+    EXPECT_TRUE (gnc_se_book_remove_template (m_book, wages));
+    EXPECT_FALSE (gnc_se_book_remove_template (m_book, wages));
+    EXPECT_FALSE (gnc_se_book_get_template (m_book, wages));
+    EXPECT_EQ (gnc_se_book_get_templates (m_book).size (), 2u);
+
+    /* The history says that there was a template and what it was called,
+     * not what was in it. */
+    auto events {recorded ()};
+    ASSERT_EQ (events.size (), 6u);
+    for (const auto& event : events)
+    {
+        EXPECT_EQ (event.type, "settings");
+        EXPECT_EQ (event.text.find ("1;"), std::string::npos) << event.text;
+    }
+    EXPECT_NE (events[0].text.find ("\"Hyra\""), std::string::npos);
+    EXPECT_NE (events[1].text.find ("Löner åäö"), std::string::npos);
+    EXPECT_NE (events[2].text.find ("Stor"), std::string::npos);
+    EXPECT_NE (events[3].text.find ("\"Hyra\""), std::string::npos);
+    EXPECT_NE (events[4].text.find ("Lokalhyra"), std::string::npos);
+    EXPECT_NE (events[4].text.find ("\"Hyra\""), std::string::npos);
+    EXPECT_NE (events[5].text.find ("Löner åäö"), std::string::npos);
+    EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+}
+
+TEST_F (SeTest, a_book_takes_only_so_many_templates)
+{
+    for (size_t i = 0; i < GNC_SE_MOST_TEMPLATES; ++i)
+        ASSERT_EQ (gnc_se_book_set_template (m_book, "",
+                                             "Mall " + std::to_string (i),
+                                             "1;;;").size (), 32u) << i;
+    EXPECT_EQ (gnc_se_book_set_template (m_book, "", "En till", "1;;;"), "");
+    auto all {gnc_se_book_get_templates (m_book)};
+    ASSERT_EQ (all.size (), GNC_SE_MOST_TEMPLATES);
+    /* One of them can still be changed, and removing one makes room. */
+    EXPECT_EQ (gnc_se_book_set_template (m_book, all[0].id, all[0].name,
+                                         "1;x;;"), all[0].id);
+    EXPECT_TRUE (gnc_se_book_remove_template (m_book, all[1].id));
+    EXPECT_EQ (gnc_se_book_set_template (m_book, "", "En till", "1;;;").size (),
+               32u);
+}
+
 TEST_F (SeHistoryTest, a_correction_is_recorded_with_its_signature)
 {
     ASSERT_TRUE (gnc_se_correct (m_first, date (2025, 2, 10), "IA",
@@ -2014,6 +2100,44 @@ TEST_P (SeFileTest, a_command_is_stored_as_a_whole_or_not_at_all)
 
     /* XML stores nothing until the whole file is saved. */
     EXPECT_EQ (count (), sql ? 5u : 3u);
+}
+
+/* A template is one slot of the book: as long as a slot gets, with
+ * spaces and letters outside ASCII, and gone when it is removed. */
+TEST_P (SeFileTest, templates_survive_save_and_load)
+{
+    add_january ();
+    std::string body {"1;Hyra  januari, två blanksteg;A;"};
+    const std::string line {
+        "0123456789abcdef0123456789abcdef|D|p|12.5|Lokal åäö;"};
+    while (body.size () + line.size () + 11 <= GNC_SE_TEMPLATE_MOST_BYTES)
+        body += line;
+    auto large {gnc_se_book_set_template (m_book, "", "Hyra och el", body)};
+    ASSERT_EQ (large.size (), 32u);
+    auto small {gnc_se_book_set_template (m_book, "", "12:34", "1;;;")};
+    ASSERT_EQ (small.size (), 32u);
+    ASSERT_NO_FATAL_FAILURE (save_and_reopen ());
+
+    auto all {gnc_se_book_get_templates (m_book)};
+    ASSERT_EQ (all.size (), 2u);
+    auto read {gnc_se_book_get_template (m_book, large)};
+    ASSERT_TRUE (read);
+    EXPECT_EQ (read->name, "Hyra och el");
+    EXPECT_EQ (read->body, body);
+    /* A name with a colon in it is told from the length before it. */
+    read = gnc_se_book_get_template (m_book, small);
+    ASSERT_TRUE (read);
+    EXPECT_EQ (read->name, "12:34");
+    EXPECT_EQ (read->body, "1;;;");
+
+    ASSERT_TRUE (gnc_se_book_remove_template (m_book, large));
+    ASSERT_EQ (gnc_se_book_set_template (m_book, small, "12:34", "1;x;;"), small);
+    ASSERT_NO_FATAL_FAILURE (reopen ());
+    all = gnc_se_book_get_templates (m_book);
+    ASSERT_EQ (all.size (), 1u);
+    EXPECT_EQ (all[0].id, small);
+    EXPECT_EQ (all[0].body, "1;x;;");
+    EXPECT_TRUE (gnc_se_verify (m_book).empty ());
 }
 
 INSTANTIATE_TEST_SUITE_P (Backends, SeFileTest,

@@ -32525,3 +32525,20 @@ msgstr "Inställningen %s är nu ”%s”."
 #, c-format
 msgid "The scheduled transaction \"%s\" for %s falls in a locked period and was not created. Enter it by hand in an open period and skip this occurrence."
 msgstr "Den schemalagda transaktionen ”%s” för %s hamnar i en låst period och skapades inte. Registrera den för hand i en öppen period och hoppa över den här förekomsten."
+
+#, c-format
+msgid "The voucher template \"%s\" was added."
+msgstr "Konteringsmallen ”%s” lades till."
+
+#. Translators: the first %s is the new name of a voucher template, the second the name it had.
+#, c-format
+msgid "The voucher template \"%s\" was changed; it was called \"%s\"."
+msgstr "Konteringsmallen ”%s” ändrades; den hette ”%s”."
+
+#, c-format
+msgid "The voucher template \"%s\" was changed."
+msgstr "Konteringsmallen ”%s” ändrades."
+
+#, c-format
+msgid "The voucher template \"%s\" was removed."
+msgstr "Konteringsmallen ”%s” togs bort."

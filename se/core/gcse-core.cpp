@@ -198,6 +198,150 @@ private:
     GChecksum* m_sum;
 };
 
+/* --- How a voucher template is stored --------------------------------- */
+
+/* The engine keeps a template's name and a text of the program's own.
+ * The text is "1;" (the format), the voucher's text, ";", the series,
+ * ";", and for each line account, side (D, C or -), share (a, p or r),
+ * value and text with "|" between them and ";" after. In the texts "%",
+ * ";", "|" and control characters are written as "%" and two hexadecimal
+ * digits, so the whole holds no control character and ends with ";". */
+const char* const template_format = "1";
+
+std::string
+escape_field (const std::string& field)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    std::string escaped;
+    for (unsigned char c : field)
+        if (c == '%' || c == ';' || c == '|' || c < 0x20 || c == 0x7f)
+        {
+            escaped += '%';
+            escaped += digits[c >> 4];
+            escaped += digits[c & 15];
+        }
+        else
+            escaped += static_cast<char> (c);
+    return escaped;
+}
+
+std::string
+unescape_field (const std::string& field)
+{
+    auto digit {[] (char c) -> int
+                {
+                    if (c >= '0' && c <= '9') return c - '0';
+                    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+                    return -1;
+                }};
+    std::string plain;
+    for (size_t i = 0; i < field.size (); ++i)
+    {
+        int high = -1, low = -1;
+        if (field[i] == '%' && i + 2 < field.size () &&
+            (high = digit (field[i + 1])) >= 0 &&
+            (low = digit (field[i + 2])) >= 0)
+        {
+            plain += static_cast<char> (high * 16 + low);
+            i += 2;
+        }
+        else
+            plain += field[i];
+    }
+    return plain;
+}
+
+std::vector<std::string>
+split_fields (const std::string& text, char separator)
+{
+    std::vector<std::string> fields;
+    size_t start = 0;
+    for (auto end = text.find (separator); end != std::string::npos;
+         end = text.find (separator, start))
+    {
+        fields.push_back (text.substr (start, end - start));
+        start = end + 1;
+    }
+    fields.push_back (text.substr (start));
+    return fields;
+}
+
+std::string
+encode_template (const NewVoucherTemplate& made)
+{
+    std::string body {template_format};
+    body += ';' + escape_field (made.text) + ';' + escape_field (made.series) +
+        ';';
+    for (const auto& line : made.lines)
+    {
+        body += line.account;
+        body += '|';
+        body += line.share == "rest" ? '-' : line.side == "debit" ? 'D' : 'C';
+        body += '|';
+        body += line.share == "rest" ? 'r' : line.share == "percent" ? 'p' : 'a';
+        body += '|' + line.value + '|' + escape_field (line.text) + ';';
+    }
+    return body;
+}
+
+/* What was stored; nothing of a text in a format that is not known. */
+NewVoucherTemplate
+decode_template (const std::string& name, const std::string& body)
+{
+    NewVoucherTemplate made {name, "", "", {}};
+    auto parts {split_fields (body, ';')};
+    if (parts.size () < 4 || parts[0] != template_format)
+        return made;
+    made.text = unescape_field (parts[1]);
+    made.series = unescape_field (parts[2]);
+    for (size_t i = 3; i + 1 < parts.size (); ++i)
+    {
+        auto fields {split_fields (parts[i], '|')};
+        if (fields.size () != 5)
+            continue;
+        TemplateLine line {};
+        line.account = fields[0];
+        line.share = fields[2] == "r" ? "rest"
+                   : fields[2] == "p" ? "percent" : "amount";
+        line.side = line.share == "rest" ? ""
+                  : fields[1] == "D" ? "debit" : "credit";
+        line.value = fields[3];
+        line.text = unescape_field (fields[4]);
+        made.lines.push_back (std::move (line));
+    }
+    return made;
+}
+
+/* The same name to someone who types it: letter case does not tell two
+ * templates apart. */
+std::string
+folded (const std::string& name)
+{
+    auto fold {g_utf8_casefold (name.c_str (), -1)};
+    std::string result {fold};
+    g_free (fold);
+    return result;
+}
+
+/* A number as short as it gets: "12.50" is "12.5", and "3.000" is "3". */
+std::string
+shortest (std::string number)
+{
+    if (!number.empty () && number.front () == '+')
+        number.erase (0, 1);
+    if (number.find ('.') != std::string::npos)
+    {
+        number.erase (number.find_last_not_of ('0') + 1);
+        if (number.back () == '.')
+            number.pop_back ();
+    }
+    auto first {number.find_first_not_of ('0')};
+    if (first == std::string::npos || number[first] == '.')
+        first = first == 0 ? 0 : first == std::string::npos ? number.size () - 1
+                                                            : first - 1;
+    return number.substr (first);
+}
+
 struct TypeName
 {
     GNCAccountType type;
@@ -369,7 +513,15 @@ struct Company::Impl
         if (!session)
             return;
         if (whole_file && !broken)
+        {
             qof_session_save (session, nullptr);
+            /* Nobody is left to tell; the log at least says it. */
+            auto error {qof_session_pop_error (session)};
+            if (error != ERR_BACKEND_NO_ERR)
+                g_warning ("The company could not be saved when it was closed "
+                           "(error %d); what was changed since it was last "
+                           "saved is lost.", static_cast<int> (error));
+        }
         qof_session_end (session);
         /* Destroys the session, which is the current one. */
         gnc_clear_current_session ();
@@ -642,6 +794,158 @@ struct Company::Impl
             xaccSplitSetValue (split, line.value);
             xaccSplitSetMemo (split, line.text.c_str ());
         }
+    }
+
+    VoucherTemplate to_template (const GncSeTemplate& stored) const
+    {
+        auto made {decode_template (stored.name, stored.body)};
+        VoucherTemplate result {stored.id, made.name, made.text, made.series,
+                                std::move (made.lines), ""};
+        Digest digest;
+        for (const auto& field :
+             {result.id, result.name, result.text, result.series})
+            digest.add (field);
+        for (auto& line : result.lines)
+        {
+            for (const auto& field :
+                 {line.account, line.side, line.share, line.value, line.text})
+                digest.add (field);
+            if (auto account {find_account (line.account)})
+            {
+                line.account_number = text (xaccAccountGetCode (account));
+                line.account_name = text (xaccAccountGetName (account));
+            }
+        }
+        result.etag = digest.etag ();
+        return result;
+    }
+
+    /* A template as it is to be stored, checked; @a id is the template
+     * that is changed, empty for a new one. */
+    Result<NewVoucherTemplate> check (const NewVoucherTemplate& made,
+                                      const std::string& id) const
+    {
+        NewVoucherTemplate checked {made.name, made.text, made.series, {}};
+        if (made.name.empty ())
+            return refuse ("template.name-missing", "The template has no name.",
+                           "name");
+        bool control {std::any_of (made.name.begin (), made.name.end (),
+                                   [] (unsigned char c)
+                                   { return c < 0x20 || c == 0x7f; })};
+        if (control || !g_utf8_validate (made.name.c_str (), -1, nullptr) ||
+            g_utf8_strlen (made.name.c_str (), -1) > 60 ||
+            made.name.front () == ' ' || made.name.back () == ' ')
+            return refuse ("template.name-invalid",
+                           "The name of a template is at most 60 characters on "
+                           "one line, without a space first or last.", "name");
+        auto all {gnc_se_book_get_templates (book)};
+        auto name {folded (made.name)};
+        if (std::any_of (all.begin (), all.end (), [&] (const GncSeTemplate& one)
+                         { return one.id != id && folded (one.name) == name; }))
+            return refuse ("template.name-taken",
+                           "Another template has that name.", "name");
+        if (id.empty () && all.size () >= GNC_SE_MOST_TEMPLATES)
+            return refuse ("template.too-many",
+                           "The company has as many templates as it takes.");
+
+        if (!made.series.empty () &&
+            made.series != gnc_se_book_get_default_series (book))
+        {
+            auto series {gnc_se_book_get_series (book)};
+            if (std::none_of (series.begin (), series.end (),
+                              [&] (const GncSeSeries& one)
+                              { return one.code == made.series; }))
+                return refuse ("voucher.unknown-series",
+                               "The company has no such voucher series.",
+                               "series");
+        }
+
+        if (made.lines.size () < 2)
+            return refuse ("template.too-few-lines",
+                           "A template has at least two lines.", "lines");
+        if (made.lines.size () > Company::most_template_lines)
+            return refuse ("template.too-many-lines",
+                           "A template has at most 40 lines.", "lines");
+        int rests = 0;
+        for (size_t i = 0; i < made.lines.size (); ++i)
+        {
+            auto line {made.lines[i]};
+            auto field {"lines[" + std::to_string (i) + "]"};
+            auto account {find_account (line.account)};
+            if (!account)
+                return refuse ("account.not-found", "There is no such account.",
+                               field + ".account");
+            if (xaccAccountGetPlaceholder (account))
+                return refuse ("voucher.heading-account",
+                               "The account is a heading and takes no vouchers.",
+                               field + ".account");
+            line.account = id_of (xaccAccountGetGUID (account));
+            line.account_number.clear ();
+            line.account_name.clear ();
+            if (line.share == "rest")
+            {
+                ++rests;
+                line.side.clear ();
+                line.value.clear ();
+            }
+            else if (line.share != "amount" && line.share != "percent")
+                return refuse ("template.share-invalid",
+                               "A line takes an amount, a percentage or the "
+                               "rest.", field + ".share");
+            else
+            {
+                if (line.side != "debit" && line.side != "credit")
+                    return refuse ("template.side-invalid",
+                                   "A line is on the debit or the credit side.",
+                                   field + ".side");
+                auto value {parse_amount (line.value)};
+                if (!value || !gnc_numeric_positive_p (*value))
+                    return refuse ("template.value-invalid",
+                                   "The value is a number above zero.",
+                                   field + ".value");
+                if (line.share == "amount")
+                {
+                    auto fixed {gnc_numeric_convert (*value, fraction,
+                                                     GNC_HOW_RND_ROUND_HALF_UP)};
+                    if (!gnc_numeric_equal (fixed, *value))
+                        return refuse ("amount.too-many-decimals",
+                                       "The amount has more decimals than the "
+                                       "currency.", field + ".value");
+                    line.value = amount (fixed);
+                }
+                else
+                {
+                    if (gnc_numeric_compare (*value,
+                                             gnc_numeric_create (1000, 1)) > 0)
+                        return refuse ("template.value-invalid",
+                                       "A percentage is at most 1000.",
+                                       field + ".value");
+                    line.value = shortest (line.value);
+                }
+            }
+            checked.lines.push_back (std::move (line));
+        }
+        if (rests != 1)
+            return refuse ("template.rest-line",
+                           "Exactly one line of a template takes the rest.",
+                           "lines");
+        if (checked.name.size () + encode_template (checked).size () >
+            GNC_SE_TEMPLATE_MOST_BYTES)
+            return refuse ("template.too-large",
+                           "The template holds more text than is kept.");
+        return checked;
+    }
+
+    /* Whether a voucher template has a line on the account. */
+    bool in_template (const ::Account* account) const
+    {
+        auto id {id_of (xaccAccountGetGUID (account))};
+        for (const auto& stored : gnc_se_book_get_templates (book))
+            for (const auto& line :
+                 decode_template (stored.name, stored.body).lines)
+                if (line.account == id)
+                    return true;
+        return false;
     }
 
     /* Runs a command as one unit in the storage. */
@@ -1115,6 +1419,10 @@ Company::update_account (const std::string& id, const AccountChange& change,
         return refuse ("account.in-use",
                        "An account with vouchers cannot become a heading.",
                        "placeholder");
+    if (change.placeholder && *change.placeholder && m->in_template (found))
+        return refuse ("account.in-template",
+                       "An account that a voucher template uses cannot become "
+                       "a heading.", "placeholder");
 
     return m->run ([&] () -> Result<Account> {
         xaccAccountBeginEdit (found);
@@ -1153,6 +1461,9 @@ Company::delete_account (const std::string& id, const std::string& etag)
                        "The account has accounts under it.");
     if (xaccAccountGetSplitsSize (found) > 0)
         return refuse ("account.in-use", "The account has vouchers.");
+    if (m->in_template (found))
+        return refuse ("account.in-template",
+                       "A voucher template uses the account.");
 
     return m->run ([&] () -> Result<void> {
         xaccAccountBeginEdit (found);
@@ -1326,6 +1637,103 @@ Company::delete_voucher (const std::string& id, const std::string& etag)
         xaccTransBeginEdit (found);
         xaccTransDestroy (found);
         xaccTransCommitEdit (found);
+        return {};
+    });
+}
+
+/* --- Voucher templates ------------------------------------------------ */
+
+Result<std::vector<VoucherTemplate>>
+Company::templates () const
+{
+    if (m->broken)
+        return Impl::reload ();
+    std::vector<VoucherTemplate> result;
+    for (const auto& stored : gnc_se_book_get_templates (m->book))
+        result.push_back (m->to_template (stored));
+    std::sort (result.begin (), result.end (),
+               [] (const VoucherTemplate& a, const VoucherTemplate& b)
+               {
+                   auto fa {folded (a.name)};
+                   auto fb {folded (b.name)};
+                   return std::tie (fa, a.id) < std::tie (fb, b.id);
+               });
+    return result;
+}
+
+Result<VoucherTemplate>
+Company::voucher_template (const std::string& id) const
+{
+    if (m->broken)
+        return Impl::reload ();
+    auto stored {gnc_se_book_get_template (m->book, id)};
+    if (!stored)
+        return refuse ("template.not-found", "There is no such template.");
+    return m->to_template (*stored);
+}
+
+Result<VoucherTemplate>
+Company::create_template (const NewVoucherTemplate& made)
+{
+    if (m->broken)
+        return Impl::reload ();
+    auto checked {m->check (made, "")};
+    if (!checked)
+        return std::unexpected (checked.error ());
+
+    return m->run ([&] () -> Result<VoucherTemplate> {
+        auto id {gnc_se_book_set_template (m->book, "", checked->name,
+                                           encode_template (*checked))};
+        auto stored {gnc_se_book_get_template (m->book, id)};
+        if (!stored)
+            return refuse ("template.refused",
+                           "The template could not be kept.");
+        return m->to_template (*stored);
+    });
+}
+
+Result<VoucherTemplate>
+Company::update_template (const std::string& id, const NewVoucherTemplate& made,
+                          const std::string& etag)
+{
+    if (m->broken)
+        return Impl::reload ();
+    auto old {gnc_se_book_get_template (m->book, id)};
+    if (!old)
+        return refuse ("template.not-found", "There is no such template.");
+    if (m->to_template (*old).etag != etag)
+        return refuse ("conflict", "The template has been changed by someone "
+                                   "else.");
+    auto checked {m->check (made, id)};
+    if (!checked)
+        return std::unexpected (checked.error ());
+
+    return m->run ([&] () -> Result<VoucherTemplate> {
+        auto kept {gnc_se_book_set_template (m->book, id, checked->name,
+                                             encode_template (*checked))};
+        auto stored {gnc_se_book_get_template (m->book, kept)};
+        if (!stored)
+            return refuse ("template.refused",
+                           "The template could not be kept.");
+        return m->to_template (*stored);
+    });
+}
+
+Result<void>
+Company::delete_template (const std::string& id, const std::string& etag)
+{
+    if (m->broken)
+        return Impl::reload ();
+    auto old {gnc_se_book_get_template (m->book, id)};
+    if (!old)
+        return refuse ("template.not-found", "There is no such template.");
+    if (m->to_template (*old).etag != etag)
+        return refuse ("conflict", "The template has been changed by someone "
+                                   "else.");
+
+    return m->run ([&] () -> Result<void> {
+        if (!gnc_se_book_remove_template (m->book, id))
+            return refuse ("template.not-found", "There is no such template.");
         return {};
     });
 }
