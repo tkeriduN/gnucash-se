@@ -162,7 +162,7 @@ utvecklingsservern, bygge från tom katalog:
   steg 4 `test-gcse-openapi`, `test-gcse-http`, `test-gcse-server`, `test-gcse-contract` och `test-gcse-cli`:
   **98 av 98** (uppmätt 2026-12-03 på `feat/book-host`; testerna tar ca 35 s, varav `test-gcse-server` är det
   längsta). `test-gnc-se` har 72 testfall, `test-gcse-core` 26 (39 när det körs genom `pg-env`, då också mot
-  PostgreSQL), `test-gcse-http` 20, `test-gcse-server` 26 och `test-gcse-cli` 6.
+  PostgreSQL), `test-gcse-http` 27, `test-gcse-server` 33 och `test-gcse-cli` 7 (från `feat/web-session`, steg 5).
 - `test-gcse-core` och servertesterna körs som en bokvärd, på svenska och svensk tid. Saknar systemet svenska
   språkfiler körs de på engelska, om inte `GCSE_REQUIRE_SV` är satt. `GCSE_TEST_LANGUAGE=en` kör dem på
   engelska även där svenska finns. Kör också testerna med en tom `LOCPATH` före en push (se "Bokvärden och

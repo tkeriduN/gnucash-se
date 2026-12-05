@@ -25,6 +25,9 @@ info:
     - **Creating** takes an optional `Idempotency-Key`: the same key sent
       again within a day gives the first answer again instead of a second
       resource.
+    - **A browser** is logged in by a session cookie instead of the token
+      (`POST /session`). With the cookie, every request that changes
+      something carries `X-GCSE-CSRF` and comes from the server's own page.
     - **Lists** come in pages: `limit`, and `after` with the `next` of the
       page before.
     - A request body with a field that is not described here is refused.
@@ -37,6 +40,7 @@ security:
   - bearer: []
 tags:
   - name: server
+  - name: session
   - name: company
   - name: accounts
   - name: vouchers
@@ -85,6 +89,76 @@ paths:
           content:
             application/yaml:
               schema: { type: string }
+
+  /session/codes:
+    post:
+      tags: [session]
+      operationId: createSessionCode
+      summary: A one-time code that logs a browser in
+      description: >
+        Only for the holder of the token, on a book host that serves the web
+        client on its own. The code is good once and for a short time. It is
+        handed to a browser in the fragment of `url`, which the browser does
+        not send to any server.
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewSessionCode" }
+      responses:
+        "201":
+          description: The code and the address to open.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionCode" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /session:
+    post:
+      tags: [session]
+      operationId: createSession
+      summary: Exchange a one-time code for a browser session
+      description: >
+        The answer sets the session's cookie. From then on every request that
+        changes something carries `X-GCSE-CSRF` with the `csrf_token` given
+        here, and comes from the book host's own page.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SessionRequest" }
+      responses:
+        "201":
+          description: The session.
+          headers:
+            Set-Cookie:
+              description: The session's cookie, not readable by scripts.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        default: { $ref: "#/components/responses/Problem" }
+    get:
+      tags: [session]
+      operationId: getSession
+      summary: Who the caller is and what they may do
+      responses:
+        "200":
+          description: The caller.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [session]
+      operationId: deleteSession
+      summary: End the browser session
+      description: Nothing happens to a caller that is logged in another way.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      responses:
+        "204": { description: The session is ended. }
+        default: { $ref: "#/components/responses/Problem" }
 
   /companies:
     get:
@@ -655,6 +729,13 @@ components:
       in: query
       description: The `next` of the page before.
       schema: { type: string, minLength: 1, maxLength: 128 }
+    csrf:
+      name: X-GCSE-CSRF
+      in: header
+      description: >
+        With a browser session, on every request that changes something: the
+        `csrf_token` of the session.
+      schema: { type: string }
     ifMatch:
       name: If-Match
       in: header
@@ -730,6 +811,54 @@ components:
       additionalProperties: false
       properties:
         status: { enum: [ok, loading, reload-required] }
+
+    NewSessionCode:
+      type: object
+      additionalProperties: false
+      properties:
+        expires_in:
+          type: integer
+          minimum: 1
+          maximum: 600
+          description: For how many seconds the code is good; 60 if not said.
+
+    SessionCode:
+      type: object
+      required: [code, url, expires_in]
+      additionalProperties: false
+      properties:
+        code: { type: string }
+        url: { type: string, description: The address for the browser to open. }
+        expires_in: { type: integer }
+
+    SessionRequest:
+      type: object
+      required: [code]
+      additionalProperties: false
+      properties:
+        code: { type: string, minLength: 1, maxLength: 128 }
+
+    Session:
+      type: object
+      required: [user, role, login, permissions]
+      additionalProperties: false
+      properties:
+        user: { type: string }
+        role: { enum: [administrator, accountant, clerk, reader] }
+        login:
+          enum: [gateway, token, browser]
+          description: How the caller showed who they are.
+        permissions:
+          type: array
+          description: >
+            What the caller may do, for a client to show the right things.
+            The server decides for itself with every request.
+          items: { type: string }
+        csrf_token:
+          type: string
+          description: >
+            Only with a browser session: the value to send in `X-GCSE-CSRF`
+            with every request that changes something.
 
     ServerInfo:
       type: object

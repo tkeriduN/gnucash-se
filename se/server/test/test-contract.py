@@ -114,7 +114,7 @@ class Contract:
                 if parameter["in"] == "query" and parameter["name"] not in given:
                     problem(f"taken without the required parameter {parameter['name']}")
             described = operation.get("requestBody")
-            if described:
+            if described and (body is not None or described.get("required")):
                 schema = described["content"]["application/json"]["schema"]
                 for error in self.errors(schema, body):
                     problem(f"the server took a body that is not as described: {error}")
@@ -218,6 +218,22 @@ def scenario(host, client):
     get("/api/v1/server", login=False)
     description = get("/api/v1/openapi.yaml", login=False)
     assert yaml.safe_load(description.body)["openapi"].startswith("3.1")
+
+    # Who the caller is; and a browser, logged in with a one-time code.
+    assert get("/api/v1/session").json["login"] == "token"
+    code = post("/api/v1/session/codes", {"expires_in": 120}).json["code"]
+    post("/api/v1/session/codes")
+    browser = {"Origin": host.url}
+    opened = post("/api/v1/session", {"code": code}, headers=browser, login=False)
+    browser["Cookie"] = opened.headers["set-cookie"].split(";")[0]
+    browser["X-GCSE-CSRF"] = opened.json["csrf_token"]
+    assert get("/api/v1/session", headers=browser, login=False).json["login"] == "browser"
+    get("/accounts", headers=browser, login=False)
+    post("/series", {"code": "W"}, expect=403, headers={k: v for k, v in browser.items() if k != "X-GCSE-CSRF"},
+         login=False)
+    call("DELETE", "/api/v1/session", headers=browser, expect=204, login=False)
+    get("/accounts", headers=browser, expect=401, login=False)
+    post("/api/v1/session", {"code": code}, expect=401, headers={"Origin": host.url}, login=False)
 
     # The company and its series.
     companies = get("/api/v1/companies")
@@ -367,6 +383,7 @@ def main():
             if storage == "sqlite3":
                 problems += compare_routes(host, contract)
             host.create()
+            host.make_web_root()
             host.start()
             client = Client(host, contract)
             scenario(host, client)

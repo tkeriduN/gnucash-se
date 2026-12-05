@@ -88,6 +88,23 @@ public:
         return found->as_bool ();
     }
 
+    /** A whole number from @a lowest to @a highest. */
+    std::optional<int64_t> optional_int (const char* key, int64_t lowest,
+                                         int64_t highest)
+    {
+        auto found {find (key, false)};
+        if (!found)
+            return std::nullopt;
+        if (!found->is_int64 () || found->as_int64 () < lowest ||
+            found->as_int64 () > highest)
+        {
+            fail (key, "A whole number from " + std::to_string (lowest) + " to " +
+                           std::to_string (highest) + " is expected.");
+            return std::nullopt;
+        }
+        return found->as_int64 ();
+    }
+
     const json::array* array (const char* key, bool required)
     {
         auto found {find (key, required)};
@@ -547,6 +564,21 @@ read_result_voucher_request (const std::string& body)
             if (out.text.empty () && !in.error ())
                 in.fail ("text", "The voucher needs a text.");
         });
+}
+
+Read<SessionRequest>
+read_session_request (const std::string& body)
+{
+    return read<SessionRequest> (body, [] (ObjectReader& in, SessionRequest& out)
+                                 { out.code = in.string ("code", true, 128); });
+}
+
+Read<SessionCodeRequest>
+read_session_code_request (const std::string& body)
+{
+    return read<SessionCodeRequest> (
+        body, [] (ObjectReader& in, SessionCodeRequest& out)
+        { out.expires_in = in.optional_int ("expires_in", 1, 600); });
 }
 
 } // namespace gcse::http

@@ -17,6 +17,7 @@
 #include "gcse-http.hpp"
 #include "json-io.hpp"
 #include "server.hpp"
+#include "static.hpp"
 
 #include <boost/json.hpp>
 #include <boost/program_options.hpp>
@@ -59,13 +60,16 @@ const char* usage_text {
     "                     [--language sv] [--timezone Europe/Stockholm]\n"
     "  gcse-server serve  --listen unix:PATH | 127.0.0.1:PORT\n"
     "                     [--connection-file FILE] [--user NAME] [--role ROLE]\n"
-    "                     [--trust-headers] [--break-lock]\n"
+    "                     [--trust-headers] [--break-lock] [--web-root DIRECTORY]\n"
     "                     [--language sv] [--timezone Europe/Stockholm]\n"
     "  gcse-server routes [--json]\n"
     "\n"
     "Where the books are stored: the environment variable GCSE_STORAGE_URI,\n"
     "or --storage-uri-file FILE, or --storage URI for an address without a\n"
     "password (sqlite3:///PATH, xml:///PATH, postgres://USER@HOST/DATABASE).\n"
+    "\n"
+    "With --web-root the web client in that directory is served, and a browser\n"
+    "gets a session for a one-time code: \"gcse open\" gives one.\n"
     "\n"
     "It ends with 0, or: 1 failure, 2 wrong use, 3 the company has to be\n"
     "loaded again (start it again), 4 the company is locked by another\n"
@@ -319,6 +323,7 @@ serve (int argc, char** argv)
         ("user", po::value<std::string> ()->default_value ("local"), "")
         ("role", po::value<std::string> ()->default_value ("administrator"), "")
         ("break-lock", "")
+        ("web-root", po::value<std::string> (), "")
         ("openapi", po::value<std::string> ()->default_value (GCSE_OPENAPI_FILE), "")
         ("heartbeat", po::value<int> ()->default_value (25), "")
         ("quiet", "");
@@ -340,6 +345,10 @@ serve (int argc, char** argv)
     if (config.trust_headers && !where->unix_socket)
         return wrong_use ("--trust-headers is for a Unix socket: over TCP any "
                           "program on the machine could say that it is anyone.");
+    if (given->count ("web-root") && (where->unix_socket || config.trust_headers))
+        return wrong_use ("--web-root is for a book host on its own, on "
+                          "127.0.0.1: behind the gateway, the gateway serves "
+                          "the web client and holds the sessions.");
     auto role {parse_role (option ("role"))};
     if (!role)
         return wrong_use ("--role is administrator, accountant, clerk or reader.");
@@ -368,6 +377,17 @@ serve (int argc, char** argv)
     auto ready {gcse::init_process ({option ("language"), option ("timezone")})};
     if (!ready)
         return fail (ready.error ());
+
+    /* The web client, read once and for all: what is wrong with it is
+     * said now, not to the first one who opens it. */
+    if (given->count ("web-root"))
+    {
+        auto web {StaticFiles::load (option ("web-root"))};
+        if (!web)
+            return fail ({"web-root.invalid", web.error (), ""});
+        config.web = *web;
+        config.web_sessions = true;
+    }
 
     Limits limits;
     limits.heartbeat = std::chrono::seconds {heartbeat};

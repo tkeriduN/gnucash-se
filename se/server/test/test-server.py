@@ -332,6 +332,178 @@ class TheLimits(Served):
         self.assertEqual(self.status(self.host.raw(bad)), 400)
 
 
+class TheWebClient(unittest.TestCase):
+    """A book host on its own serves the web client and logs browsers in."""
+
+    def setUp(self):
+        self.host = BookHost(BINARY)
+        self.addCleanup(self.host.close)
+        self.host.create()
+        self.host.make_web_root()
+        self.host.start()
+        self.origin = self.host.url
+
+    def browser(self, method, path, body=None, cookie=None, csrf=None, headers=None):
+        """A request as the book host's own page in a browser would send it."""
+        headers = dict(headers or {})
+        if cookie:
+            headers["Cookie"] = cookie
+        if method not in ("GET", "HEAD"):
+            headers.setdefault("Origin", self.origin)
+            if csrf:
+                headers["X-GCSE-CSRF"] = csrf
+        return self.host.request(method, path, body=body, headers=headers, login=False)
+
+    def log_in(self):
+        code = self.host.post("/api/v1/session/codes").json["code"]
+        made = self.browser("POST", "/api/v1/session", {"code": code})
+        self.assertEqual(made.status, 201, made)
+        return made.headers["set-cookie"].split(";")[0], made.json["csrf_token"]
+
+    def test_the_files(self):
+        host = self.host
+        page = host.file("/")
+        self.assertEqual(page.status, 200)
+        self.assertIn(b"<title>GnuCash SE</title>", page.body)
+        self.assertEqual(page.headers["content-type"], "text/html; charset=utf-8")
+        self.assertEqual(page.headers["cache-control"], "no-cache")
+        self.assertIn("frame-ancestors 'none'", page.headers["content-security-policy"])
+        self.assertIn("script-src 'self';", page.headers["content-security-policy"])
+        self.assertEqual(page.headers["x-content-type-options"], "nosniff")
+        self.assertEqual(page.headers["referrer-policy"], "no-referrer")
+        self.assertNotIn("set-cookie", page.headers)
+
+        # The client's own addresses, and the files it is made of.
+        self.assertEqual(host.file("/c/x/vouchers").body, page.body)
+        chunk = host.file("/_app/immutable/chunk.abc123.js")
+        self.assertEqual(chunk.headers["cache-control"], "public, max-age=31536000, immutable")
+        self.assertEqual(host.file("/missing.js").status, 404)
+        again = host.file("/app.js", headers={"If-None-Match": host.file("/app.js").headers["etag"]})
+        self.assertEqual((again.status, again.body), (304, b""))
+        head = host.file("/", method="HEAD")
+        self.assertEqual((head.status, head.body), (200, b""))
+        self.assertEqual(int(head.headers["content-length"]), len(page.body))
+        self.assertEqual(host.file("/", method="POST", body={}).status, 405)
+
+        # The API is the API: never the page, and never kept.
+        missing = host.get("/api/v1/nothing", login=False)
+        self.assertEqual((missing.status, missing.code), (404, "not-found"))
+        self.assertEqual(host.get("/api/v1/health", login=False).headers["cache-control"], "no-store")
+        # A page that found the port through a name of its own gets nothing.
+        self.assertEqual(host.file("/", headers={"Host": "evil.example"}).status, 400)
+
+    def test_a_browser_logs_in_with_a_code(self):
+        host = self.host
+        self.assertEqual(self.browser("GET", "/api/v1/session").status, 401)
+        asked = host.post("/api/v1/session/codes", {"expires_in": 120})
+        self.assertEqual(asked.status, 201, asked)
+        code = asked.json["code"]
+        self.assertEqual(asked.json["url"], f"{host.url}/#code={code}")
+
+        made = self.browser("POST", "/api/v1/session", {"code": code})
+        self.assertEqual(made.status, 201, made)
+        cookie = made.headers["set-cookie"]
+        self.assertTrue(cookie.startswith(f"gcse_session_{host.port}="), cookie)
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("SameSite=Strict", cookie)
+        self.assertIn("Path=/api", cookie)
+        session, csrf = cookie.split(";")[0], made.json["csrf_token"]
+        # Good once.
+        self.assertEqual(self.browser("POST", "/api/v1/session", {"code": code}).code, "session.code-invalid")
+
+        who = self.browser("GET", "/api/v1/session", cookie=session)
+        self.assertEqual((who.json["user"], who.json["role"], who.json["login"]), ("local", "administrator", "browser"))
+        self.assertIn("vouchers.write", who.json["permissions"])
+
+        account = {"number": "1930", "name": "Företagskonto", "type": "bank"}
+        self.assertEqual(self.browser("POST", "/accounts", account, cookie=session, csrf=csrf).status, 201)
+        self.assertEqual(len(self.browser("GET", "/accounts", cookie=session).json["items"]), 1)
+
+        # The cookie alone changes nothing: not without the value that only
+        # the page has, and not from a page of another program.
+        other = {"number": "1940", "name": "Sparkonto", "type": "bank"}
+        refused = self.browser("POST", "/accounts", other, cookie=session)
+        self.assertEqual((refused.status, refused.code), (403, "session.csrf"))
+        elsewhere = self.browser(
+            "POST", "/accounts", other, cookie=session, csrf=csrf, headers={"Origin": "http://127.0.0.1:1"}
+        )
+        self.assertEqual((elsewhere.status, elsewhere.code), (403, "request.origin"))
+        both = self.host.request("GET", "/accounts", headers={"Cookie": session})
+        self.assertEqual((both.status, both.code), (400, "request.invalid"))
+        self.assertEqual(len(self.browser("GET", "/accounts", cookie=session).json["items"]), 1)
+
+        # The stream of events with the cookie.
+        connection = host.connection(10)
+        self.addCleanup(connection.close)
+        connection.request("GET", host.base + "/events", headers={"Cookie": session})
+        stream = connection.getresponse()
+        self.assertEqual(stream.status, 200)
+        self.assertEqual(stream.getheader("Content-Type"), "text/event-stream")
+        connection.close()
+
+        # Neither the code, the session nor the CSRF value is ever written out.
+        log = host.read_log()
+        for secret in (code, session.split("=")[1], csrf):
+            self.assertNotIn(secret, log)
+
+        ended = self.browser("DELETE", "/api/v1/session", cookie=session, csrf=csrf)
+        self.assertEqual(ended.status, 204)
+        self.assertIn("Max-Age=0", ended.headers["set-cookie"])
+        self.assertEqual(self.browser("GET", "/accounts", cookie=session).code, "session.ended")
+
+    def test_a_restart_ends_the_sessions(self):
+        session, csrf = self.log_in()
+        self.assertEqual(self.browser("GET", "/accounts", cookie=session).status, 200)
+        port = self.host.port
+        self.assertEqual(self.host.stop(), 0)
+        self.host.start(listen=f"127.0.0.1:{port}")
+        self.assertEqual(self.browser("GET", "/accounts", cookie=session).code, "session.ended")
+
+    def test_a_cookie_given_twice(self):
+        session, _ = self.log_in()
+        request = (
+            f"GET {self.host.base}/accounts HTTP/1.1\r\nHost: 127.0.0.1:{self.host.port}\r\n"
+            f"Cookie: {session}\r\nCookie: other=1\r\nConnection: close\r\n\r\n"
+        ).encode()
+        self.assertTrue(self.host.raw(request).startswith(b"HTTP/1.1 400 "))
+
+
+class WhereTheWebClientIsServed(unittest.TestCase):
+    def setUp(self):
+        self.host = BookHost(BINARY)
+        self.addCleanup(self.host.close)
+        self.host.create()
+
+    def test_not_behind_the_gateway(self):
+        root = self.host.make_web_root()
+        socket_path = os.path.join(self.host.directory, "host.sock")
+        for arguments in (
+            ("serve", "--listen", "unix:" + socket_path, "--trust-headers", "--web-root", root),
+            ("serve", "--listen", "unix:" + socket_path, "--connection-file", "x", "--web-root", root),
+        ):
+            code, _, error = self.host.run(*arguments)
+            self.assertEqual(code, 2, arguments)
+            self.assertIn("--web-root", error)
+
+    def test_a_web_root_that_is_wrong(self):
+        self.host.web_root = os.path.join(self.host.directory, "nothing")
+        self.host.start(wait=False)
+        self.assertEqual(self.host.wait(), 1)
+        self.assertIn('"code":"web-root.invalid"', self.host.read_log())
+        # One that asks for more of the policy than a build may.
+        self.host.make_web_root({"index.html": "<!doctype html>", "gcse-web.json": '{"script-src": ["\'unsafe-inline\'"]}'})
+        self.host.start(wait=False)
+        self.assertEqual(self.host.wait(), 1)
+        self.assertIn("may only hold checksums", self.host.read_log())
+
+    def test_without_a_web_root(self):
+        self.host.start()
+        self.assertEqual(self.host.file("/").status, 404)
+        refused = self.host.post("/api/v1/session/codes")
+        self.assertEqual((refused.status, refused.code), (404, "session.unavailable"))
+        self.assertEqual(self.host.get("/api/v1/session").json["login"], "token")
+
+
 class TheUnixSocket(Served):
     arguments = ("--trust-headers",)
 
@@ -498,7 +670,7 @@ class HowItStartsAndEnds(unittest.TestCase):
         code, out, _ = self.host.run("routes", "--json")
         self.assertEqual(code, 0)
         routes = json.loads(out)
-        self.assertEqual(len(routes), 31)
+        self.assertEqual(len(routes), 35)
         self.assertIn(
             {
                 "method": "POST",

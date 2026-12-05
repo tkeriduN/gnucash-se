@@ -11,6 +11,7 @@
 #include <glib/gstdio.h>
 
 #include <gcse-http.hpp>
+#include <static.hpp>
 
 #include <boost/json.hpp>
 #include <gtest/gtest.h>
@@ -349,7 +350,7 @@ TEST (Http, Journal)
 TEST (Http, RouteTable)
 {
     auto routes {App::routes ()};
-    EXPECT_EQ (routes.size (), 31U);
+    EXPECT_EQ (routes.size (), 35U);
     std::set<std::string> operations;
     for (const auto& route : routes)
     {
@@ -358,8 +359,10 @@ TEST (Http, RouteTable)
         /* What creates takes a key, what changes a resource names the
          * version it started from; never both. */
         EXPECT_FALSE (route.if_match && route.idempotency_key) << route.operation;
-        if (route.method == "PATCH" || route.method == "PUT" ||
-            route.method == "DELETE")
+        /* (In a company's books; a session is not a resource there.) */
+        if (route.path.rfind ("/companies/", 0) == 0 &&
+            (route.method == "PATCH" || route.method == "PUT" ||
+             route.method == "DELETE"))
         {
             EXPECT_TRUE (route.if_match) << route.operation;
         }
@@ -627,7 +630,9 @@ TEST_F (HttpTest, RoleMatrix)
         {"verify", "ar"},            {"getTrialBalance", "arcl"},
         {"getLedger", "arcl"},       {"streamEvents", "arcl"},
         {"getHealth", "arcl"},       {"getServer", "arcl"},
-        {"getOpenApi", "arcl"},
+        {"getOpenApi", "arcl"},      {"createSession", "arcl"},
+        {"createSessionCode", "arcl"}, {"getSession", "arcl"},
+        {"deleteSession", "arcl"},
     };
     const std::map<char, std::string> roles {{'a', "administrator"},
                                              {'r', "accountant"},
@@ -1281,3 +1286,628 @@ TEST_F (HttpTest, PreparedAwayFromTheEngine)
     EXPECT_EQ (work.identity.role, Role::Clerk);
     EXPECT_EQ (m_app->run (work, *m_company).status, 200);
 }
+
+/* --- The web client's files ------------------------------------------- */
+
+namespace
+{
+
+/* A directory of files that is gone when the test is. */
+class WebRoot
+{
+public:
+    explicit WebRoot (const std::map<std::string, std::string>& files)
+    {
+        m_dir = g_dir_make_tmp ("gcse-web-XXXXXX", nullptr);
+        for (const auto& [name, content] : files)
+        {
+            auto path {std::string {m_dir} + "/" + name};
+            auto parent {g_path_get_dirname (path.c_str ())};
+            g_mkdir_with_parents (parent, 0700);
+            g_free (parent);
+            g_file_set_contents (path.c_str (), content.data (),
+                                 static_cast<gssize> (content.size ()), nullptr);
+        }
+    }
+    ~WebRoot ()
+    {
+        std::string command {"rm -rf '" + std::string {m_dir} + "'"};
+        if (std::system (command.c_str ()) != 0)
+            ADD_FAILURE () << "could not remove " << m_dir;
+        g_free (m_dir);
+    }
+    std::string path () const { return m_dir; }
+
+private:
+    char* m_dir;
+};
+
+const std::map<std::string, std::string> client_files {
+    {"index.html", "<!doctype html><title>GnuCash SE</title>"},
+    {"theme.js", "document.documentElement.dataset.theme = 'dark';"},
+    {"_app/immutable/entry/start.abc123.js", "export const start = 1;"},
+    {"_app/immutable/assets/app.def456.css", "body { margin: 0 }"},
+    {"_app/version.json", "{\"version\":\"1\"}"},
+    {"fonts/inter.woff2", std::string ("wOF2\0\1\2", 7)},
+};
+
+std::string
+header_of (const Response& response, const std::string& name)
+{
+    for (const auto& [key, value] : response.headers)
+        if (key == name)
+            return value;
+    return "";
+}
+
+} // namespace
+
+TEST (Http, StaticFiles)
+{
+    WebRoot root {client_files};
+    auto loaded {StaticFiles::load (root.path ())};
+    ASSERT_TRUE (loaded.has_value ()) << loaded.error ();
+    const auto& files {**loaded};
+    EXPECT_EQ (files.files (), client_files.size ());
+
+    auto index {files.get ("/", "")};
+    EXPECT_EQ (index.status, 200);
+    EXPECT_EQ (index.body, client_files.at ("index.html"));
+    EXPECT_EQ (header_of (index, "Content-Type"), "text/html; charset=utf-8");
+    EXPECT_EQ (header_of (index, "Cache-Control"), "no-cache");
+    EXPECT_EQ (header_of (index, "Referrer-Policy"), "no-referrer");
+    EXPECT_EQ (header_of (index, "Cross-Origin-Opener-Policy"), "same-origin");
+    auto policy {header_of (index, "Content-Security-Policy")};
+    EXPECT_EQ (policy,
+               "default-src 'self'; script-src 'self'; style-src 'self'; "
+               "img-src 'self' data:; font-src 'self'; connect-src 'self'; "
+               "object-src 'none'; base-uri 'none'; form-action 'self'; "
+               "frame-ancestors 'none'");
+    EXPECT_EQ (files.get ("/index.html", "").body, index.body);
+
+    /* The client's own addresses give the client; a file that is asked
+     * for by name and is not there, is not there. */
+    EXPECT_EQ (files.get ("/c/abc/vouchers", "").body, index.body);
+    EXPECT_EQ (files.get ("/c/abc/vouchers/", "").body, index.body);
+    EXPECT_EQ (files.get ("/missing.js", "").status, 404);
+    EXPECT_EQ (files.get ("/_app/immutable/entry/other.js", "").status, 404);
+    EXPECT_EQ (header_of (files.get ("/missing.js", ""), "Cache-Control"),
+               "no-store");
+
+    auto script {files.get ("/_app/immutable/entry/start.abc123.js", "")};
+    EXPECT_EQ (script.status, 200);
+    EXPECT_EQ (header_of (script, "Content-Type"), "text/javascript; charset=utf-8");
+    EXPECT_EQ (header_of (script, "Cache-Control"),
+               "public, max-age=31536000, immutable");
+    EXPECT_EQ (header_of (files.get ("/_app/immutable/assets/app.def456.css", ""),
+                          "Content-Type"), "text/css; charset=utf-8");
+    EXPECT_EQ (header_of (files.get ("/_app/version.json", ""), "Cache-Control"),
+               "no-cache");
+    auto font {files.get ("/fonts/inter.woff2", "")};
+    EXPECT_EQ (header_of (font, "Content-Type"), "font/woff2");
+    EXPECT_EQ (font.body.size (), 7U);
+    EXPECT_EQ (files.get ("/theme%2Ejs", "").body, client_files.at ("theme.js"));
+
+    /* What the caller already has is not sent again. */
+    auto etag {header_of (script, "ETag")};
+    ASSERT_GT (etag.size (), 2U);
+    auto same {files.get ("/_app/immutable/entry/start.abc123.js",
+                          etag.substr (1, etag.size () - 2))};
+    EXPECT_EQ (same.status, 304);
+    EXPECT_TRUE (same.body.empty ());
+    EXPECT_EQ (header_of (same, "ETag"), etag);
+    EXPECT_EQ (files.get ("/theme.js", "other").status, 200);
+
+    /* Nothing outside the directory can be named. */
+    for (auto path : {"/../etc/passwd", "/%2e%2e/%2e%2e/etc/passwd",
+                      "/..%2f..%2fetc/passwd", "//etc/passwd", "/%00",
+                      "/fonts/../../etc/passwd.x", "/gcse-web.json"})
+        EXPECT_NE (files.get (path, "").status, 200) << path;
+    EXPECT_NE (files.get ("/%zz", "").status, 200);
+}
+
+TEST (Http, StaticFilesAreChecked)
+{
+    EXPECT_FALSE (StaticFiles::load ("/nonexistent/web"));
+    {
+        WebRoot empty {{{"app.js", "1"}}};
+        auto loaded {StaticFiles::load (empty.path ())};
+        ASSERT_FALSE (loaded.has_value ());
+        EXPECT_NE (loaded.error ().find ("index.html"), std::string::npos);
+    }
+    /* What the build wrote into the page is let in by its checksum. */
+    {
+        auto files {client_files};
+        files["gcse-web.json"] =
+            R"({"script-src": ["'sha256-AbCd+/0123456789AbCd+/0123456789AbCd+/01234='"],
+                "style-src-attr": ["'unsafe-inline'"]})";
+        WebRoot root {files};
+        auto loaded {StaticFiles::load (root.path ())};
+        ASSERT_TRUE (loaded.has_value ()) << loaded.error ();
+        const auto& policy {(*loaded)->content_security_policy ()};
+        EXPECT_NE (policy.find ("script-src 'self' 'sha256-AbCd+/0123456789AbCd+/"
+                                "0123456789AbCd+/01234=';"), std::string::npos);
+        EXPECT_NE (policy.find ("style-src 'self'; style-src-attr 'unsafe-inline';"),
+                   std::string::npos);
+        /* The settings are read, not served. */
+        EXPECT_EQ ((*loaded)->files (), client_files.size ());
+        EXPECT_EQ ((*loaded)->get ("/gcse-web.json", "").status, 404);
+    }
+    /* Nothing else is: a file that asks for more stops the server from
+     * starting. */
+    for (auto settings :
+         {R"({"script-src": ["'unsafe-inline'"]})",
+          R"({"script-src": ["'unsafe-eval'"]})",
+          R"({"script-src": ["https://evil.example"]})",
+          R"({"script-src": ["'sha256-abc'; img-src *"]})",
+          R"({"style-src": ["'unsafe-inline'"]})",
+          R"({"script-src": "'sha256-abc='"})",
+          R"({"connect-src": ["https://evil.example"]})",
+          R"(["'sha256-abc='"])", "not json"})
+    {
+        auto files {client_files};
+        files["gcse-web.json"] = settings;
+        WebRoot root {files};
+        EXPECT_FALSE (StaticFiles::load (root.path ())) << settings;
+    }
+    /* A link out of the directory is not followed. */
+    {
+        WebRoot root {client_files};
+        ASSERT_EQ (symlink ("/etc/hostname",
+                            (root.path () + "/hostname.txt").c_str ()), 0);
+        auto loaded {StaticFiles::load (root.path ())};
+        ASSERT_TRUE (loaded.has_value ());
+        EXPECT_EQ ((*loaded)->get ("/hostname.txt", "").status, 404);
+    }
+}
+
+/* --- Sessions --------------------------------------------------------- */
+
+TEST (Http, Sessions)
+{
+    using namespace std::chrono_literals;
+    auto now {std::chrono::steady_clock::now ()};
+    Sessions sessions {[&now] { return now; }};
+
+    EXPECT_EQ (secret_hex (32).size (), 64U);
+    EXPECT_NE (secret_hex (32), secret_hex (32));
+    EXPECT_TRUE (same_secret ("abc", "abc"));
+    EXPECT_FALSE (same_secret ("abc", "abd"));
+    EXPECT_FALSE (same_secret ("ab", "abc"));
+    EXPECT_FALSE (same_secret ("abcd", "abc"));
+    EXPECT_FALSE (same_secret ("", ""));
+
+    /* A code is good once. */
+    auto code {sessions.new_code ()};
+    ASSERT_TRUE (code.has_value ());
+    EXPECT_EQ (code->size (), 64U);
+    EXPECT_FALSE (sessions.redeem ("nonsense"));
+    EXPECT_FALSE (sessions.redeem (""));
+    auto session {sessions.redeem (*code)};
+    ASSERT_TRUE (session.has_value ());
+    EXPECT_EQ (session->id.size (), 64U);
+    EXPECT_NE (session->id, session->csrf);
+    EXPECT_NE (session->id, *code);
+    EXPECT_FALSE (sessions.redeem (*code));
+
+    /* And for a minute; ten at the most. */
+    auto late {sessions.new_code ()};
+    now += 59s;
+    auto in_time {sessions.new_code ()};
+    now += 2s;
+    EXPECT_FALSE (sessions.redeem (*late));
+    EXPECT_TRUE (sessions.redeem (*in_time));
+    auto longer {sessions.new_code (std::chrono::hours {5})};
+    now += 599s;
+    EXPECT_TRUE (sessions.redeem (*longer));
+    auto longest {sessions.new_code (std::chrono::hours {5})};
+    now += 601s;
+    EXPECT_FALSE (sessions.redeem (*longest));
+
+    /* Only so many wait to be used; when one has gone, another fits. */
+    std::vector<std::string> codes;
+    for (size_t i = 0; i < Sessions::most_codes; ++i)
+        codes.push_back (*sessions.new_code ());
+    EXPECT_FALSE (sessions.new_code ());
+    EXPECT_TRUE (sessions.redeem (codes[3]));
+    EXPECT_TRUE (sessions.new_code ());
+    now += 61s;
+    EXPECT_TRUE (sessions.new_code ());
+
+    /* A session lives while it is used, and ends when it is ended. */
+    EXPECT_EQ (sessions.find (session->id)->csrf, session->csrf);
+    EXPECT_FALSE (sessions.find (session->csrf));
+    EXPECT_FALSE (sessions.find (""));
+    now += 11h;
+    EXPECT_TRUE (sessions.find (session->id));
+    now += 11h;
+    EXPECT_TRUE (sessions.find (session->id));
+    now += 12h + 1s;
+    EXPECT_FALSE (sessions.find (session->id));
+
+    auto another {sessions.redeem (*sessions.new_code ())};
+    ASSERT_TRUE (another.has_value ());
+    sessions.end (another->id);
+    EXPECT_FALSE (sessions.find (another->id));
+
+    /* More sessions than there is room for end the one idle longest. */
+    auto first {sessions.redeem (*sessions.new_code ())};
+    now += 1s;
+    std::string last;
+    for (size_t i = 0; i < Sessions::most_sessions; ++i)
+        last = sessions.redeem (*sessions.new_code ())->id;
+    EXPECT_FALSE (sessions.find (first->id));
+    EXPECT_TRUE (sessions.find (last));
+}
+
+namespace
+{
+
+/* A book host that serves the web client on its own, and a browser. */
+class BrowserTest : public HttpTest
+{
+protected:
+    void SetUp () override
+    {
+        HttpTest::SetUp ();
+        m_root = std::make_unique<WebRoot> (client_files);
+        Config config;
+        config.token = token;
+        config.authority = authority;
+        config.user = "anna";
+        config.role = Role::Accountant;
+        config.web = *StaticFiles::load (m_root->path ());
+        config.web_sessions = true;
+        m_now = std::chrono::steady_clock::now ();
+        m_app = std::make_unique<App> (config, [this] { return m_now; });
+        m_app->set_company (m_id);
+    }
+
+    void TearDown () override
+    {
+        HttpTest::TearDown ();
+        m_root.reset ();
+    }
+
+    /* What a browser on the book host's own page sends. */
+    Answer browser (const std::string& method, const std::string& target,
+                    const std::string& body = "", Headers headers = {})
+    {
+        if (!headers.count ("host"))
+            headers["host"] = authority;
+        if (!m_cookie.empty () && !headers.count ("cookie"))
+            headers["cookie"] = m_cookie;
+        if (method != "GET" && method != "HEAD")
+        {
+            if (!headers.count ("origin"))
+                headers["origin"] = "http://" + authority;
+            if (!m_csrf.empty () && !headers.count ("x-gcse-csrf"))
+                headers["x-gcse-csrf"] = m_csrf;
+        }
+        /* A header with an empty value stands for one that is left out. */
+        std::erase_if (headers, [] (const auto& header)
+                       { return header.second.empty (); });
+        return send (request (method, target, body, headers));
+    }
+
+    std::string new_code ()
+    {
+        auto made {tcp ("POST", "/api/v1/session/codes",
+                        {{"authorization", "Bearer " + token}})};
+        EXPECT_EQ (made.status (), 201) << made.response.body;
+        return made.text ("code");
+    }
+
+    /* Log the browser in: a code from the holder of the token. */
+    void log_in ()
+    {
+        m_cookie.clear ();
+        m_csrf.clear ();
+        auto made {browser ("POST", "/api/v1/session",
+                            json::serialize (json::object {{"code", new_code ()}}))};
+        ASSERT_EQ (made.status (), 201) << made.response.body;
+        auto cookie {made.header ("Set-Cookie")};
+        m_cookie = cookie.substr (0, cookie.find (';'));
+        m_csrf = made.text ("csrf_token");
+    }
+
+    std::unique_ptr<WebRoot> m_root;
+    std::chrono::steady_clock::time_point m_now;
+    std::string m_cookie;
+    std::string m_csrf;
+};
+
+} // namespace
+
+TEST_F (BrowserTest, TheWebClientIsServed)
+{
+    /* Without a login: the client holds no secrets. */
+    auto made {request ("GET", "/api/v1/health", "", {{"host", authority}})};
+    for (auto path : {"/", "/index.html", "/c/x/vouchers"})
+    {
+        made.path = path;
+        auto answer {m_app->handle (made, *m_company)};
+        EXPECT_EQ (answer.status, 200) << path;
+        EXPECT_EQ (answer.body, client_files.at ("index.html")) << path;
+        EXPECT_EQ (header_of (answer, "Cache-Control"), "no-cache");
+        EXPECT_EQ (header_of (answer, "X-Content-Type-Options"), "nosniff");
+        EXPECT_EQ (header_of (answer, "Cross-Origin-Resource-Policy"),
+                   "same-origin");
+        EXPECT_FALSE (header_of (answer, "Content-Security-Policy").empty ());
+    }
+    made.path = "/theme.js";
+    made.method = "HEAD";
+    auto head {m_app->prepare (made)};
+    ASSERT_TRUE (head.response.has_value ());
+    EXPECT_TRUE (head.head);
+    EXPECT_EQ (head.response->status, 200);
+
+    /* Only read. */
+    made.method = "POST";
+    auto posted {m_app->handle (made, *m_company)};
+    EXPECT_EQ (posted.status, 405);
+    EXPECT_EQ (header_of (posted, "Allow"), "GET, HEAD");
+
+    /* What is under /api is the API, never the client. */
+    for (auto path : {"/api", "/api/", "/api/v1", "/api/v1/nothing", "/api/v2/x",
+                      "/api/index.html"})
+    {
+        made.method = "GET";
+        made.path = path;
+        auto answer {m_app->handle (made, *m_company)};
+        EXPECT_EQ (answer.status, 404) << path;
+        EXPECT_EQ (header_of (answer, "Content-Type"), "application/problem+json")
+            << path;
+        EXPECT_EQ (header_of (answer, "Cache-Control"), "no-store") << path;
+    }
+
+    /* And only to a request that is addressed to the book host: a page
+     * that found the port through a name of its own gets nothing. */
+    made.path = "/";
+    made.headers["host"] = "evil.example:8123";
+    EXPECT_EQ (m_app->handle (made, *m_company).status, 400);
+
+    /* Not over the Unix socket, where the gateway serves the client. */
+    made.headers["host"] = authority;
+    made.local_socket = true;
+    EXPECT_EQ (m_app->handle (made, *m_company).status, 404);
+}
+
+TEST_F (BrowserTest, ACodeBecomesASession)
+{
+    /* Not logged in. */
+    auto nobody {browser ("GET", "/api/v1/session")};
+    EXPECT_EQ (nobody.status (), 401);
+    EXPECT_EQ (nobody.code (), "auth.required");
+
+    /* The holder of the token asks for a code. */
+    auto asked {tcp ("POST", "/api/v1/session/codes",
+                     {{"authorization", "Bearer " + token},
+                      {"content-type", "application/json"}},
+                     R"({"expires_in": 300})")};
+    ASSERT_EQ (asked.status (), 201) << asked.response.body;
+    auto code {asked.text ("code")};
+    EXPECT_EQ (code.size (), 64U);
+    EXPECT_EQ (asked.text ("url"), "http://" + authority + "/#code=" + code);
+    EXPECT_EQ (asked.body.as_object ().at ("expires_in").as_int64 (), 300);
+    for (auto body : {R"({"expires_in": 0})", R"({"expires_in": 601})",
+                      R"({"expires_in": "long"})", R"({"minutes": 5})"})
+        EXPECT_EQ (tcp ("POST", "/api/v1/session/codes",
+                        {{"authorization", "Bearer " + token},
+                         {"content-type", "application/json"}}, body).status (),
+                   400) << body;
+    EXPECT_EQ (tcp ("POST", "/api/v1/session/codes").status (), 401);
+
+    /* A wrong code is no code; the right one is good once. */
+    auto wrong {browser ("POST", "/api/v1/session", R"({"code": "nonsense"})")};
+    EXPECT_EQ (wrong.status (), 401);
+    EXPECT_EQ (wrong.code (), "session.code-invalid");
+    EXPECT_TRUE (wrong.header ("Set-Cookie").empty ());
+    EXPECT_EQ (browser ("POST", "/api/v1/session", "{}").status (), 400);
+    EXPECT_EQ (browser ("POST", "/api/v1/session", R"({"code": 5})").text ("field"),
+               "code");
+    auto body {json::serialize (json::object {{"code", code}})};
+    /* A browser says where its request comes from; nothing else logs in. */
+    EXPECT_EQ (browser ("POST", "/api/v1/session", body, {{"origin", ""}}).status (),
+               403);
+    EXPECT_EQ (browser ("POST", "/api/v1/session", body,
+                        {{"origin", "http://127.0.0.1:9999"}}).status (), 403);
+    EXPECT_EQ (browser ("POST", "/api/v1/session", body,
+                        {{"content-type", "text/plain"}}).status (), 415);
+
+    auto made {browser ("POST", "/api/v1/session", body)};
+    ASSERT_EQ (made.status (), 201) << made.response.body;
+    EXPECT_EQ (made.text ("user"), "anna");
+    EXPECT_EQ (made.text ("role"), "accountant");
+    EXPECT_EQ (made.text ("login"), "browser");
+    EXPECT_EQ (made.text ("csrf_token").size (), 64U);
+    auto cookie {made.header ("Set-Cookie")};
+    EXPECT_EQ (cookie.rfind ("gcse_session_8123=", 0), 0U) << cookie;
+    EXPECT_NE (cookie.find ("; Path=/api; HttpOnly; SameSite=Strict"),
+               std::string::npos) << cookie;
+    EXPECT_EQ (cookie.find ("Max-Age"), std::string::npos);
+    /* The secrets are in the cookie and the answer, nowhere else. */
+    EXPECT_EQ (made.response.body.find (cookie.substr (18, 64)), std::string::npos);
+    EXPECT_EQ (made.header ("Cache-Control"), "no-store");
+    EXPECT_EQ (browser ("POST", "/api/v1/session", body).status (), 401);
+
+    /* With the cookie, the browser is the user the book host was
+     * started for. */
+    m_cookie = cookie.substr (0, cookie.find (';'));
+    m_csrf = made.text ("csrf_token");
+    auto who {browser ("GET", "/api/v1/session")};
+    ASSERT_EQ (who.status (), 200) << who.response.body;
+    EXPECT_EQ (who.text ("login"), "browser");
+    EXPECT_EQ (who.text ("csrf_token"), m_csrf);
+    auto permissions = who.body.as_object ().at ("permissions").as_array ();
+    auto may {[&] (const char* permission)
+              {
+                  return std::find (permissions.begin (), permissions.end (),
+                                    json::value {permission}) != permissions.end ();
+              }};
+    EXPECT_TRUE (may ("vouchers.write"));
+    EXPECT_TRUE (may ("posting.lock"));
+    EXPECT_FALSE (may ("company.write"));
+    EXPECT_FALSE (may ("session"));
+    EXPECT_EQ (browser ("GET", "/accounts").status (), 200);
+    auto account {browser ("POST", "/accounts",
+                           R"({"number": "1910", "name": "Kassa", "type": "cash"})")};
+    EXPECT_EQ (account.status (), 201) << account.response.body;
+    /* What the role does not allow, the session does not either. */
+    EXPECT_EQ (browser ("POST", "/series", R"({"code": "B"})").status (), 403);
+    /* The stream of events is a GET: the cookie is enough. */
+    EXPECT_EQ (browser ("GET", "/events").status (), 200);
+
+    /* The token says who one is in its own way. */
+    auto holder {tcp ("GET", "/api/v1/session",
+                      {{"authorization", "Bearer " + token}})};
+    EXPECT_EQ (holder.status (), 200);
+    EXPECT_EQ (holder.text ("login"), "token");
+    EXPECT_FALSE (holder.body.as_object ().contains ("csrf_token"));
+
+    /* Ended, the session is gone and the cookie taken back. */
+    auto ended {browser ("DELETE", "/api/v1/session")};
+    EXPECT_EQ (ended.status (), 204);
+    EXPECT_NE (ended.header ("Set-Cookie").find ("gcse_session_8123=; "),
+               std::string::npos);
+    EXPECT_NE (ended.header ("Set-Cookie").find ("Max-Age=0"), std::string::npos);
+    auto after {browser ("GET", "/accounts")};
+    EXPECT_EQ (after.status (), 401);
+    EXPECT_EQ (after.code (), "session.ended");
+    /* For the holder of the token there is nothing to end. */
+    EXPECT_EQ (tcp ("DELETE", "/api/v1/session",
+                    {{"authorization", "Bearer " + token}}).status (), 204);
+}
+
+TEST_F (BrowserTest, OtherPagesCannotUseTheSession)
+{
+    log_in ();
+    auto account {R"({"number": "1910", "name": "Kassa", "type": "cash"})"};
+    ASSERT_EQ (browser ("POST", "/accounts", account).status (), 201);
+    auto other {R"({"number": "1920", "name": "Plusgiro", "type": "bank"})"};
+
+    /* The browser sends the cookie with whatever any page asks of this
+     * address. A change needs more than the cookie. */
+    auto no_csrf {browser ("POST", "/accounts", other, {{"x-gcse-csrf", ""}})};
+    EXPECT_EQ (no_csrf.status (), 403);
+    EXPECT_EQ (no_csrf.code (), "session.csrf");
+    EXPECT_EQ (browser ("POST", "/accounts", other,
+                        {{"x-gcse-csrf", std::string (64, '0')}}).code (),
+               "session.csrf");
+    auto no_origin {browser ("POST", "/accounts", other, {{"origin", ""}})};
+    EXPECT_EQ (no_origin.status (), 403);
+    EXPECT_EQ (no_origin.code (), "request.origin");
+    /* A page of another program on this machine: another port. */
+    EXPECT_EQ (browser ("POST", "/accounts", other,
+                        {{"origin", "http://127.0.0.1:3000"}}).status (), 403);
+    EXPECT_EQ (browser ("POST", "/accounts", other,
+                        {{"sec-fetch-site", "same-site"}}).status (), 403);
+    EXPECT_EQ (browser ("POST", "/accounts", other,
+                        {{"sec-fetch-site", "cross-site"}}).status (), 403);
+    EXPECT_EQ (browser ("DELETE", "/api/v1/session", "", {{"x-gcse-csrf", ""}})
+                   .status (), 403);
+    for (auto method : {"PATCH", "DELETE"})
+        EXPECT_EQ (browser (method, "/accounts/x", "{}", {{"x-gcse-csrf", ""}})
+                       .status (), 403) << method;
+    EXPECT_EQ (browser ("PUT", "/vouchers/x", "{}", {{"x-gcse-csrf", ""}}).status (),
+               403);
+    EXPECT_EQ (browser ("GET", "/accounts").items ().size (), 6U);
+
+    /* The same request from the book host's own page goes through. */
+    EXPECT_EQ (browser ("POST", "/accounts", other,
+                        {{"sec-fetch-site", "same-origin"}}).status (), 201);
+
+    /* Two ways of saying who one is in one request are refused, as the
+     * gateway's headers are over TCP. */
+    auto both {browser ("GET", "/accounts", "",
+                        {{"authorization", "Bearer " + token}})};
+    EXPECT_EQ (both.status (), 400);
+    EXPECT_EQ (both.code (), "request.invalid");
+    /* A browser session cannot make itself more sessions. */
+    EXPECT_EQ (browser ("POST", "/api/v1/session/codes").status (), 403);
+
+    /* Cookies of other programs on the machine come along too; ours is
+     * found among them, and theirs are not ours. */
+    EXPECT_EQ (browser ("GET", "/accounts", "",
+                        {{"cookie", "theme=dark; " + m_cookie + "; other=1"}})
+                   .status (), 200);
+    EXPECT_EQ (browser ("GET", "/accounts", "",
+                        {{"cookie", "gcse_session_9999" + m_cookie.substr (17)}})
+                   .status (), 401);
+    EXPECT_EQ (browser ("GET", "/accounts", "", {{"cookie", "theme=dark"}}).status (),
+               401);
+
+    /* Left alone for half a day, the session is over. */
+    m_now += std::chrono::hours {11};
+    EXPECT_EQ (browser ("GET", "/accounts").status (), 200);
+    m_now += std::chrono::hours {13};
+    EXPECT_EQ (browser ("GET", "/accounts").code (), "session.ended");
+}
+
+TEST_F (BrowserTest, OnlyWhereTheBookHostServesTheClient)
+{
+    log_in ();
+    /* While the company is loaded, the session answers. */
+    Config config;
+    config.token = token;
+    config.authority = authority;
+    config.web_sessions = true;
+    App loading {config};
+    auto ask {[&] (App& app, Request made)
+              {
+                  Answer answer;
+                  answer.response = app.handle (made, *m_company);
+                  if (!answer.response.body.empty ())
+                      answer.body = json::parse (answer.response.body);
+                  return answer;
+              }};
+    Headers holder {{"host", authority}, {"authorization", "Bearer " + token}};
+    EXPECT_EQ (ask (loading, request ("GET", "/api/v1/session", "", holder)).status (),
+               200);
+    EXPECT_EQ (ask (loading, request ("POST", "/api/v1/session/codes", "", holder))
+                   .status (), 201);
+    EXPECT_EQ (ask (loading, request ("GET", "/accounts", "", holder)).code (),
+               "company.loading");
+
+    /* A book host without the web client takes no browser sessions, and
+     * a cookie means nothing to it. */
+    config.web_sessions = false;
+    App plain {config};
+    plain.set_company (m_id);
+    EXPECT_EQ (ask (plain, request ("POST", "/api/v1/session/codes", "", holder))
+                   .code (), "session.unavailable");
+    EXPECT_EQ (ask (plain, request ("POST", "/api/v1/session", R"({"code": "x"})",
+                                    {{"host", authority},
+                                     {"origin", "http://" + authority}}))
+                   .status (), 404);
+    EXPECT_EQ (ask (plain, request ("GET", "/accounts", "",
+                                    {{"host", authority}, {"cookie", m_cookie}}))
+                   .status (), 401);
+    EXPECT_EQ (ask (plain, request ("GET", "/api/v1/session", "", holder))
+                   .text ("login"), "token");
+    EXPECT_EQ (ask (plain, request ("GET", "/", "", {{"host", authority}})).status (),
+               404);
+
+    /* Nor is the cookie taken over the Unix socket: there the gateway
+     * says who the caller is. */
+    auto local {request ("GET", "/accounts", "", {{"cookie", m_cookie}})};
+    local.local_socket = true;
+    EXPECT_EQ (ask (*m_app, local).status (), 401);
+    Config gateway;
+    gateway.trust_headers = true;
+    gateway.web_sessions = true; /* Set by mistake: it still does not count. */
+    gateway.authority = authority;
+    App behind {gateway};
+    behind.set_company (m_id);
+    local.headers = {{"x-gcse-user", "greta"}, {"x-gcse-role", "reader"}};
+    auto who {ask (behind, request ("GET", "/api/v1/session", "", local.headers))};
+    local.path = "/api/v1/session";
+    who = ask (behind, local);
+    EXPECT_EQ (who.status (), 200);
+    EXPECT_EQ (who.text ("user"), "greta");
+    EXPECT_EQ (who.text ("login"), "gateway");
+    local.method = "POST";
+    local.path = "/api/v1/session/codes";
+    EXPECT_EQ (ask (behind, local).code (), "session.unavailable");
+}
+

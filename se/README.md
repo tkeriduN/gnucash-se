@@ -14,7 +14,7 @@ Här ligger allt som GnuCash SE lägger ovanpå bokföringsmotorn. Katalogen fin
 | `common/` | det som servern och `gcse` delar: Boost.JSON kompilerad i en fil | finns |
 | `server/` | bokvärden `gcse-server`: ett företags bokföring över HTTP ([design 08](../docs/design/08-bokvard-och-api.md)). Gatewayen (konton, sessioner, flera företag) kommer i steg 6 | bokvärden finns |
 | `cli/` | kommandoradsklienten `gcse`, som talar med en bokvärd genom API:t | finns |
-| `web/` | webbklienten (SvelteKit) | planerat |
+| `web/` | webbklienten (SvelteKit), se [design 09](../docs/design/09-webbklient.md) | under bygge |
 | `api/` | `openapi.yaml`, källan för API:t, och kontrollen av den ([design 08](../docs/design/08-bokvard-och-api.md)) | finns |
 | `test/` | tester för hela kedjan | planerat |
 | `tools/` | utvecklingsverktyg: `gcse-bench` genererar en bok och mäter motorn med den | finns |
@@ -38,6 +38,10 @@ bin/gcse voucher add --date 2026-01-15 --text "Hyra januari" 5010:12000 1930:-12
 bin/gcse lock run 2026-01-31
 bin/gcse report trial-balance 2026-01-01 2026-12-31
 ```
+
+Med `--web-root KATALOG` serverar bokvärden också webbklienten ur den katalogen, och `bin/gcse open` ger en
+adress med engångskod som loggar in en webbläsare ([design 09](../docs/design/09-webbklient.md)). Webbklienten
+själv (`web/`) är under bygge.
 
 `gcse --help` och `gcse-server --help` visar resten. Bokvärden lyssnar bara på den egna maskinen; den som
 anropar visar den token som står i anslutningsfilen.

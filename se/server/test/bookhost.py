@@ -97,8 +97,24 @@ class BookHost:
         self.socket_path = None
         self.company = None
         self.user = None  # Over the Unix socket: (user, role).
+        self.web_root = None  # Set by make_web_root(): the web client is served.
 
     # --- the process ---------------------------------------------------
+
+    def make_web_root(self, files=None):
+        """A small web client for the book host to serve."""
+        self.web_root = os.path.join(self.directory, "web")
+        files = files or {
+            "index.html": "<!doctype html><title>GnuCash SE</title><script src=/app.js></script>",
+            "app.js": "document.title = 'ready';",
+            "_app/immutable/chunk.abc123.js": "export const one = 1;",
+        }
+        for name, content in files.items():
+            path = os.path.join(self.web_root, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as file:
+                file.write(content)
+        return self.web_root
 
     def environment(self, storage=True):
         environment = dict(os.environ)
@@ -139,6 +155,8 @@ class BookHost:
         elif os.path.exists(self.connection_file):
             os.unlink(self.connection_file)
         command += arguments
+        if self.web_root:
+            command += ["--web-root", self.web_root]
         if "--language" not in arguments:
             command += ["--language", LANGUAGE]
         self.log = open(self.log_file, "ab")
@@ -231,9 +249,10 @@ class BookHost:
         headers.update(extra or {})
         return headers
 
-    def request(self, method, path, body=None, headers=None, login=True, connection=None):
-        """One request. @a path is below the company unless it starts with /api."""
-        if not path.startswith("/api"):
+    def request(self, method, path, body=None, headers=None, login=True, connection=None, root=False):
+        """One request. @a path is below the company unless it starts with
+        /api, or @a root says that it is a path of the server itself."""
+        if not root and not path.startswith("/api"):
             path = self.base + path
         headers = self.headers(headers, login)
         data = None
@@ -252,6 +271,10 @@ class BookHost:
 
     def get(self, path, **arguments):
         return self.request("GET", path, **arguments)
+
+    def file(self, path, method="GET", **arguments):
+        """A file of the web client: no login, the path as it is."""
+        return self.request(method, path, login=False, root=True, **arguments)
 
     def post(self, path, body=None, **arguments):
         return self.request("POST", path, body={} if body is None else body, **arguments)
