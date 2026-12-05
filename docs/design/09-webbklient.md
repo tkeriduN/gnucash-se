@@ -306,6 +306,32 @@ omvandling till API:ts `NewVoucher` ligger där, och tabellen är en vy över de
 - Belopp i annan valuta: kolumnen för kontots valuta visas när ett konto i annan valuta är valt, och
   `foreign_amount` bevaras alltid vid redigering.
 
+**Som byggt (gren C, `feat/web-vouchers`).**
+
+| Del | Var |
+|---|---|
+| Modellen | `src/lib/vouchers/draft.ts`: raderna håller det som skrivits, rätt eller fel; summor, differens, `=` (det som återstår), kontroll som säger allt som är fel på en gång, och omvandling till och från API:t med radnycklar, så att serverns `lines[2].amount` hamnar på rätt cell |
+| Kontofältet | `src/lib/components/app/account-combobox.svelte`: ARIA-combobox med lista. Fokus stannar i fältet; listan ritas överst (`popover`) så att tabellens ram inte skär av den |
+| Formuläret | `src/lib/components/app/voucher-editor.svelte`, använt av `…/vouchers/new` och `…/vouchers/[voucher]` |
+| Listan | `…/vouchers/+page.svelte`: senaste först (`order=desc`), 50 åt gången med "Visa fler", urval på datum, serie, status och konto |
+| Datum | `parseDateInput()` i `src/lib/dates.ts`: `15`, `15/1`, `0115`, `260115`, `+`, `-`, `+3` |
+
+- Kontofältet: en siffra eller en del av namnet öppnar listan; nummerträffar före namnträffar; Enter och Tab
+  tar det utpekade kontot; Alt+pil ned öppnar listan utan att något skrivits. När listan är stängd är pilarna
+  formulärets (raden över eller under). Ett exakt nummer, eller en enda träff, blir kontot när fältet lämnas.
+- Det finns alltid en tom rad sist att fortsätta i, och en verifikation har minst två rader.
+- Fel visas samlat överst (`role="alert"`) med radnummer, varje felaktigt fält är märkt (`aria-invalid`) och
+  pekar på sin text, och det första felaktiga fältet får fokus. Ett fel försvinner när fältet skrivs i.
+- Differensen syns hela tiden men läses upp först när ett beloppsfält lämnas.
+- Utkastet till en ny verifikation ligger i `sessionStorage` (`gcse-draft-<företag>`) tills det sparas eller
+  töms. Efter sparning börjar nästa med samma datum och serie, med datumet markerat.
+- En bokförd verifikation visas som den står, utan fält. En preliminär ändras (PUT med `If-Match`) eller tas
+  bort efter en fråga; har någon annan ändrat den sägs det, och ingenting skrivs över.
+- Tillägg i API:t: `order=asc|desc` på `GET …/vouchers` (`VoucherQuery.descending` i kommandolagret).
+- Två fel som testerna i webbläsare hittade under bygget: sidan läste in sig två gånger och tömde då det som
+  hunnit skrivas, och listan tappade ett urval som ändrades medan ett svar var på väg. Båda är rättade
+  (en inläsning; bara svaret på den senaste frågan visas).
+
 **Snabbraden**
 
 En hel verifikation på en rad, i samma form som `gcse voucher add` med några tillägg:

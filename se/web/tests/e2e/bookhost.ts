@@ -122,20 +122,46 @@ export class BookHost {
 	}
 }
 
-type Fixtures = { host: BookHost; signedIn: Page };
+/**
+ * One book host for each test file. A worker runs one file after another,
+ * so the host of the file before is stopped when the next file asks.
+ */
+class Hosts {
+	#file = '';
+	#host: BookHost | undefined;
 
-export const test = base.extend<{ signedIn: Page; violations: string[] }, { host: BookHost }>({
-	/* One book host for each test file. */
-	host: [
+	async for(file: string): Promise<BookHost> {
+		if (file !== this.#file || !this.#host) {
+			await this.stop();
+			this.#host = new BookHost();
+			await this.#host.start();
+			this.#file = file;
+		}
+		return this.#host;
+	}
+
+	async stop() {
+		await this.#host?.stop();
+		this.#host = undefined;
+	}
+}
+
+type Fixtures = { host: BookHost; signedIn: Page; violations: string[] };
+
+export const test = base.extend<Fixtures, { hosts: Hosts }>({
+	hosts: [
 		// eslint-disable-next-line no-empty-pattern -- Playwright reads the pattern for what to give
 		async ({}, use) => {
-			const host = new BookHost();
-			await host.start();
-			await use(host);
-			await host.stop();
+			const hosts = new Hosts();
+			await use(hosts);
+			await hosts.stop();
 		},
 		{ scope: 'worker' }
 	],
+
+	host: async ({ hosts }, use, testInfo) => {
+		await use(await hosts.for(testInfo.file));
+	},
 
 	baseURL: async ({ host }, use) => {
 		await use(host.url);

@@ -234,6 +234,7 @@ struct VoucherQuery
     std::string account;     ///< Only vouchers with a line on this account.
     int limit = 100;
     std::string after;       ///< The cursor from the page before.
+    bool descending = false; ///< The latest first; the cursor goes on that way.
 };
 
 /* --- Posting, correcting, fiscal years -------------------------------- */

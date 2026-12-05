@@ -1301,6 +1301,8 @@ export interface operations {
     listVouchers: {
         parameters: {
             query?: {
+                /** @description `asc` (the default) is the earliest first, `desc` the latest first. A cursor goes on in the order it was given in. */
+                order?: "asc" | "desc";
                 /** @description The first date. */
                 from?: components["schemas"]["Date"];
                 /** @description The last date. */

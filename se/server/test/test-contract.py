@@ -298,6 +298,9 @@ def scenario(host, client):
     page = get("/vouchers?limit=2")
     assert len(page.json["items"]) == 2
     get(f"/vouchers?limit=2&after={page.json['next']}")
+    latest = get("/vouchers?order=desc&limit=1")
+    assert latest.json["items"][0]["date"] >= page.json["items"][0]["date"]
+    get("/vouchers?order=upwards", expect=400)
     get(f"/vouchers?from=2025-01-01&to=2025-01-31&series=A&posted=false&account={accounts['1930']}")
 
     # Posting, and correcting what is posted.

@@ -138,7 +138,7 @@ Webbklienten ligger i `se/web/` ([design 09](design/09-webbklient.md)); dess egn
 
 ```sh
 (cd se/web && npm ci && npm run build)
-util/se/web-env npm run test:e2e          # 11 tester, ca 20 s; skärmbilder i se/web/screenshots/
+util/se/web-env npm run test:e2e          # ca 30 tester, under en minut; skärmbilder i se/web/screenshots/
 ```
 
 - **`util/se/web-preview start`** visar klienten på serverns 127.0.0.1:8743 med ett provföretag som ligger

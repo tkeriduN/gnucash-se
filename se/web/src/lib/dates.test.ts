@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 import { describe, expect, it } from 'vitest';
-import { fiscalYearStart, isDate, isoDate, today } from './dates';
+import { addDays, fiscalYearStart, isDate, isoDate, parseDateInput, today } from './dates';
 
 describe('dates', () => {
 	it('are written as the books have them', () => {
@@ -33,5 +33,44 @@ describe('dates', () => {
 		expect(fiscalYearStart('2026-12-05', '07-01')).toBe('2026-07-01');
 		expect(fiscalYearStart('2026-06-30', '07-01')).toBe('2025-07-01');
 		expect(fiscalYearStart('2026-07-01', '07-01')).toBe('2026-07-01');
+	});
+});
+
+describe('dates as people type them', () => {
+	const base = '2026-03-10';
+
+	it.each([
+		['2026-01-15', '2026-01-15'],
+		['2026-1-5', '2026-01-05'],
+		['20260115', '2026-01-15'],
+		['260115', '2026-01-15'],
+		['15', '2026-03-15'],
+		['5', '2026-03-05'],
+		['15/1', '2026-01-15'],
+		['15.1', '2026-01-15'],
+		['0115', '2026-01-15'],
+		['1231', '2026-12-31'],
+		['+', '2026-03-11'],
+		['-', '2026-03-09'],
+		['+3', '2026-03-13'],
+		['-10', '2026-02-28'],
+		[' 15 ', '2026-03-15']
+	])('"%s"', (typed, date) => {
+		expect(parseDateInput(typed, base)).toBe(date);
+	});
+
+	it.each(['', '32', '0', '31/2', '1331', '2026-02-30', 'i dag', '15/13', '2026', '1/2/3'])(
+		'"%s" is not a date',
+		(typed) => {
+			expect(parseDateInput(typed, base)).toBeNull();
+		}
+	);
+
+	it('steps over the ends of months and years', () => {
+		expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
+		expect(addDays('2024-03-01', -1)).toBe('2024-02-29');
+		expect(parseDateInput('+', '2026-01-31')).toBe('2026-02-01');
+		// A day that the base's month does not have.
+		expect(parseDateInput('31', '2026-02-10')).toBeNull();
 	});
 });

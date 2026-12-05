@@ -941,6 +941,23 @@ TEST_F (HttpTest, Vouchers)
         next = page.text ("next");
     }
     EXPECT_EQ (seen.size (), 5U);
+    /* The latest first, and on from the cursor in that direction. */
+    auto texts {[] (const Answer& page)
+                {
+                    std::vector<std::string> dates;
+                    for (const auto& item : page.items ())
+                        dates.emplace_back (item.as_object ().at ("date").as_string ());
+                    return dates;
+                }};
+    auto latest {get ("/vouchers?order=desc&limit=2")};
+    EXPECT_EQ (texts (latest),
+               (std::vector<std::string> {"2026-02-06", "2026-02-05"}));
+    auto before {get ("/vouchers?order=desc&limit=2&after=" + latest.text ("next"))};
+    EXPECT_EQ (texts (before),
+               (std::vector<std::string> {"2026-02-04", "2026-02-03"}));
+    EXPECT_EQ (texts (get ("/vouchers?order=asc&limit=1")),
+               (std::vector<std::string> {"2026-01-17"}));
+    EXPECT_EQ (get ("/vouchers?order=newest").text ("field"), "order");
     EXPECT_EQ (get ("/vouchers?from=2026-02-04&to=2026-02-05").items ().size (), 2U);
     EXPECT_EQ (get ("/vouchers?posted=true").items ().size (), 0U);
     EXPECT_EQ (get ("/vouchers?posted=false").items ().size (), 5U);

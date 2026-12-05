@@ -338,6 +338,12 @@ paths:
       operationId: listVouchers
       summary: Vouchers, by date and then in the order they were entered
       parameters:
+        - name: order
+          in: query
+          description: >
+            `asc` (the default) is the earliest first, `desc` the latest
+            first. A cursor goes on in the order it was given in.
+          schema: { enum: [asc, desc] }
         - { name: from, in: query, schema: { $ref: "#/components/schemas/Date" }, description: The first date. }
         - { name: to, in: query, schema: { $ref: "#/components/schemas/Date" }, description: The last date. }
         - { name: series, in: query, schema: { $ref: "#/components/schemas/SeriesCode" } }
