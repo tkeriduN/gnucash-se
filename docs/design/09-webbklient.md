@@ -347,6 +347,20 @@ En hel verifikation på en rad, i samma form som `gcse voucher add` med några t
 - Raden tolkas i klienten medan man skriver och förhandsvisas i tabellen; Enter flyttar över den dit, och
   ytterligare ett Enter sparar (eller Ctrl+Enter direkt).
 
+**Som byggt (gren D, `feat/web-quick-line`).** Tolkningen ligger i `src/lib/vouchers/quick-line.ts` och
+fältet i `src/lib/components/app/quick-line.svelte`, överst på sidan för ny verifikation (fältet före datumet,
+Skift+Tab från start).
+
+- En del som är ett kontonummer, ett kolon och ett belopp är en rad; allt annat är datum och text. Första
+  delen är datumet om den går att läsa som ett (annars behåller verifikationen tabellens datum).
+- Belopp: positivt är debet, negativt kredit; `k` (eller `c`) och `d` efter beloppet säger sidan och går före
+  tecknet; `=` är det som återstår, på högst en rad; efter `@` står beloppet i kontots valuta.
+- Det som inte går att tolka sägs del för del ("4711:100: kontot finns inte"), i förhandsvisningen medan man
+  skriver och högt (`role="alert"`) först när raden bes bli tagen. En rad med fel ändrar ingenting.
+- Enter lägger raden i tabellen och ställer fokus på spara-knappen, så att ett Enter till sparar. Ctrl+Enter
+  sparar direkt. Efter en sparning som kom från snabbraden börjar nästa verifikation där.
+- Anrop av mallar (`/hyra 12000`) kommer med mallarna i gren E.
+
 **Konteringsmallar**
 
 - En mall har namn, text, serie och rader. Varje rad har konto, sida (debet eller kredit), radtext och en

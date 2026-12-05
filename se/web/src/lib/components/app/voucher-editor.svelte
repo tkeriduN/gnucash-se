@@ -161,7 +161,8 @@ writing: every cell is always written in.
 	/* What short forms of a date are read against. */
 	let lastDate = /^\d{4}-\d{2}-\d{2}$/.test(draft.date) ? draft.date : today();
 
-	async function save() {
+	/** Save the voucher, as the button does. */
+	export async function save() {
 		if (saving) return;
 		commitDate();
 		failure = '';
@@ -209,6 +210,12 @@ writing: every cell is always written in.
 		} finally {
 			saving = false;
 		}
+	}
+
+	/** Put the focus on the button that saves: Enter then saves. */
+	export async function focusSave() {
+		await tick();
+		form?.querySelector<HTMLElement>('button[type="submit"]')?.focus();
 	}
 
 	/* --- The keyboard -------------------------------------------------- */

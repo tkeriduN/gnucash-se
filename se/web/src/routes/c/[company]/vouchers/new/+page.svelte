@@ -11,6 +11,7 @@ keyboard. What is being written is kept in the browser until it is saved.
 	import { toast } from 'svelte-sonner';
 	import type { Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
+	import QuickLine from '#lib/components/app/quick-line.svelte';
 	import VoucherEditor from '#lib/components/app/voucher-editor.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -31,6 +32,8 @@ keyboard. What is being written is kept in the browser until it is saved.
 	let failure = $state('');
 	let draft = $state<Draft>(emptyDraft(today(), ''));
 	let restored = $state(false);
+	/* What the form lets its owner do. */
+	let editor = $state<{ save: () => Promise<void>; focusSave: () => Promise<void> }>();
 
 	/** What was being written when the page was left, if anything was. */
 	function stored(): Draft | null {
@@ -98,11 +101,17 @@ keyboard. What is being written is kept in the browser until it is saved.
 		await focusDate();
 	}
 
+	/* Whether the voucher that is being saved came from the quick line:
+	 * the next one is then begun there too. */
+	let fromQuickLine = false;
+
 	async function saved(voucher: Schemas['Voucher']) {
 		toast.success(v.saved);
 		// The lock may have moved; the next voucher is checked against what holds now.
 		void company.open(params.company);
 		await begin(voucher.date, voucher.series);
+		if (fromQuickLine) document.getElementById('quick-line')?.focus();
+		fromQuickLine = false;
 	}
 </script>
 
@@ -121,7 +130,20 @@ keyboard. What is being written is kept in the browser until it is saved.
 		{#if restored}
 			<p class="text-sm text-muted-foreground" role="status">{v.draftRestored}</p>
 		{/if}
+		<QuickLine
+			bind:draft
+			context={{ ...books.context, lockDate: company.info?.lock_date ?? '' }}
+			onapplied={() => {
+				fromQuickLine = true;
+				return editor?.focusSave();
+			}}
+			onsave={() => {
+				fromQuickLine = true;
+				return editor?.save();
+			}}
+		/>
 		<VoucherEditor
+			bind:this={editor}
 			companyId={params.company}
 			bind:draft
 			context={{ ...books.context, lockDate: company.info?.lock_date ?? '' }}
