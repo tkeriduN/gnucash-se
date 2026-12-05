@@ -1,14 +1,142 @@
 <!--
 SPDX-License-Identifier: AGPL-3.0-or-later
 SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+A new voucher. When it is saved the next one is begun, with the same date
+and series, so that a pile of vouchers is entered without leaving the
+keyboard. What is being written is kept in the browser until it is saved.
 -->
 <script lang="ts">
+	import { tick } from 'svelte';
+	import { toast } from 'svelte-sonner';
+	import type { Schemas } from '#lib/api/client.js';
+	import { describeFailure } from '#lib/api/errors.js';
+	import VoucherEditor from '#lib/components/app/voucher-editor.svelte';
+	import * as Alert from '#lib/components/ui/alert/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { company } from '#lib/company.svelte.js';
+	import { today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { loadBooks, type Books } from '#lib/vouchers/books.js';
+	import { emptyDraft, emptyLine, isEmptyLine, type Draft } from '#lib/vouchers/draft.js';
+	import type { PageProps } from './$types';
+
+	let { params }: PageProps = $props();
 
 	const t = $derived(i18n.t);
+	const v = $derived(t.vouchers);
+	const storageKey = $derived(`gcse-draft-${params.company}`);
+
+	let books = $state<Books | null>(null);
+	let failure = $state('');
+	let draft = $state<Draft>(emptyDraft(today(), ''));
+	let restored = $state(false);
+
+	/** What was being written when the page was left, if anything was. */
+	function stored(): Draft | null {
+		try {
+			const text = sessionStorage.getItem(storageKey);
+			if (!text) return null;
+			const kept = JSON.parse(text) as Draft;
+			if (!Array.isArray(kept.lines) || typeof kept.date !== 'string') return null;
+			const lines = kept.lines.map((line) => ({ ...emptyLine(), ...line, key: emptyLine().key }));
+			const worthKeeping = kept.text?.trim() || lines.some((line) => !isEmptyLine(line));
+			return worthKeeping
+				? { date: kept.date, series: kept.series, text: kept.text ?? '', lines }
+				: null;
+		} catch {
+			return null;
+		}
+	}
+
+	/* Read once: a second reading would put a new, empty voucher over what
+	 * had been written in the meantime. */
+	let reading = false;
+
+	async function load() {
+		if (!company.info || reading) return;
+		reading = true;
+		try {
+			const loaded = await loadBooks(company.info);
+			const kept = stored();
+			draft = kept ?? emptyDraft(today(), loaded.defaultSeries);
+			if (!loaded.series.some((one) => one.code === draft.series))
+				draft.series = loaded.defaultSeries;
+			restored = kept !== null;
+			books = loaded;
+			await focusDate();
+		} catch (error) {
+			failure = describeFailure(error).message;
+		}
+	}
+
+	$effect(() => {
+		if (company.info && !books && !failure) void load();
+	});
+
+	/* Kept while it is written; gone once it is saved or cleared. */
+	$effect(() => {
+		if (!books) return;
+		try {
+			sessionStorage.setItem(storageKey, JSON.stringify(draft));
+		} catch {
+			// Not kept, then.
+		}
+	});
+
+	/** Start in the date, with what it holds marked: typing replaces it. */
+	async function focusDate() {
+		await tick();
+		const field = document.getElementById('voucher-date');
+		field?.focus();
+		if (field instanceof HTMLInputElement) field.select();
+	}
+
+	async function begin(date: string, series: string) {
+		draft = emptyDraft(date, series);
+		restored = false;
+		await focusDate();
+	}
+
+	async function saved(voucher: Schemas['Voucher']) {
+		toast.success(v.saved);
+		// The lock may have moved; the next voucher is checked against what holds now.
+		void company.open(params.company);
+		await begin(voucher.date, voucher.series);
+	}
 </script>
 
-<div class="mx-auto flex max-w-3xl flex-col gap-2">
-	<h1 class="text-xl font-semibold">{t.nav.newVoucher}</h1>
-	<p class="text-sm text-muted-foreground">{t.common.comingSoon}</p>
+<svelte:head><title>{v.newTitle} – {company.info?.name ?? t.app.name}</title></svelte:head>
+
+<div class="mx-auto flex max-w-6xl flex-col gap-4">
+	<h1 class="text-xl font-semibold">{v.newTitle}</h1>
+	{#if failure}
+		<Alert.Root variant="destructive">
+			<Alert.Title>{t.showcase.errorTitle}</Alert.Title>
+			<Alert.Description>{failure}</Alert.Description>
+		</Alert.Root>
+	{:else if !books}
+		<p class="text-sm text-muted-foreground" role="status">{t.app.loading}</p>
+	{:else}
+		{#if restored}
+			<p class="text-sm text-muted-foreground" role="status">{v.draftRestored}</p>
+		{/if}
+		<VoucherEditor
+			companyId={params.company}
+			bind:draft
+			context={{ ...books.context, lockDate: company.info?.lock_date ?? '' }}
+			series={books.series}
+			onsaved={saved}
+		>
+			{#snippet actions()}
+				<Button
+					type="button"
+					variant="ghost"
+					onclick={() => begin(today(), books?.defaultSeries ?? '')}
+				>
+					{v.clear}
+				</Button>
+			{/snippet}
+		</VoucherEditor>
+	{/if}
 </div>

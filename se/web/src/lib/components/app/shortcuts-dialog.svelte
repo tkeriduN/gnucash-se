@@ -21,6 +21,16 @@ key would fire while someone types or speaks to the computer.
 		{ keys: ['Shift', 'Tab'], what: t.shortcuts.previousField },
 		{ keys: ['Esc'], what: t.shortcuts.closeDialog }
 	]);
+	/* When a voucher is written. */
+	const voucherRows = $derived([
+		{ keys: ['Enter'], what: t.shortcuts.nextFieldEnter },
+		{ keys: ['Ctrl', 'Enter'], what: t.shortcuts.saveVoucher },
+		{ keys: ['\u2191', '\u2193'], what: t.shortcuts.rowUpDown },
+		{ keys: ['='], what: t.shortcuts.fillRest },
+		{ keys: ['Alt', '\u2193'], what: t.shortcuts.openAccounts },
+		{ keys: ['Alt', 'Insert'], what: t.shortcuts.newLine },
+		{ keys: ['Ctrl', 'Delete'], what: t.shortcuts.removeLine }
+	]);
 </script>
 
 <Dialog.Root bind:open>
@@ -31,6 +41,17 @@ key would fire while someone types or speaks to the computer.
 		</Dialog.Header>
 		<dl class="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2 text-sm">
 			{#each rows as row (row.what)}
+				<dt>
+					<KbdGroup>
+						{#each row.keys as key (key)}<Kbd>{key}</Kbd>{/each}
+					</KbdGroup>
+				</dt>
+				<dd>{row.what}</dd>
+			{/each}
+		</dl>
+		<h3 class="text-sm font-semibold">{t.nav.newVoucher}</h3>
+		<dl class="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2 text-sm">
+			{#each voucherRows as row (row.what)}
 				<dt>
 					<KbdGroup>
 						{#each row.keys as key (key)}<Kbd>{key}</Kbd>{/each}

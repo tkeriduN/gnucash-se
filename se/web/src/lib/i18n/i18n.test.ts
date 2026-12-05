@@ -6,36 +6,35 @@ import { describe, expect, it } from 'vitest';
 import { en } from './en';
 import { sv } from './sv';
 
-/** Every path to a text, e.g. "nav.accounts". */
-function paths(node: object, prefix = ''): string[] {
+/** Every path to a text, as the keys that lead to it. (A key may have a
+ *  dot in it, as the error codes do.) */
+function paths(node: object, prefix: string[] = []): string[][] {
 	return Object.entries(node).flatMap(([key, value]) =>
 		typeof value === 'object' && value !== null
-			? paths(value as object, `${prefix}${key}.`)
-			: [`${prefix}${key}`]
+			? paths(value as object, [...prefix, key])
+			: [[...prefix, key]]
 	);
 }
 
+const named = (keys: string[][]) => keys.map((path) => path.join(' > ')).sort();
+
 describe('the languages', () => {
 	it('have the same texts', () => {
-		expect(paths(en).sort()).toEqual(paths(sv).sort());
+		expect(named(paths(en))).toEqual(named(paths(sv)));
 	});
 
 	it('leave no text empty', () => {
 		for (const catalogue of [sv, en])
 			for (const path of paths(catalogue)) {
-				// "errors" has keys with dots in them; they are looked up whole below.
-				if (path.startsWith('errors.')) continue;
-				const value = path
-					.split('.')
-					.reduce<unknown>((node, key) => (node as Record<string, unknown>)[key], catalogue);
+				const value = path.reduce<unknown>(
+					(node, key) => (node as Record<string, unknown>)[key],
+					catalogue
+				);
 				expect(
 					typeof value === 'function' || (typeof value === 'string' && value.length > 0),
-					path
+					path.join(' > ')
 				).toBe(true);
 			}
-		for (const catalogue of [sv, en])
-			for (const [code, text] of Object.entries(catalogue.errors))
-				expect(text.length, code).toBeGreaterThan(0);
 	});
 });
 
