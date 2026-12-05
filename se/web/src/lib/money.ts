@@ -47,7 +47,7 @@ export function parseAmount(input: string): Amount | null {
 	let text = input.replace(/[\s\u00a0\u202f]/g, '');
 	if (text === '') return null;
 	let negative = false;
-	if (/^[-−]/.test(text)) {
+	if (/^[-\u2212]/.test(text)) {
 		negative = true;
 		text = text.slice(1);
 	} else if (text.startsWith('+')) text = text.slice(1);
@@ -94,9 +94,9 @@ export function formatAmount(amount: Amount, format: AmountFormat = {}): string 
 	const whole = (absolute / scale).toString();
 	let fraction = (absolute % scale).toString().padStart(decimals, '0').replace(/0+$/, '');
 	if (fraction.length < least) fraction = fraction.padEnd(least, '0');
-	const grouped = whole.replace(/\B(?=(\d{3})+$)/g, language === 'sv' ? ' ' : ',');
+	const grouped = whole.replace(/\B(?=(\d{3})+$)/g, language === 'sv' ? '\u00a0' : ',');
 	const sign = language === 'sv' ? ',' : '.';
-	return `${negative ? '−' : ''}${grouped}${fraction ? sign + fraction : ''}`;
+	return `${negative ? '\u2212' : ''}${grouped}${fraction ? sign + fraction : ''}`;
 }
 
 /** The API's amount, for people to read. */

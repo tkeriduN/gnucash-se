@@ -45,11 +45,11 @@ describe('amounts as people type them', () => {
 	it.each([
 		['12000', '12000.00'],
 		['12 000', '12000.00'],
-		['12 000,50', '12000.50'],
+		['12\u00a0000,50', '12000.50'],
 		['12000.5', '12000.50'],
 		['12000,5', '12000.50'],
 		['-99', '-99.00'],
-		['−99,90', '-99.90'],
+		['\u221299,90', '-99.90'],
 		['+5', '5.00'],
 		[',5', '0.50'],
 		['5,', '5.00'],
@@ -89,18 +89,18 @@ describe('amounts as people type them', () => {
 
 describe('amounts for people to read', () => {
 	it('in Swedish', () => {
-		expect(formatApi('1234567.89')).toBe('1 234 567,89');
-		expect(formatApi('-98765.40')).toBe('−98 765,40');
+		expect(formatApi('1234567.89')).toBe('1\u00a0234\u00a0567,89');
+		expect(formatApi('-98765.40')).toBe('\u221298\u00a0765,40');
 		expect(formatApi('0')).toBe('0,00');
 		expect(formatApi('999.5')).toBe('999,50');
-		expect(formatApi('1000')).toBe('1 000,00');
+		expect(formatApi('1000')).toBe('1\u00a0000,00');
 		// More decimals than two are kept, not rounded away.
 		expect(formatApi('1.125')).toBe('1,125');
 	});
 
 	it('in English', () => {
 		expect(formatApi('1234567.89', { language: 'en' })).toBe('1,234,567.89');
-		expect(formatApi('-0.5', { language: 'en' })).toBe('−0.50');
+		expect(formatApi('-0.5', { language: 'en' })).toBe('\u22120.50');
 	});
 
 	it('with the decimals asked for', () => {

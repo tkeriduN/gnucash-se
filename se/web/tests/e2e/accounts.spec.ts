@@ -41,8 +41,8 @@ test('the chart is shown with what stands on each account', async ({ signedIn: p
 	await page.goto(host.companyPath('/accounts'));
 	await expect(page.getByRole('heading', { level: 1, name: 'Kontoplan' })).toBeVisible();
 	const row = (name: string) => page.getByRole('row').filter({ hasText: name });
-	await expect(row('Lokalhyra')).toContainText('12 000,50');
-	await expect(row('Företagskonto')).toContainText('−12 000,50');
+	await expect(row('Lokalhyra')).toContainText('12\u00a0000,50');
+	await expect(row('Företagskonto')).toContainText('\u221212\u00a0000,50');
 	await expect(row('Försäljning')).toContainText('0,00');
 	await expect(row('Lokalhyra')).toContainText('Kostnad');
 	// A heading account takes no entries, so it has no balance.
