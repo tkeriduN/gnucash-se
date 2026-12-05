@@ -303,6 +303,31 @@ def scenario(host, client):
     get("/vouchers?order=upwards", expect=400)
     get(f"/vouchers?from=2025-01-01&to=2025-01-31&series=A&posted=false&account={accounts['1930']}")
 
+    # Voucher templates: kept by the server, worked out by the client.
+    def template(name, **more):
+        return {"name": name, "text": "Hyra",
+                "lines": [{"account": accounts["5010"], "share": "percent", "side": "debit", "value": "100",
+                           "text": "Lokal"},
+                          {"account": accounts["1930"], "share": "rest"}], **more}
+
+    rent = post("/voucher-templates", template("Hyra"), headers={"Idempotency-Key": "template-0001"})
+    again = post("/voucher-templates", template("Hyra"), headers={"Idempotency-Key": "template-0001"})
+    assert again.json["id"] == rent.json["id"]
+    post("/voucher-templates", template("hyra"), expect=409)
+    assert rent.json["lines"][0]["account_number"] == "5010"
+    assert "side" not in rent.json["lines"][1]
+    kept = get(f"/voucher-templates/{rent.json['id']}")
+    get(f"/voucher-templates/{rent.json['id']}", expect=304, headers={"If-None-Match": kept.headers["etag"]})
+    fixed = template("Hyra och el", series="B")
+    fixed["lines"].insert(1, {"account": accounts["5010"], "share": "amount", "side": "debit", "value": "250"})
+    replaced = call("PUT", f"/voucher-templates/{rent.json['id']}", fixed,
+                    headers={"If-Match": kept.headers["etag"]}, expect=200)
+    assert replaced.json["lines"][1]["value"] == "250.00"
+    assert [one["name"] for one in get("/voucher-templates").json["items"]] == ["Hyra och el"]
+    spare = post("/voucher-templates", template("Tillfällig"))
+    call("DELETE", f"/voucher-templates/{spare.json['id']}", headers={"If-Match": spare.json["etag"]},
+         expect=204)
+
     # Posting, and correcting what is posted.
     get("/lock")
     plan = get("/lock/plan?date=2025-01-31")

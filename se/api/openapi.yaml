@@ -463,6 +463,99 @@ paths:
               schema: { $ref: "#/components/schemas/Correction" }
         default: { $ref: "#/components/responses/Problem" }
 
+  /companies/{company}/voucher-templates:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [vouchers]
+      operationId: listVoucherTemplates
+      summary: The voucher templates, by name
+      description: >
+        A template is a voucher to start from: accounts, and how an amount
+        is spread over them. The client works out the voucher; the server
+        keeps the template. All of them come at once: there are at most 200.
+      responses:
+        "200":
+          description: The templates.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VoucherTemplateList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [vouchers]
+      operationId: createVoucherTemplate
+      summary: Add a voucher template
+      description: >
+        Exactly one line takes the rest. No two templates have the same
+        name, whatever the case of the letters.
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewVoucherTemplate" }
+      responses:
+        "201":
+          description: The template.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Location: { $ref: "#/components/headers/Location" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VoucherTemplate" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/voucher-templates/{template}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/template"
+    get:
+      tags: [vouchers]
+      operationId: getVoucherTemplate
+      summary: One voucher template
+      parameters:
+        - $ref: "#/components/parameters/ifNoneMatch"
+      responses:
+        "200":
+          description: The template.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VoucherTemplate" }
+        "304": { description: The template is as the client has it. }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [vouchers]
+      operationId: replaceVoucherTemplate
+      summary: Change a voucher template
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewVoucherTemplate" }
+      responses:
+        "200":
+          description: The template as it is now.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VoucherTemplate" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [vouchers]
+      operationId: deleteVoucherTemplate
+      summary: Remove a voucher template
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      responses:
+        "204": { description: The template is gone. }
+        default: { $ref: "#/components/responses/Problem" }
+
   /companies/{company}/lock:
     parameters:
       - $ref: "#/components/parameters/company"
@@ -716,6 +809,11 @@ components:
       schema: { $ref: "#/components/schemas/Id" }
     voucher:
       name: voucher
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/Id" }
+    template:
+      name: template
       in: path
       required: true
       schema: { $ref: "#/components/schemas/Id" }
@@ -1088,6 +1186,86 @@ components:
           type: array
           items: { $ref: "#/components/schemas/Voucher" }
         next: { type: string, description: For `after`; absent on the last page. }
+
+    NewTemplateLine:
+      type: object
+      required: [account, share]
+      additionalProperties: false
+      properties:
+        account: { $ref: "#/components/schemas/Id" }
+        share:
+          enum: [amount, percent, rest]
+          description: >
+            Where the line gets its amount when the template is used with
+            an amount: `amount` is `value` as it stands, `percent` is
+            `value` percent of the amount, and `rest` is what the other
+            lines leave, on the side that makes the voucher balance.
+        side:
+          enum: [debit, credit]
+          description: Needed unless the line takes the rest.
+        value:
+          type: string
+          pattern: "^[0-9]+(\\.[0-9]{1,6})?$"
+          description: >
+            Needed unless the line takes the rest: an amount in the
+            company's currency, or a percentage of at most 1000. Above zero.
+        text: { type: string, maxLength: 1000 }
+
+    TemplateLine:
+      type: object
+      required: [account, share]
+      additionalProperties: false
+      properties:
+        account: { $ref: "#/components/schemas/Id" }
+        account_number: { type: string, description: Absent if the account is gone. }
+        account_name: { type: string }
+        share: { enum: [amount, percent, rest] }
+        side: { enum: [debit, credit], description: Absent on the rest line. }
+        value: { type: string, description: Absent on the rest line. }
+        text: { type: string }
+
+    NewVoucherTemplate:
+      type: object
+      required: [name, lines]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+          description: One line, without a space first or last.
+        text: { type: string, maxLength: 1000, description: The text of the voucher. }
+        series:
+          $ref: "#/components/schemas/SeriesCode"
+          description: The series that is the company's default then, if absent.
+        lines:
+          type: array
+          minItems: 2
+          maxItems: 40
+          items: { $ref: "#/components/schemas/NewTemplateLine" }
+
+    VoucherTemplate:
+      type: object
+      required: [id, name, text, lines, etag]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        name: { type: string }
+        text: { type: string }
+        series: { $ref: "#/components/schemas/SeriesCode" }
+        lines:
+          type: array
+          items: { $ref: "#/components/schemas/TemplateLine" }
+        etag: { $ref: "#/components/schemas/ETagValue" }
+
+    VoucherTemplateList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/VoucherTemplate" }
 
     CorrectionRequest:
       type: object

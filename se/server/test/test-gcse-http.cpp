@@ -268,6 +268,7 @@ TEST (Http, StatusForEachCode)
     EXPECT_EQ (status ("account.not-found", "lines[0].account"), 422);
     for (auto code :
          {"account.number-taken", "account.in-use", "account.has-children",
+          "account.in-template", "template.name-taken", "template.too-many",
           "series.exists", "voucher.posted", "voucher.not-posted",
           "voucher.already-corrected", "voucher.date-locked", "voucher.refused",
           "lock.refused", "correction.refused", "fiscal-year.refused",
@@ -276,6 +277,7 @@ TEST (Http, StatusForEachCode)
     EXPECT_EQ (status ("conflict"), 412);
     for (auto code : {"date.invalid", "amount.invalid", "voucher.unbalanced",
                       "account.name-missing", "currency.unknown",
+                      "template.rest-line", "template.too-large",
                       "something.new"})
         EXPECT_EQ (status (code), 422) << code;
     EXPECT_EQ (status ("precondition.required"), 428);
@@ -308,6 +310,8 @@ TEST (Http, Roles)
     EXPECT_TRUE (role_has (Role::Reader, Permission::HistoryRead));
     EXPECT_FALSE (role_has (Role::Clerk, Permission::HistoryRead));
     EXPECT_FALSE (role_has (Role::Accountant, Permission::CompanyWrite));
+    EXPECT_TRUE (role_has (Role::Accountant, Permission::TemplatesWrite));
+    EXPECT_FALSE (role_has (Role::Clerk, Permission::TemplatesWrite));
 }
 
 TEST (Http, Journal)
@@ -350,7 +354,7 @@ TEST (Http, Journal)
 TEST (Http, RouteTable)
 {
     auto routes {App::routes ()};
-    EXPECT_EQ (routes.size (), 35U);
+    EXPECT_EQ (routes.size (), 40U);
     std::set<std::string> operations;
     for (const auto& route : routes)
     {
@@ -623,6 +627,9 @@ TEST_F (HttpTest, RoleMatrix)
         {"listVouchers", "arcl"},    {"createVoucher", "arc"},
         {"getVoucher", "arcl"},      {"replaceVoucher", "arc"},
         {"deleteVoucher", "arc"},    {"createCorrection", "ar"},
+        {"listVoucherTemplates", "arcl"}, {"createVoucherTemplate", "ar"},
+        {"getVoucherTemplate", "arcl"},   {"replaceVoucherTemplate", "ar"},
+        {"deleteVoucherTemplate", "ar"},
         {"getLock", "arcl"},         {"lock", "ar"},
         {"getLockPlan", "ar"},       {"listFiscalYears", "arcl"},
         {"createFiscalYear", "ar"},  {"closeFiscalYear", "ar"},
@@ -981,6 +988,137 @@ TEST_F (HttpTest, Vouchers)
                      {{"if-match", replaced.header ("ETag")}}).status (), 204);
     EXPECT_EQ (get ("/vouchers/" + id).status (), 404);
     EXPECT_EQ (get ("/vouchers").items ().size (), 4U);
+}
+
+TEST_F (HttpTest, VoucherTemplates)
+{
+    auto all {get ("/voucher-templates")};
+    ASSERT_EQ (all.status (), 200);
+    EXPECT_TRUE (all.items ().empty ());
+
+    json::object rent {
+        {"name", "Hyra"},
+        {"text", "Lokalhyra"},
+        {"lines",
+         json::array {
+             json::object {{"account", m_accounts["5010"]},
+                           {"share", "percent"},
+                           {"side", "debit"},
+                           {"value", "100"},
+                           {"text", "Lokal"}},
+             json::object {{"account", m_accounts["1930"]}, {"share", "rest"}}}}};
+    auto made {post ("/voucher-templates", rent)};
+    ASSERT_EQ (made.status (), 201) << made.response.body;
+    auto id {made.text ("id")};
+    EXPECT_EQ (made.header ("Location"), m_base + "/voucher-templates/" + id);
+    EXPECT_EQ (made.header ("ETag"), "\"" + made.etag () + "\"");
+    EXPECT_EQ (made.text ("name"), "Hyra");
+    EXPECT_EQ (made.text ("text"), "Lokalhyra");
+    /* What a template lacks is left out. */
+    EXPECT_FALSE (made.body.as_object ().contains ("series"));
+    const auto& lines = made.body.as_object ().at ("lines").as_array ();
+    ASSERT_EQ (lines.size (), 2U);
+    EXPECT_EQ (lines[0].as_object ().at ("account_number").as_string (), "5010");
+    EXPECT_EQ (lines[0].as_object ().at ("side").as_string (), "debit");
+    EXPECT_EQ (lines[0].as_object ().at ("value").as_string (), "100");
+    EXPECT_EQ (lines[1].as_object ().at ("share").as_string (), "rest");
+    EXPECT_FALSE (lines[1].as_object ().contains ("side"));
+    EXPECT_FALSE (lines[1].as_object ().contains ("value"));
+    EXPECT_FALSE (lines[1].as_object ().contains ("text"));
+
+    /* What the request must hold. */
+    auto refused {[&] (json::object body, auto change)
+                  {
+                      change (body);
+                      return post ("/voucher-templates", body);
+                  }};
+    using O = json::object;
+    auto no_name {refused (rent, [] (O& o) { o.erase ("name"); })};
+    EXPECT_EQ (no_name.status (), 400);
+    EXPECT_EQ (no_name.text ("field"), "name");
+    EXPECT_EQ (refused (rent, [] (O& o) { o["colour"] = "red"; }).text ("field"),
+               "colour");
+    auto no_share {refused (rent, [] (O& o)
+                            { o["lines"].as_array ()[1].as_object ().erase (
+                                  "share"); })};
+    EXPECT_EQ (no_share.status (), 400);
+    EXPECT_EQ (no_share.text ("field"), "lines[1].share");
+    auto taken {refused (rent, [] (O& o) { o["name"] = "HYRA"; })};
+    EXPECT_EQ (taken.status (), 409);
+    EXPECT_EQ (taken.code (), "template.name-taken");
+    EXPECT_EQ (taken.text ("field"), "name");
+    auto no_rest {refused (rent, [] (O& o)
+                           {
+                               o["name"] = "Utan rest";
+                               o["lines"].as_array ().pop_back ();
+                               o["lines"].as_array ().push_back (
+                                   o["lines"].as_array ()[0]);
+                           })};
+    EXPECT_EQ (no_rest.status (), 422);
+    EXPECT_EQ (no_rest.code (), "template.rest-line");
+    auto nowhere {refused (rent, [] (O& o)
+                           {
+                               o["name"] = "Okänt konto";
+                               o["lines"].as_array ()[0].as_object ()["account"] =
+                                   "nope";
+                           })};
+    EXPECT_EQ (nowhere.status (), 422);
+    EXPECT_EQ (nowhere.code (), "account.not-found");
+    EXPECT_EQ (nowhere.text ("field"), "lines[0].account");
+
+    /* Reading one, and reading it again. */
+    auto one {get ("/voucher-templates/" + id)};
+    ASSERT_EQ (one.status (), 200);
+    EXPECT_EQ (one.etag (), made.etag ());
+    EXPECT_EQ (get ("/voucher-templates/" + id,
+                    {{"if-none-match", one.header ("ETag")}}).status (), 304);
+    EXPECT_EQ (get ("/voucher-templates/nope").status (), 404);
+    EXPECT_EQ (get ("/voucher-templates/nope").code (), "template.not-found");
+    EXPECT_EQ (get ("/voucher-templates").items ().size (), 1U);
+
+    /* Changing: the whole template, from the version that was read. */
+    rent["name"] = "Hyra och el";
+    rent["series"] = "A";
+    auto body {json::serialize (rent)};
+    EXPECT_EQ (call ("PUT", "/voucher-templates/" + id, body).status (), 428);
+    EXPECT_EQ (call ("PUT", "/voucher-templates/" + id, body,
+                     {{"if-match", "\"x\""}}).status (), 412);
+    auto changed {call ("PUT", "/voucher-templates/" + id, body,
+                        {{"if-match", one.header ("ETag")}})};
+    ASSERT_EQ (changed.status (), 200) << changed.response.body;
+    EXPECT_EQ (changed.text ("name"), "Hyra och el");
+    EXPECT_EQ (changed.text ("series"), "A");
+    EXPECT_NE (changed.etag (), one.etag ());
+
+    /* The account that the template uses stays. */
+    ASSERT_EQ (post ("/accounts", json::object {{"number", "2640"},
+                                                {"name", "Ingående moms"},
+                                                {"type", "asset"}}).status (),
+               201);
+    auto rent_account {get ("/accounts/" + m_accounts["5010"])};
+    auto kept {call ("DELETE", "/accounts/" + m_accounts["5010"], "",
+                     {{"if-match", rent_account.etag ()}})};
+    EXPECT_EQ (kept.status (), 409);
+    EXPECT_EQ (kept.code (), "account.in-template");
+
+    /* A clerk uses the templates and leaves them as they are. */
+    EXPECT_EQ (call ("GET", "/voucher-templates", "", {}, "clerk").status (), 200);
+    EXPECT_EQ (call ("POST", "/voucher-templates", body, {}, "clerk").status (),
+               403);
+    EXPECT_EQ (call ("DELETE", "/voucher-templates/" + id, "",
+                     {{"if-match", changed.etag ()}}, "clerk").status (), 403);
+
+    /* Removing. */
+    EXPECT_EQ (call ("DELETE", "/voucher-templates/" + id).status (), 428);
+    EXPECT_EQ (call ("DELETE", "/voucher-templates/" + id, "",
+                     {{"if-match", one.header ("ETag")}}).status (), 412);
+    auto removed {call ("DELETE", "/voucher-templates/" + id, "",
+                        {{"if-match", changed.etag ()}})};
+    EXPECT_EQ (removed.status (), 204);
+    EXPECT_EQ (get ("/voucher-templates/" + id).status (), 404);
+    EXPECT_TRUE (get ("/voucher-templates").items ().empty ());
+    EXPECT_EQ (call ("DELETE", "/accounts/" + m_accounts["5010"], "",
+                     {{"if-match", rent_account.etag ()}}).status (), 204);
 }
 
 TEST_F (HttpTest, PostingAndCorrecting)

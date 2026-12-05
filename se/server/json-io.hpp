@@ -30,6 +30,7 @@ boost::json::object to_json (const gcse::CompanyInfo& company);
 boost::json::object to_json (const gcse::Series& series);
 boost::json::object to_json (const gcse::Account& account);
 boost::json::object to_json (const gcse::Voucher& voucher);
+boost::json::object to_json (const gcse::VoucherTemplate& made);
 boost::json::object to_json (const gcse::LockPlan& plan);
 boost::json::object to_json (const gcse::LockOutcome& outcome);
 boost::json::object to_json (const gcse::Overdue& overdue);
@@ -66,6 +67,8 @@ Read<gcse::NewSeries> read_new_series (const std::string& body);
 Read<gcse::NewAccount> read_new_account (const std::string& body);
 Read<gcse::AccountChange> read_account_change (const std::string& body);
 Read<gcse::NewVoucher> read_new_voucher (const std::string& body);
+Read<gcse::NewVoucherTemplate> read_new_voucher_template (
+    const std::string& body);
 Read<gcse::CorrectionRequest> read_correction_request (const std::string& body);
 
 struct LockRequest

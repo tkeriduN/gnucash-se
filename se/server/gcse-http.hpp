@@ -82,6 +82,7 @@ enum class Permission
     AccountsWrite,
     VouchersRead,
     VouchersWrite,
+    TemplatesWrite, ///< Voucher templates; they are read with VouchersRead.
     PostingLock,
     PostingCorrect,
     FiscalYearsRead,

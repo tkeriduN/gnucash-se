@@ -84,6 +84,11 @@ const char* usage_text {
     "  voucher set ID --date DATE [--text TEXT] [--series CODE] ACCOUNT:AMOUNT ...\n"
     "  voucher rm ID\n"
     "  voucher correct ID --date DATE --reason TEXT [--replace]\n"
+    "  template list\n"
+    "  template show TEMPLATE\n"
+    "  template add NAME [--text TEXT] [--series CODE] ACCOUNT:SHARE ...\n"
+    "  template add --stdin           (a whole template as JSON on standard in)\n"
+    "  template rm TEMPLATE\n"
     "  lock status\n"
     "  lock plan DATE\n"
     "  lock run DATE [--yes]\n"
@@ -101,6 +106,12 @@ const char* usage_text {
     "An ACCOUNT is an account's number or its id. An amount is positive for\n"
     "debit and negative for credit: 5010:12000 1930:-12000. On an account in\n"
     "another currency the amount there follows an @: 1940:1150@100.\n"
+    "\n"
+    "A TEMPLATE is a voucher template's name or its id. A SHARE says where a\n"
+    "line of a template gets its amount: a number is a fixed amount, a number\n"
+    "and % that many percent of the amount the template is used with, and =\n"
+    "what the other lines leave: 1930:-100% 2640:20% 5010:=. Exactly one line\n"
+    "takes the rest.\n"
     "\n"
     "The server is found through --server (http://127.0.0.1:PORT or\n"
     "unix:PATH) or --connection-file, then the environment variables\n"
@@ -534,6 +545,10 @@ public:
             {"voucher set", &Program::voucher_set},
             {"voucher rm", &Program::voucher_rm},
             {"voucher correct", &Program::voucher_correct},
+            {"template list", &Program::template_list},
+            {"template show", &Program::template_show},
+            {"template add", &Program::template_add},
+            {"template rm", &Program::template_rm},
             {"lock status", &Program::lock_status},
             {"lock plan", &Program::lock_plan},
             {"lock run", &Program::lock_run},
@@ -1197,6 +1212,148 @@ private:
             std::cout << "\nA copy to put right:\n";
             show_voucher (*replacement);
         }
+        return exit_ok;
+    }
+
+    /* How a line of a template gets its amount, as it is written on the
+     * command line. */
+    static std::string share_of (const json::value& line)
+    {
+        auto share {text (line, "share")};
+        if (share == "rest")
+            return "=";
+        std::string written {text (line, "side") == "credit" ? "-" : ""};
+        written += text (line, "value");
+        return share == "percent" ? written + "%" : written;
+    }
+
+    /* The id of the template with this name, or with this id. */
+    std::string template_id (const std::string& reference)
+    {
+        auto all {call ("GET", base () + "/voucher-templates")};
+        for (const auto& one : list (all.json, "items"))
+            if (text (one, "name") == reference)
+                return text (one, "id");
+        for (const auto& one : list (all.json, "items"))
+            if (text (one, "id") == reference)
+                return reference;
+        throw Failure {exit_refused, "There is no template " + reference + "."};
+    }
+
+    void show_template (const json::value& made)
+    {
+        pairs ({{"Name", text (made, "name")},
+                {"Text", text (made, "text")},
+                {"Series", text (made, "series")},
+                {"Id", text (made, "id")}});
+        std::cout << "\n";
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& line : list (made, "lines"))
+            rows.push_back ({text (line, "account_number"),
+                             text (line, "account_name"), share_of (line),
+                             text (line, "text")});
+        table ({"Account", "Name", "Share", "Text"}, rows);
+    }
+
+    int template_list ()
+    {
+        no_more (0);
+        auto all {call ("GET", base () + "/voucher-templates")};
+        if (raw (all))
+            return exit_ok;
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& one : list (all.json, "items"))
+        {
+            std::string lines;
+            for (const auto& line : list (one, "lines"))
+                lines += (lines.empty () ? "" : " ") +
+                    text (line, "account_number") + ":" + share_of (line);
+            rows.push_back ({text (one, "name"), text (one, "series"), lines});
+        }
+        table ({"Name", "Series", "Lines"}, rows);
+        return exit_ok;
+    }
+
+    int template_show ()
+    {
+        auto id {template_id (argument (0, "which template"))};
+        no_more (1);
+        auto made {call ("GET", base () + "/voucher-templates/" + id)};
+        if (!raw (made))
+            show_template (made.json);
+        return exit_ok;
+    }
+
+    int template_add ()
+    {
+        json::value wanted;
+        if (has ("stdin"))
+        {
+            no_more (0);
+            std::stringstream content;
+            content << std::cin.rdbuf ();
+            std::error_code failure;
+            wanted = json::parse (content.str (), failure);
+            if (failure)
+                wrong_use ("What came on standard in is not JSON.");
+        }
+        else
+        {
+            json::object made {{"name", argument (0, "what to call the template")}};
+            if (has ("text"))
+                made["text"] = option ("text");
+            if (has ("series"))
+                made["series"] = option ("series");
+            json::array lines;
+            for (size_t i = 1; i < arguments (); ++i)
+            {
+                auto spec {argument (i, "")};
+                auto colon {spec.find (':')};
+                if (colon == std::string::npos || colon == 0 ||
+                    colon + 1 == spec.size ())
+                    wrong_use ("\"" + spec + "\" is not a line: ACCOUNT:SHARE is "
+                               "expected.");
+                json::object line {
+                    {"account", account_id (spec.substr (0, colon))}};
+                auto share {spec.substr (colon + 1)};
+                std::replace (share.begin (), share.end (), ',', '.');
+                if (share == "=")
+                    line["share"] = "rest";
+                else
+                {
+                    line["side"] = share.front () == '-' ? "credit" : "debit";
+                    if (share.front () == '-' || share.front () == '+')
+                        share.erase (0, 1);
+                    line["share"] = !share.empty () && share.back () == '%'
+                        ? "percent" : "amount";
+                    if (!share.empty () && share.back () == '%')
+                        share.pop_back ();
+                    line["value"] = share;
+                }
+                lines.push_back (std::move (line));
+            }
+            if (lines.empty ())
+                wrong_use ("The template has no lines: ACCOUNT:SHARE for each.");
+            made["lines"] = std::move (lines);
+            wanted = std::move (made);
+        }
+        auto made {call ("POST", base () + "/voucher-templates", wanted,
+                         {{"Idempotency-Key", random_key ()}})};
+        if (!raw (made))
+            show_template (made.json);
+        return exit_ok;
+    }
+
+    int template_rm ()
+    {
+        auto reference {argument (0, "which template")};
+        auto id {template_id (reference)};
+        no_more (1);
+        auto current {call ("GET", base () + "/voucher-templates/" + id)};
+        call ("DELETE", base () + "/voucher-templates/" + id, nullptr,
+              {{"If-Match", current.header ("etag")}});
+        if (!m_json)
+            std::cout << "Template " << reference << " removed.\n";
         return exit_ok;
     }
 
