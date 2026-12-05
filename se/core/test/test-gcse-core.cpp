@@ -423,6 +423,32 @@ TEST_P (CoreTest, vouchers_are_listed_in_pages)
     EXPECT_EQ (texts, (std::vector<std::string> {"Dag 1", "Dag 2", "Dag 3",
                                                  "Dag 4", "Dag 5", "Februari"}));
 
+    /* The latest first: the same pages from the other end, and two
+     * vouchers of one day in the reverse of the order they were entered. */
+    ASSERT_TRUE (enter ("2025-02-01", "Februari igen", "30.00", "5010", "1930"));
+    VoucherQuery latest;
+    latest.limit = 3;
+    latest.descending = true;
+    texts.clear ();
+    for (int pages = 0; pages < 10; ++pages)
+    {
+        auto page {m_company->vouchers (latest)};
+        ASSERT_TRUE (page.has_value ());
+        EXPECT_LE (page->items.size (), 3u);
+        for (const auto& item : page->items)
+            texts.push_back (item.text);
+        if (page->next.empty ())
+            break;
+        latest.after = page->next;
+    }
+    EXPECT_EQ (texts, (std::vector<std::string> {"Februari igen", "Februari",
+                                                 "Dag 5", "Dag 4", "Dag 3",
+                                                 "Dag 2", "Dag 1"}));
+    latest.after.clear ();
+    latest.to = "2025-01-31";
+    latest.limit = 1;
+    EXPECT_EQ (m_company->vouchers (latest)->items.at (0).text, "Dag 5");
+
     VoucherQuery january;
     january.from = "2025-01-02";
     january.to = "2025-01-31";

@@ -723,6 +723,11 @@ const std::array<Route, 35> routes_table {{
              wanted.posted = false;
          else if (!posted.empty ())
              return bad_query ("posted", "true or false is expected.");
+         auto order {query (context, "order")};
+         if (order == "desc")
+             wanted.descending = true;
+         else if (!order.empty () && order != "asc")
+             return bad_query ("order", "asc or desc is expected.");
          auto limit {limit_of (context, 100)};
          if (!limit)
              return bad_query ("limit", "A number from 1 to 1000 is expected.");

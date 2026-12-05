@@ -1243,11 +1243,15 @@ Company::vouchers (const VoucherQuery& query) const
         if (account && !xaccTransFindSplitByAccount (trans, account))
             continue;
         auto key {key_of (trans)};
-        if (after && key <= *after)
+        /* The page before ended at the cursor; this one goes on from
+         * there, in the direction that was asked for. */
+        if (after && (query.descending ? key >= *after : key <= *after))
             continue;
         selected.emplace_back (std::move (key), trans);
     }
     std::sort (selected.begin (), selected.end ());
+    if (query.descending)
+        std::reverse (selected.begin (), selected.end ());
 
     auto limit {static_cast<size_t> (std::clamp (query.limit, 1, 1000))};
     Page<Voucher> page;
