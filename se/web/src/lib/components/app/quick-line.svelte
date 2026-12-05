@@ -14,15 +14,19 @@ Enter puts it in the table, Ctrl+Enter saves it at once.
 	import { formatAmount, zero } from '#lib/money.js';
 	import type { Draft, DraftContext } from '#lib/vouchers/draft.js';
 	import { applyQuickLine, parseQuickLine, type QuickProblem } from '#lib/vouchers/quick-line.js';
+	import type { Template } from '#lib/vouchers/templates.js';
 
 	let {
 		draft = $bindable(),
 		context,
+		templates = [],
 		onapplied,
 		onsave
 	}: {
 		draft: Draft;
 		context: DraftContext;
+		/** The voucher templates that "/name amount" chooses among. */
+		templates?: readonly Template[];
 		/** The line is in the table: the voucher is there to look at. */
 		onapplied: () => void | Promise<void>;
 		/** The line is in the table and is to be saved as it is. */
@@ -37,7 +41,9 @@ Enter puts it in the table, Ctrl+Enter saves it at once.
 	let refused = $state(false);
 
 	const base = $derived(/^\d{4}-\d{2}-\d{2}$/.test(draft.date) ? draft.date : today());
-	const quick = $derived(text.trim() === '' ? null : parseQuickLine(text, base, context));
+	const quick = $derived(
+		text.trim() === '' ? null : parseQuickLine(text, base, context, templates)
+	);
 	const show = (amount: bigint) => formatAmount(amount, { language: i18n.language });
 	const problemText = (problem: QuickProblem) => q.problems[problem.code](problem.part);
 

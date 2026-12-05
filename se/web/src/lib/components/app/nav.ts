@@ -3,6 +3,7 @@
 
 import BookOpenIcon from '@lucide/svelte/icons/book-open';
 import FilePlusIcon from '@lucide/svelte/icons/file-plus';
+import FileStackIcon from '@lucide/svelte/icons/file-stack';
 import LayoutDashboardIcon from '@lucide/svelte/icons/layout-dashboard';
 import ListTreeIcon from '@lucide/svelte/icons/list-tree';
 import type { Component } from 'svelte';
@@ -40,6 +41,13 @@ export function destinations(company: string): Destination[] {
 			label: (t) => t.nav.vouchers,
 			href: resolve('/c/[company]/vouchers', { company }),
 			icon: BookOpenIcon,
+			permission: 'vouchers.read'
+		},
+		{
+			id: 'templates',
+			label: (t) => t.nav.templates,
+			href: resolve('/c/[company]/templates', { company }),
+			icon: FileStackIcon,
 			permission: 'vouchers.read'
 		},
 		{

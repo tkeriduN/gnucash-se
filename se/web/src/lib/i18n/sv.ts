@@ -22,6 +22,7 @@ export const sv = {
 		vouchers: 'Verifikationer',
 		newVoucher: 'Ny verifikation',
 		accounts: 'Kontoplan',
+		templates: 'Konteringsmallar',
 		reports: 'Rapporter',
 		settings: 'Inställningar',
 		components: 'Komponenter',
@@ -186,9 +187,70 @@ export const sv = {
 			open: (voucher: string) => `Öppna ${voucher}`
 		}
 	},
+	templates: {
+		title: 'Konteringsmallar',
+		intro:
+			'En konteringsmall är en verifikation att utgå från: konton, och hur ett belopp fördelas på dem. Välj en mall i registreringen, eller skriv /namn och ett belopp på snabbraden.',
+		add: 'Ny mall',
+		caption: 'Konteringsmallar, efter namn',
+		name: 'Namn',
+		text: 'Verifikationstext',
+		series: 'Serie',
+		defaultSeries: 'Standardserien',
+		lines: 'Rader',
+		edit: (name: string) => `Ändra mallen ${name}`,
+		remove: (name: string) => `Ta bort mallen ${name}`,
+		addTitle: 'Ny konteringsmall',
+		editTitle: (name: string) => `Ändra mallen ${name}`,
+		formDescription:
+			'Fält märkta med * måste fyllas i. Precis en rad tar resten, så att verifikationen alltid går jämnt upp.',
+		nameHelp: 'Högst 60 tecken. Det är namnet som skrivs efter / på snabbraden.',
+		linesCaption: 'Mallens rader',
+		row: 'Rad',
+		account: 'Konto',
+		accountName: 'Benämning',
+		share: 'Fördelning',
+		shares: {
+			amount: 'Fast belopp',
+			percent: 'Procent',
+			rest: 'Resten'
+		},
+		side: 'Sida',
+		value: 'Värde',
+		lineText: 'Radtext',
+		addLine: 'Ny rad',
+		removeLine: (row: number) => `Ta bort rad ${row}`,
+		problemsTitle: 'Mallen kan inte sparas än',
+		problems: {
+			'name-missing': 'Mallen behöver ett namn.',
+			'name-too-long': 'Namnet får vara högst 60 tecken.',
+			'too-few-lines': 'En mall behöver minst två rader.',
+			'too-many-lines': 'En mall får ha högst 40 rader.',
+			'rest-line': 'Precis en rad ska ta resten.',
+			'account-missing': 'Raden saknar konto.',
+			'value-invalid': 'Värdet ska vara ett tal större än noll (procent högst 1000).'
+		},
+		added: (name: string) => `Mallen ${name} lades till.`,
+		saved: (name: string) => `Mallen ${name} sparades.`,
+		removed: (name: string) => `Mallen ${name} togs bort.`,
+		removeTitle: (name: string) => `Ta bort mallen ${name}?`,
+		removeBody: 'Mallen tas bort. Verifikationer som har gjorts med den påverkas inte.',
+		empty: 'Det finns inga konteringsmallar än.',
+		accountGone: 'Kontot finns inte längre',
+		use: 'Använd en konteringsmall',
+		template: 'Mall',
+		choose: 'Välj mall',
+		amount: 'Belopp att fördela',
+		amountHelp: 'Lämna tomt för att bara få kontona.',
+		apply: 'Använd mallen',
+		amountInvalid: 'Beloppet ska vara ett tal större än noll.',
+		chooseFirst: 'Välj en mall först.',
+		applied: (name: string) => `Mallen ${name} ligger i tabellen.`,
+		saveAs: 'Spara som mall'
+	},
 	quick: {
 		label: 'Snabbrad',
-		help: 'En hel verifikation på en rad: datum, text och KONTO:BELOPP för varje rad. Minus eller k är kredit, = är det som återstår. Enter lägger raden i tabellen, Ctrl+Enter sparar direkt.',
+		help: 'En hel verifikation på en rad: datum, text och KONTO:BELOPP för varje rad. Minus eller k är kredit, = är det som återstår. Eller /mallnamn och ett belopp för en konteringsmall. Enter lägger raden i tabellen, Ctrl+Enter sparar direkt.',
 		placeholder: '15 Hyra januari 5010:12000 1930:=',
 		preview: 'Så tolkas raden',
 		noText: '(ingen text)',
@@ -202,7 +264,10 @@ export const sv = {
 			'quick.foreign-invalid': (part: string) =>
 				`${part}: beloppet i kontots valuta går inte att tolka.`,
 			'quick.two-rests': () => 'Bara en rad kan ha = som belopp.',
-			'quick.nothing-to-balance': () => 'Det finns inget för = att balansera.'
+			'quick.nothing-to-balance': () => 'Det finns inget för = att balansera.',
+			'quick.template-unknown': (part: string) => `${part}: det finns ingen sådan konteringsmall.`,
+			'quick.template-ambiguous': (part: string) =>
+				`${part}: flera konteringsmallar börjar så. Skriv mer av namnet.`
 		}
 	},
 	theme: {
@@ -364,6 +429,21 @@ export const sv = {
 		'account.type-unknown': 'Kontotypen finns inte.',
 		'account.parent-not-found': 'Det överordnade kontot finns inte.',
 		'account.parent-invalid': 'Kontot kan inte ligga under det kontot.',
+		'account.in-template': 'Kontot används i en konteringsmall.',
+		'template.not-found': 'Konteringsmallen finns inte.',
+		'template.name-missing': 'Mallen behöver ett namn.',
+		'template.name-invalid':
+			'Namnet får vara högst 60 tecken, på en rad och utan blanksteg först eller sist.',
+		'template.name-taken': 'Det finns redan en mall med det namnet.',
+		'template.too-many': 'Företaget har redan så många mallar som det går att ha.',
+		'template.too-few-lines': 'En mall behöver minst två rader.',
+		'template.too-many-lines': 'En mall får ha högst 40 rader.',
+		'template.share-invalid': 'Raden ska ha ett fast belopp, en procentsats eller resten.',
+		'template.side-invalid': 'Raden ska stå i debet eller kredit.',
+		'template.value-invalid': 'Värdet ska vara ett tal större än noll (procent högst 1000).',
+		'template.rest-line': 'Precis en rad ska ta resten.',
+		'template.too-large': 'Mallen innehåller mer text än som får plats.',
+		'template.refused': 'Mallen gick inte att spara.',
 		'voucher.not-found': 'Verifikationen finns inte.',
 		'voucher.unbalanced': 'Debet och kredit är inte lika.',
 		'voucher.too-few-lines': 'En verifikation behöver minst två rader.',

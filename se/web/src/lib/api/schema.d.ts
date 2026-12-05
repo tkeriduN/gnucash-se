@@ -270,6 +270,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/companies/{company}/voucher-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The voucher templates, by name
+         * @description A template is a voucher to start from: accounts, and how an amount is spread over them. The client works out the voucher; the server keeps the template. All of them come at once: there are at most 200.
+         */
+        get: operations["listVoucherTemplates"];
+        put?: never;
+        /**
+         * Add a voucher template
+         * @description Exactly one line takes the rest. No two templates have the same name, whatever the case of the letters.
+         */
+        post: operations["createVoucherTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/voucher-templates/{template}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                template: components["parameters"]["template"];
+            };
+            cookie?: never;
+        };
+        /** One voucher template */
+        get: operations["getVoucherTemplate"];
+        /** Change a voucher template */
+        put: operations["replaceVoucherTemplate"];
+        post?: never;
+        /** Remove a voucher template */
+        delete: operations["deleteVoucherTemplate"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/companies/{company}/lock": {
         parameters: {
             query?: never;
@@ -696,6 +744,58 @@ export interface components {
             /** @description For `after`; absent on the last page. */
             next?: string;
         };
+        NewTemplateLine: {
+            account: components["schemas"]["Id"];
+            /**
+             * @description Where the line gets its amount when the template is used with an amount: `amount` is `value` as it stands, `percent` is `value` percent of the amount, and `rest` is what the other lines leave, on the side that makes the voucher balance.
+             * @enum {unknown}
+             */
+            share: "amount" | "percent" | "rest";
+            /**
+             * @description Needed unless the line takes the rest.
+             * @enum {unknown}
+             */
+            side?: "debit" | "credit";
+            /** @description Needed unless the line takes the rest: an amount in the company's currency, or a percentage of at most 1000. Above zero. */
+            value?: string;
+            text?: string;
+        };
+        TemplateLine: {
+            account: components["schemas"]["Id"];
+            /** @description Absent if the account is gone. */
+            account_number?: string;
+            account_name?: string;
+            /** @enum {unknown} */
+            share: "amount" | "percent" | "rest";
+            /**
+             * @description Absent on the rest line.
+             * @enum {unknown}
+             */
+            side?: "debit" | "credit";
+            /** @description Absent on the rest line. */
+            value?: string;
+            text?: string;
+        };
+        NewVoucherTemplate: {
+            /** @description One line, without a space first or last. */
+            name: string;
+            /** @description The text of the voucher. */
+            text?: string;
+            /** @description The series that is the company's default then, if absent. */
+            series?: components["schemas"]["SeriesCode"];
+            lines: components["schemas"]["NewTemplateLine"][];
+        };
+        VoucherTemplate: {
+            id: components["schemas"]["Id"];
+            name: string;
+            text: string;
+            series?: components["schemas"]["SeriesCode"];
+            lines: components["schemas"]["TemplateLine"][];
+            etag: components["schemas"]["ETagValue"];
+        };
+        VoucherTemplateList: {
+            items: components["schemas"]["VoucherTemplate"][];
+        };
         CorrectionRequest: {
             date: components["schemas"]["Date"];
             reason: string;
@@ -843,6 +943,7 @@ export interface components {
         company: components["schemas"]["Id"];
         account: components["schemas"]["Id"];
         voucher: components["schemas"]["Id"];
+        template: components["schemas"]["Id"];
         /** @description The key of a fiscal year. */
         year: string;
         /** @description The most items wanted; the server may give fewer. */
@@ -1488,6 +1589,152 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Correction"];
                 };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listVoucherTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The templates. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoucherTemplateList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createVoucherTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewVoucherTemplate"];
+            };
+        };
+        responses: {
+            /** @description The template. */
+            201: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoucherTemplate"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getVoucherTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-None-Match"?: components["parameters"]["ifNoneMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                template: components["parameters"]["template"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The template. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoucherTemplate"];
+                };
+            };
+            /** @description The template is as the client has it. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    replaceVoucherTemplate: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` of the resource as the client last read it. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                template: components["parameters"]["template"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewVoucherTemplate"];
+            };
+        };
+        responses: {
+            /** @description The template as it is now. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoucherTemplate"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteVoucherTemplate: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` of the resource as the client last read it. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                template: components["parameters"]["template"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The template is gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Problem"];
         };
