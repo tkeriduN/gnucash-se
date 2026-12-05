@@ -298,6 +298,29 @@ to_json (const gcse::Voucher& voucher)
 }
 
 json::object
+to_json (const gcse::VoucherTemplate& made)
+{
+    json::array lines;
+    for (const auto& line : made.lines)
+    {
+        json::object object {{"account", line.account}, {"share", line.share}};
+        put (object, "account_number", line.account_number);
+        put (object, "account_name", line.account_name);
+        put (object, "side", line.side);
+        put (object, "value", line.value);
+        put (object, "text", line.text);
+        lines.push_back (std::move (object));
+    }
+    json::object object {{"id", made.id},
+                         {"name", made.name},
+                         {"text", made.text},
+                         {"lines", std::move (lines)},
+                         {"etag", made.etag}};
+    put (object, "series", made.series);
+    return object;
+}
+
+json::object
 to_json (const gcse::LockPlan& plan)
 {
     json::array groups;
@@ -509,6 +532,40 @@ read_new_voucher (const std::string& body)
                 /* An amount is text, so that no digit is lost on the way. */
                 made.amount = line.string ("amount", true, 32);
                 made.foreign_amount = line.string ("foreign_amount", false, 32);
+                made.text = line.string ("text", false, 1000);
+                line.finish ();
+                in.take (line.error ());
+                out.lines.push_back (std::move (made));
+            }
+        });
+}
+
+Read<gcse::NewVoucherTemplate>
+read_new_voucher_template (const std::string& body)
+{
+    return read<gcse::NewVoucherTemplate> (
+        body, [] (ObjectReader& in, gcse::NewVoucherTemplate& out)
+        {
+            out.name = in.string ("name", true, 400);
+            out.text = in.string ("text", false, 1000);
+            out.series = in.string ("series", false, 8);
+            auto lines {in.array ("lines", true)};
+            if (!lines)
+                return;
+            if (lines->size () > 1000)
+            {
+                in.fail ("lines", "A template has at most 40 lines.");
+                return;
+            }
+            for (size_t i = 0; i < lines->size (); ++i)
+            {
+                ObjectReader line {(*lines)[i],
+                                   in.field ("lines[" + std::to_string (i) + "]")};
+                gcse::TemplateLine made {};
+                made.account = line.string ("account", true, 64);
+                made.share = line.string ("share", true, 16);
+                made.side = line.string ("side", false, 16);
+                made.value = line.string ("value", false, 32);
                 made.text = line.string ("text", false, 1000);
                 line.finish ();
                 in.take (line.error ());

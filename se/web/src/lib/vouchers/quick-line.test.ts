@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { toApi } from '#lib/money.js';
 import { emptyDraft, toNewVoucher, validate, type DraftAccount, type DraftContext } from './draft';
 import { applyQuickLine, looksLikeQuickLine, parseQuickLine } from './quick-line';
+import type { Template } from './templates';
 
 const account = (id: string, number: string, more: Partial<DraftAccount> = {}): DraftAccount => ({
 	id,
@@ -175,5 +176,86 @@ describe('the line put into the voucher', () => {
 		const draft = emptyDraft(base, 'A');
 		applyQuickLine(draft, parseQuickLine('5010:100', base, context));
 		expect(draft.lines.length).toBe(2);
+	});
+});
+
+describe('a template on the quick line', () => {
+	const templates: Template[] = [
+		{
+			id: 't1',
+			name: 'Hyra',
+			text: 'Lokalhyra',
+			series: 'B',
+			etag: 'e',
+			lines: [
+				{ account: 'rent', share: 'percent', side: 'debit', value: '80', text: 'Lokal' },
+				{ account: 'vat', share: 'percent', side: 'debit', value: '20' },
+				{ account: 'bank', share: 'rest' }
+			]
+		},
+		{ id: 't2', name: 'Hyresintäkt 2', text: '', etag: 'e', lines: [] }
+	];
+	const use = (input: string) => {
+		const quick = parseQuickLine(input, base, context, templates);
+		return {
+			date: quick.date,
+			text: quick.text,
+			series: quick.series,
+			lines: quick.lines.map((line) => [line.account, toApi(line.amount), line.text]),
+			problems: quick.problems.map((problem) => [problem.part, problem.code])
+		};
+	};
+
+	it('is used with an amount, and a date before it', () => {
+		expect(use('15 /hyra 12500,50')).toEqual({
+			date: '2026-03-15',
+			text: 'Lokalhyra',
+			series: 'B',
+			lines: [
+				['rent', '10000.40', 'Lokal'],
+				['vat', '2500.10', ''],
+				['bank', '-12500.50', '']
+			],
+			problems: []
+		});
+	});
+
+	it('takes a text of its own, a name that ends in a number, and no amount', () => {
+		expect(use('Hyra mars /HYRA 100').text).toBe('Hyra mars');
+		expect(use('/hyresintäkt 2')).toMatchObject({
+			text: '',
+			series: null,
+			lines: [],
+			problems: []
+		});
+		expect(use('/hyra').lines).toEqual([
+			['rent', '0.00', 'Lokal'],
+			['vat', '0.00', ''],
+			['bank', '0.00', '']
+		]);
+	});
+
+	it('says what it cannot read', () => {
+		expect(use('/lön 100').problems).toEqual([['/lön 100', 'quick.template-unknown']]);
+		expect(use('/hy 100').problems).toEqual([['/hy 100', 'quick.template-ambiguous']]);
+		expect(use('/hyra hundra').problems).toEqual([['hundra', 'quick.amount-invalid']]);
+		expect(use('/hyra -5').problems).toEqual([['-5', 'quick.amount-invalid']]);
+		expect(use('/').problems).toEqual([['/', 'quick.template-unknown']]);
+		// Without templates a slash leads nowhere, and says so.
+		expect(parseQuickLine('/hyra 100', base, context).problems[0].code).toBe(
+			'quick.template-unknown'
+		);
+	});
+
+	it('fills the draft: lines, text, series and the texts of the lines', () => {
+		const draft = emptyDraft('2026-03-10', 'A');
+		applyQuickLine(draft, parseQuickLine('/hyra 1000', base, context, templates));
+		expect(draft).toMatchObject({ date: '2026-03-10', series: 'B', text: 'Lokalhyra' });
+		expect(draft.lines.map((line) => [line.account, line.debit, line.credit, line.text])).toEqual([
+			['rent', '800,00', '', 'Lokal'],
+			['vat', '200,00', '', ''],
+			['bank', '', '1000,00', '']
+		]);
+		expect(validate(draft, context)).toEqual([]);
 	});
 });

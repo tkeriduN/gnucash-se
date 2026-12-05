@@ -21,6 +21,7 @@ export const en: Messages = {
 		vouchers: 'Vouchers',
 		newVoucher: 'New voucher',
 		accounts: 'Chart of accounts',
+		templates: 'Voucher templates',
 		reports: 'Reports',
 		settings: 'Settings',
 		components: 'Components',
@@ -187,9 +188,70 @@ export const en: Messages = {
 			open: (voucher: string) => `Open ${voucher}`
 		}
 	},
+	templates: {
+		title: 'Voucher templates',
+		intro:
+			'A voucher template is a voucher to start from: accounts, and how an amount is spread over them. Choose a template when entering a voucher, or write /name and an amount on the quick line.',
+		add: 'New template',
+		caption: 'Voucher templates, by name',
+		name: 'Name',
+		text: 'Voucher text',
+		series: 'Series',
+		defaultSeries: 'The default series',
+		lines: 'Lines',
+		edit: (name: string) => `Change the template ${name}`,
+		remove: (name: string) => `Remove the template ${name}`,
+		addTitle: 'New voucher template',
+		editTitle: (name: string) => `Change the template ${name}`,
+		formDescription:
+			'Fields marked with * must be filled in. Exactly one line takes the rest, so that the voucher always balances.',
+		nameHelp: 'At most 60 characters. It is the name that is written after / on the quick line.',
+		linesCaption: 'The lines of the template',
+		row: 'Row',
+		account: 'Account',
+		accountName: 'Name',
+		share: 'Share',
+		shares: {
+			amount: 'Fixed amount',
+			percent: 'Percent',
+			rest: 'The rest'
+		},
+		side: 'Side',
+		value: 'Value',
+		lineText: 'Line text',
+		addLine: 'New line',
+		removeLine: (row: number) => `Remove row ${row}`,
+		problemsTitle: 'The template cannot be saved yet',
+		problems: {
+			'name-missing': 'The template needs a name.',
+			'name-too-long': 'The name is at most 60 characters.',
+			'too-few-lines': 'A template needs at least two lines.',
+			'too-many-lines': 'A template has at most 40 lines.',
+			'rest-line': 'Exactly one line is to take the rest.',
+			'account-missing': 'The line has no account.',
+			'value-invalid': 'The value is to be a number above zero (a percentage at most 1000).'
+		},
+		added: (name: string) => `The template ${name} was added.`,
+		saved: (name: string) => `The template ${name} was saved.`,
+		removed: (name: string) => `The template ${name} was removed.`,
+		removeTitle: (name: string) => `Remove the template ${name}?`,
+		removeBody: 'The template is removed. Vouchers that were made with it are not affected.',
+		empty: 'There are no voucher templates yet.',
+		accountGone: 'The account is gone',
+		use: 'Use a voucher template',
+		template: 'Template',
+		choose: 'Choose a template',
+		amount: 'Amount to spread',
+		amountHelp: 'Leave it empty to get the accounts only.',
+		apply: 'Use the template',
+		amountInvalid: 'The amount is to be a number above zero.',
+		chooseFirst: 'Choose a template first.',
+		applied: (name: string) => `The template ${name} is in the table.`,
+		saveAs: 'Save as template'
+	},
 	quick: {
 		label: 'Quick line',
-		help: 'A whole voucher on one line: date, text and ACCOUNT:AMOUNT for each line. A minus or a k is credit, = is what is left. Enter puts the line in the table, Ctrl+Enter saves at once.',
+		help: 'A whole voucher on one line: date, text and ACCOUNT:AMOUNT for each line. A minus or a k is credit, = is what is left. Or /template and an amount for a voucher template. Enter puts the line in the table, Ctrl+Enter saves at once.',
 		placeholder: '15 Rent for January 5010:12000 1930:=',
 		preview: 'How the line is read',
 		noText: '(no text)',
@@ -203,7 +265,10 @@ export const en: Messages = {
 			'quick.foreign-invalid': (part: string) =>
 				`${part}: the amount in the account's currency cannot be read.`,
 			'quick.two-rests': () => 'Only one line can have = for its amount.',
-			'quick.nothing-to-balance': () => 'There is nothing for = to balance.'
+			'quick.nothing-to-balance': () => 'There is nothing for = to balance.',
+			'quick.template-unknown': (part: string) => `${part}: there is no such voucher template.`,
+			'quick.template-ambiguous': (part: string) =>
+				`${part}: several voucher templates begin so. Write more of the name.`
 		}
 	},
 	theme: {
@@ -364,6 +429,21 @@ export const en: Messages = {
 		'account.type-unknown': 'There is no such account type.',
 		'account.parent-not-found': 'The account above does not exist.',
 		'account.parent-invalid': 'The account cannot be placed under that account.',
+		'account.in-template': 'A voucher template uses the account.',
+		'template.not-found': 'There is no such voucher template.',
+		'template.name-missing': 'The template needs a name.',
+		'template.name-invalid':
+			'The name is at most 60 characters, on one line and without a space first or last.',
+		'template.name-taken': 'There is already a template with that name.',
+		'template.too-many': 'The company already has as many templates as it can have.',
+		'template.too-few-lines': 'A template needs at least two lines.',
+		'template.too-many-lines': 'A template has at most 40 lines.',
+		'template.share-invalid': 'The line is to have a fixed amount, a percentage or the rest.',
+		'template.side-invalid': 'The line is to be on the debit or the credit side.',
+		'template.value-invalid': 'The value is to be a number above zero (a percentage at most 1000).',
+		'template.rest-line': 'Exactly one line is to take the rest.',
+		'template.too-large': 'The template holds more text than there is room for.',
+		'template.refused': 'The template could not be saved.',
 		'voucher.not-found': 'There is no such voucher.',
 		'voucher.unbalanced': 'Debit and credit are not equal.',
 		'voucher.too-few-lines': 'A voucher needs at least two lines.',

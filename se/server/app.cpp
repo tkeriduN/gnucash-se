@@ -173,6 +173,7 @@ permission_name (Permission permission)
     case Permission::AccountsWrite: return "accounts.write";
     case Permission::VouchersRead: return "vouchers.read";
     case Permission::VouchersWrite: return "vouchers.write";
+    case Permission::TemplatesWrite: return "templates.write";
     case Permission::PostingLock: return "posting.lock";
     case Permission::PostingCorrect: return "posting.correct";
     case Permission::FiscalYearsRead: return "fiscal-years.read";
@@ -199,6 +200,7 @@ role_has (Role role, Permission permission)
     case Permission::VouchersWrite:
         return role != Role::Reader;
     case Permission::AccountsWrite:
+    case Permission::TemplatesWrite:
     case Permission::PostingLock:
     case Permission::PostingCorrect:
     case Permission::FiscalYearsWrite:
@@ -233,6 +235,10 @@ status_for (const gcse::Error& error)
         {"method.not-allowed", 405},
         {"account.number-taken", 409},
         {"account.in-use", 409},
+        {"account.in-template", 409},
+        {"template.name-taken", 409},
+        {"template.too-many", 409},
+        {"template.refused", 409},
         {"account.has-children", 409},
         {"series.exists", 409},
         {"voucher.posted", 409},
@@ -556,7 +562,7 @@ year_start (gcse::Company& company, const std::string& key)
         gcse::Error {"fiscal-year.not-found", "There is no such fiscal year.", ""});
 }
 
-const std::array<Route, 35> routes_table {{
+const std::array<Route, 40> routes_table {{
     {"GET", "/health", "getHealth", Permission::None, false, false, false,
      nullptr},
     {"GET", "/server", "getServer", Permission::None, false, false, false,
@@ -814,6 +820,77 @@ const std::array<Route, 35> routes_table {{
                      "Location", base + "/vouchers/" + made->correction.id);
                  response.changed = {"vouchers", "vouchers/" + id, "history"};
              }
+             return response;
+         };
+     }},
+
+    {"GET", "/companies/{company}/voucher-templates", "listVoucherTemplates",
+     Permission::VouchersRead, false, false, false,
+     [] (const Context&) -> Made
+     {
+         return [] (gcse::Company& company)
+         {
+             auto all {company.templates ()};
+             if (!all)
+                 return problem (all.error ());
+             return json_response (200, list_json (*all));
+         };
+     }},
+    {"POST", "/companies/{company}/voucher-templates", "createVoucherTemplate",
+     Permission::TemplatesWrite, false, true, true,
+     [] (const Context& context) -> Made
+     {
+         auto wanted {read_new_voucher_template (context.request.body)};
+         if (!wanted)
+             return refuse (wanted.error ());
+         return [wanted = *wanted, base = context.company] (
+                    gcse::Company& company)
+         {
+             auto made {company.create_template (wanted)};
+             auto response {answer_with_etag (made, 201)};
+             if (made)
+             {
+                 response.headers.emplace_back (
+                     "Location", base + "/voucher-templates/" + made->id);
+                 response.changed = {"voucher-templates", "history"};
+             }
+             return response;
+         };
+     }},
+    {"GET", "/companies/{company}/voucher-templates/{template}",
+     "getVoucherTemplate", Permission::VouchersRead, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         return [id = context.params[1]] (gcse::Company& company)
+         { return answer_with_etag (company.voucher_template (id)); };
+     }},
+    {"PUT", "/companies/{company}/voucher-templates/{template}",
+     "replaceVoucherTemplate", Permission::TemplatesWrite, true, false, true,
+     [] (const Context& context) -> Made
+     {
+         auto wanted {read_new_voucher_template (context.request.body)};
+         if (!wanted)
+             return refuse (wanted.error ());
+         return [wanted = *wanted, id = context.params[1],
+                 etag = context.etag] (gcse::Company& company)
+         {
+             auto response {
+                 answer_with_etag (company.update_template (id, wanted, etag))};
+             response.changed = {"voucher-templates", "voucher-templates/" + id,
+                                 "history"};
+             return response;
+         };
+     }},
+    {"DELETE", "/companies/{company}/voucher-templates/{template}",
+     "deleteVoucherTemplate", Permission::TemplatesWrite, true, false, false,
+     [] (const Context& context) -> Made
+     {
+         return [id = context.params[1], etag = context.etag] (
+                    gcse::Company& company)
+         {
+             auto response {no_content (company.delete_template (id, etag))};
+             response.changed = {"voucher-templates", "voucher-templates/" + id,
+                                 "history"};
              return response;
          };
      }},
@@ -1153,6 +1230,7 @@ session_json (const Identity& identity, const std::string& csrf)
          {Permission::CompanyRead, Permission::CompanyWrite,
           Permission::AccountsRead, Permission::AccountsWrite,
           Permission::VouchersRead, Permission::VouchersWrite,
+          Permission::TemplatesWrite,
           Permission::PostingLock, Permission::PostingCorrect,
           Permission::FiscalYearsRead, Permission::FiscalYearsWrite,
           Permission::HistoryRead, Permission::BooksVerify,
@@ -1567,7 +1645,8 @@ App::prepare (const Request& request) const
     prepared.head = head;
     /* The resources that a client keeps and asks about again. */
     if (std::string operation {route->operation};
-        operation == "getAccount" || operation == "getVoucher")
+        operation == "getAccount" || operation == "getVoucher" ||
+        operation == "getVoucherTemplate")
         prepared.if_none_match = etag_in (request.header ("if-none-match"));
     if (route->idempotency_key)
         if (auto key {request.header ("idempotency-key")})

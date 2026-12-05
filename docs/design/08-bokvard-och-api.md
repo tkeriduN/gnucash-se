@@ -155,7 +155,7 @@ anslutningar och 64 händelseströmmar, ingen pipelining. En begäran med både 
 |---|---|---|---|---|
 | `company.read`, `accounts.read`, `vouchers.read`, `fiscal-years.read`, `reports.read`, `events.read` | x | x | x | x |
 | `vouchers.write` (registrera, ändra och ta bort preliminära) | x | x | x | |
-| `accounts.write`, `posting.lock`, `posting.correct`, `fiscal-years.write`, `books.verify` | x | x | | |
+| `accounts.write`, `templates.write`, `posting.lock`, `posting.correct`, `fiscal-years.write`, `books.verify` | x | x | | |
 | `history.read` | x | x | | x |
 | `company.write` (företagets uppgifter, serier) | x | | | |
 
@@ -234,7 +234,8 @@ engelska där systemet saknar svenska språkfiler. Forkens eget arbetsflöde kr�
 ## 7. Det som inte ingår, och skulder
 
 - Webbläsarinloggning i lokalt läge (engångskod till kaka) och statiska filer: steg 5, byggt 2026-12-03
-  ([design 09](09-webbklient.md), avsnitt 3). API:t har därmed 35 anrop.
+  ([design 09](09-webbklient.md), avsnitt 3). API:t hade därmed 35 anrop, och har 40 sedan
+  konteringsmallarna kom till (design 09, avsnitt 6.3).
 - Konton, sessioner, API-nycklar, lås per företag, start och stopp av bokvärdar: steg 6.
 - Närvaro och konfliktvisning i webbklienten: steg 13. Windows och macOS: steg 15.
 - **Idempotens överlever inte en omstart.** Nycklarna ligger i minnet. En krasch mellan att ett kommando har

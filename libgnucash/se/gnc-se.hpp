@@ -479,6 +479,46 @@ bool gnc_se_book_set_setting (QofBook* book, const std::string& name,
                               const std::string& value);
 /** @} */
 
+/** @name Voucher templates
+ *
+ * A template is a voucher to start from: which accounts, and how an
+ * amount is spread over them. The engine keeps it for whoever uses the
+ * book and does not read it: @a body is the program's own text. A
+ * template is one slot of the book, so that the SQL backend stores it
+ * as one row; @a name and @a body together are therefore at most
+ * GNC_SE_TEMPLATE_MOST_BYTES bytes, and neither holds control
+ * characters. That a template was added, changed or removed is recorded
+ * in the processing history, with its name.
+ @{ */
+struct GncSeTemplate
+{
+    std::string id;   ///< 32 hexadecimal digits, given by the engine.
+    std::string name; ///< What the user calls it; no two are the same.
+    std::string body;
+};
+
+constexpr size_t GNC_SE_MOST_TEMPLATES = 200;
+constexpr size_t GNC_SE_TEMPLATE_MOST_BYTES = 3500;
+
+/** The book's templates, in the order of their ids. */
+std::vector<GncSeTemplate> gnc_se_book_get_templates (const QofBook* book);
+
+std::optional<GncSeTemplate> gnc_se_book_get_template (const QofBook* book,
+                                                       const std::string& id);
+
+/** Add a template (@a id empty) or change the one with @a id.
+ *  @return its id; empty if the name is empty or another template's, if
+ *  name or body holds a control character, if the two are too large, if
+ *  there is no template with @a id, or if the book has as many as it
+ *  takes. */
+std::string gnc_se_book_set_template (QofBook* book, const std::string& id,
+                                      const std::string& name,
+                                      const std::string& body);
+
+/** @return false if the book has no such template. */
+bool gnc_se_book_remove_template (QofBook* book, const std::string& id);
+/** @} */
+
 /** The transaction's place in the order of entry: a running number from
  *  when it was first saved in GnuCash SE, or 0 if it has none. */
 int64_t gnc_se_trans_get_seq (const Transaction* trans);

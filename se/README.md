@@ -35,6 +35,7 @@ export GCSE_CONNECTION_FILE=/tmp/prov/anslutning.json
 bin/gcse account add --number 1930 --name Företagskonto --type bank
 bin/gcse account add --number 5010 --name Lokalhyra --type expense
 bin/gcse voucher add --date 2026-01-15 --text "Hyra januari" 5010:12000 1930:-12000
+bin/gcse template add Hyra --text Lokalhyra 5010:100% 1930:=        # en konteringsmall
 bin/gcse lock run 2026-01-31
 bin/gcse report trial-balance 2026-01-01 2026-12-31
 ```

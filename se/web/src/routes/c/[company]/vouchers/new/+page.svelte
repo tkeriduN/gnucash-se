@@ -12,14 +12,23 @@ keyboard. What is being written is kept in the browser until it is saved.
 	import type { Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
 	import QuickLine from '#lib/components/app/quick-line.svelte';
+	import TemplateDialog from '#lib/components/app/template-dialog.svelte';
+	import TemplatePicker from '#lib/components/app/template-picker.svelte';
 	import VoucherEditor from '#lib/components/app/voucher-editor.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { session } from '#lib/session.svelte.js';
 	import { loadBooks, type Books } from '#lib/vouchers/books.js';
 	import { emptyDraft, emptyLine, isEmptyLine, type Draft } from '#lib/vouchers/draft.js';
+	import {
+		formOfDraft,
+		loadTemplates,
+		type Template,
+		type TemplateForm
+	} from '#lib/vouchers/templates.js';
 	import type { PageProps } from './$types';
 
 	let { params }: PageProps = $props();
@@ -34,6 +43,17 @@ keyboard. What is being written is kept in the browser until it is saved.
 	let restored = $state(false);
 	/* What the form lets its owner do. */
 	let editor = $state<{ save: () => Promise<void>; focusSave: () => Promise<void> }>();
+	let templates = $state<Template[]>([]);
+	let templateDialog = $state<{ openWith: (template: null, start: TemplateForm) => void }>();
+
+	/** The templates are a help: without them vouchers are entered all the same. */
+	async function readTemplates() {
+		try {
+			templates = await loadTemplates(params.company);
+		} catch {
+			templates = [];
+		}
+	}
 
 	/** What was being written when the page was left, if anything was. */
 	function stored(): Draft | null {
@@ -61,6 +81,7 @@ keyboard. What is being written is kept in the browser until it is saved.
 		reading = true;
 		try {
 			const loaded = await loadBooks(company.info);
+			await readTemplates();
 			const kept = stored();
 			draft = kept ?? emptyDraft(today(), loaded.defaultSeries);
 			if (!loaded.series.some((one) => one.code === draft.series))
@@ -133,6 +154,7 @@ keyboard. What is being written is kept in the browser until it is saved.
 		<QuickLine
 			bind:draft
 			context={{ ...books.context, lockDate: company.info?.lock_date ?? '' }}
+			{templates}
 			onapplied={() => {
 				fromQuickLine = true;
 				return editor?.focusSave();
@@ -142,6 +164,17 @@ keyboard. What is being written is kept in the browser until it is saved.
 				return editor?.save();
 			}}
 		/>
+		{#if templates.length > 0}
+			<TemplatePicker
+				{templates}
+				bind:draft
+				currency={books.context.currency}
+				onapplied={(template: Template) => {
+					toast.success(t.templates.applied(template.name));
+					return editor?.focusSave();
+				}}
+			/>
+		{/if}
 		<VoucherEditor
 			bind:this={editor}
 			companyId={params.company}
@@ -158,7 +191,23 @@ keyboard. What is being written is kept in the browser until it is saved.
 				>
 					{v.clear}
 				</Button>
+				{#if session.can('templates.write')}
+					<Button
+						type="button"
+						variant="ghost"
+						onclick={() => templateDialog?.openWith(null, formOfDraft(draft))}
+					>
+						{t.templates.saveAs}
+					</Button>
+				{/if}
 			{/snippet}
 		</VoucherEditor>
+		<TemplateDialog
+			bind:this={templateDialog}
+			companyId={params.company}
+			accounts={books.context.accounts}
+			series={books.series}
+			onsaved={readTemplates}
+		/>
 	{/if}
 </div>

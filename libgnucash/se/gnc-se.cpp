@@ -491,6 +491,134 @@ gnc_se_book_set_setting (QofBook* book, const std::string& name,
 }
 
 /* ------------------------------------------------------------------ */
+/* Voucher templates                                                  */
+
+static const char* VOUCHER_TEMPLATE = "template";
+
+static bool
+template_id_is_valid (const std::string& id)
+{
+    return id.size () == GUID_ENCODING_LENGTH &&
+        std::all_of (id.begin (), id.end (), [] (unsigned char c)
+                     { return g_ascii_isdigit (c) || (c >= 'a' && c <= 'f'); });
+}
+
+static bool
+has_control_character (const std::string& text)
+{
+    return std::any_of (text.begin (), text.end (), [] (unsigned char c)
+                        { return c < 0x20 || c == 0x7f; });
+}
+
+/* The slot holds the length of the name, a colon, the name and the
+ * body: no separator has to be kept out of either. */
+static std::optional<GncSeTemplate>
+read_template (const QofBook* book, const std::string& id)
+{
+    if (!template_id_is_valid (id))
+        return std::nullopt;
+    auto stored {get_string (inst (book), {SE, VOUCHER_TEMPLATE, id})};
+    auto colon {stored.find (':')};
+    if (colon == std::string::npos || colon == 0 || colon > 4 ||
+        !std::all_of (stored.begin (), stored.begin () + colon,
+                      [] (unsigned char c) { return g_ascii_isdigit (c); }))
+        return std::nullopt;
+    auto length {static_cast<size_t> (std::stoul (stored.substr (0, colon)))};
+    if (length == 0 || colon + 1 + length > stored.size ())
+        return std::nullopt;
+    return GncSeTemplate {id, stored.substr (colon + 1, length),
+                          stored.substr (colon + 1 + length)};
+}
+
+std::vector<GncSeTemplate>
+gnc_se_book_get_templates (const QofBook* book)
+{
+    std::vector<GncSeTemplate> result;
+    g_return_val_if_fail (book, result);
+    for (const auto& id : child_keys (inst (book), {SE, VOUCHER_TEMPLATE}))
+        if (auto one {read_template (book, id)})
+            result.push_back (std::move (*one));
+    return result;
+}
+
+std::optional<GncSeTemplate>
+gnc_se_book_get_template (const QofBook* book, const std::string& id)
+{
+    g_return_val_if_fail (book, std::nullopt);
+    return read_template (book, id);
+}
+
+std::string
+gnc_se_book_set_template (QofBook* book, const std::string& id,
+                          const std::string& name, const std::string& body)
+{
+    g_return_val_if_fail (book, "");
+    if (name.empty () || has_control_character (name) ||
+        has_control_character (body) ||
+        name.size () + body.size () > GNC_SE_TEMPLATE_MOST_BYTES)
+        return "";
+    auto all {gnc_se_book_get_templates (book)};
+    if (std::any_of (all.begin (), all.end (), [&] (const GncSeTemplate& other)
+                     { return other.name == name && other.id != id; }))
+        return "";
+    std::optional<GncSeTemplate> old;
+    auto key {id};
+    if (id.empty ())
+    {
+        if (all.size () >= GNC_SE_MOST_TEMPLATES)
+            return "";
+        char buffer[GUID_ENCODING_LENGTH + 1];
+        auto guid {guid_new_return ()};
+        guid_to_string_buff (&guid, buffer);
+        key = buffer;
+    }
+    else if (!(old = read_template (book, id)))
+        return "";
+    else if (old->name == name && old->body == body)
+        return key;
+
+    BookEdit edit {book};
+    set_string (inst (book), {SE, VOUCHER_TEMPLATE, key},
+                std::to_string (name.size ()) + ":" + name + body);
+    qof_instance_set_dirty (inst (book));
+    mark_book (book);
+    /* What a template holds is not history; that there is one is. */
+    if (!old)
+        history_append (book, "settings", "",
+                        text_printf (_("The voucher template \"%s\" was added."),
+                                     name.c_str ()));
+    else if (old->name != name)
+        /* Translators: the first %s is the new name of a voucher
+         * template, the second the name it had. */
+        history_append (book, "settings", "",
+                        text_printf (_("The voucher template \"%s\" was "
+                                       "changed; it was called \"%s\"."),
+                                     name.c_str (), old->name.c_str ()));
+    else
+        history_append (book, "settings", "",
+                        text_printf (_("The voucher template \"%s\" was "
+                                       "changed."), name.c_str ()));
+    return key;
+}
+
+bool
+gnc_se_book_remove_template (QofBook* book, const std::string& id)
+{
+    g_return_val_if_fail (book, false);
+    auto old {read_template (book, id)};
+    if (!old)
+        return false;
+    BookEdit edit {book};
+    delete_kvp (inst (book), {SE, VOUCHER_TEMPLATE, id});
+    qof_instance_set_dirty (inst (book));
+    mark_book (book);
+    history_append (book, "settings", "",
+                    text_printf (_("The voucher template \"%s\" was removed."),
+                                 old->name.c_str ()));
+    return true;
+}
+
+/* ------------------------------------------------------------------ */
 /* Fiscal years                                                       */
 
 static GDate

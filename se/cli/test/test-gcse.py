@@ -221,6 +221,52 @@ class TheBooks(Cli):
         self.assertIn("Closing balance", ledger)
         self.json("Ledger", "report", "ledger", "1930", "2025-01-01", "2025-12-31")
 
+    def test_voucher_templates(self):
+        self.add_accounts()
+        made = self.ok("template", "add", "Hyra", "--text", "Lokalhyra", "5010:100%", "1930:=")
+        self.assertIn("Name: Hyra", made)
+        self.assertIn("Text: Lokalhyra", made)
+        self.assertRegex(made, r"5010 +Lokalhyra +100%")
+        self.assertRegex(made, r"1930 +Företagskonto +=")
+        vat = self.json("VoucherTemplate", "template", "add", "Inköp 25 %", "--series", "A",
+                        "1930:-100%", "5010:12,5%", "3001:-250", "8999:=")
+        self.assertEqual([(line["share"], line.get("side"), line.get("value")) for line in vat["lines"]],
+                         [("percent", "credit", "100"), ("percent", "debit", "12.5"),
+                          ("amount", "credit", "250.00"), ("rest", None, None)])
+        listing = self.ok("template", "list")
+        self.assertRegex(listing, r"Hyra +5010:100% 1930:=")
+        self.assertRegex(listing, r"Inköp 25 % +A +1930:-100% 5010:12.5% 3001:-250.00 8999:=")
+        self.assertLess(listing.index("Hyra"), listing.index("Inköp"))
+        self.assertEqual(len(self.json("VoucherTemplateList", "template", "list")["items"]), 2)
+        self.assertIn("Series: A", self.ok("template", "show", "Inköp 25 %"))
+        self.assertEqual(self.json("VoucherTemplate", "template", "show", vat["id"])["name"], "Inköp 25 %")
+        whole = {"name": "Från fil", "lines": [{"account": vat["lines"][0]["account"], "share": "rest"},
+                                               {"account": vat["lines"][1]["account"], "share": "amount",
+                                                "side": "debit", "value": "10"}]}
+        self.assertEqual(self.json("VoucherTemplate", "template", "add", "--stdin", stdin=json.dumps(whole))["name"],
+                         "Från fil")
+
+        # Wrong use, refused by the server, and what the books do not allow.
+        for arguments in (("template", "add"), ("template", "add", "Fel"), ("template", "add", "Fel", "5010"),
+                          ("template", "show"), ("template", "rm", "Hyra", "Fel")):
+            self.assertEqual(self.gcse(*arguments)[0], 2, arguments)
+        code, _, error = self.gcse("template", "add", "Fel", "5010:100%", "1930:-50%")
+        self.assertEqual(code, 1)
+        self.assertIn("(template.rest-line, lines)", error)
+        code, _, error = self.gcse("template", "add", "HYRA", "5010:100%", "1930:=")
+        self.assertEqual(code, 5)
+        self.assertIn("template.name-taken", error)
+        code, _, error = self.gcse("account", "rm", "5010")
+        self.assertEqual(code, 5)
+        self.assertIn("account.in-template", error)
+        code, _, error = self.gcse("template", "show", "Saknas")
+        self.assertEqual(code, 1)
+        self.assertIn("There is no template Saknas.", error)
+
+        self.assertIn("Template Hyra removed.", self.ok("template", "rm", "Hyra"))
+        self.assertEqual(len(self.json("VoucherTemplateList", "template", "list")["items"]), 2)
+        self.assertIn("template", self.gcse("--help")[1])
+
     def test_refusals_and_how_it_ends(self):
         self.add_accounts()
         # Wrong use: nothing is sent.

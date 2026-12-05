@@ -889,6 +889,202 @@ TEST_P (CoreTest, a_lock_is_made_with_the_plan_that_was_looked_at)
 
 /* SQLite and XML always; PostgreSQL too when a server is at hand
  * (GCSE_PG_URL, set by util/se/pg-env). */
+TEST_P (CoreTest, voucher_templates_are_checked_kept_and_hold_their_accounts)
+{
+    add_account ("2640", "Ingående moms", "asset");
+    auto heading {m_company->create_account (
+        NewAccount {"19", "Kassa och bank", "asset", "", "", "", true})};
+    ASSERT_TRUE (heading.has_value ());
+    auto line {[this] (const std::string& number, const std::string& side,
+                       const std::string& share, const std::string& value,
+                       const std::string& text = "")
+               {
+                   return TemplateLine {m_accounts[number], side, share, value,
+                                        text, "", ""};
+               }};
+    NewVoucherTemplate purchase {
+        "Inköp 25 % moms", "Inköp; 100 % | två  blanksteg", "",
+        {line ("1930", "credit", "percent", "100.00"),
+         line ("2640", "debit", "percent", "20"),
+         line ("5010", "debit", "rest", "7", "Lokal åäö")}};
+
+    EXPECT_TRUE (m_company->templates ()->empty ());
+    auto made {m_company->create_template (purchase)};
+    ASSERT_TRUE (made.has_value ()) << made.error ().code;
+    EXPECT_EQ (made->id.size (), 32u);
+    EXPECT_EQ (made->name, "Inköp 25 % moms");
+    EXPECT_EQ (made->text, "Inköp; 100 % | två  blanksteg");
+    EXPECT_EQ (made->series, "");
+    ASSERT_EQ (made->lines.size (), 3u);
+    EXPECT_EQ (made->lines[0].account, m_accounts["1930"]);
+    EXPECT_EQ (made->lines[0].account_number, "1930");
+    EXPECT_EQ (made->lines[0].account_name, "Företagskonto");
+    EXPECT_EQ (made->lines[0].side, "credit");
+    EXPECT_EQ (made->lines[0].share, "percent");
+    EXPECT_EQ (made->lines[0].value, "100");
+    EXPECT_EQ (made->lines[1].side, "debit");
+    EXPECT_EQ (made->lines[1].value, "20");
+    /* The rest line has neither side nor value, whatever was sent. */
+    EXPECT_EQ (made->lines[2].share, "rest");
+    EXPECT_EQ (made->lines[2].side, "");
+    EXPECT_EQ (made->lines[2].value, "");
+    EXPECT_EQ (made->lines[2].text, "Lokal åäö");
+    EXPECT_FALSE (made->etag.empty ());
+
+    auto with {[&purchase] (auto change)
+               {
+                   auto changed {purchase};
+                   changed.name = "En annan";
+                   change (changed);
+                   return changed;
+               }};
+    auto refused {[this] (const NewVoucherTemplate& wanted)
+                  {
+                      auto result {m_company->create_template (wanted)};
+                      return result ? std::string {"accepted"}
+                                    : result.error ().code + " " +
+                                          result.error ().field;
+                  }};
+    using T = NewVoucherTemplate;
+    EXPECT_EQ (refused (with ([] (T& t) { t.name = ""; })),
+               "template.name-missing name");
+    EXPECT_EQ (refused (with ([] (T& t) { t.name = std::string (61, 'x'); })),
+               "template.name-invalid name");
+    EXPECT_EQ (refused (with ([] (T& t) { t.name = "Hyra "; })),
+               "template.name-invalid name");
+    EXPECT_EQ (refused (with ([] (T& t) { t.name = "Två\nrader"; })),
+               "template.name-invalid name");
+    /* Letter case does not tell two templates apart. */
+    EXPECT_EQ (refused (with ([] (T& t) { t.name = "INKÖP 25 % MOMS"; })),
+               "template.name-taken name");
+    EXPECT_EQ (refused (with ([] (T& t) { t.series = "ZZ"; })),
+               "voucher.unknown-series series");
+    EXPECT_EQ (refused (with ([] (T& t) { t.lines.resize (1); })),
+               "template.too-few-lines lines");
+    EXPECT_EQ (refused (with ([] (T& t) { t.lines.resize (41, t.lines[0]); })),
+               "template.too-many-lines lines");
+    EXPECT_EQ (refused (with ([] (T& t)
+                              { t.lines[1].account = std::string (32, '0'); })),
+               "account.not-found lines[1].account");
+    EXPECT_EQ (refused (with ([&] (T& t) { t.lines[1].account = heading->id; })),
+               "voucher.heading-account lines[1].account");
+    EXPECT_EQ (refused (with ([] (T& t) { t.lines[0].share = "half"; })),
+               "template.share-invalid lines[0].share");
+    EXPECT_EQ (refused (with ([] (T& t) { t.lines[0].side = "left"; })),
+               "template.side-invalid lines[0].side");
+    for (const char* value : {"", "0", "-5", "x", "1000.01"})
+        EXPECT_EQ (refused (with ([value] (T& t) { t.lines[1].value = value; })),
+                   "template.value-invalid lines[1].value") << value;
+    EXPECT_EQ (refused (with ([] (T& t)
+                              {
+                                  t.lines[1].share = "amount";
+                                  t.lines[1].value = "1.005";
+                              })),
+               "amount.too-many-decimals lines[1].value");
+    EXPECT_EQ (refused (with ([] (T& t) { t.lines[2].share = "percent"; })),
+               "template.rest-line lines");
+    EXPECT_EQ (refused (with ([] (T& t) { t.lines[0].share = "rest"; })),
+               "template.rest-line lines");
+    EXPECT_EQ (refused (with ([] (T& t)
+                              {
+                                  t.lines.resize (40, t.lines[0]);
+                                  for (auto& one : t.lines)
+                                      one.text = std::string (60, 'x');
+                              })),
+               "template.too-large ");
+    EXPECT_EQ (m_company->templates ()->size (), 1u);
+
+    /* A fixed amount gets the decimals of the currency; a percentage is
+     * written as short as it gets. */
+    auto rent {m_company->create_template (
+        {"hyra", "Hyra", "A",
+         {line ("5010", "debit", "amount", "12000"),
+          line ("2640", "debit", "percent", "012.50"),
+          line ("1930", "", "rest", "")}})};
+    ASSERT_TRUE (rent.has_value ()) << rent.error ().code;
+    EXPECT_EQ (rent->series, "A");
+    EXPECT_EQ (rent->lines[0].value, "12000.00");
+    EXPECT_EQ (rent->lines[1].value, "12.5");
+    auto all {m_company->templates ()};
+    ASSERT_EQ (all->size (), 2u);
+    EXPECT_EQ ((*all)[0].name, "hyra"); /* By name: h before I. */
+    EXPECT_EQ ((*all)[1].name, "Inköp 25 % moms");
+    EXPECT_EQ ((*all)[1].etag, made->etag);
+
+    /* Changed with the etag it was read with. */
+    auto changed {purchase};
+    changed.name = "Inköp med moms";
+    changed.lines[1].value = "25";
+    EXPECT_EQ (code (m_company->update_template (made->id, changed, "stale")),
+               "conflict");
+    EXPECT_EQ (code (m_company->update_template (std::string (32, '0'), changed,
+                                                 made->etag)),
+               "template.not-found");
+    changed.name = "HYRA";
+    EXPECT_EQ (code (m_company->update_template (made->id, changed, made->etag)),
+               "template.name-taken");
+    changed.name = "Inköp med moms";
+    auto updated {m_company->update_template (made->id, changed, made->etag)};
+    ASSERT_TRUE (updated.has_value ()) << updated.error ().code;
+    EXPECT_EQ (updated->id, made->id);
+    EXPECT_EQ (updated->name, "Inköp med moms");
+    EXPECT_EQ (updated->lines[1].value, "25");
+    EXPECT_NE (updated->etag, made->etag);
+    EXPECT_EQ (code (m_company->update_template (made->id, changed, made->etag)),
+               "conflict");
+    /* Its own name is not taken. */
+    EXPECT_TRUE (m_company->update_template (made->id, changed, updated->etag));
+
+    /* An account that a template uses stays, and stays an account. */
+    auto vat {m_company->account (m_accounts["2640"])};
+    ASSERT_TRUE (vat.has_value ());
+    EXPECT_EQ (code (m_company->delete_account (vat->id, vat->etag)),
+               "account.in-template");
+    AccountChange to_heading;
+    to_heading.placeholder = true;
+    EXPECT_EQ (code (m_company->update_account (vat->id, to_heading, vat->etag)),
+               "account.in-template");
+
+    /* The history has the name, signed by who did it. */
+    auto history {m_company->history (1000)->items};
+    ASSERT_FALSE (history.empty ());
+    EXPECT_EQ (history.back ().type, "settings");
+    EXPECT_EQ (history.back ().signature, "anna");
+    EXPECT_NE (history.back ().text.find ("Inköp med moms"), std::string::npos);
+    EXPECT_EQ (history.back ().text.find ("blanksteg"), std::string::npos);
+
+    ASSERT_NO_FATAL_FAILURE (reopen ());
+    auto read {m_company->voucher_template (made->id)};
+    ASSERT_TRUE (read.has_value ()) << read.error ().code;
+    EXPECT_EQ (read->name, "Inköp med moms");
+    EXPECT_EQ (read->text, "Inköp; 100 % | två  blanksteg");
+    ASSERT_EQ (read->lines.size (), 3u);
+    EXPECT_EQ (read->lines[1].account_number, "2640");
+    EXPECT_EQ (read->lines[2].text, "Lokal åäö");
+    EXPECT_EQ (read->etag, updated->etag);
+    EXPECT_EQ (m_company->templates ()->size (), 2u);
+
+    EXPECT_EQ (code (m_company->delete_template (made->id, "stale")), "conflict");
+    EXPECT_TRUE (m_company->delete_template (made->id, read->etag));
+    EXPECT_EQ (code (m_company->voucher_template (made->id)),
+               "template.not-found");
+    EXPECT_EQ (code (m_company->delete_template (made->id, read->etag)),
+               "template.not-found");
+    EXPECT_TRUE (m_company->delete_template (rent->id, rent->etag));
+    EXPECT_TRUE (m_company->templates ()->empty ());
+    /* Nothing uses the account any more. */
+    EXPECT_TRUE (m_company->delete_account (vat->id, vat->etag));
+
+    /* The XML storage names the copy it keeps of the file before by the
+     * second: a third save within one second fails. */
+    if (std::string {GetParam ()} == "xml")
+        g_usleep (1100000);
+    ASSERT_NO_FATAL_FAILURE (reopen ());
+    EXPECT_EQ (code (m_company->account (vat->id)), "account.not-found");
+    EXPECT_TRUE (m_company->templates ()->empty ());
+    EXPECT_TRUE (m_company->verify ()->empty ());
+}
+
 static std::vector<const char*>
 storages ()
 {

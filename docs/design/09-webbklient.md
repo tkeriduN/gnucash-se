@@ -359,7 +359,7 @@ Skift+Tab från start).
   skriver och högt (`role="alert"`) först när raden bes bli tagen. En rad med fel ändrar ingenting.
 - Enter lägger raden i tabellen och ställer fokus på spara-knappen, så att ett Enter till sparar. Ctrl+Enter
   sparar direkt. Efter en sparning som kom från snabbraden börjar nästa verifikation där.
-- Anrop av mallar (`/hyra 12000`) kommer med mallarna i gren E.
+- Anrop av mallar (`/hyra 12000`) kom med mallarna i gren E; se nedan.
 
 **Konteringsmallar**
 
@@ -375,6 +375,45 @@ Skift+Tab från start).
   mall.
 - En malländring ger en kort händelse i behandlingshistoriken (mallens namn, inte innehållet). Ett konto som
   en mall pekar på kan inte tas bort.
+
+**Som byggt (gren E, `feat/web-templates`).** Mallarna går genom alla lager.
+
+- **Motorn** (`libgnucash/se`): `gnc_se_book_get_templates/get_template/set_template/remove_template`. En
+  mall är en nyckel `se-template:<id>` på boken (id = 32 hexsiffror), med värdet
+  `<namnets längd>:<namn><innehåll>`, alltså en rad i SQL-backenden. Motorn tolkar inte innehållet; den
+  håller taken (200 mallar, 3 500 byte för namn och innehåll, inga styrtecken), ser till att två mallar inte
+  heter lika och för in "Konteringsmallen ”X” lades till / ändrades / togs bort" i behandlingshistoriken
+  (typ `settings`). En ändring som inte ändrar något ger ingen händelse.
+- **Kommandolagret** (`se/core`): `Company::templates()`, `voucher_template()`, `create_template()`,
+  `update_template()`, `delete_template()`. Innehållet lagras som text: `1;` (formatet), verifikationens
+  text, serien, och per rad konto, sida, fördelning, värde och radtext, med `|` emellan och `;` efter;
+  `%`, `;`, `|` och styrtecken i texterna skrivs som `%XX`. Kontroller: namn (högst 60 tecken, en rad, inga
+  blanksteg först eller sist, unikt oavsett skiftläge), serie, 2–40 rader, konton som finns och går att
+  bokföra på, precis en restrad, värde över noll (belopp med valutans decimaler, procent högst 1000).
+- **Avvikelse från planen:** ett konto som en mall använder nekas med den egna koden
+  `account.in-template` (inte `account.in-use`), så att klienten kan säga varför. Samma kod nekar att göra
+  ett sådant konto till rubrikkonto. Restraden har ingen sida: den hamnar där verifikationen går jämnt upp.
+- **API:t:** `/companies/{company}/voucher-templates` och `…/{template}` (fem anrop; API:t har därmed 40).
+  Läsning med `vouchers.read`, skrivning med den nya rättigheten `templates.write` (administratör och
+  redovisare). Listan kommer hel och i namnordning. `gcse template list|show|add|rm`, med rader skrivna
+  `KONTO:ANDEL`: `1930:-100% 2640:20% 5010:=`.
+- **Klienten:** beräkningen ligger i `src/lib/vouchers/templates.ts`. Procent räknas i heltal (miljondelar),
+  avrundas var för sig till valutans decimaler (en halv avrundas från noll, som servern gör), och restraden
+  tar det som blir över, så verifikationen balanserar alltid. Antalet decimaler tas ur webbläsarens
+  kännedom om valutan (`Intl.NumberFormat`).
+  - I registreringen: fälten Mall och Belopp att fördela under snabbraden (visas när det finns mallar).
+    Mallen läggs i tabellen först när den bes om (knappen eller Enter i beloppsfältet), aldrig bara av att
+    den väljs. Utan belopp kommer kontona utan belopp, att fylla i. Fokus hamnar på spara-knappen.
+  - På snabbraden: `[datum] [text …] /NAMN [BELOPP]`. Namnet är mallens, oavsett skiftläge, eller så mycket
+    av början som skiljer den från de andra. En text före snedstrecket ersätter mallens.
+  - Vyn Konteringsmallar (`/c/<företag>/templates`): lista med varje rads fördelning, och lägg till, ändra
+    och ta bort för den som har `templates.write`. Dialogen (`template-dialog.svelte`) säger allt som är fel
+    på en gång och ställer fokus i första felaktiga fältet; att välja "Resten" på en rad tar den från raden
+    som hade den. "Spara som mall" i registreringen öppnar samma dialog med verifikationens konton och
+    belopp, och sista raden som restrad.
+- **Fynd på vägen:** XML-lagringen namnger sin säkerhetskopia efter sekunden, så en tredje sparning inom
+  samma sekund misslyckas. Kommandolagret svalde det felet när ett företag stängdes; nu skrivs en varning i
+  loggen. (Syns bara i tester: bokvärden sparar inte så tätt, och servern använder SQL.)
 
 ### 6.4 Tillägg i API:t under 5a
 
