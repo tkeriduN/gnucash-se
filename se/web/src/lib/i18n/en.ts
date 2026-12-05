@@ -187,6 +187,25 @@ export const en: Messages = {
 			open: (voucher: string) => `Open ${voucher}`
 		}
 	},
+	quick: {
+		label: 'Quick line',
+		help: 'A whole voucher on one line: date, text and ACCOUNT:AMOUNT for each line. A minus or a k is credit, = is what is left. Enter puts the line in the table, Ctrl+Enter saves at once.',
+		placeholder: '15 Rent for January 5010:12000 1930:=',
+		preview: 'How the line is read',
+		noText: '(no text)',
+		keepsDate: 'the date in the table',
+		problems: {
+			'quick.no-lines': () => 'The line has no lines of a voucher. Write ACCOUNT:AMOUNT for each.',
+			'quick.account-unknown': (part: string) => `${part}: there is no such account.`,
+			'quick.account-heading': (part: string) =>
+				`${part}: nothing can be entered on a heading account.`,
+			'quick.amount-invalid': (part: string) => `${part}: the amount cannot be read.`,
+			'quick.foreign-invalid': (part: string) =>
+				`${part}: the amount in the account's currency cannot be read.`,
+			'quick.two-rests': () => 'Only one line can have = for its amount.',
+			'quick.nothing-to-balance': () => 'There is nothing for = to balance.'
+		}
+	},
 	theme: {
 		label: 'Appearance',
 		system: 'Follow the system',

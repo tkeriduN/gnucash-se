@@ -186,6 +186,25 @@ export const sv = {
 			open: (voucher: string) => `Öppna ${voucher}`
 		}
 	},
+	quick: {
+		label: 'Snabbrad',
+		help: 'En hel verifikation på en rad: datum, text och KONTO:BELOPP för varje rad. Minus eller k är kredit, = är det som återstår. Enter lägger raden i tabellen, Ctrl+Enter sparar direkt.',
+		placeholder: '15 Hyra januari 5010:12000 1930:=',
+		preview: 'Så tolkas raden',
+		noText: '(ingen text)',
+		keepsDate: 'datumet i tabellen',
+		problems: {
+			'quick.no-lines': () => 'Raden har inga konteringsrader. Skriv KONTO:BELOPP för varje rad.',
+			'quick.account-unknown': (part: string) => `${part}: kontot finns inte.`,
+			'quick.account-heading': (part: string) =>
+				`${part}: det går inte att bokföra på ett rubrikkonto.`,
+			'quick.amount-invalid': (part: string) => `${part}: beloppet går inte att tolka.`,
+			'quick.foreign-invalid': (part: string) =>
+				`${part}: beloppet i kontots valuta går inte att tolka.`,
+			'quick.two-rests': () => 'Bara en rad kan ha = som belopp.',
+			'quick.nothing-to-balance': () => 'Det finns inget för = att balansera.'
+		}
+	},
 	theme: {
 		label: 'Utseende',
 		system: 'Följ systemet',
