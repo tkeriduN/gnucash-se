@@ -264,6 +264,15 @@ Lista med nummer, namn, typ, valuta och saldo; sök på nummer eller namn; lägg
 hämtas ur saldobalansen (`GET …/reports/trial-balance`) och läggs ihop med kontolistan i klienten; inget nytt
 anrop behövs. Ett konto som används kan inte tas bort (409 `account.in-use`), och det sägs i klartext.
 
+**Som byggt (gren B, `feat/web-accounts`).** Vyn `src/routes/c/[company]/accounts/+page.svelte`. Sökningen
+träffar ett nummer från dess början och ett namn var som helst. Dolda konton visas först när man ber om det.
+Formuläret ligger i en dialog med webbläsarens egna fält och listor; ett fel från servern fästs på fältet
+det gäller (`field`) och fältet får fokus. Valutan går bara att ange när kontot läggs upp. Ändring skickar
+bara det som ändrats, med `If-Match`; har någon annan hunnit före visas ett besked och det senaste läses in,
+och ingenting skrivs över. Den som saknar `accounts.write` ser kontoplanen utan knappar. Med vyn kom
+`src/lib/money.ts` (belopp som heltal i miljondelar; tolkning av svensk inmatning; formatering per språk),
+`src/lib/dates.ts` och `src/lib/api/errors.ts` (serverns fel som text på användarens språk).
+
 ### 6.3 Verifikationer
 
 En **verifikationslista** (senaste först, urval på datum, serie, bokförd eller inte, konto) och

@@ -17,7 +17,7 @@ export class BookHost {
 	readonly directory = mkdtempSync(join(tmpdir(), 'gcse-web-'));
 	url = '';
 	company = '';
-	#token = '';
+	token = '';
 	#process: ChildProcess | undefined;
 
 	static binary(): string {
@@ -42,7 +42,7 @@ export class BookHost {
 		return process.env.GCSE_TEST_LANGUAGE === 'en' ? 'en' : 'sv';
 	}
 
-	async start(name = 'Testbolaget AB') {
+	async start(name = 'Testbolaget AB', options: { role?: string } = {}) {
 		const env = {
 			...process.env,
 			GCSE_STORAGE_URI: `sqlite3://${this.directory}/book.gnucash`
@@ -67,6 +67,7 @@ export class BookHost {
 				'--web-root',
 				BookHost.webRoot(),
 				'--quiet',
+				...(options.role ? ['--role', options.role] : []),
 				...language
 			],
 			{ env, stdio: ['ignore', 'pipe', 'inherit'] }
@@ -83,7 +84,7 @@ export class BookHost {
 		const line = JSON.parse(ready) as { url: string; company: string };
 		this.url = line.url;
 		this.company = line.company;
-		this.#token = (JSON.parse(readFileSync(connection, 'utf8')) as { token: string }).token;
+		this.token = (JSON.parse(readFileSync(connection, 'utf8')) as { token: string }).token;
 	}
 
 	async stop() {
@@ -101,7 +102,7 @@ export class BookHost {
 		const response = await fetch(`${this.url}/api/v1${path}`, {
 			method,
 			headers: {
-				Authorization: `Bearer ${this.#token}`,
+				Authorization: `Bearer ${this.token}`,
 				...(body === undefined ? {} : { 'Content-Type': 'application/json' })
 			},
 			body: body === undefined ? undefined : JSON.stringify(body)
