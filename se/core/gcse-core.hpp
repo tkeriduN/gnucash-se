@@ -25,6 +25,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -139,6 +140,11 @@ struct CompanyInfo
     std::string default_series;
     std::string deferral;
     std::string etag;
+    /** The layout of the balance report and the result report that the
+     *  company has chosen; empty if it has chosen none. */
+    std::string report_layout;
+    /** The template that the chart of accounts was read from, if any. */
+    std::string chart_template;
 };
 
 /** What to change; what is not set stays as it is. */
@@ -148,6 +154,9 @@ struct CompanyChange
     std::optional<std::string> organisation_number;
     std::optional<std::string> default_series;
     std::optional<std::string> deferral;
+    /** The id of a layout; that there is such a layout is for the caller
+     *  to know. */
+    std::optional<std::string> report_layout;
 };
 
 /** A voucher series. @a period_type is "fiscal-year" (the numbers start
@@ -499,6 +508,94 @@ struct GeneralLedger
     std::string next;
 };
 
+/* --- The balance report and the result report ------------------------- */
+
+/** One part of the layout of a report (design 10, section 4). The layout
+ *  is data that belongs to the chart of accounts, not to the program: the
+ *  server reads it from a file and hands it over as this.
+ *
+ *  @a kind is "group" (a heading over @a children), "accounts" (a heading
+ *  over the accounts that @a ranges or @a types point out), "rest" (the
+ *  accounts that nothing else points out), "result" (in the balance
+ *  report: the result that has not been carried to equity) or "total"
+ *  (the sum of every account above it in the report). */
+struct LayoutNode
+{
+    std::string kind;
+    std::string id;
+    std::map<std::string, std::string> title; ///< By language: "sv", "en".
+    /** Shown with the sign turned: liabilities, equity, income. Set for a
+     *  node and everything under it. */
+    bool credit = false;
+    /** Account numbers by their first digits, as inclusive ranges:
+     *  "19", "10-13", "8900-8989". */
+    std::vector<std::string> ranges;
+    std::vector<std::string> types; ///< Account types, as in Account::type.
+    /** Put the accounts under the headings that the chart itself has. */
+    bool chart_headings = false;
+    std::vector<LayoutNode> children;
+};
+
+struct ReportLayout
+{
+    std::string id;
+    std::vector<LayoutNode> balance;
+    std::vector<LayoutNode> result;
+};
+
+/** Whether a layout is one that the reports can be made with; if not,
+ *  why ("report-layout.invalid"). */
+Result<void> check_layout (const ReportLayout& layout);
+
+struct ReportQuery
+{
+    std::string from;
+    std::string to;
+    bool posted_only = false;           ///< Leave out vouchers that are not posted.
+    bool compare_previous_year = false; ///< Columns for the year before as well.
+};
+
+/** A column of a report: what it is ("opening", "period", "closing",
+ *  "previous-closing"; "period", "year", "previous-period",
+ *  "previous-year") and the dates it covers. @a from is empty for a
+ *  balance, which covers everything up to @a to. */
+struct ReportColumn
+{
+    std::string id;
+    std::string from;
+    std::string to;
+};
+
+/** A row of a report. @a kind is "heading" (with the sum of what is
+ *  under it), "account", "computed" or "total"; @a level is how deep in
+ *  the layout it stands. The amounts are as they are to be shown, one for
+ *  each column. */
+struct ReportRow
+{
+    std::string kind;
+    int level;
+    std::string id;      ///< Of the part of the layout; empty for an account.
+    std::string label;
+    std::string account; ///< The account's identity, on its row.
+    std::string number;  ///< The account's number; a heading of the chart has one too.
+    std::vector<std::string> amounts;
+};
+
+struct Report
+{
+    std::string kind;    ///< "balance" or "result".
+    std::string layout;
+    std::string from;
+    std::string to;
+    std::string currency;
+    bool posted_only;
+    std::vector<ReportColumn> columns;
+    std::vector<ReportRow> rows;
+    /** The balance report: assets less equity and liabilities, for each
+     *  column; zero when the books balance. Empty for the result report. */
+    std::vector<std::string> difference;
+};
+
 /* --- The company's books ---------------------------------------------- */
 
 /** One company's books. If a command fails after it has begun to change
@@ -605,6 +702,16 @@ public:
                                         bool posted_only = false) const;
     Result<Ledger> ledger (const LedgerQuery& query) const;
     Result<GeneralLedger> general_ledger (const GeneralLedgerQuery& query) const;
+    /** The balance report ("balansrapport"): what stands on the balance
+     *  sheet accounts when the period begins, what the period changed and
+     *  what stands there when it ends, laid out as @a layout says. */
+    Result<Report> balance_report (const ReportLayout& layout,
+                                   const ReportQuery& query) const;
+    /** The result report ("resultatrapport"): income and expenses of the
+     *  period and of the fiscal year up to its end. The voucher that
+     *  carries a year's result to equity is not counted. */
+    Result<Report> result_report (const ReportLayout& layout,
+                                  const ReportQuery& query) const;
 
 private:
     struct Impl;

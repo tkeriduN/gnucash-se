@@ -38,6 +38,8 @@
 #include <cstring>
 #include <ctime>
 #include <functional>
+#include <limits>
+#include <map>
 #include <set>
 #include <tuple>
 #include <unordered_map>
@@ -453,6 +455,95 @@ start_engine ()
     xaccLogDisable ();
 }
 
+/* --- The layout of a report ------------------------------------------- */
+
+/* "10-13" or "19": the first and the last of the beginnings of account
+ * numbers that it covers, of the same length. */
+std::optional<std::pair<std::string, std::string>>
+parse_range (const std::string& range)
+{
+    auto dash {range.find ('-')};
+    auto first {range.substr (0, dash)};
+    auto last {dash == std::string::npos ? first : range.substr (dash + 1)};
+    auto digits {[] (const std::string& part)
+                 {
+                     return !part.empty () && part.size () <= 8 &&
+                         std::all_of (part.begin (), part.end (),
+                                      [] (unsigned char c)
+                                      { return g_ascii_isdigit (c); });
+                 }};
+    if (!digits (first) || !digits (last) || first.size () != last.size () ||
+        last < first)
+        return std::nullopt;
+    return std::make_pair (first, last);
+}
+
+bool
+in_ranges (const std::string& number, const std::vector<std::string>& ranges)
+{
+    for (const auto& range : ranges)
+        if (auto bounds {parse_range (range)})
+        {
+            auto begins {number.substr (0, bounds->first.size ())};
+            if (begins.size () == bounds->first.size () &&
+                begins >= bounds->first && begins <= bounds->second)
+                return true;
+        }
+    return false;
+}
+
+Result<void>
+check_nodes (const std::vector<LayoutNode>& nodes, bool balance,
+             std::set<std::string>& ids, int& rests, int depth)
+{
+    auto wrong {[] (const std::string& what)
+                { return refuse ("report-layout.invalid", what); }};
+    if (depth > 8)
+        return wrong ("The layout is nested too deep.");
+    for (const auto& node : nodes)
+    {
+        if (node.id.empty () || !ids.insert (node.id).second)
+            return wrong ("A part of the layout has no id, or one that is "
+                          "used twice (" + node.id + ").");
+        if (node.title.empty ())
+            return wrong (node.id + " has no title.");
+        if (node.kind == "group")
+        {
+            if (node.children.empty ())
+                return wrong (node.id + " is a group with nothing in it.");
+            if (auto below {check_nodes (node.children, balance, ids, rests,
+                                         depth + 1)}; !below)
+                return below;
+        }
+        else if (node.kind == "accounts")
+        {
+            if (node.ranges.empty () == node.types.empty ())
+                return wrong (node.id + " points out accounts by their "
+                              "numbers or by their types, one of the two.");
+            for (const auto& range : node.ranges)
+                if (!parse_range (range))
+                    return wrong (node.id + ": \"" + range + "\" is not a "
+                                  "range of account numbers.");
+            for (const auto& type : node.types)
+                if (!parse_type (type))
+                    return wrong (node.id + ": \"" + type + "\" is not an "
+                                  "account type.");
+        }
+        else if (node.kind == "rest")
+            ++rests;
+        else if (node.kind == "result")
+        {
+            if (!balance)
+                return wrong (node.id + ": the result that is not carried to "
+                              "equity is a line of the balance report.");
+        }
+        else if (node.kind != "total")
+            return wrong (node.id + " is of a kind that there is none of (" +
+                          node.kind + ").");
+    }
+    return {};
+}
+
 /* --- A chart of accounts from a template ------------------------------ */
 
 /* A template as the engine's own reader gives it: accounts in a book of
@@ -567,6 +658,31 @@ data_directory ()
     std::string result {directory};
     g_free (directory);
     return result;
+}
+
+Result<void>
+check_layout (const ReportLayout& layout)
+{
+    if (layout.id.empty ())
+        return refuse ("report-layout.invalid", "The layout has no id.");
+    for (bool balance : {true, false})
+    {
+        std::set<std::string> ids;
+        int rests = 0;
+        const auto& nodes {balance ? layout.balance : layout.result};
+        if (nodes.empty ())
+            return refuse ("report-layout.invalid",
+                           "The layout " + layout.id + " lacks one of the two "
+                           "reports.");
+        if (auto checked {check_nodes (nodes, balance, ids, rests, 0)}; !checked)
+            return std::unexpected (Error {
+                checked.error ().code,
+                layout.id + ": " + checked.error ().message, ""});
+        if (rests > 1)
+            return refuse ("report-layout.invalid",
+                           layout.id + ": only one part can take the rest.");
+    }
+    return {};
 }
 
 /* --- The process ------------------------------------------------------ */
@@ -1251,6 +1367,322 @@ struct Company::Impl
                        gnc_time64_get_day_start_gdate (&year.start)};
     }
 
+    /* What each account comes to over each of some spans of time, debit
+     * positive: one pass over the books for a whole report. */
+    struct Span
+    {
+        time64 start; /* The first moment; INT64_MIN for all time before. */
+        time64 end;
+    };
+    struct Summed
+    {
+        ::Account* account;
+        std::vector<gnc_numeric> sums; /* One for each span. */
+    };
+    std::vector<Summed> sum_splits (const std::vector<Span>& spans,
+                                    bool posted_only, bool skip_transfers) const
+    {
+        std::vector<Summed> result;
+        auto list {gnc_account_get_descendants_sorted (root ())};
+        for (auto node = list; node; node = node->next)
+        {
+            auto account {static_cast<::Account*> (node->data)};
+            Summed summed {account, std::vector<gnc_numeric> (
+                               spans.size (), gnc_numeric_zero ())};
+            for (auto split : xaccAccountGetSplits (account))
+            {
+                auto trans {xaccSplitGetParent (split)};
+                if (!trans || xaccTransGetVoidStatus (trans) ||
+                    (posted_only && !gnc_se_trans_is_locked (trans)) ||
+                    (skip_transfers && gnc_se_trans_is_result_transfer (trans)))
+                    continue;
+                auto posted {xaccTransRetDatePosted (trans)};
+                auto value {xaccSplitGetValue (split)};
+                for (size_t i = 0; i < spans.size (); ++i)
+                    if (posted >= spans[i].start && posted <= spans[i].end)
+                        summed.sums[i] = gnc_numeric_add_fixed (summed.sums[i],
+                                                                value);
+            }
+            result.push_back (std::move (summed));
+        }
+        g_list_free (list);
+        return result;
+    }
+
+    /* The balance report or the result report, laid out. */
+    Result<Report> report (bool balance, const ReportLayout& layout,
+                           const ReportQuery& query) const
+    {
+        if (auto valid {check_layout (layout)}; !valid)
+            return std::unexpected (valid.error ());
+        auto first {parse_date (query.from)};
+        auto last {parse_date (query.to)};
+        if (!first)
+            return refuse ("date.invalid", "The date is not a date.", "from");
+        if (!last || g_date_compare (&*last, &*first) < 0)
+            return refuse ("date.invalid", "The period ends before it begins.",
+                           "to");
+
+        /* The columns, and the span of time that each one sums. */
+        const time64 ever {std::numeric_limits<time64>::min ()};
+        auto year_before {[] (GDate date)
+                          {
+                              g_date_subtract_years (&date, 1);
+                              return date;
+                          }};
+        auto day_before {[] (GDate date)
+                         {
+                             g_date_subtract_days (&date, 1);
+                             return date;
+                         }};
+        auto begins {[] (const GDate& date)
+                     { return gnc_time64_get_day_start_gdate (&date); }};
+        auto ends {[] (const GDate& date)
+                   { return gnc_time64_get_day_end_gdate (&date); }};
+        Report result {balance ? "balance" : "result", layout.id, query.from,
+                       query.to, text (gnc_commodity_get_mnemonic (currency)),
+                       query.posted_only, {}, {}, {}};
+        std::vector<Span> spans;
+        auto column {[&] (const char* id, const GDate* from, const GDate& to)
+                     {
+                         result.columns.push_back (
+                             {id, from ? format_date (*from) : "",
+                              format_date (to)});
+                         spans.push_back ({from ? begins (*from) : ever,
+                                           ends (to)});
+                     }};
+        if (balance)
+        {
+            auto eve {day_before (*first)};
+            column ("opening", nullptr, eve);
+            column ("period", &*first, *last);
+            column ("closing", nullptr, *last);
+            if (query.compare_previous_year)
+                column ("previous-closing", nullptr, year_before (*last));
+        }
+        else
+        {
+            auto year {gnc_se_book_get_fiscal_year (book, *first)};
+            column ("period", &*first, *last);
+            column ("year", &year.start, *last);
+            if (query.compare_previous_year)
+            {
+                auto then_first {year_before (*first)};
+                auto then_last {year_before (*last)};
+                auto then_year {gnc_se_book_get_fiscal_year (book, then_first)};
+                column ("previous-period", &then_first, then_last);
+                column ("previous-year", &then_year.start, then_last);
+            }
+        }
+        auto width {spans.size ()};
+        using Sums = std::vector<gnc_numeric>;
+        const Sums nothing (width, gnc_numeric_zero ());
+        auto add {[width] (Sums& to, const Sums& what)
+                  {
+                      for (size_t i = 0; i < width; ++i)
+                          to[i] = gnc_numeric_add_fixed (to[i], what[i]);
+                  }};
+        auto any {[] (const Sums& sums)
+                  {
+                      return std::any_of (sums.begin (), sums.end (),
+                                          [] (gnc_numeric value)
+                                          { return !gnc_numeric_zero_p (value); });
+                  }};
+        auto shown {[this] (const Sums& sums, bool credit)
+                    {
+                        std::vector<std::string> amounts;
+                        for (auto value : sums)
+                            amounts.push_back (
+                                amount (credit ? gnc_numeric_neg (value) : value));
+                        return amounts;
+                    }};
+
+        /* The accounts of the report, those that have anything in a
+         * column; the other report's accounts make up the result that
+         * the balance report shows. */
+        auto all {sum_splits (spans, query.posted_only, !balance)};
+        std::vector<const Summed*> accounts;
+        Sums carried {nothing}; /* Income and expenses, in the balance report. */
+        Sums everything {nothing};
+        for (const auto& summed : all)
+        {
+            add (everything, summed.sums);
+            bool of_result {is_result_type (xaccAccountGetType (summed.account))};
+            if (of_result == balance)
+            {
+                add (carried, summed.sums);
+                continue;
+            }
+            if (any (summed.sums))
+                accounts.push_back (&summed);
+        }
+
+        /* Which part of the layout each account stands under: the first
+         * one that points it out; the rest for what none does. */
+        std::vector<const LayoutNode*> leaves;
+        const LayoutNode* rest = nullptr;
+        std::function<void (const std::vector<LayoutNode>&)> collect {
+            [&] (const std::vector<LayoutNode>& nodes)
+            {
+                for (const auto& node : nodes)
+                    if (node.kind == "accounts")
+                        leaves.push_back (&node);
+                    else if (node.kind == "rest")
+                        rest = &node;
+                    else if (node.kind == "group")
+                        collect (node.children);
+            }};
+        const auto& top {balance ? layout.balance : layout.result};
+        collect (top);
+        std::map<const LayoutNode*, std::vector<const Summed*>> members;
+        std::vector<const Summed*> unplaced;
+        for (auto summed : accounts)
+        {
+            auto number {text (xaccAccountGetCode (summed->account))};
+            auto type {type_name (xaccAccountGetType (summed->account))};
+            const LayoutNode* place = nullptr;
+            for (auto leaf : leaves)
+                if (leaf->ranges.empty ()
+                    ? std::find (leaf->types.begin (), leaf->types.end (), type) !=
+                          leaf->types.end ()
+                    : in_ranges (number, leaf->ranges))
+                {
+                    place = leaf;
+                    break;
+                }
+            if (place)
+                members[place].push_back (summed);
+            else if (rest)
+                members[rest].push_back (summed);
+            else
+                unplaced.push_back (summed);
+        }
+
+        auto language {gnc_se_book_get_setting (book, "language")};
+        auto label {[&language] (const LayoutNode& node)
+                    {
+                        auto found {node.title.find (language)};
+                        if (found != node.title.end ())
+                            return found->second;
+                        return node.title.empty () ? node.id
+                                                   : node.title.begin ()->second;
+                    }};
+        auto heading_of {[] (const ::Account* account)
+                         {
+                             auto number {text (xaccAccountGetCode (account))};
+                             auto name {text (xaccAccountGetName (account))};
+                             return number.empty () ? name : number + " " + name;
+                         }};
+
+        /* The rows of a set of accounts under one heading of the layout. */
+        Sums running {nothing}; /* Every account so far: what a total sums. */
+        auto emit_accounts {
+            [&] (const std::string& id, const std::string& title, bool credit,
+                 bool chart_headings, int level,
+                 const std::vector<const Summed*>& of) -> Sums
+            {
+                Sums sum {nothing};
+                if (of.empty ())
+                    return sum;
+                for (auto summed : of)
+                    add (sum, summed->sums);
+                result.rows.push_back (
+                    {"heading", level, id, title, "", "", shown (sum, credit)});
+                /* Under the chart's own headings, unless they all stand
+                 * under one: that would say the same thing twice. */
+                std::vector<::Account*> parents;
+                for (auto summed : of)
+                {
+                    auto parent {gnc_account_get_parent (summed->account)};
+                    if (std::find (parents.begin (), parents.end (), parent) ==
+                        parents.end ())
+                        parents.push_back (parent);
+                }
+                bool nested {chart_headings && parents.size () > 1};
+                for (auto parent : parents)
+                {
+                    bool under {nested && parent != root ()};
+                    if (under)
+                    {
+                        Sums below {nothing};
+                        for (auto summed : of)
+                            if (gnc_account_get_parent (summed->account) == parent)
+                                add (below, summed->sums);
+                        result.rows.push_back (
+                            {"heading", level + 1, "", heading_of (parent), "",
+                             text (xaccAccountGetCode (parent)),
+                             shown (below, credit)});
+                    }
+                    for (auto summed : of)
+                    {
+                        if (nested &&
+                            gnc_account_get_parent (summed->account) != parent)
+                            continue;
+                        result.rows.push_back (
+                            {"account", level + (under ? 2 : 1), "",
+                             text (xaccAccountGetName (summed->account)),
+                             id_of (xaccAccountGetGUID (summed->account)),
+                             text (xaccAccountGetCode (summed->account)),
+                             shown (summed->sums, credit)});
+                    }
+                    if (!nested)
+                        break;
+                }
+                add (running, sum);
+                return sum;
+            }};
+
+        std::function<Sums (const std::vector<LayoutNode>&, bool, int)> emit {
+            [&] (const std::vector<LayoutNode>& nodes, bool inherited,
+                 int level) -> Sums
+            {
+                Sums sum {nothing};
+                for (const auto& node : nodes)
+                {
+                    bool credit {inherited || node.credit};
+                    if (node.kind == "group")
+                    {
+                        auto at {result.rows.size ()};
+                        result.rows.push_back (
+                            {"heading", level, node.id, label (node), "", "", {}});
+                        auto below {emit (node.children, credit, level + 1)};
+                        if (result.rows.size () == at + 1)
+                            result.rows.pop_back (); /* Nothing under it. */
+                        else
+                            result.rows[at].amounts = shown (below, credit);
+                        add (sum, below);
+                    }
+                    else if (node.kind == "accounts" || node.kind == "rest")
+                        add (sum, emit_accounts (node.id, label (node), credit,
+                                                 node.chart_headings, level,
+                                                 members[&node]));
+                    else if (node.kind == "result")
+                    {
+                        if (any (carried))
+                            result.rows.push_back (
+                                {"computed", level, node.id, label (node), "", "",
+                                 shown (carried, credit)});
+                        add (sum, carried);
+                    }
+                    else if (node.kind == "total")
+                        result.rows.push_back (
+                            {"total", level, node.id, label (node), "", "",
+                             shown (running, credit)});
+                }
+                return sum;
+            }};
+        emit (top, false, 0);
+        /* A layout without a part for the rest gets one: no account that
+         * has anything on it is ever left out of a report. */
+        if (!unplaced.empty ())
+            emit_accounts ("rest", _("Other accounts"), !balance, false, 0,
+                           unplaced);
+
+        if (balance)
+            result.difference = shown (everything, false);
+        return result;
+    }
+
     /* Runs a command as one unit in the storage. */
     template <typename Work> auto run (Work&& work) -> decltype (work ())
     {
@@ -1492,10 +1924,13 @@ Company::info () const
         day,
         gnc_se_book_get_default_series (m->book),
         deferral_name (gnc_se_book_get_deferral (m->book)),
-        ""};
+        "",
+        gnc_se_book_get_setting (m->book, "report-layout"),
+        gnc_se_book_get_setting (m->book, "chart-template")};
     Digest digest;
     for (const auto& field : {result.id, result.name, result.organisation_number,
-                              result.default_series, result.deferral})
+                              result.default_series, result.deferral,
+                              result.report_layout})
         digest.add (field);
     result.etag = digest.etag ();
     return result;
@@ -1541,6 +1976,9 @@ Company::update_company (const CompanyChange& change, const std::string& etag)
             gnc_se_book_set_deferral (m->book, *change.deferral == "quarter"
                                                    ? GncSeDeferral::QUARTER
                                                    : GncSeDeferral::MONTH);
+        if (change.report_layout)
+            gnc_se_book_set_setting (m->book, "report-layout",
+                                     *change.report_layout);
         if (change.default_series &&
             *change.default_series != gnc_se_book_get_default_series (m->book))
         {
@@ -2269,7 +2707,20 @@ Company::result_voucher (const std::string& date,
                         {{result_account, m->amount (gnc_numeric_neg (sum)), "",
                           "", "", ""},
                          {equity_account, m->amount (sum), "", "", "", ""}}};
-    return create_voucher (voucher);
+    auto checked {m->check (voucher)};
+    if (!checked)
+        return std::unexpected (checked.error ());
+    return m->run ([&] () -> Result<Voucher> {
+        auto trans {xaccMallocTransaction (m->book)};
+        xaccTransBeginEdit (trans);
+        xaccTransSetDateEnteredSecs (trans, gnc_time (nullptr));
+        m->write_lines (trans, *checked);
+        /* The result report leaves this voucher out: with it, the income
+         * and the expenses of a year would always come to nothing. */
+        gnc_se_trans_mark_result_transfer (trans);
+        xaccTransCommitEdit (trans);
+        return m->to_voucher (trans);
+    });
 }
 
 /* --- History and checks ----------------------------------------------- */
@@ -2493,6 +2944,22 @@ Company::general_ledger (const GeneralLedgerQuery& query) const
             break;
     }
     return result;
+}
+
+Result<Report>
+Company::balance_report (const ReportLayout& layout, const ReportQuery& query) const
+{
+    if (m->broken)
+        return Impl::reload ();
+    return m->report (true, layout, query);
+}
+
+Result<Report>
+Company::result_report (const ReportLayout& layout, const ReportQuery& query) const
+{
+    if (m->broken)
+        return Impl::reload ();
+    return m->report (false, layout, query);
 }
 
 } // namespace gcse

@@ -238,6 +238,7 @@ status_for (const gcse::Error& error)
         {"account.in-use", 409},
         {"account.in-template", 409},
         {"chart.not-empty", 409},
+        {"report-layout.missing", 503},
         {"template.name-taken", 409},
         {"template.too-many", 409},
         {"template.refused", 409},
@@ -562,6 +563,52 @@ posted_only (const Context& context)
     return std::nullopt;
 }
 
+/* The balance report or the result report: the period, what is counted,
+ * and the layout, which is the one asked for or else the company's. */
+Made
+statement (const Context& context, bool balance)
+{
+    gcse::ReportQuery wanted;
+    wanted.from = query (context, "from");
+    wanted.to = query (context, "to");
+    if (wanted.from.empty ())
+        return bad_query ("from", "The first date is needed.");
+    if (wanted.to.empty ())
+        return bad_query ("to", "The last date is needed.");
+    auto posted {posted_only (context)};
+    if (!posted)
+        return bad_query ("posted", "true or false is expected.");
+    wanted.posted_only = *posted;
+    auto compare {query (context, "compare")};
+    if (compare == "previous-year")
+        wanted.compare_previous_year = true;
+    else if (!compare.empty ())
+        return bad_query ("compare", "previous-year is expected.");
+    auto asked {query (context, "layout")};
+    auto catalog {context.config.catalog};
+    if (!asked.empty () && !(catalog && catalog->layout (asked)))
+        return refuse ({"report-layout.unknown",
+                        "There is no such layout of the reports.", "layout"});
+    return [wanted, asked, catalog, balance] (gcse::Company& company)
+    {
+        auto id {asked};
+        if (id.empty ())
+        {
+            auto info {company.info ()};
+            if (!info)
+                return problem (info.error ());
+            id = info->report_layout;
+        }
+        auto entry {catalog ? catalog->layout_or_default (id) : nullptr};
+        if (!entry)
+            return problem (gcse::Error {
+                "report-layout.missing",
+                "The server has no layouts of the reports.", ""});
+        return answer (balance ? company.balance_report (entry->layout, wanted)
+                               : company.result_report (entry->layout, wanted));
+    };
+}
+
 /* The date that stands for a fiscal year in the command layer: its
  * first day. */
 gcse::Result<std::string>
@@ -577,7 +624,7 @@ year_start (gcse::Company& company, const std::string& key)
         gcse::Error {"fiscal-year.not-found", "There is no such fiscal year.", ""});
 }
 
-const std::array<Route, 43> routes_table {{
+const std::array<Route, 46> routes_table {{
     {"GET", "/health", "getHealth", Permission::None, false, false, false,
      nullptr},
     {"GET", "/server", "getServer", Permission::None, false, false, false,
@@ -622,6 +669,12 @@ const std::array<Route, 43> routes_table {{
          auto change {read_company_change (context.request.body)};
          if (!change)
              return refuse (change.error ());
+         if (change->report_layout &&
+             !(context.config.catalog &&
+               context.config.catalog->layout (*change->report_layout)))
+             return refuse ({"report-layout.unknown",
+                             "There is no such layout of the reports.",
+                             "report_layout"});
          return [change = *change, etag = context.etag] (gcse::Company& company)
          {
              auto response {
@@ -1174,6 +1227,27 @@ const std::array<Route, 43> routes_table {{
          wanted.posted_only = *posted;
          return [wanted] (gcse::Company& company)
          { return answer (company.general_ledger (wanted)); };
+     }},
+
+    {"GET", "/companies/{company}/reports/balance", "getBalanceReport",
+     Permission::ReportsRead, false, false, false,
+     [] (const Context& context) -> Made { return statement (context, true); }},
+    {"GET", "/companies/{company}/reports/result", "getResultReport",
+     Permission::ReportsRead, false, false, false,
+     [] (const Context& context) -> Made { return statement (context, false); }},
+    /* The layouts that the reports can be made with. */
+    {"GET", "/report-layouts", "listReportLayouts", Permission::ReportsRead,
+     false, false, false,
+     [] (const Context& context) -> Made
+     {
+         json::array items;
+         if (context.config.catalog)
+             for (const auto& entry : context.config.catalog->layouts ())
+                 items.push_back (json::object {
+                     {"id", entry.layout.id},
+                     {"title", in_language (entry.title, context.config.language)}});
+         return [items = std::move (items)] (gcse::Company&)
+         { return json_response (200, json::object {{"items", items}}); };
      }},
 
     {"GET", "/companies/{company}/events", "streamEvents",

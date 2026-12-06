@@ -32,7 +32,7 @@ except ImportError as error:
     sys.exit(1 if os.environ.get("GCSE_REQUIRE_CONTRACT") else 77)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bookhost import BookHost  # noqa: E402
+from bookhost import BookHost, test_language  # noqa: E402
 
 METHODS = ("get", "put", "post", "delete", "patch")
 ROOT = "/api/v1"
@@ -236,6 +236,21 @@ def charts(host, client, storage):
     post("/vouchers", {"date": "2026-01-15", "text": "Hyra",
                        "lines": [{"account": number["5010"], "amount": "12000.00"},
                                  {"account": number["1930"], "amount": "-12000.00"}]})
+    # The chart brought its layout of the reports with it.
+    company = get("").json
+    assert (company["chart_template"], company["report_layout"]) == ("bas-2026-ab-k2", "bas-2026"), company
+    balance = get("/reports/balance?from=2026-01-01&to=2026-12-31").json
+    assert balance["layout"] == "bas-2026"
+    swedish = test_language() == "sv"
+    labels = [row["label"] for row in balance["rows"]]
+    assert ("Kassa och bank" if swedish else "Cash and bank") in labels, labels
+    assert ("Beräknat resultat" if swedish else "Calculated result") in labels, labels
+    assert set(balance["difference"]) == {"0.00"}
+    result = get("/reports/result?from=2026-01-01&to=2026-12-31").json
+    assert [row["id"] for row in result["rows"] if row["kind"] == "total"] == [
+        "operating-result", "after-financial", "result"]
+    assert result["rows"][-1]["label"] == ("Beräknat resultat" if swedish else "Calculated result")
+    assert result["rows"][-1]["amounts"] == ["-12000.00", "-12000.00"]
 
 
 def scenario(host, client):
@@ -409,6 +424,23 @@ def scenario(host, client):
             break
         after = f"&after={page.json['next']}"
     assert closing == {row["number"]: row["closing"] for row in balance.json["rows"]}, closing
+    # The balance report and the result report, with a layout of the reports.
+    layouts = [layout["id"] for layout in get("/api/v1/report-layouts").json["items"]]
+    assert layouts == ["bas-2026", "by-type"], layouts
+    statement = get("/reports/balance?from=2025-01-01&to=2025-12-31&posted=true&compare=previous-year"
+                    "&layout=by-type")
+    assert statement.json["layout"] == "by-type"
+    assert set(statement.json["difference"]) == {"0.00"}, statement.json["difference"]
+    income = get("/reports/result?from=2025-01-01&to=2025-12-31&posted=false&compare=previous-year"
+                 "&layout=bas-2026")
+    assert [column["id"] for column in income.json["columns"]] == [
+        "period", "year", "previous-period", "previous-year"]
+    get("/reports/result?from=2025-01-01&to=2025-12-31&layout=none", expect=422)
+    company = get("")
+    chosen = call("PATCH", "", {"report_layout": "bas-2026"}, headers={"If-Match": company.json["etag"]},
+                  expect=200)
+    assert chosen.json["report_layout"] == "bas-2026"
+    assert get("/reports/balance?from=2025-01-01&to=2025-12-31").json["layout"] == "bas-2026"
     # The journal: the vouchers in the order they were entered.
     journal = get("/vouchers?sort=entered&limit=1000").json["items"]
     assert [voucher["sequence"] for voucher in journal] == sorted(voucher["sequence"] for voucher in journal)

@@ -32551,3 +32551,6 @@ msgstr "Kontoplanen lästes in från mallen %s (SHA-256 %s): %d konton."
 #, c-format
 msgid "Not read, as their numbers were already used: %s."
 msgstr "Inte inlästa, eftersom numren redan var använda: %s."
+
+msgid "Other accounts"
+msgstr "Övriga konton"

@@ -1,0 +1,383 @@
+{
+  "//": "SPDX-License-Identifier: AGPL-3.0-or-later. SPDX-FileCopyrightText: 2026 Isak Adamssvärd. The layout of the balance report and the result report for a chart of accounts that follows BAS: which account groups stand under which heading. An account belongs to the balance report or the result report by its type; the layout says where in the report it stands. Accounts are named by the first digits of their numbers, as inclusive ranges. Design: docs/design/10-rapporter-och-bokslut.md, section 4.",
+  "format": 1,
+  "id": "bas-2026",
+  "title": {
+    "sv": "BAS",
+    "en": "BAS"
+  },
+  "balance": [
+    {
+      "id": "assets",
+      "title": {
+        "sv": "Tillgångar",
+        "en": "Assets"
+      },
+      "sign": "debit",
+      "children": [
+        {
+          "id": "fixed-assets",
+          "title": {
+            "sv": "Anläggningstillgångar",
+            "en": "Fixed assets"
+          },
+          "children": [
+            {
+              "id": "intangible",
+              "title": {
+                "sv": "Immateriella anläggningstillgångar",
+                "en": "Intangible fixed assets"
+              },
+              "accounts": [
+                "10"
+              ]
+            },
+            {
+              "id": "tangible",
+              "title": {
+                "sv": "Materiella anläggningstillgångar",
+                "en": "Tangible fixed assets"
+              },
+              "accounts": [
+                "11-12"
+              ],
+              "headings": "chart"
+            },
+            {
+              "id": "financial-assets",
+              "title": {
+                "sv": "Finansiella anläggningstillgångar",
+                "en": "Financial fixed assets"
+              },
+              "accounts": [
+                "13"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "current-assets",
+          "title": {
+            "sv": "Omsättningstillgångar",
+            "en": "Current assets"
+          },
+          "children": [
+            {
+              "id": "inventories",
+              "title": {
+                "sv": "Varulager m.m.",
+                "en": "Inventories"
+              },
+              "accounts": [
+                "14"
+              ]
+            },
+            {
+              "id": "receivables",
+              "title": {
+                "sv": "Kortfristiga fordringar",
+                "en": "Current receivables"
+              },
+              "accounts": [
+                "15-17"
+              ],
+              "headings": "chart"
+            },
+            {
+              "id": "investments",
+              "title": {
+                "sv": "Kortfristiga placeringar",
+                "en": "Short-term investments"
+              },
+              "accounts": [
+                "18"
+              ]
+            },
+            {
+              "id": "cash",
+              "title": {
+                "sv": "Kassa och bank",
+                "en": "Cash and bank"
+              },
+              "accounts": [
+                "19"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "equity-liabilities",
+      "title": {
+        "sv": "Eget kapital, avsättningar och skulder",
+        "en": "Equity, provisions and liabilities"
+      },
+      "sign": "credit",
+      "children": [
+        {
+          "id": "equity",
+          "title": {
+            "sv": "Eget kapital",
+            "en": "Equity"
+          },
+          "children": [
+            {
+              "id": "equity-accounts",
+              "title": {
+                "sv": "Eget kapital",
+                "en": "Equity"
+              },
+              "accounts": [
+                "20"
+              ]
+            },
+            {
+              "id": "result",
+              "title": {
+                "sv": "Beräknat resultat",
+                "en": "Calculated result"
+              },
+              "computed": "result"
+            }
+          ]
+        },
+        {
+          "id": "untaxed-reserves",
+          "title": {
+            "sv": "Obeskattade reserver",
+            "en": "Untaxed reserves"
+          },
+          "accounts": [
+            "21"
+          ]
+        },
+        {
+          "id": "provisions",
+          "title": {
+            "sv": "Avsättningar",
+            "en": "Provisions"
+          },
+          "accounts": [
+            "22"
+          ]
+        },
+        {
+          "id": "long-term-liabilities",
+          "title": {
+            "sv": "Långfristiga skulder",
+            "en": "Long-term liabilities"
+          },
+          "accounts": [
+            "23"
+          ]
+        },
+        {
+          "id": "current-liabilities",
+          "title": {
+            "sv": "Kortfristiga skulder",
+            "en": "Current liabilities"
+          },
+          "accounts": [
+            "24-29"
+          ],
+          "headings": "chart"
+        }
+      ]
+    },
+    {
+      "id": "rest",
+      "title": {
+        "sv": "Övriga konton",
+        "en": "Other accounts"
+      },
+      "rest": true,
+      "sign": "debit"
+    }
+  ],
+  "result": [
+    {
+      "id": "revenue",
+      "title": {
+        "sv": "Rörelsens intäkter",
+        "en": "Operating income"
+      },
+      "sign": "credit",
+      "children": [
+        {
+          "id": "net-sales",
+          "title": {
+            "sv": "Nettoomsättning",
+            "en": "Net sales"
+          },
+          "accounts": [
+            "30-37"
+          ],
+          "headings": "chart"
+        },
+        {
+          "id": "own-work",
+          "title": {
+            "sv": "Aktiverat arbete för egen räkning",
+            "en": "Own work capitalised"
+          },
+          "accounts": [
+            "38"
+          ]
+        },
+        {
+          "id": "other-income",
+          "title": {
+            "sv": "Övriga rörelseintäkter",
+            "en": "Other operating income"
+          },
+          "accounts": [
+            "39"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "costs",
+      "title": {
+        "sv": "Rörelsens kostnader",
+        "en": "Operating expenses"
+      },
+      "sign": "credit",
+      "children": [
+        {
+          "id": "goods",
+          "title": {
+            "sv": "Råvaror, förnödenheter och handelsvaror",
+            "en": "Raw materials, consumables and goods for resale"
+          },
+          "accounts": [
+            "40-49"
+          ],
+          "headings": "chart"
+        },
+        {
+          "id": "external",
+          "title": {
+            "sv": "Övriga externa kostnader",
+            "en": "Other external expenses"
+          },
+          "accounts": [
+            "50-69"
+          ],
+          "headings": "chart"
+        },
+        {
+          "id": "personnel",
+          "title": {
+            "sv": "Personalkostnader",
+            "en": "Personnel costs"
+          },
+          "accounts": [
+            "70-76"
+          ],
+          "headings": "chart"
+        },
+        {
+          "id": "depreciation",
+          "title": {
+            "sv": "Av- och nedskrivningar",
+            "en": "Depreciation, amortisation and write-downs"
+          },
+          "accounts": [
+            "77-78"
+          ],
+          "headings": "chart"
+        },
+        {
+          "id": "other-costs",
+          "title": {
+            "sv": "Övriga rörelsekostnader",
+            "en": "Other operating expenses"
+          },
+          "accounts": [
+            "79"
+          ]
+        }
+      ]
+    },
+    {
+      "total": "operating-result",
+      "title": {
+        "sv": "Rörelseresultat",
+        "en": "Operating result"
+      },
+      "sign": "credit"
+    },
+    {
+      "id": "financial",
+      "title": {
+        "sv": "Finansiella poster",
+        "en": "Financial items"
+      },
+      "accounts": [
+        "80-84"
+      ],
+      "headings": "chart",
+      "sign": "credit"
+    },
+    {
+      "total": "after-financial",
+      "title": {
+        "sv": "Resultat efter finansiella poster",
+        "en": "Result after financial items"
+      },
+      "sign": "credit"
+    },
+    {
+      "id": "appropriations",
+      "title": {
+        "sv": "Bokslutsdispositioner",
+        "en": "Appropriations"
+      },
+      "accounts": [
+        "88"
+      ],
+      "sign": "credit"
+    },
+    {
+      "id": "tax",
+      "title": {
+        "sv": "Skatt",
+        "en": "Tax"
+      },
+      "accounts": [
+        "8900-8989"
+      ],
+      "sign": "credit"
+    },
+    {
+      "id": "rest",
+      "title": {
+        "sv": "Övriga konton",
+        "en": "Other accounts"
+      },
+      "rest": true,
+      "sign": "credit"
+    },
+    {
+      "total": "result",
+      "title": {
+        "sv": "Beräknat resultat",
+        "en": "Calculated result"
+      },
+      "sign": "credit"
+    },
+    {
+      "id": "booked-result",
+      "title": {
+        "sv": "Årets resultat, bokfört",
+        "en": "Result for the year, as entered"
+      },
+      "accounts": [
+        "8990-8999"
+      ],
+      "sign": "credit"
+    }
+  ]
+}
