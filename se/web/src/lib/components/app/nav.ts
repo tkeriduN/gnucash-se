@@ -2,17 +2,25 @@
 // SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 import BookOpenIcon from '@lucide/svelte/icons/book-open';
+import BookTextIcon from '@lucide/svelte/icons/book-text';
 import FilePlusIcon from '@lucide/svelte/icons/file-plus';
 import FileStackIcon from '@lucide/svelte/icons/file-stack';
 import LayoutDashboardIcon from '@lucide/svelte/icons/layout-dashboard';
 import ListTreeIcon from '@lucide/svelte/icons/list-tree';
+import ScaleIcon from '@lucide/svelte/icons/scale';
+import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 import type { Component } from 'svelte';
 import { resolve } from '$app/paths';
 import type { Messages } from '#lib/i18n/index.svelte.js';
 
+/** The parts of the menu, in its order. The first has no heading. */
+export const groups = ['start', 'books', 'reports', 'registers'] as const;
+export type Group = (typeof groups)[number];
+
 /** One place in the client that the sidebar and the command palette lead to. */
 export type Destination = {
 	id: string;
+	group: Group;
 	label: (t: Messages) => string;
 	href: string;
 	icon: Component;
@@ -25,12 +33,14 @@ export function destinations(company: string): Destination[] {
 	return [
 		{
 			id: 'overview',
+			group: 'start',
 			label: (t) => t.nav.overview,
 			href: resolve('/c/[company]', { company }),
 			icon: LayoutDashboardIcon
 		},
 		{
 			id: 'new-voucher',
+			group: 'books',
 			label: (t) => t.nav.newVoucher,
 			href: resolve('/c/[company]/vouchers/new', { company }),
 			icon: FilePlusIcon,
@@ -38,6 +48,7 @@ export function destinations(company: string): Destination[] {
 		},
 		{
 			id: 'vouchers',
+			group: 'books',
 			label: (t) => t.nav.vouchers,
 			href: resolve('/c/[company]/vouchers', { company }),
 			icon: BookOpenIcon,
@@ -45,13 +56,39 @@ export function destinations(company: string): Destination[] {
 		},
 		{
 			id: 'templates',
+			group: 'books',
 			label: (t) => t.nav.templates,
 			href: resolve('/c/[company]/templates', { company }),
 			icon: FileStackIcon,
 			permission: 'vouchers.read'
 		},
 		{
+			id: 'ledger',
+			group: 'reports',
+			label: (t) => t.nav.ledger,
+			href: resolve('/c/[company]/reports/ledger', { company }),
+			icon: BookTextIcon,
+			permission: 'reports.read'
+		},
+		{
+			id: 'trial-balance',
+			group: 'reports',
+			label: (t) => t.nav.trialBalance,
+			href: resolve('/c/[company]/reports/trial-balance', { company }),
+			icon: ScaleIcon,
+			permission: 'reports.read'
+		},
+		{
+			id: 'journal',
+			group: 'reports',
+			label: (t) => t.nav.journal,
+			href: resolve('/c/[company]/reports/journal', { company }),
+			icon: ScrollTextIcon,
+			permission: 'vouchers.read'
+		},
+		{
 			id: 'accounts',
+			group: 'registers',
 			label: (t) => t.nav.accounts,
 			href: resolve('/c/[company]/accounts', { company }),
 			icon: ListTreeIcon,

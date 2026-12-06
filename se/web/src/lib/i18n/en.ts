@@ -22,6 +22,15 @@ export const en: Messages = {
 		newVoucher: 'New voucher',
 		accounts: 'Chart of accounts',
 		templates: 'Voucher templates',
+		ledger: 'General ledger',
+		trialBalance: 'Trial balance',
+		journal: 'Journal',
+		groups: {
+			books: 'Bookkeeping',
+			reports: 'Reports',
+			registers: 'Registers',
+			system: 'System'
+		},
 		reports: 'Reports',
 		settings: 'Settings',
 		components: 'Components',
@@ -259,6 +268,66 @@ export const en: Messages = {
 		chooseFirst: 'Choose a template first.',
 		applied: (name: string) => `The template ${name} is in the table.`,
 		saveAs: 'Save as template'
+	},
+	reports: {
+		controls: 'What the report is of',
+		period: 'Period',
+		from: 'From',
+		to: 'Through',
+		fiscalYear: (from: string, to: string) => `The fiscal year ${from} – ${to}`,
+		thisMonth: 'This month',
+		lastMonth: 'Last month',
+		customPeriod: 'Another period',
+		periodInvalid: 'The period is two dates, the first not after the second.',
+		includeDrafts: 'Include vouchers not posted',
+		print: 'Print',
+		printedPeriod: (from: string, to: string) => `The period ${from} – ${to}.`,
+		printedPostedOnly: 'Posted vouchers only.',
+		printedWithDrafts: 'With vouchers that are not posted.',
+		more: 'Show more',
+		all: 'Read all the lines',
+		noEntries: 'No posted entries in the period.',
+		noEntriesWithDrafts: 'No entries in the period.',
+		voucher: 'Voucher',
+		unposted: 'Not posted',
+		counterAccounts: 'Against',
+		inCurrency: (currency: string) => `In ${currency}`,
+		opening: 'Opening balance',
+		closing: 'Closing balance',
+		periodSums: 'Debits and credits of the period',
+		openVoucher: (voucher: string, date: string) => `Open the voucher ${voucher} of ${date}`,
+		ledgerCaption: (account: string) => `The ledger of account ${account}`,
+		ledger: {
+			title: 'General ledger',
+			account: 'Account',
+			allAccounts: 'All accounts',
+			oneAccount: 'One account',
+			mode: 'Show',
+			chooseAccount:
+				'Choose an account to see its entries, or show all the accounts one after the other.',
+			previous: 'The account before',
+			next: 'The next account',
+			shown: (accounts: number, lines: number) =>
+				`${accounts} accounts and ${lines} lines are shown`,
+			linesShown: (lines: number) => `${lines} lines are shown`
+		},
+		trialBalance: {
+			title: 'Trial balance',
+			caption: (from: string, to: string) => `Trial balance for the period ${from} to ${to}`,
+			openingColumn: 'Opening balance',
+			closingColumn: 'Closing balance',
+			sum: 'Sum',
+			openLedger: (account: string) => `The ledger of ${account}`,
+			count: (accounts: number) => `${accounts} accounts`
+		},
+		journal: {
+			title: 'Journal',
+			intro: 'The vouchers in the order they were entered.',
+			caption: 'Vouchers in the order of entry',
+			order: 'No.',
+			entered: 'Entered',
+			shown: (count: number) => `${count} vouchers are shown`
+		}
 	},
 	quick: {
 		label: 'Quick line',
