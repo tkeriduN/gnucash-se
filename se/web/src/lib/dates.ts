@@ -51,6 +51,16 @@ export function addDays(date: IsoDate, days: number): IsoDate {
 	return isoDate(moved.getUTCFullYear(), moved.getUTCMonth() + 1, moved.getUTCDate());
 }
 
+/** A point in time as date, hour and minute, in the time of the one who reads. */
+export function localMoment(time: string): string {
+	const at = new Date(time);
+	const two = (value: number) => String(value).padStart(2, '0');
+	return (
+		`${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ` +
+		`${two(at.getHours())}:${two(at.getMinutes())}`
+	);
+}
+
 /**
  * What a person typed in a date field, as a date; null if it is not one.
  * Besides a whole date (2026-01-15, 20260115, 260115) there are short

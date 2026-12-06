@@ -22,6 +22,7 @@ correcting entry, made from here.
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { company } from '#lib/company.svelte.js';
+	import { localMoment } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import { formatAmount, fromApi, zero } from '#lib/money.js';
 	import { session } from '#lib/session.svelte.js';
@@ -83,15 +84,6 @@ correcting entry, made from here.
 		}
 	});
 
-	const two = (value: number) => String(value).padStart(2, '0');
-	/** The moment of entry, in the time of the one who reads. */
-	const moment = (time: string) => {
-		const at = new Date(time);
-		return (
-			`${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ` +
-			`${two(at.getHours())}:${two(at.getMinutes())}`
-		);
-	};
 	const pointers = $derived(
 		voucher
 			? (
@@ -187,7 +179,7 @@ correcting entry, made from here.
 				<dd>{voucher.text}</dd>
 			{/if}
 			<dt class="text-muted-foreground">{v.entered}</dt>
-			<dd class="font-mono">{moment(voucher.entered_at)}</dd>
+			<dd class="font-mono">{localMoment(voucher.entered_at)}</dd>
 			{@render pointing()}
 		</dl>
 		<div class="overflow-x-auto rounded-lg border">

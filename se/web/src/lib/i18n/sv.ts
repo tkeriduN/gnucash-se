@@ -29,6 +29,7 @@ export const sv = {
 		balanceReport: 'Balansrapport',
 		resultReport: 'Resultatrapport',
 		journal: 'Grundbok',
+		history: 'Behandlingshistorik',
 		groups: {
 			books: 'Bokföring',
 			reports: 'Rapporter',
@@ -355,6 +356,61 @@ export const sv = {
 			order: 'Nr',
 			entered: 'Registrerad',
 			shown: (count: number) => `${count} verifikationer visas`
+		}
+	},
+	history: {
+		title: 'Behandlingshistorik',
+		intro:
+			'Det som har gjorts med bokföringen, i den ordning det gjordes, med det senaste överst. Historiken förs av programmet och kan inte ändras.',
+		caption: 'Behandlingshistorik, senaste först',
+		number: 'Nr',
+		time: 'Tid',
+		signature: 'Signatur',
+		kind: 'Händelse',
+		text: 'Beskrivning',
+		kinds: {
+			start: 'Bokföringen lades upp',
+			program: 'Programversion',
+			settings: 'Inställning',
+			account: 'Kontoplan',
+			'tax-table': 'Momstabell',
+			template: 'Konteringsmall',
+			lock: 'Bokföring',
+			correction: 'Rättelse',
+			'fiscal-year': 'Räkenskapsår',
+			check: 'Kontroll'
+		},
+		shownAll: (count: number) => (count === 1 ? '1 händelse.' : `${count} händelser.`),
+		shownSome: (count: number) => `De ${count} senaste händelserna visas.`,
+		more: 'Visa fler',
+		checkTitle: 'Kontroll av bokföringen',
+		checkIntro:
+			'Kontrollen går igenom att verifikationsnumren är obrutna och att inget som är bokfört, och ingenting i historiken, har ändrats i efterhand. Det som hittas förs in i historiken.',
+		check: 'Kontrollera bokföringen',
+		nothingFound: 'Kontrollen hittade inga fel',
+		nothingFoundBody:
+			'Verifikationsnumren är obrutna, och det som är bokfört och historiken är oförändrade.',
+		found: (count: number) =>
+			count === 1 ? 'Kontrollen hittade 1 fel' : `Kontrollen hittade ${count} fel`,
+		showVoucher: 'Visa verifikationen',
+		where: (series: string, period: string, number: number) =>
+			`(serie ${series}${period ? ` ${period}` : ''}${number ? `, nummer ${number}` : ''})`,
+		issues: {
+			gap: 'Ett nummer saknas i verifikationsserien.',
+			'duplicate-number': 'Ett nummer finns mer än en gång i verifikationsserien.',
+			changed: 'En bokförd verifikation har ändrats i efterhand.',
+			'head-mismatch': 'Seriens senaste verifikation stämmer inte med det som är antecknat.',
+			'counter-mismatch': 'Seriens räknare stämmer inte med verifikationerna.',
+			'unknown-series': 'En bokförd verifikation hör till en serie som inte finns.',
+			'missing-read-only': 'En bokförd verifikation saknar sin skrivskyddsmarkering.',
+			'posted-after-lock-date':
+				'En verifikation är bokförd fast den är daterad efter det datum som bokföringen är gjord till.',
+			'unposted-before-lock-date': 'En verifikation i en bokförd period är inte bokförd.',
+			'correction-without-original':
+				'En rättelseverifikation pekar på en verifikation som inte finns.',
+			'history-changed': 'Behandlingshistoriken har ändrats i efterhand.',
+			'period-mismatch': 'En bokförd verifikation ligger i fel period.',
+			unknown: 'Ett fel av ett slag som den här klienten inte känner till.'
 		}
 	},
 	posting: {
