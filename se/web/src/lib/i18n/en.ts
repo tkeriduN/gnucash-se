@@ -362,6 +362,46 @@ export const en: Messages = {
 			shown: (count: number) => `${count} vouchers are shown`
 		}
 	},
+	settings: {
+		title: 'Settings',
+		detailsTitle: 'The company',
+		name: 'Name of the company',
+		defaultSeries: 'Voucher series that is suggested',
+		defaultSeriesHelp: 'The series a new voucher gets if no other is chosen.',
+		deferral: 'Deferral rule',
+		deferralMonth: 'By month',
+		deferralQuarter: 'By quarter',
+		deferralHelp:
+			'Transactions other than cash may be posted up to 50 days after the end of the month, or of the quarter for those who may wait that long. The rule decides what counts as overdue.',
+		layout: 'Layout of the reports',
+		layoutDefault: 'The default (by account type)',
+		layoutHelp:
+			'The layout gives the headings of the balance report and the result report. It belongs to the chart of accounts.',
+		saved: 'The settings are saved.',
+		unsaved: 'There are changes that are not saved.',
+		reset: 'Reset',
+		changedElsewhere:
+			'Someone else has changed the company in the meantime. Here it is as it is now; make the change again.',
+		readOnly: 'These are changed by an administrator.',
+		fixedTitle: 'Settled when the books were set up',
+		fixedHelp: 'These cannot be changed in books that are begun.',
+		language: 'Language',
+		swedish: 'Swedish',
+		english: 'English',
+		chartTemplate: 'The chart of accounts was read from',
+		seriesTitle: 'Voucher series',
+		seriesHelp:
+			'A series numbers its vouchers in an unbroken row. A series that has been added cannot be removed.',
+		addSeries: 'Add a series',
+		addSeriesBody: 'The code is at most eight letters and digits, for example B or LON.',
+		code: 'Series',
+		description: 'Description',
+		numbering: 'Numbering',
+		perYear: 'Starts again every fiscal year',
+		continuous: 'Running without a break',
+		isDefault: 'suggested',
+		seriesAdded: (code: string) => `The series ${code} is added.`
+	},
 	fiscalYears: {
 		title: 'Fiscal years',
 		intro:

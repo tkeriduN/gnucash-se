@@ -14,6 +14,7 @@ import ListTreeIcon from '@lucide/svelte/icons/list-tree';
 import LockIcon from '@lucide/svelte/icons/lock';
 import ScaleIcon from '@lucide/svelte/icons/scale';
 import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
+import SettingsIcon from '@lucide/svelte/icons/settings';
 import type { Component } from 'svelte';
 import { resolve } from '$app/paths';
 import type { Messages } from '#lib/i18n/index.svelte.js';
@@ -138,6 +139,14 @@ export function destinations(company: string): Destination[] {
 			href: resolve('/c/[company]/history', { company }),
 			icon: HistoryIcon,
 			permission: 'history.read'
+		},
+		{
+			id: 'settings',
+			group: 'system',
+			label: (t) => t.nav.settings,
+			href: resolve('/c/[company]/settings', { company }),
+			icon: SettingsIcon,
+			permission: 'company.read'
 		}
 	];
 }

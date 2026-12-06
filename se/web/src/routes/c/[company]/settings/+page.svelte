@@ -1,0 +1,440 @@
+<!--
+SPDX-License-Identifier: AGPL-3.0-or-later
+SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+The settings of a company: its details, the layout of its reports and its
+voucher series. What was settled when the books were set up (currency,
+language, the start of the fiscal year) is shown and cannot be changed.
+-->
+<script lang="ts">
+	import { tick, untrack } from 'svelte';
+	import { toast } from 'svelte-sonner';
+	import { api, idempotencyKey, unwrap, type Schemas } from '#lib/api/client.js';
+	import { describeFailure } from '#lib/api/errors.js';
+	import NativeSelect from '#lib/components/app/native-select.svelte';
+	import * as Alert from '#lib/components/ui/alert/index.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import * as Dialog from '#lib/components/ui/dialog/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { company } from '#lib/company.svelte.js';
+	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { session } from '#lib/session.svelte.js';
+	import type { PageProps } from './$types';
+
+	let { params }: PageProps = $props();
+
+	const t = $derived(i18n.t);
+	const s = $derived(t.settings);
+	const info = $derived(company.info);
+	const mayWrite = $derived(session.can('company.write'));
+	const path = $derived({ params: { path: { company: params.company } } });
+
+	let series = $state<Schemas['Series'][]>([]);
+	let layouts = $state<Schemas['ReportLayout'][]>([]);
+	let failure = $state('');
+
+	async function load() {
+		try {
+			const [readSeries, readLayouts] = await Promise.all([
+				unwrap(api.GET('/companies/{company}/series', path)),
+				unwrap(api.GET('/report-layouts'))
+			]);
+			series = readSeries.items;
+			layouts = readLayouts.items;
+			failure = '';
+		} catch (error) {
+			failure = describeFailure(error).message;
+		}
+	}
+
+	$effect(() => {
+		void params.company;
+		untrack(() => void load());
+	});
+
+	async function focus(id: string) {
+		await tick();
+		document.getElementById(id)?.focus();
+	}
+
+	/* --- The company's details -------------------------------------------- */
+
+	let name = $state('');
+	let organisationNumber = $state('');
+	let defaultSeries = $state('');
+	let deferral = $state('month');
+	let layout = $state('');
+	let nameProblem = $state('');
+	let detailsFailure = $state('');
+	let saving = $state(false);
+
+	function fill(from: Schemas['Company']) {
+		name = from.name;
+		organisationNumber = from.organisation_number ?? '';
+		defaultSeries = from.default_series;
+		deferral = from.deferral;
+		layout = from.report_layout ?? '';
+		nameProblem = detailsFailure = '';
+	}
+
+	/* The form shows the company as it was read; it is filled again when
+	 * the company is read anew (after a save, here or by someone else). */
+	let filledFor = '';
+	$effect(() => {
+		const etag = company.info?.etag ?? '';
+		if (!company.info || etag === filledFor) return;
+		filledFor = etag;
+		untrack(() => fill(company.info!));
+	});
+
+	const change = $derived.by((): Schemas['CompanyChange'] => {
+		if (!info) return {};
+		return {
+			...(name.trim() !== info.name ? { name: name.trim() } : {}),
+			...(organisationNumber.trim() !== (info.organisation_number ?? '')
+				? { organisation_number: organisationNumber.trim() }
+				: {}),
+			...(defaultSeries !== info.default_series ? { default_series: defaultSeries } : {}),
+			...(deferral !== info.deferral ? { deferral: deferral as 'month' | 'quarter' } : {}),
+			...(layout !== (info.report_layout ?? '') && layout ? { report_layout: layout } : {})
+		};
+	});
+	const changed = $derived(Object.keys(change).length > 0);
+
+	async function save(event: SubmitEvent) {
+		event.preventDefault();
+		if (saving || !info) return;
+		detailsFailure = '';
+		nameProblem = name.trim() ? '' : i18n.error('company.name-missing');
+		if (nameProblem) return focus('company-name');
+		if (!changed) return;
+		saving = true;
+		try {
+			await unwrap(
+				api.PATCH('/companies/{company}', {
+					params: {
+						path: { company: params.company },
+						header: { 'If-Match': `"${info.etag}"` }
+					},
+					body: change
+				})
+			);
+			toast.success(s.saved);
+			await Promise.all([company.open(params.company), load()]);
+		} catch (error) {
+			const problem = describeFailure(error);
+			if (problem.conflict) {
+				// Someone else changed the company first: show what is there now.
+				detailsFailure = s.changedElsewhere;
+				filledFor = '';
+				await Promise.all([company.open(params.company), load()]);
+			} else if (problem.field === 'name') {
+				nameProblem = problem.message;
+				await focus('company-name');
+			} else detailsFailure = problem.message;
+		} finally {
+			saving = false;
+		}
+	}
+
+	const layoutTitle = (id: string | undefined) =>
+		layouts.find((one) => one.id === id)?.title ?? id ?? s.layoutDefault;
+
+	/* --- A new voucher series ---------------------------------------------- */
+
+	let seriesOpen = $state(false);
+	let code = $state('');
+	let description = $state('');
+	let periodType = $state('fiscal-year');
+	let codeProblem = $state('');
+	let seriesFailure = $state('');
+
+	function openSeries() {
+		code = description = codeProblem = seriesFailure = '';
+		periodType = 'fiscal-year';
+		seriesOpen = true;
+	}
+
+	async function addSeries(event: SubmitEvent) {
+		event.preventDefault();
+		if (saving) return;
+		seriesFailure = '';
+		code = code.trim().toUpperCase();
+		codeProblem = /^[A-Za-z0-9]{1,8}$/.test(code) ? '' : i18n.error('series.code-invalid');
+		if (codeProblem) return focus('series-code');
+		saving = true;
+		try {
+			const made = await unwrap(
+				api.POST('/companies/{company}/series', {
+					params: {
+						path: { company: params.company },
+						header: { 'Idempotency-Key': idempotencyKey() }
+					},
+					body: {
+						code,
+						description: description.trim(),
+						period_type: periodType as 'fiscal-year' | 'continuous'
+					}
+				})
+			);
+			seriesOpen = false;
+			toast.success(s.seriesAdded(made.code));
+			await load();
+		} catch (error) {
+			const problem = describeFailure(error);
+			if (problem.field === 'code') {
+				codeProblem = problem.message;
+				await focus('series-code');
+			} else seriesFailure = problem.message;
+		} finally {
+			saving = false;
+		}
+	}
+</script>
+
+<svelte:head><title>{s.title} – {info?.name ?? t.app.name}</title></svelte:head>
+
+{#if info}
+	<div class="mx-auto flex max-w-3xl flex-col gap-8">
+		<h1 class="text-xl font-semibold">{s.title}</h1>
+
+		{#if failure}
+			<Alert.Root variant="destructive">
+				<Alert.Title>{t.showcase.errorTitle}</Alert.Title>
+				<Alert.Description>{failure}</Alert.Description>
+			</Alert.Root>
+		{/if}
+
+		<section class="flex flex-col gap-4" aria-labelledby="settings-details">
+			<h2 id="settings-details" class="text-base font-semibold">{s.detailsTitle}</h2>
+			{#if mayWrite}
+				<form class="flex flex-col gap-4" novalidate onsubmit={save}>
+					<div class="flex flex-col gap-1.5">
+						<Label for="company-name">{s.name} *</Label>
+						<Input
+							id="company-name"
+							name="name"
+							required
+							maxlength={200}
+							autocomplete="organization"
+							aria-invalid={nameProblem ? 'true' : undefined}
+							aria-describedby={nameProblem ? 'company-name-error' : undefined}
+							bind:value={name}
+							oninput={() => (nameProblem = '')}
+						/>
+						{#if nameProblem}
+							<p id="company-name-error" class="text-xs text-destructive">{nameProblem}</p>
+						{/if}
+					</div>
+					<div class="flex flex-col gap-1.5">
+						<Label for="company-organisation-number">{t.company.organisationNumber}</Label>
+						<Input
+							id="company-organisation-number"
+							name="organisation_number"
+							class="w-48"
+							maxlength={40}
+							autocomplete="off"
+							spellcheck="false"
+							bind:value={organisationNumber}
+						/>
+					</div>
+					<div class="flex flex-col gap-1.5">
+						<Label for="company-series">{s.defaultSeries}</Label>
+						<NativeSelect
+							id="company-series"
+							name="default_series"
+							class="w-64"
+							bind:value={defaultSeries}
+						>
+							{#each series as one (one.code)}
+								<option value={one.code}>
+									{one.code}{one.description ? ` – ${one.description}` : ''}
+								</option>
+							{/each}
+							{#if !series.some((one) => one.code === defaultSeries)}
+								<option value={defaultSeries}>{defaultSeries}</option>
+							{/if}
+						</NativeSelect>
+						<p class="text-xs text-muted-foreground">{s.defaultSeriesHelp}</p>
+					</div>
+					<div class="flex flex-col gap-1.5">
+						<Label for="company-deferral">{s.deferral}</Label>
+						<NativeSelect
+							id="company-deferral"
+							name="deferral"
+							class="w-64"
+							aria-describedby="company-deferral-help"
+							bind:value={deferral}
+						>
+							<option value="month">{s.deferralMonth}</option>
+							<option value="quarter">{s.deferralQuarter}</option>
+						</NativeSelect>
+						<p id="company-deferral-help" class="text-xs text-muted-foreground">{s.deferralHelp}</p>
+					</div>
+					<div class="flex flex-col gap-1.5">
+						<Label for="company-layout">{s.layout}</Label>
+						<NativeSelect
+							id="company-layout"
+							name="report_layout"
+							class="w-64"
+							aria-describedby="company-layout-help"
+							bind:value={layout}
+						>
+							{#if !info.report_layout}
+								<option value="">{s.layoutDefault}</option>
+							{/if}
+							{#each layouts as one (one.id)}
+								<option value={one.id}>{one.title}</option>
+							{/each}
+						</NativeSelect>
+						<p id="company-layout-help" class="text-xs text-muted-foreground">{s.layoutHelp}</p>
+					</div>
+					{#if detailsFailure}
+						<Alert.Root variant="destructive" role="alert">
+							<Alert.Description>{detailsFailure}</Alert.Description>
+						</Alert.Root>
+					{/if}
+					<div class="flex flex-wrap items-center gap-3">
+						<Button type="submit" disabled={saving}>{t.common.save}</Button>
+						{#if changed}
+							<Button type="button" variant="outline" onclick={() => fill(info)}>
+								{s.reset}
+							</Button>
+							<span class="text-sm text-muted-foreground" role="status">{s.unsaved}</span>
+						{/if}
+					</div>
+				</form>
+			{:else}
+				<dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
+					<dt class="text-muted-foreground">{s.name}</dt>
+					<dd>{info.name}</dd>
+					{#if info.organisation_number}
+						<dt class="text-muted-foreground">{t.company.organisationNumber}</dt>
+						<dd>{info.organisation_number}</dd>
+					{/if}
+					<dt class="text-muted-foreground">{s.defaultSeries}</dt>
+					<dd>{info.default_series}</dd>
+					<dt class="text-muted-foreground">{s.deferral}</dt>
+					<dd>{info.deferral === 'quarter' ? s.deferralQuarter : s.deferralMonth}</dd>
+					<dt class="text-muted-foreground">{s.layout}</dt>
+					<dd>{layoutTitle(info.report_layout)}</dd>
+				</dl>
+				<p class="text-sm text-muted-foreground">{s.readOnly}</p>
+			{/if}
+		</section>
+
+		<section class="flex flex-col gap-3" aria-labelledby="settings-fixed">
+			<h2 id="settings-fixed" class="text-base font-semibold">{s.fixedTitle}</h2>
+			<p class="text-sm text-muted-foreground">{s.fixedHelp}</p>
+			<dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
+				<dt class="text-muted-foreground">{t.company.currency}</dt>
+				<dd>{info.currency}</dd>
+				<dt class="text-muted-foreground">{s.language}</dt>
+				<dd>{info.language === 'sv' ? s.swedish : s.english}</dd>
+				<dt class="text-muted-foreground">{t.company.fiscalYearStart}</dt>
+				<dd class="font-mono">{info.fiscal_year_start}</dd>
+				{#if info.chart_template}
+					<dt class="text-muted-foreground">{s.chartTemplate}</dt>
+					<dd class="font-mono">{info.chart_template}</dd>
+				{/if}
+			</dl>
+		</section>
+
+		<section class="flex flex-col gap-3" aria-labelledby="settings-series">
+			<div class="flex flex-wrap items-center justify-between gap-3">
+				<h2 id="settings-series" class="text-base font-semibold">{s.seriesTitle}</h2>
+				{#if mayWrite}
+					<Button type="button" variant="outline" onclick={openSeries}>{s.addSeries}</Button>
+				{/if}
+			</div>
+			<p class="text-sm text-muted-foreground">{s.seriesHelp}</p>
+			<div class="overflow-x-auto rounded-lg border">
+				<table class="w-full text-sm">
+					<caption class="sr-only">{s.seriesTitle}</caption>
+					<thead class="bg-muted/50 text-left text-xs text-muted-foreground">
+						<tr class="border-b">
+							<th scope="col" class="w-44 px-3 py-2 font-medium">{s.code}</th>
+							<th scope="col" class="px-3 py-2 font-medium">{s.description}</th>
+							<th scope="col" class="px-3 py-2 font-medium">{s.numbering}</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each series as one (one.code)}
+							<tr class="border-b last:border-b-0">
+								<th scope="row" class="px-3 py-2 text-left font-mono font-medium whitespace-nowrap">
+									{one.code}
+									{#if one.is_default}
+										<Badge variant="secondary" class="ml-2 font-sans">{s.isDefault}</Badge>
+									{/if}
+								</th>
+								<td class="px-3 py-2">{one.description}</td>
+								<td class="px-3 py-2">
+									{one.period_type === 'continuous' ? s.continuous : s.perYear}
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		</section>
+	</div>
+{/if}
+
+<Dialog.Root bind:open={seriesOpen}>
+	<Dialog.Content class="sm:max-w-md">
+		<Dialog.Header>
+			<Dialog.Title>{s.addSeries}</Dialog.Title>
+			<Dialog.Description>{s.addSeriesBody}</Dialog.Description>
+		</Dialog.Header>
+		<form id="series-form" class="flex flex-col gap-4" novalidate onsubmit={addSeries}>
+			<div class="flex flex-col gap-1.5">
+				<Label for="series-code">{s.code} *</Label>
+				<Input
+					id="series-code"
+					name="code"
+					class="w-28 font-mono uppercase"
+					required
+					maxlength={8}
+					autocomplete="off"
+					spellcheck="false"
+					aria-invalid={codeProblem ? 'true' : undefined}
+					aria-describedby={codeProblem ? 'series-code-error' : undefined}
+					bind:value={code}
+					oninput={() => (codeProblem = '')}
+				/>
+				{#if codeProblem}
+					<p id="series-code-error" class="text-xs text-destructive">{codeProblem}</p>
+				{/if}
+			</div>
+			<div class="flex flex-col gap-1.5">
+				<Label for="series-description">{s.description}</Label>
+				<Input
+					id="series-description"
+					name="description"
+					maxlength={200}
+					bind:value={description}
+				/>
+			</div>
+			<div class="flex flex-col gap-1.5">
+				<Label for="series-period">{s.numbering}</Label>
+				<NativeSelect id="series-period" name="period_type" bind:value={periodType}>
+					<option value="fiscal-year">{s.perYear}</option>
+					<option value="continuous">{s.continuous}</option>
+				</NativeSelect>
+			</div>
+			{#if seriesFailure}
+				<Alert.Root variant="destructive">
+					<Alert.Description>{seriesFailure}</Alert.Description>
+				</Alert.Root>
+			{/if}
+		</form>
+		<Dialog.Footer>
+			<Button type="button" variant="outline" onclick={() => (seriesOpen = false)}>
+				{t.common.cancel}
+			</Button>
+			<Button type="submit" form="series-form" disabled={saving}>{t.common.add}</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>
