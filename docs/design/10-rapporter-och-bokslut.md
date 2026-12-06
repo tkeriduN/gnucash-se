@@ -331,6 +331,28 @@ Ingen ändring i servern eller API:t.
 Företagets uppgifter (namn, organisationsnummer, standardserie, anståndsregel), serier, rapportuppställning.
 Valuta, språk och räkenskapsårets början visas men ändras inte.
 
+### 9.1 Som byggt (`feat/web-settings`)
+
+Ingen ändring i servern eller API:t.
+
+- **Vyn** (`routes/c/[company]/settings`, menygruppen System, rättigheten `company.read`).
+- **Företagets uppgifter** (`company.write`, alltså administratören): namn, organisationsnummer, serien som
+  föreslås, anståndsregel (per månad eller kvartal) och rapportuppställning (ur `GET /report-layouts`).
+  `PATCH /companies/{company}` skickas med `If-Match` och innehåller bara det som har ändrats. Svarar servern
+  412 visas det som gäller nu och ett meddelande om att någon annan har ändrat under tiden; inget skrivs
+  över. Efter sparning läses företaget om, så att namnet och låsreglerna stämmer i resten av klienten.
+  Formuläret säger när det finns osparade ändringar och kan återställas. Andra roller ser uppgifterna som
+  text.
+- **Bestämt när bokföringen lades upp:** valuta, språk, räkenskapsårets början och kontoplansmallen visas
+  utan att kunna ändras.
+- **Verifikationsserier:** tabell (kod, beskrivning, numrering, vilken som föreslås) och dialogen Lägg till
+  serie (kod, beskrivning, numrering per räkenskapsår eller löpande). Koden skrivs om till versaler.
+  `series.exists` och `series.code-invalid` visas i fältet.
+- Inte gjort: ändra eller ta bort en serie (API:t har inte det), och inställningar för användare och roller
+  (gatewayens sak, steg 6).
+- Tester: `tests/e2e/settings.spec.ts` (4 testfall: ny serie, ändrade uppgifter, ändring av någon annan under
+  tiden, läsarrollen), skärmbilden `settings`.
+
 ## 10. Det som inte ingår
 
 K2-uppställning, årsredovisning, SRU och moms (stegen 8, 19, 21); PDF på servern (10); SIE (9, 12);
