@@ -201,6 +201,15 @@ export type { Fixtures };
 
 /** No accessibility violations that a machine can find (WCAG 2.2 AA). */
 export async function expectAccessible(page: Page) {
+	/* What moves is judged when it has come to rest: a notice that fades
+	 * in, or a colour on its way to another, has for a moment a contrast
+	 * that is neither the one it had nor the one it gets. */
+	await page.evaluate(async () => {
+		const ending = document
+			.getAnimations()
+			.filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime));
+		await Promise.all(ending.map((animation) => animation.finished.catch(() => undefined)));
+	});
 	const results = await new AxeBuilder({ page })
 		.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
 		.analyze();
