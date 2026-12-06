@@ -1,0 +1,45 @@
+{
+  "//": "SPDX-License-Identifier: AGPL-3.0-or-later. SPDX-FileCopyrightText: 2026 Isak Adamssvärd. The charts of accounts that a company can start from: an id, the account template file below the directory of account templates, what to call it, and the layout of the reports that goes with it. Design: docs/design/10-rapporter-och-bokslut.md.",
+  "format": 1,
+  "charts": [
+    {
+      "id": "bas-2026-ab-k2",
+      "file": "sv_SE/bas_2026_ab_k2.gnucash-xea",
+      "title": {
+        "sv": "BAS 2026 för aktiebolag (K2)",
+        "en": "BAS 2026 for limited companies (K2)"
+      },
+      "description": {
+        "sv": "De konton som BAS anger för aktiebolag, utan dem som inte används när K2 tillämpas.",
+        "en": "The accounts that BAS gives for limited companies, without those that are not used under K2."
+      },
+      "report_layout": "bas-2026"
+    },
+    {
+      "id": "bas-2026-ef",
+      "file": "sv_SE/bas_2026_ef.gnucash-xea",
+      "title": {
+        "sv": "BAS 2026 för enskild firma",
+        "en": "BAS 2026 for sole traders"
+      },
+      "description": {
+        "sv": "De konton som BAS anger för enskild firma.",
+        "en": "The accounts that BAS gives for sole traders."
+      },
+      "report_layout": "bas-2026"
+    },
+    {
+      "id": "bas-2026",
+      "file": "sv_SE/bas_2026.gnucash-xea",
+      "title": {
+        "sv": "BAS 2026, hela kontoplanen",
+        "en": "BAS 2026, the whole chart"
+      },
+      "description": {
+        "sv": "Alla konton i BAS 2026, för alla företagsformer.",
+        "en": "Every account of BAS 2026, for every form of company."
+      },
+      "report_layout": "bas-2026"
+    }
+  ]
+}

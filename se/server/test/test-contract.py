@@ -22,6 +22,7 @@ import json
 import os
 import re
 import sys
+import time
 
 try:
     import yaml
@@ -207,6 +208,34 @@ def compare_routes(host, contract):
         if secured != bool(route["permission"]):
             problems.append(f"{where}: the server and the description differ on whether a login is needed")
     return problems
+
+
+def charts(host, client, storage):
+    """The chart of accounts of a new company, read from a template."""
+    get, post = client.get, client.post
+    templates = get("/api/v1/chart-templates").json["items"]
+    assert [one["id"] for one in templates] == ["bas-2026-ab-k2", "bas-2026-ef", "bas-2026"], templates
+    post("/chart", {"template": "bas-1976"}, expect=422)
+    assert get("/accounts").json["items"] == []
+    started = time.monotonic()
+    loaded = post("/chart", {"template": "bas-2026-ab-k2"}, headers={"Idempotency-Key": "chart-0001"})
+    print(f"test-contract: bas-2026-ab-k2 read in {time.monotonic() - started:.1f} s, the books in {storage}")
+    assert loaded.json == {"template": "bas-2026-ab-k2", "accounts": 1280, "skipped": []}, loaded.json
+    accounts = get("/accounts").json["items"]
+    assert len(accounts) == 1280
+    assert {account["currency"] for account in accounts} == {"SEK"}
+    # The same request again is the same answer; another one is refused.
+    assert post("/chart", {"template": "bas-2026-ab-k2"},
+                headers={"Idempotency-Key": "chart-0001"}).json == loaded.json
+    post("/chart", {"template": "bas-2026-ef"}, expect=409)
+    # One entry in the history for the whole chart.
+    history = get("/history?limit=1000").json["items"]
+    assert len([event for event in history if event["type"] == "account"]) == 1, history
+    # And it is a chart to keep books on.
+    number = {account["number"]: account["id"] for account in accounts}
+    post("/vouchers", {"date": "2026-01-15", "text": "Hyra",
+                       "lines": [{"account": number["5010"], "amount": "12000.00"},
+                                 {"account": number["1930"], "amount": "-12000.00"}]})
 
 
 def scenario(host, client):
@@ -424,6 +453,17 @@ def main():
             assert host.stop() == 0
         finally:
             log = host.read_log() if os.path.exists(host.log_file) else ""
+            host.close()
+
+        # A company without accounts gets its chart from a template.
+        host = BookHost(binary, postgres=storage == "postgres")
+        try:
+            host.create("Mallbolaget AB")
+            host.start()
+            charts(host, Client(host, contract), storage)
+            assert host.stop() == 0
+        finally:
+            log = host.read_log() if os.path.exists(host.log_file) else log
             host.close()
 
     problems += contract.problems

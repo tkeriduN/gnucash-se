@@ -650,6 +650,7 @@ class HowItStartsAndEnds(unittest.TestCase):
             ("serve", "--listen", "127.0.0.1:0", "--connection-file", "x", "--unknown"),
             ("create",),
             ("create", "--name", "X", "--fiscal-year-start", "July"),
+            ("create", "--name", "X", "--chart", "bas-1976"),
         ):
             code, out, error = host.run(*arguments)
             self.assertEqual(code, 2, arguments)
@@ -670,7 +671,7 @@ class HowItStartsAndEnds(unittest.TestCase):
         code, out, _ = self.host.run("routes", "--json")
         self.assertEqual(code, 0)
         routes = json.loads(out)
-        self.assertEqual(len(routes), 40)
+        self.assertEqual(len(routes), 42)
         self.assertIn(
             {
                 "method": "POST",
@@ -697,6 +698,31 @@ class HowItStartsAndEnds(unittest.TestCase):
         self.assertEqual(code, 5, error)
         host.start()
         self.assertEqual(host.get("").json["name"], "Provbolaget AB")
+
+    def test_create_with_a_chart_of_accounts(self):
+        host = self.host
+        # A chart that there is none of: said, with those that there are,
+        # and no company is created.
+        code, out, error = host.run("create", "--name", "X", "--chart", "bas-1976")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("bas-2026-ab-k2, bas-2026-ef, bas-2026", error)
+        host.create("Mallbolaget AB", "--chart", "bas-2026-ef")
+        host.start()
+        accounts = host.get("/accounts").json["items"]
+        self.assertEqual(len(accounts), 1164)
+        self.assertEqual({account["currency"] for account in accounts}, {"SEK"})
+        history = host.get("/history?limit=1000").json["items"]
+        self.assertEqual(len([event for event in history if event["type"] == "account"]), 1)
+        self.assertEqual(host.post("/chart", {"template": "bas-2026"}).status, 409)
+        # The same after a restart, with nothing more recorded.
+        self.assertEqual(host.stop(), 0)
+        host.start()
+        self.assertEqual(len(host.get("/accounts").json["items"]), 1164)
+        self.assertEqual(len(host.get("/history?limit=1000").json["items"]), len(history))
+        # The data files can be somewhere else; there, there may be none.
+        self.assertEqual(host.stop(), 0)
+        host.start("--data-dir", host.directory)
+        self.assertEqual(host.request("GET", "/api/v1/chart-templates", root=True).json["items"], [])
 
     def test_the_storage_given_in_a_file(self):
         host = self.host

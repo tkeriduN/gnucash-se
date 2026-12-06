@@ -336,6 +336,17 @@ to_json (const gcse::LockPlan& plan)
 }
 
 json::object
+to_json (const gcse::ChartLoaded& loaded)
+{
+    json::array skipped;
+    for (const auto& number : loaded.skipped)
+        skipped.emplace_back (number);
+    return {{"template", loaded.template_id},
+            {"accounts", loaded.accounts},
+            {"skipped", std::move (skipped)}};
+}
+
+json::object
 to_json (const gcse::LockOutcome& outcome)
 {
     return {{"date", outcome.date}, {"posted", outcome.posted}};
@@ -587,6 +598,16 @@ read_correction_request (const std::string& body)
             out.with_replacement =
                 in.optional_bool ("with_replacement").value_or (false);
         });
+}
+
+Read<ChartRequest>
+read_chart_request (const std::string& body)
+{
+    return read<ChartRequest> (body, [] (ObjectReader& in, ChartRequest& out)
+                               {
+                                   out.chart_template =
+                                       in.string ("template", true, 40);
+                               });
 }
 
 Read<LockRequest>

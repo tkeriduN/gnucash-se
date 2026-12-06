@@ -8,9 +8,11 @@
 # tested by calling it.
 add_library (gcse-http STATIC
   app.cpp
+  catalog.cpp
   json-io.cpp
   session.cpp
   static.cpp
+  catalog.hpp
   gcse-http.hpp
   json-io.hpp
   session.hpp

@@ -221,6 +221,27 @@ class TheBooks(Cli):
         self.assertIn("Closing balance", ledger)
         self.json("Ledger", "report", "ledger", "1930", "2025-01-01", "2025-12-31")
 
+    def test_a_chart_of_accounts_from_a_template(self):
+        listing = self.ok("chart", "list")
+        self.assertRegex(listing, r"bas-2026-ab-k2 +BAS 2026")
+        self.assertEqual([one["id"] for one in self.json("ChartTemplateList", "chart", "list")["items"]],
+                         ["bas-2026-ab-k2", "bas-2026-ef", "bas-2026"])
+        code, _, error = self.gcse("chart", "load", "bas-1976")
+        self.assertEqual(code, 1)
+        self.assertIn("chart.template-unknown", error)
+        self.assertEqual(self.gcse("chart", "load")[0], 2)
+        # The whole of BAS has one number twice: it is read once, and said.
+        loaded = self.ok("chart", "load", "bas-2026")
+        self.assertIn("1353 accounts read from bas-2026.", loaded)
+        self.assertIn("Not read, as their numbers were already used: 2087.", loaded)
+        self.assertEqual(len(self.json("AccountList", "account", "list")["items"]), 1353)
+        self.assertIn("1930", self.ok("account", "show", "1930"))
+        # A company that has accounts keeps them.
+        code, _, error = self.gcse("chart", "load", "bas-2026-ef")
+        self.assertEqual(code, 5)
+        self.assertIn("chart.not-empty", error)
+        self.ok("voucher", "add", "--date", "2026-01-15", "--text", "Hyra", "5010:12000", "1930:-12000")
+
     def test_voucher_templates(self):
         self.add_accounts()
         made = self.ok("template", "add", "Hyra", "--text", "Lokalhyra", "5010:100%", "1930:=")

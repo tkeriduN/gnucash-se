@@ -14,6 +14,7 @@
  *  Design: docs/design/08-bokvard-och-api.md, section 4.6.
  */
 
+#include "catalog.hpp"
 #include "gcse-http.hpp"
 #include "json-io.hpp"
 #include "server.hpp"
@@ -57,6 +58,7 @@ const char* usage_text {
     "\n"
     "  gcse-server create --name NAME [--organisation-number NUMBER]\n"
     "                     [--currency SEK] [--fiscal-year-start MM-DD]\n"
+    "                     [--chart ID]\n"
     "                     [--language sv] [--timezone Europe/Stockholm]\n"
     "  gcse-server serve  --listen unix:PATH | 127.0.0.1:PORT\n"
     "                     [--connection-file FILE] [--user NAME] [--role ROLE]\n"
@@ -67,6 +69,11 @@ const char* usage_text {
     "Where the books are stored: the environment variable GCSE_STORAGE_URI,\n"
     "or --storage-uri-file FILE, or --storage URI for an address without a\n"
     "password (sqlite3:///PATH, xml:///PATH, postgres://USER@HOST/DATABASE).\n"
+    "\n"
+    "With --chart the company starts with the chart of accounts of a\n"
+    "template: bas-2026-ab-k2, bas-2026-ef or bas-2026. Without it the chart\n"
+    "is empty. The templates are listed in charts.json in the directory of\n"
+    "data files, share/gnucash/se (--data-dir says otherwise).\n"
     "\n"
     "With --web-root the web client in that directory is served, and a browser\n"
     "gets a session for a one-time code: \"gcse open\" gives one.\n"
@@ -123,7 +130,18 @@ add_storage_options (po::options_description& options)
         ("storage-uri-file", po::value<std::string> (), "")
         ("language", po::value<std::string> ()->default_value ("sv"), "")
         ("timezone", po::value<std::string> ()->default_value ("Europe/Stockholm"),
-         "");
+         "")
+        ("data-dir", po::value<std::string> (), "");
+}
+
+/* What comes with the program as data: from --data-dir, or from where the
+ * program is installed (or built). */
+std::expected<std::shared_ptr<const Catalog>, std::string>
+load_catalog (const po::variables_map& given)
+{
+    return Catalog::load (given.count ("data-dir")
+                          ? given["data-dir"].as<std::string> ()
+                          : gcse::data_directory () + "/se");
 }
 
 /* Where the books are; an error text for the user if that is not said
@@ -219,7 +237,8 @@ create (int argc, char** argv)
         ("name", po::value<std::string> (), "")
         ("organisation-number", po::value<std::string> ()->default_value (""), "")
         ("currency", po::value<std::string> ()->default_value ("SEK"), "")
-        ("fiscal-year-start", po::value<std::string> ()->default_value ("01-01"), "");
+        ("fiscal-year-start", po::value<std::string> ()->default_value ("01-01"), "")
+        ("chart", po::value<std::string> (), "");
     std::string problem;
     auto given {parse (argc, argv, options, problem)};
     if (!given)
@@ -241,6 +260,27 @@ create (int argc, char** argv)
         return wrong_use ("--fiscal-year-start is a month and a day: MM-DD.");
     company.fiscal_year_start_month = std::stoi (start.substr (0, 2));
     company.fiscal_year_start_day = std::stoi (start.substr (3, 2));
+    if (given->count ("chart"))
+    {
+        auto catalog {load_catalog (*given)};
+        if (!catalog)
+        {
+            std::cerr << "gcse-server: " << catalog.error () << "\n";
+            return exit_failed;
+        }
+        auto wanted {(*given)["chart"].as<std::string> ()};
+        auto chart {(*catalog)->chart (wanted)};
+        if (!chart)
+        {
+            std::string known;
+            for (const auto& one : (*catalog)->charts ())
+                known += (known.empty () ? "" : ", ") + one.source.id;
+            return wrong_use ("There is no chart of accounts \"" + wanted +
+                              "\" to start from. There is: " +
+                              (known.empty () ? "none" : known) + ".");
+        }
+        company.chart = chart->source;
+    }
 
     auto ready {gcse::init_process (
         {company.language, (*given)["timezone"].as<std::string> ()})};
@@ -355,6 +395,14 @@ serve (int argc, char** argv)
     config.user = option ("user");
     config.role = *role;
     config.openapi_file = option ("openapi");
+    config.language = option ("language");
+    auto catalog {load_catalog (*given)};
+    if (!catalog)
+    {
+        std::cerr << "gcse-server: " << catalog.error () << "\n";
+        return exit_failed;
+    }
+    config.catalog = *catalog;
     if (config.user.empty ())
         return wrong_use ("--user is empty.");
     if (!config.trust_headers && !given->count ("connection-file"))

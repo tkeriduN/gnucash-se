@@ -10,6 +10,7 @@
 #include <glib.h>
 #include <glib/gstdio.h>
 
+#include <catalog.hpp>
 #include <gcse-http.hpp>
 #include <static.hpp>
 
@@ -105,6 +106,9 @@ protected:
         config.token = token;
         config.authority = authority;
         config.openapi_file = GCSE_OPENAPI_FILE;
+        auto catalog {Catalog::load (gcse::data_directory () + "/se")};
+        ASSERT_TRUE (catalog.has_value ()) << catalog.error ();
+        config.catalog = *catalog;
         m_app = std::make_unique<App> (config);
         m_id = m_company->info ()->id;
         m_app->set_company (m_id);
@@ -268,6 +272,7 @@ TEST (Http, StatusForEachCode)
     EXPECT_EQ (status ("account.not-found", "lines[0].account"), 422);
     for (auto code :
          {"account.number-taken", "account.in-use", "account.has-children",
+          "chart.not-empty",
           "account.in-template", "template.name-taken", "template.too-many",
           "series.exists", "voucher.posted", "voucher.not-posted",
           "voucher.already-corrected", "voucher.date-locked", "voucher.refused",
@@ -354,7 +359,7 @@ TEST (Http, Journal)
 TEST (Http, RouteTable)
 {
     auto routes {App::routes ()};
-    EXPECT_EQ (routes.size (), 40U);
+    EXPECT_EQ (routes.size (), 42U);
     std::set<std::string> operations;
     for (const auto& route : routes)
     {
@@ -622,6 +627,7 @@ TEST_F (HttpTest, RoleMatrix)
         {"listCompanies", "arcl"},   {"getCompany", "arcl"},
         {"updateCompany", "a"},      {"listSeries", "arcl"},
         {"createSeries", "a"},       {"listAccounts", "arcl"},
+        {"listChartTemplates", "arcl"}, {"loadChart", "ar"},
         {"createAccount", "ar"},     {"getAccount", "arcl"},
         {"updateAccount", "ar"},     {"deleteAccount", "ar"},
         {"listVouchers", "arcl"},    {"createVoucher", "arc"},
@@ -834,6 +840,53 @@ TEST_F (HttpTest, Accounts)
                      {{"if-match", used.etag ()}})};
     EXPECT_EQ (kept.status (), 409);
     EXPECT_EQ (kept.code (), "account.in-use");
+}
+
+TEST_F (HttpTest, ChartTemplates)
+{
+    /* The charts that come with the program, named in the server's
+     * language. */
+    auto all {get ("/api/v1/chart-templates")};
+    ASSERT_EQ (all.status (), 200) << all.response.body;
+    std::vector<std::string> ids;
+    for (const auto& item : all.items ())
+    {
+        ids.emplace_back (item.as_object ().at ("id").as_string ());
+        EXPECT_FALSE (item.as_object ().at ("title").as_string ().empty ());
+    }
+    EXPECT_EQ (ids, (std::vector<std::string> {"bas-2026-ab-k2", "bas-2026-ef",
+                                               "bas-2026"}));
+    EXPECT_EQ (all.items ()[0].as_object ().at ("title").as_string (),
+               "BAS 2026 för aktiebolag (K2)");
+    EXPECT_TRUE (all.items ()[0].as_object ().contains ("description"));
+
+    /* A chart is read into a company that has no accounts; this one has. */
+    auto refused {[&] (const char* body)
+                  { return call ("POST", "/chart", body); }};
+    auto full {refused (R"({"template": "bas-2026-ef"})")};
+    EXPECT_EQ (full.status (), 409) << full.response.body;
+    EXPECT_EQ (full.code (), "chart.not-empty");
+    auto unknown {refused (R"({"template": "bas-1976"})")};
+    EXPECT_EQ (unknown.status (), 422);
+    EXPECT_EQ (unknown.code (), "chart.template-unknown");
+    EXPECT_EQ (unknown.text ("field"), "template");
+    EXPECT_EQ (refused ("{}").text ("field"), "template");
+    EXPECT_EQ (refused (R"({"template": "bas-2026-ef", "file": "x"})")
+                   .text ("field"), "file");
+    EXPECT_EQ (get ("/accounts").items ().size (), 5U);
+
+    /* A book host without the data files has no charts to offer. */
+    Config config;
+    config.trust_headers = true;
+    App bare {config};
+    bare.set_company (m_id);
+    auto made {request ("GET", "/api/v1/chart-templates", "",
+                        {{"x-gcse-user", "anna"}, {"x-gcse-role", "reader"}})};
+    made.local_socket = true;
+    auto none {bare.handle (made, *m_company)};
+    EXPECT_EQ (none.status, 200);
+    EXPECT_EQ (json::parse (none.body).as_object ().at ("items").as_array ().size (),
+               0U);
 }
 
 TEST_F (HttpTest, Vouchers)

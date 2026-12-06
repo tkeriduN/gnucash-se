@@ -68,6 +68,8 @@ const char* usage_text {
     "              [--default-series CODE] [--deferral month|quarter]\n"
     "  series list\n"
     "  series add CODE [--description TEXT] [--continuous]\n"
+    "  chart list\n"
+    "  chart load ID\n"
     "  account list\n"
     "  account show ACCOUNT\n"
     "  account add --name NAME --type TYPE [--number NUMBER] [--currency CODE]\n"
@@ -534,6 +536,8 @@ public:
             {"company set", &Program::company_set},
             {"series list", &Program::series_list},
             {"series add", &Program::series_add},
+            {"chart list", &Program::chart_list},
+            {"chart load", &Program::chart_load},
             {"account list", &Program::account_list},
             {"account show", &Program::account_show},
             {"account add", &Program::account_add},
@@ -924,6 +928,42 @@ private:
         }
         std::sort (rows.begin (), rows.end ());
         table ({"Number", "Name", "Type", "Currency", ""}, rows);
+        return exit_ok;
+    }
+
+    /* The charts of accounts that a company can start from. */
+    int chart_list ()
+    {
+        no_more (0);
+        auto all {call ("GET", "/api/v1/chart-templates")};
+        if (raw (all))
+            return exit_ok;
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& chart : list (all.json, "items"))
+            rows.push_back ({text (chart, "id"), text (chart, "title")});
+        table ({"Id", "Chart of accounts"}, rows);
+        return exit_ok;
+    }
+
+    int chart_load ()
+    {
+        auto id {argument (0, "which chart of accounts")};
+        no_more (1);
+        json::object wanted {{"template", id}};
+        auto loaded {call ("POST", base () + "/chart", wanted,
+                           {{"Idempotency-Key", random_key ()}})};
+        m_accounts.reset ();
+        if (raw (loaded))
+            return exit_ok;
+        std::cout << text (loaded.json, "accounts") << " accounts read from "
+                  << text (loaded.json, "template") << ".\n";
+        std::string skipped;
+        for (const auto& number : list (loaded.json, "skipped"))
+            skipped += (skipped.empty () ? "" : ", ") +
+                std::string {number.as_string ()};
+        if (!skipped.empty ())
+            std::cout << "Not read, as their numbers were already used: "
+                      << skipped << ".\n";
         return exit_ok;
     }
 

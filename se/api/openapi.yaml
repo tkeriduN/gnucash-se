@@ -243,6 +243,51 @@ paths:
               schema: { $ref: "#/components/schemas/Series" }
         default: { $ref: "#/components/responses/Problem" }
 
+  /chart-templates:
+    get:
+      tags: [accounts]
+      operationId: listChartTemplates
+      summary: The charts of accounts that a company can start from
+      description: >
+        The account templates that come with the program, such as the
+        Swedish BAS chart in its variants. Titles are in the language of the
+        server.
+      responses:
+        "200":
+          description: The templates.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChartTemplateList" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/chart:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    post:
+      tags: [accounts]
+      operationId: loadChart
+      summary: Read a chart of accounts from a template
+      description: >
+        Only into a company that has no accounts (409 `chart.not-empty`
+        otherwise). All the accounts of the template are added at once, in
+        the company's currency, and the processing history gets one entry
+        for them. An account number that the template has twice is read
+        once; the others are named in `skipped`.
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChartRequest" }
+      responses:
+        "201":
+          description: What was read.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChartLoaded" }
+        default: { $ref: "#/components/responses/Problem" }
+
   /companies/{company}/accounts:
     parameters:
       - $ref: "#/components/parameters/company"
@@ -1098,6 +1143,47 @@ components:
         description: { type: string, maxLength: 1000 }
         placeholder: { type: boolean }
         hidden: { type: boolean }
+
+    ChartTemplate:
+      type: object
+      required: [id, title]
+      additionalProperties: false
+      properties:
+        id: { type: string, pattern: "^[a-z0-9-]{1,40}$" }
+        title: { type: string }
+        description: { type: string }
+
+    ChartTemplateList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ChartTemplate" }
+
+    ChartRequest:
+      type: object
+      required: [template]
+      additionalProperties: false
+      properties:
+        template:
+          type: string
+          minLength: 1
+          maxLength: 40
+          description: The `id` of a chart template.
+
+    ChartLoaded:
+      type: object
+      required: [template, accounts, skipped]
+      additionalProperties: false
+      properties:
+        template: { type: string }
+        accounts: { type: integer, minimum: 1, description: How many accounts were added. }
+        skipped:
+          type: array
+          description: Account numbers that the template has more than once; each was read once.
+          items: { type: string }
 
     AccountList:
       type: object
