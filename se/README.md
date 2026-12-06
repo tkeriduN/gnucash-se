@@ -28,12 +28,11 @@ Från byggkatalogen, i byggmiljön (`docs/byggmiljo.md`):
 ```sh
 export GNC_UNINSTALLED=YES GNC_BUILDDIR=$PWD            # motorns lagringsmoduler hittas i byggträdet
 export GCSE_STORAGE_URI=sqlite3:///tmp/prov/bok.gnucash
-bin/gcse-server create --name "Provbolaget AB"
+bin/gcse-server create --name "Provbolaget AB" --chart bas-2026-ab-k2     # kontoplan ur en mall
 bin/gcse-server serve --listen 127.0.0.1:8080 --connection-file /tmp/prov/anslutning.json &
 
 export GCSE_CONNECTION_FILE=/tmp/prov/anslutning.json
-bin/gcse account add --number 1930 --name Företagskonto --type bank
-bin/gcse account add --number 5010 --name Lokalhyra --type expense
+bin/gcse account show 1930                                                   # ur BAS 2026
 bin/gcse voucher add --date 2026-01-15 --text "Hyra januari" 5010:12000 1930:-12000
 bin/gcse template add Hyra --text Lokalhyra 5010:100% 1930:=        # en konteringsmall
 bin/gcse lock run 2026-01-31

@@ -78,6 +78,36 @@ inget företag), och läser sedan in den i det nyöppnade företaget på samma v
 
 I klienten erbjuder sidan Kontoplan valet av mall när kontoplanen är tom, för den som får ändra den.
 
+### 2.4 Som byggt (grenarna `chore/bas-2026-from-upstream` och `feat/chart-templates`)
+
+- **BAS 2026** kom in som inplockade commits (rättningarna i de svenska mallarna och mall-laddaren ur
+  `upstream/stable`, mallarna ur upstreamspårets gren), se
+  [avvikelser](../avvikelser-mot-upstream.md), "Plockat ur upstream i förväg". #2380 (kontomatchning) är inte
+  plockad: den rör `gnucash/` och behövs inte, eftersom en mall läses in i en tom kontoplan.
+- **Motorn:** `gnc_se_history_hold()` och `gnc_se_history_release(book, text)` (`gnc-se.cpp`). Händelsen
+  har typen `account`.
+- **Kommandolagret:** `ChartSource`, `ChartLoaded`, `Company::load_chart()`, `NewCompany.chart`,
+  `data_directory()`. Mallens innehåll kontrolleras när filen läses (`read_template()`), alltså innan något
+  företag skapas: en kontotyp som inte förs här eller ett konto utan namn ger `chart.template-invalid`, en
+  fil som inte går att läsa eller ligger utanför mallkatalogen `chart.template-unreadable`. `gcse-core`
+  länkar `gnc-backend-xml-utils`.
+- **Bokvärden:** `se/data/charts.json` installeras i `share/gnucash/se/`; `se/server/catalog.hpp/.cpp` läser
+  den vid start (`--data-dir` pekar ut en annan katalog; saknas filen finns inga mallar att erbjuda, är den
+  trasig startar inte servern). `Config.catalog` och `Config.language`. `listChartTemplates` och `loadChart`
+  (201 med `{template, accounts, skipped}`; okänd mall ger 422 `chart.template-unknown`). API:t har 42 anrop.
+- **`gcse-server create --chart ID`**, `gcse chart list`, `gcse chart load ID`.
+- **Klienten:** valet visas på sidan Kontoplan när kontoplanen är tom och användaren har `accounts.write`:
+  radioknappar (tre val), förvalt det första, och knappen Läs in kontoplanen.
+- **Mätt** (ooptimerat bygge, skapa företag och läsa in mallen): BAS 2026 för aktiebolag, 1 280 konton, tar
+  ca 1 s i SQLite och 1,7 s i PostgreSQL; genom API:t in i ett befintligt företag 0,4 respektive 1,2 s.
+- **Tester:** `test-gnc-se` (ett testfall till, 77), `test-gcse-core` (en liten testmall och en trasig i
+  `se/core/test/data/`, kopierade till byggträdets mallkatalog under `se-test/`; de tre BAS-filerna läses in
+  mot varje lagring; 34 testfall, 51 genom `pg-env`), `test-gcse-http`, `test-gcse-server`,
+  `test-gcse-contract` (ett eget företag för mallen, även i PostgreSQL), `test-gcse-cli`, och
+  `tests/e2e/chart.spec.ts`.
+- **Hela BAS 2026** har kontonumret 2087 två gånger; det första läses in ("Bunden överkursfond"), och det
+  andra redovisas som överhoppat i svaret och i behandlingshistoriken.
+
 ## 3. Huvudbok, saldobalans och grundbok
 
 - **Filtret på bokförda:** rapportanropen får `posted`. Klienten skickar `posted=true` som förval och

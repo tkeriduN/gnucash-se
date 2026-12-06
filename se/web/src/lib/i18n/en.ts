@@ -99,6 +99,17 @@ export const en: Messages = {
 		saved: (account: string) => `Account ${account} was saved.`,
 		removed: (account: string) => `Account ${account} was removed.`,
 		empty: 'The chart of accounts is empty.',
+		chart: {
+			title: 'Choose a chart of accounts',
+			intro:
+				'The chart of accounts is empty. Read a ready-made chart here, or add accounts one by one with New account.',
+			legend: 'Chart of accounts to read',
+			load: 'Read the chart of accounts',
+			loading: 'The chart of accounts is being read …',
+			loaded: (count: number) => `${count} accounts were read.`,
+			skipped: (numbers: string) =>
+				`Account numbers that were in the template twice were read once: ${numbers}.`
+		},
 		noMatch: 'No account matches the search.',
 		count: (shown: number, total: number) => `${shown} of ${total} accounts`,
 		nameMissing: 'The account needs a name.',
@@ -430,6 +441,11 @@ export const en: Messages = {
 		'account.parent-not-found': 'The account above does not exist.',
 		'account.parent-invalid': 'The account cannot be placed under that account.',
 		'account.in-template': 'A voucher template uses the account.',
+		'chart.not-empty':
+			'The company already has accounts. A chart is read into an empty chart of accounts only.',
+		'chart.template-unknown': 'There is no such chart of accounts to read.',
+		'chart.template-unreadable': 'The file of the chart cannot be read on the server.',
+		'chart.template-invalid': 'The file of the chart holds something that cannot be read.',
 		'template.not-found': 'There is no such voucher template.',
 		'template.name-missing': 'The template needs a name.',
 		'template.name-invalid':

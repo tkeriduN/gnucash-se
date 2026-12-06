@@ -157,6 +157,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/chart-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The charts of accounts that a company can start from
+         * @description The account templates that come with the program, such as the Swedish BAS chart in its variants. Titles are in the language of the server.
+         */
+        get: operations["listChartTemplates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/chart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read a chart of accounts from a template
+         * @description Only into a company that has no accounts (409 `chart.not-empty` otherwise). All the accounts of the template are added at once, in the company's currency, and the processing history gets one entry for them. An account number that the template has twice is read once; the others are named in `skipped`.
+         */
+        post: operations["loadChart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/companies/{company}/accounts": {
         parameters: {
             query?: never;
@@ -683,6 +725,25 @@ export interface components {
             description?: string;
             placeholder?: boolean;
             hidden?: boolean;
+        };
+        ChartTemplate: {
+            id: string;
+            title: string;
+            description?: string;
+        };
+        ChartTemplateList: {
+            items: components["schemas"]["ChartTemplate"][];
+        };
+        ChartRequest: {
+            /** @description The `id` of a chart template. */
+            template: string;
+        };
+        ChartLoaded: {
+            template: string;
+            /** @description How many accounts were added. */
+            accounts: number;
+            /** @description Account numbers that the template has more than once; each was read once. */
+            skipped: string[];
         };
         AccountList: {
             items: components["schemas"]["Account"][];
@@ -1248,6 +1309,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Series"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listChartTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The templates. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChartTemplateList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    loadChart: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChartRequest"];
+            };
+        };
+        responses: {
+            /** @description What was read. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChartLoaded"];
                 };
             };
             default: components["responses"]["Problem"];

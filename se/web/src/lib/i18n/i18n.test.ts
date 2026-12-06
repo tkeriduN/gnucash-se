@@ -63,6 +63,7 @@ function serverCodes(): string[] {
 		'process',
 		'company',
 		'account',
+		'chart',
 		'voucher',
 		'template',
 		'series',
