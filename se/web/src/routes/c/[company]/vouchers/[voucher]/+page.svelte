@@ -3,15 +3,18 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 One voucher. One that is not posted is changed or removed here; a posted
-one is shown as it stands, since it can only be corrected.
+one is shown as it stands, since it can only be corrected: with a
+correcting entry, made from here.
 -->
 <script lang="ts">
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
+	import UndoIcon from '@lucide/svelte/icons/undo-2';
 	import { toast } from 'svelte-sonner';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
+	import CorrectionDialog from '#lib/components/app/correction-dialog.svelte';
 	import VoucherEditor from '#lib/components/app/voucher-editor.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -32,8 +35,13 @@ one is shown as it stands, since it can only be corrected.
 	const v = $derived(t.vouchers);
 	const list = $derived(resolve('/c/[company]/vouchers', { company: params.company }));
 	const mayWrite = $derived(session.can('vouchers.write'));
+	const mayCorrect = $derived(session.can('posting.correct'));
 
-	let voucher = $state<Schemas['Voucher'] | null>(null);
+	type Voucher = Schemas['Voucher'];
+	let voucher = $state<Voucher | null>(null);
+	/* The vouchers this one points at: the one it corrects, the one that
+	 * corrects it and the one it replaces. */
+	let related = $state<Record<string, Voucher>>({});
 	let books = $state<Books | null>(null);
 	let draft = $state<Draft>(emptyDraft('', ''));
 	let failure = $state('');
@@ -44,20 +52,24 @@ one is shown as it stands, since it can only be corrected.
 		voucher?.posted ? v.viewTitle(voucher.voucher ?? '') : mayWrite ? v.editTitle : v.viewTitle('')
 	);
 
+	const read = (id: string) =>
+		unwrap(
+			api.GET('/companies/{company}/vouchers/{voucher}', {
+				params: { path: { company: params.company, voucher: id } }
+			})
+		);
+
 	async function load(id: string) {
 		if (!company.info) return;
 		try {
-			const [read, loaded] = await Promise.all([
-				unwrap(
-					api.GET('/companies/{company}/vouchers/{voucher}', {
-						params: { path: { company: params.company, voucher: id } }
-					})
-				),
-				loadBooks(company.info)
-			]);
-			draft = fromVoucher(read);
+			const [found, loaded] = await Promise.all([read(id), loadBooks(company.info)]);
+			const others = [found.corrects, found.corrected_by, found.replaces].filter(
+				(other): other is string => !!other
+			);
+			related = Object.fromEntries((await Promise.all(others.map(read))).map((v) => [v.id, v]));
+			draft = fromVoucher(found);
 			books = loaded;
-			voucher = read;
+			voucher = found;
 			failure = '';
 		} catch (error) {
 			failure = describeFailure(error).message;
@@ -70,6 +82,39 @@ one is shown as it stands, since it can only be corrected.
 			void load(params.voucher);
 		}
 	});
+
+	const two = (value: number) => String(value).padStart(2, '0');
+	/** The moment of entry, in the time of the one who reads. */
+	const moment = (time: string) => {
+		const at = new Date(time);
+		return (
+			`${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ` +
+			`${two(at.getHours())}:${two(at.getMinutes())}`
+		);
+	};
+	const pointers = $derived(
+		voucher
+			? (
+					[
+						[v.corrects, voucher.corrects],
+						[v.correctedBy, voucher.corrected_by],
+						[v.replaces, voucher.replaces]
+					] as const
+				).flatMap(([label, id]) => (id && related[id] ? [{ label, other: related[id] }] : []))
+			: []
+	);
+
+	let correctOpen = $state(false);
+
+	async function corrected(made: Schemas['Correction']) {
+		toast.success(made.replacement ? t.posting.correctedWithCopy : t.posting.corrected);
+		await goto(
+			resolve('/c/[company]/vouchers/[voucher]', {
+				company: params.company,
+				voucher: (made.replacement ?? made.correction).id
+			})
+		);
+	}
 
 	async function saved() {
 		toast.success(v.changed);
@@ -141,10 +186,9 @@ one is shown as it stands, since it can only be corrected.
 				<dt class="text-muted-foreground">{v.text}</dt>
 				<dd>{voucher.text}</dd>
 			{/if}
-			{#if voucher.reason}
-				<dt class="text-muted-foreground">{v.corrects}</dt>
-				<dd>{voucher.reason}{voucher.signature ? ` (${voucher.signature})` : ''}</dd>
-			{/if}
+			<dt class="text-muted-foreground">{v.entered}</dt>
+			<dd class="font-mono">{moment(voucher.entered_at)}</dd>
+			{@render pointing()}
 		</dl>
 		<div class="overflow-x-auto rounded-lg border">
 			<Table.Root>
@@ -172,11 +216,22 @@ one is shown as it stands, since it can only be corrected.
 				</Table.Body>
 			</Table.Root>
 		</div>
-		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above -->
-		<p>
+		<div class="flex flex-wrap items-center gap-4">
+			{#if voucher.posted && mayCorrect && !voucher.corrected_by}
+				<Button type="button" variant="outline" onclick={() => (correctOpen = true)}>
+					<UndoIcon aria-hidden="true" />
+					{t.posting.correct}
+				</Button>
+			{/if}
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above -->
 			<a class="text-sm text-primary underline underline-offset-4" href={list}>{v.backToList}</a>
-		</p>
+		</div>
 	{:else}
+		{#if pointers.length > 0 || voucher.reason}
+			<dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-sm">
+				{@render pointing()}
+			</dl>
+		{/if}
 		<VoucherEditor
 			companyId={params.company}
 			bind:draft
@@ -200,6 +255,42 @@ one is shown as it stands, since it can only be corrected.
 		</VoucherEditor>
 	{/if}
 </div>
+
+{#snippet pointing()}
+	{#if voucher}
+		{#each pointers as { label, other } (label)}
+			<dt class="text-muted-foreground">{label}</dt>
+			<dd>
+				<a
+					class="text-primary underline underline-offset-4"
+					href={resolve('/c/[company]/vouchers/[voucher]', {
+						company: params.company,
+						voucher: other.id
+					})}
+				>
+					{other.voucher ?? t.posting.unposted}, {other.date}
+				</a>
+			</dd>
+		{/each}
+		{#if voucher.reason}
+			<dt class="text-muted-foreground">{t.posting.reason}</dt>
+			<dd>{voucher.reason}</dd>
+		{/if}
+		{#if voucher.signature}
+			<dt class="text-muted-foreground">{t.posting.signature}</dt>
+			<dd>{voucher.signature}</dd>
+		{/if}
+	{/if}
+{/snippet}
+
+{#if voucher?.posted}
+	<CorrectionDialog
+		bind:open={correctOpen}
+		companyId={params.company}
+		{voucher}
+		oncorrected={corrected}
+	/>
+{/if}
 
 <Dialog.Root bind:open={removeOpen}>
 	<Dialog.Content class="sm:max-w-md">

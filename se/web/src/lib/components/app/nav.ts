@@ -9,6 +9,7 @@ import FileStackIcon from '@lucide/svelte/icons/file-stack';
 import LandmarkIcon from '@lucide/svelte/icons/landmark';
 import LayoutDashboardIcon from '@lucide/svelte/icons/layout-dashboard';
 import ListTreeIcon from '@lucide/svelte/icons/list-tree';
+import LockIcon from '@lucide/svelte/icons/lock';
 import ScaleIcon from '@lucide/svelte/icons/scale';
 import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 import type { Component } from 'svelte';
@@ -63,6 +64,14 @@ export function destinations(company: string): Destination[] {
 			href: resolve('/c/[company]/templates', { company }),
 			icon: FileStackIcon,
 			permission: 'vouchers.read'
+		},
+		{
+			id: 'posting',
+			group: 'books',
+			label: (t) => t.nav.posting,
+			href: resolve('/c/[company]/posting', { company }),
+			icon: LockIcon,
+			permission: 'posting.lock'
 		},
 		{
 			id: 'ledger',

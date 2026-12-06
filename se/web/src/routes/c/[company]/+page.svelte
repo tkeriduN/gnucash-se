@@ -1,19 +1,55 @@
 <!--
 SPDX-License-Identifier: AGPL-3.0-or-later
 SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+The overview of a company: what it is, how far it is posted, what is
+waiting past its time limit, and the ways to what is done most.
 -->
 <script lang="ts">
+	import { resolve } from '$app/paths';
+	import { api, unwrap, type Schemas } from '#lib/api/client.js';
+	import * as Alert from '#lib/components/ui/alert/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { session } from '#lib/session.svelte.js';
+	import type { PageProps } from './$types';
+
+	let { params }: PageProps = $props();
 
 	const t = $derived(i18n.t);
 	const info = $derived(company.info);
+	const to = $derived({ company: params.company });
+
+	let status = $state<Schemas['LockStatus'] | null>(null);
+	const overdue = $derived(status ? status.overdue.cash + status.overdue.other : 0);
+
+	/* Read once for the company shown; without it the page is still whole. */
+	let readFor = '';
+	$effect(() => {
+		const id = params.company;
+		if (!company.info || readFor === id) return;
+		readFor = id;
+		unwrap(api.GET('/companies/{company}/lock', { params: { path: { company: id } } })).then(
+			(read) => (status = read),
+			() => (status = null)
+		);
+	});
 </script>
 
 {#if info}
 	<div class="mx-auto flex max-w-3xl flex-col gap-4">
 		<h1 class="text-xl font-semibold">{info.name}</h1>
+		{#if overdue > 0 && status}
+			<Alert.Root>
+				<Alert.Title>{t.posting.overdue}</Alert.Title>
+				<Alert.Description>
+					{t.posting.overdueCount(status.overdue.cash, status.overdue.other)}
+					{#if status.overdue.oldest}{t.posting.overdueOldest(status.overdue.oldest)}{/if}
+				</Alert.Description>
+			</Alert.Root>
+		{/if}
 		<Card.Root>
 			<Card.Content>
 				<dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
@@ -32,5 +68,26 @@ SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 				</dl>
 			</Card.Content>
 		</Card.Root>
+		<nav class="flex flex-wrap gap-2" aria-label={t.company.shortcuts}>
+			{#if session.can('vouchers.write')}
+				<Button href={resolve('/c/[company]/vouchers/new', to)}>{t.nav.newVoucher}</Button>
+			{/if}
+			{#if session.can('posting.lock')}
+				<Button variant="outline" href={resolve('/c/[company]/posting', to)}>
+					{t.nav.posting}
+				</Button>
+			{/if}
+			{#if session.can('reports.read')}
+				<Button variant="outline" href={resolve('/c/[company]/reports/ledger', to)}>
+					{t.nav.ledger}
+				</Button>
+				<Button variant="outline" href={resolve('/c/[company]/reports/balance', to)}>
+					{t.nav.balanceReport}
+				</Button>
+				<Button variant="outline" href={resolve('/c/[company]/reports/result', to)}>
+					{t.nav.resultReport}
+				</Button>
+			{/if}
+		</nav>
 	</div>
 {/if}
