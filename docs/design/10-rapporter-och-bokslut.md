@@ -228,6 +228,16 @@ visa resultatet före omföringen också efter att den är gjord.
 `listVouchers` får `text` (verifikationens text och radernas), `voucher` ("A 12" eller "12") och `amount`.
 Ett sökfält i verifikationslistan tolkar det skrivna som verifikationsnummer, belopp eller text.
 
+**Som byggt (gren `feat/voucher-search`).** `VoucherQuery.text` (skiftlägesokänsligt, i verifikationens text
+eller en rads), `.voucher` (serie och nummer, eller bara nummer för alla serier; fel form ger
+`voucher.number-invalid`) och `.amount` (en rad med det beloppet, debet eller kredit). De verkar
+tillsammans med de övriga urvalen. I klienten tolkar `src/lib/vouchers/search.ts` fältet: `#12` är nummer
+12 i vilken serie som helst; en serie och ett nummer (`A 12`, `A12`) är ett verifikationsnummer **bara om
+serien finns i företaget**, så att "Faktura 12" och "Februari 1" söks som text; bara siffror är ett belopp;
+allt annat är text. Under fältet står hur det skrivna tolkades. Sökningen ställs när fältet lämnas eller
+med Enter. (På vägen rättades länken till en verifikation i listan: dess upplästa namn innehöll inte den
+synliga texten, WCAG 2.5.3.)
+
 ## 6. Bokföra och rätta
 
 - **Bokför** (`…/posting`): bokfört till och med, försenade verifikationer, datum, planen (serie, period,

@@ -21,9 +21,10 @@ The vouchers, the latest first, a page at a time.
 	import { company } from '#lib/company.svelte.js';
 	import { parseDateInput, today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
-	import { formatAmount, fromApi, sum, zero } from '#lib/money.js';
+	import { formatAmount, formatApi, fromApi, sum, zero } from '#lib/money.js';
 	import { session } from '#lib/session.svelte.js';
 	import { loadBooks, type Books } from '#lib/vouchers/books.js';
+	import { parseSearch } from '#lib/vouchers/search.js';
 	import type { PageProps } from './$types';
 
 	type Voucher = Schemas['Voucher'];
@@ -48,8 +49,26 @@ The vouchers, the latest first, a page at a time.
 	let series = $state('');
 	let status = $state<'' | 'draft' | 'posted'>('');
 	let account = $state('');
+	/* The search is asked for when it has been typed, not at every key. */
+	let search = $state('');
+	let typing = $state('');
 	const filtered = $derived(
-		from !== '' || to !== '' || series !== '' || status !== '' || account !== ''
+		from !== '' || to !== '' || series !== '' || status !== '' || account !== '' || search !== ''
+	);
+	const searched = $derived(
+		parseSearch(
+			search,
+			(books?.series ?? []).map((one) => one.code)
+		)
+	);
+	const searchedAs = $derived(
+		searched.voucher
+			? l.searchedVoucher(searched.voucher)
+			: searched.amount
+				? l.searchedAmount(formatApi(searched.amount, { language: i18n.language }))
+				: searched.text
+					? l.searchedText(searched.text)
+					: ''
 	);
 
 	const accounts = $derived(
@@ -90,6 +109,7 @@ The vouchers, the latest first, a page at a time.
 							...(series ? { series } : {}),
 							...(status ? { posted: status === 'posted' } : {}),
 							...(account ? { account } : {}),
+							...searched,
 							...(more && next ? { after: next } : {})
 						}
 					}
@@ -119,14 +139,16 @@ The vouchers, the latest first, a page at a time.
 	/* Asked again whenever the selection changes (and for nothing else
 	 * that the asking itself reads or writes). */
 	$effect(() => {
-		void [from, to, series, status, account];
+		void [from, to, series, status, account, search];
 		untrack(() => void load(false));
 	});
 
 	const href = (voucher: Voucher) =>
 		resolve('/c/[company]/vouchers/[voucher]', { company: params.company, voucher: voucher.id });
+	/* What the link to a voucher is called: its number or its date, and the
+	 * text that the link shows, so that the two say the same. */
 	const label = (voucher: Voucher) =>
-		voucher.voucher ? voucher.voucher : `${voucher.date} ${voucher.text}`.trim();
+		`${voucher.voucher ?? voucher.date} ${voucher.text || '–'}`.trim();
 </script>
 
 <svelte:head><title>{v.title} – {company.info?.name ?? t.app.name}</title></svelte:head>
@@ -142,7 +164,30 @@ The vouchers, the latest first, a page at a time.
 		{/if}
 	</div>
 
-	<search class="flex flex-wrap items-end gap-3">
+	<search class="flex flex-wrap items-start gap-3">
+		<form
+			class="flex flex-col gap-1.5"
+			onsubmit={(event) => {
+				event.preventDefault();
+				search = typing.trim();
+			}}
+		>
+			<Label for="list-search">{l.search}</Label>
+			<Input
+				id="list-search"
+				type="search"
+				class="w-64"
+				autocomplete="off"
+				spellcheck="false"
+				placeholder={l.searchPlaceholder}
+				aria-describedby="list-search-help"
+				bind:value={typing}
+				onchange={() => (search = typing.trim())}
+			/>
+			<p id="list-search-help" class="max-w-64 text-xs text-muted-foreground">
+				{searchedAs || l.searchHelp}
+			</p>
+		</form>
 		<div class="flex flex-col gap-1.5">
 			<Label for="list-from">{l.from}</Label>
 			<Input
