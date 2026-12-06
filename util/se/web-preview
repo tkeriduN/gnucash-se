@@ -21,7 +21,9 @@
 # ((cd se/web && npm ci && npm run build)).
 #
 # Miljövariabler:
-#   WEB_PREVIEW_PORT  porten (standard: 8743)
+#   WEB_PREVIEW_PORT   porten (standard: 8743)
+#   WEB_PREVIEW_CHART  kontoplansmall för ett nytt provföretag (standard:
+#                      bas-2026-ab-k2; "-" ger en tom kontoplan)
 #   FUTURE_BUILD      byggkatalog under .build/ (standard: future)
 set -eu
 
@@ -31,6 +33,7 @@ port=${WEB_PREVIEW_PORT:-8743}
 build="$src/.build/${FUTURE_BUILD:-future}"
 data="$src/.build/web-preview"
 name=gcse-web-preview
+chart=${WEB_PREVIEW_CHART:-bas-2026-ab-k2}
 
 case "${1:-start}" in
 start)
@@ -49,12 +52,17 @@ start)
         -e GCSE_STORAGE_URI="sqlite3://$data/book.gnucash" \
         "${WEB_IMAGE:-localhost/gnucash-future-web:ubuntu26.04}" sh -c '
             set -e
-            [ -f "$2/book.gnucash" ] ||
-                "$1/bin/gcse-server" create --name "Provbolaget AB" \
-                    --organisation-number 556000-0000 > /dev/null
+            [ "$4" = - ] || set -- "$1" "$2" "$3" --chart "$4"
+            [ "$4" != - ] || set -- "$1" "$2" "$3"
+            build=$1 data=$2 port=$3
+            shift 3
+            [ -f "$data/book.gnucash" ] ||
+                "$build/bin/gcse-server" create --name "Provbolaget AB" \
+                    --organisation-number 556000-0000 "$@" > /dev/null
+            set -- "$build" "$data" "$port"
             exec "$1/bin/gcse-server" serve --listen "127.0.0.1:$3" \
                 --connection-file "$2/connection.json" --web-root build --break-lock
-        ' sh "$build" "$data" "$port"
+        ' sh "$build" "$data" "$port" "$chart"
     ;;
 url)
     exec podman exec "$name" "$build/bin/gcse" \
