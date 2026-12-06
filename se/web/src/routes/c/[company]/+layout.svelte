@@ -3,7 +3,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 -->
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import AppShell from '#lib/components/app/app-shell.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { company } from '#lib/company.svelte.js';
@@ -14,9 +14,15 @@ SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 	const t = $derived(i18n.t);
 
+	/* When the company of the address changes, and only then: opening the
+	 * company reads what is known of it and writes it anew, and an effect
+	 * that followed that would open it again without end. */
 	$effect(() => {
-		void company.open(params.company);
-		void company.aboutServer();
+		const id = params.company;
+		untrack(() => {
+			void company.open(id);
+			void company.aboutServer();
+		});
 	});
 	onDestroy(() => company.close());
 </script>
