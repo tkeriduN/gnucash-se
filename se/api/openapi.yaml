@@ -389,6 +389,13 @@ paths:
             `asc` (the default) is the earliest first, `desc` the latest
             first. A cursor goes on in the order it was given in.
           schema: { enum: [asc, desc] }
+        - name: sort
+          in: query
+          description: >
+            `date` (the default) is by date and, within a date, in the order
+            the vouchers were entered. `entered` is the order of entry
+            alone, whatever the dates: the order of the journal.
+          schema: { enum: [date, entered] }
         - { name: from, in: query, schema: { $ref: "#/components/schemas/Date" }, description: The first date. }
         - { name: to, in: query, schema: { $ref: "#/components/schemas/Date" }, description: The last date. }
         - { name: series, in: query, schema: { $ref: "#/components/schemas/SeriesCode" } }
@@ -780,6 +787,7 @@ paths:
       parameters:
         - { name: from, in: query, required: true, schema: { $ref: "#/components/schemas/Date" } }
         - { name: to, in: query, required: true, schema: { $ref: "#/components/schemas/Date" } }
+        - $ref: "#/components/parameters/postedOnly"
       responses:
         "200":
           description: The trial balance.
@@ -799,6 +807,7 @@ paths:
         - { name: account, in: query, required: true, schema: { $ref: "#/components/schemas/Id" } }
         - { name: from, in: query, required: true, schema: { $ref: "#/components/schemas/Date" } }
         - { name: to, in: query, required: true, schema: { $ref: "#/components/schemas/Date" } }
+        - $ref: "#/components/parameters/postedOnly"
         - $ref: "#/components/parameters/limit"
         - $ref: "#/components/parameters/after"
       responses:
@@ -807,6 +816,32 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Ledger" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/reports/general-ledger:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [reports]
+      operationId: getGeneralLedger
+      summary: The whole ledger for a period, account by account
+      description: >
+        Every account that has a balance or an entry in the period, in the
+        order of the chart, each with its opening balance, its lines and
+        its closing balance. `limit` counts lines over the accounts of a
+        page; an account whose lines do not fit goes on on the next page.
+      parameters:
+        - { name: from, in: query, required: true, schema: { $ref: "#/components/schemas/Date" } }
+        - { name: to, in: query, required: true, schema: { $ref: "#/components/schemas/Date" } }
+        - $ref: "#/components/parameters/postedOnly"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/after"
+      responses:
+        "200":
+          description: One page of the general ledger.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GeneralLedger" }
         default: { $ref: "#/components/responses/Problem" }
 
   /companies/{company}/events:
@@ -868,6 +903,13 @@ components:
       required: true
       description: The key of a fiscal year.
       schema: { type: string, minLength: 1, maxLength: 16 }
+    postedOnly:
+      name: posted
+      in: query
+      description: >
+        `true` leaves out the vouchers that are not posted. Without it, and
+        with `false`, everything that is entered counts.
+      schema: { type: boolean }
     limit:
       name: limit
       in: query
@@ -1540,27 +1582,71 @@ components:
 
     LedgerLine:
       type: object
-      required: [voucher_id, date, text, amount, balance]
+      required: [voucher_id, date, text, amount, balance, series, sequence, entered_at, posted, counter_accounts]
       additionalProperties: false
       properties:
         voucher_id: { $ref: "#/components/schemas/Id" }
         voucher: { type: string, description: "E.g. `A 12`; absent for one that is not posted." }
+        series: { $ref: "#/components/schemas/SeriesCode" }
+        number: { type: integer, minimum: 1, description: The number in the series, once posted. }
+        sequence: { type: integer, description: The voucher's place in the order of entry. }
+        entered_at: { $ref: "#/components/schemas/Time" }
+        posted: { type: boolean }
         date: { $ref: "#/components/schemas/Date" }
-        text: { type: string }
+        text: { type: string, description: "The text of the line, or else the voucher's." }
+        counter_accounts:
+          type: array
+          description: The numbers of the other accounts of the voucher.
+          items: { type: string }
         amount: { $ref: "#/components/schemas/Amount" }
+        foreign_amount:
+          $ref: "#/components/schemas/Amount"
+          description: On an account in another currency, the amount in that currency.
         balance: { $ref: "#/components/schemas/Amount", description: The account's balance after this line. }
 
     Ledger:
       type: object
-      required: [account, from, to, opening, closing, lines]
+      required: [account, from, to, opening, debit, credit, closing, lines]
       additionalProperties: false
       properties:
         account: { $ref: "#/components/schemas/Account" }
         from: { $ref: "#/components/schemas/Date" }
         to: { $ref: "#/components/schemas/Date" }
         opening: { $ref: "#/components/schemas/Amount", description: For the whole period. }
+        debit: { $ref: "#/components/schemas/Amount", description: The debits of the whole period. }
+        credit: { $ref: "#/components/schemas/Amount", description: "The credits of the whole period, as a positive number." }
         closing: { $ref: "#/components/schemas/Amount", description: For the whole period. }
         lines:
           type: array
           items: { $ref: "#/components/schemas/LedgerLine" }
+        next: { type: string }
+
+    LedgerSection:
+      type: object
+      description: One account of the general ledger; its sums are for the whole period.
+      required: [account, opening, debit, credit, closing, lines]
+      additionalProperties: false
+      properties:
+        account: { $ref: "#/components/schemas/Account" }
+        opening: { $ref: "#/components/schemas/Amount" }
+        debit: { $ref: "#/components/schemas/Amount" }
+        credit: { $ref: "#/components/schemas/Amount" }
+        closing: { $ref: "#/components/schemas/Amount" }
+        lines:
+          type: array
+          items: { $ref: "#/components/schemas/LedgerLine" }
+        continued: { type: boolean, description: The first lines of the account were on the page before. }
+        more: { type: boolean, description: The lines of the account go on on the next page. }
+
+    GeneralLedger:
+      type: object
+      required: [from, to, currency, accounts]
+      additionalProperties: false
+      properties:
+        from: { $ref: "#/components/schemas/Date" }
+        to: { $ref: "#/components/schemas/Date" }
+        currency: { type: string }
+        accounts:
+          type: array
+          items: { $ref: "#/components/schemas/LedgerSection" }
         next: { type: string }

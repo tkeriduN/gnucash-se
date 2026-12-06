@@ -549,6 +549,19 @@ limit_of (const Context& context, int fallback)
     return value;
 }
 
+/* "posted" on a report: true leaves out the vouchers that are not posted;
+ * nothing if it is neither true nor false. */
+std::optional<bool>
+posted_only (const Context& context)
+{
+    auto text {query (context, "posted")};
+    if (text.empty () || text == "false")
+        return false;
+    if (text == "true")
+        return true;
+    return std::nullopt;
+}
+
 /* The date that stands for a fiscal year in the command layer: its
  * first day. */
 gcse::Result<std::string>
@@ -564,7 +577,7 @@ year_start (gcse::Company& company, const std::string& key)
         gcse::Error {"fiscal-year.not-found", "There is no such fiscal year.", ""});
 }
 
-const std::array<Route, 42> routes_table {{
+const std::array<Route, 43> routes_table {{
     {"GET", "/health", "getHealth", Permission::None, false, false, false,
      nullptr},
     {"GET", "/server", "getServer", Permission::None, false, false, false,
@@ -781,6 +794,11 @@ const std::array<Route, 42> routes_table {{
              wanted.descending = true;
          else if (!order.empty () && order != "asc")
              return bad_query ("order", "asc or desc is expected.");
+         auto sort {query (context, "sort")};
+         if (sort == "entered")
+             wanted.by_entry = true;
+         else if (!sort.empty () && sort != "date")
+             return bad_query ("sort", "date or entered is expected.");
          auto limit {limit_of (context, 100)};
          if (!limit)
              return bad_query ("limit", "A number from 1 to 1000 is expected.");
@@ -1102,8 +1120,11 @@ const std::array<Route, 42> routes_table {{
              return bad_query ("from", "The first date is needed.");
          if (to.empty ())
              return bad_query ("to", "The last date is needed.");
-         return [from, to] (gcse::Company& company)
-         { return answer (company.trial_balance (from, to)); };
+         auto posted {posted_only (context)};
+         if (!posted)
+             return bad_query ("posted", "true or false is expected.");
+         return [from, to, posted = *posted] (gcse::Company& company)
+         { return answer (company.trial_balance (from, to, posted)); };
      }},
     {"GET", "/companies/{company}/reports/ledger", "getLedger",
      Permission::ReportsRead, false, false, false,
@@ -1124,8 +1145,35 @@ const std::array<Route, 42> routes_table {{
          if (!limit)
              return bad_query ("limit", "A number from 1 to 1000 is expected.");
          wanted.limit = *limit;
+         auto posted {posted_only (context)};
+         if (!posted)
+             return bad_query ("posted", "true or false is expected.");
+         wanted.posted_only = *posted;
          return [wanted] (gcse::Company& company)
          { return answer (company.ledger (wanted)); };
+     }},
+    {"GET", "/companies/{company}/reports/general-ledger", "getGeneralLedger",
+     Permission::ReportsRead, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         gcse::GeneralLedgerQuery wanted;
+         wanted.from = query (context, "from");
+         wanted.to = query (context, "to");
+         wanted.after = query (context, "after");
+         if (wanted.from.empty ())
+             return bad_query ("from", "The first date is needed.");
+         if (wanted.to.empty ())
+             return bad_query ("to", "The last date is needed.");
+         auto limit {limit_of (context, 500)};
+         if (!limit)
+             return bad_query ("limit", "A number from 1 to 1000 is expected.");
+         wanted.limit = *limit;
+         auto posted {posted_only (context)};
+         if (!posted)
+             return bad_query ("posted", "true or false is expected.");
+         wanted.posted_only = *posted;
+         return [wanted] (gcse::Company& company)
+         { return answer (company.general_ledger (wanted)); };
      }},
 
     {"GET", "/companies/{company}/events", "streamEvents",

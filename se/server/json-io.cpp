@@ -425,26 +425,76 @@ to_json (const gcse::TrialBalance& balance)
             {"credit", balance.credit}};
 }
 
-json::object
-to_json (const gcse::Ledger& ledger)
+namespace
 {
-    json::array lines;
-    for (const auto& line : ledger.lines)
+
+json::array
+ledger_lines (const std::vector<gcse::LedgerLine>& lines)
+{
+    json::array array;
+    for (const auto& line : lines)
     {
+        json::array counter;
+        for (const auto& number : line.counter_accounts)
+            counter.emplace_back (number);
         json::object object {{"voucher_id", line.voucher_id},
                              {"date", line.date},
                              {"text", line.text},
                              {"amount", line.amount},
-                             {"balance", line.balance}};
+                             {"balance", line.balance},
+                             {"series", line.series},
+                             {"sequence", line.sequence},
+                             {"entered_at", rfc3339 (line.entered)},
+                             {"posted", line.posted},
+                             {"counter_accounts", std::move (counter)}};
         put (object, "voucher", line.voucher);
-        lines.push_back (std::move (object));
+        if (line.number > 0)
+            object["number"] = line.number;
+        put (object, "foreign_amount", line.foreign_amount);
+        array.push_back (std::move (object));
     }
+    return array;
+}
+
+} // namespace
+
+json::object
+to_json (const gcse::Ledger& ledger)
+{
     json::object object {{"account", to_json (ledger.account)},
                          {"from", ledger.from},
                          {"to", ledger.to},
                          {"opening", ledger.opening},
+                         {"debit", ledger.debit},
+                         {"credit", ledger.credit},
                          {"closing", ledger.closing},
-                         {"lines", std::move (lines)}};
+                         {"lines", ledger_lines (ledger.lines)}};
+    put (object, "next", ledger.next);
+    return object;
+}
+
+json::object
+to_json (const gcse::GeneralLedger& ledger)
+{
+    json::array accounts;
+    for (const auto& section : ledger.accounts)
+    {
+        json::object object {{"account", to_json (section.account)},
+                             {"opening", section.opening},
+                             {"debit", section.debit},
+                             {"credit", section.credit},
+                             {"closing", section.closing},
+                             {"lines", ledger_lines (section.lines)}};
+        if (section.continued)
+            object["continued"] = true;
+        if (section.more)
+            object["more"] = true;
+        accounts.push_back (std::move (object));
+    }
+    json::object object {{"from", ledger.from},
+                         {"to", ledger.to},
+                         {"currency", ledger.currency},
+                         {"accounts", std::move (accounts)}};
     put (object, "next", ledger.next);
     return object;
 }

@@ -388,10 +388,31 @@ def scenario(host, client):
     assert call("POST", "/verify", expect=200).json == {"issues": []}
     balance = get("/reports/trial-balance?from=2025-01-01&to=2025-12-31")
     assert balance.json["debit"] == balance.json["credit"]
+    posted = get("/reports/trial-balance?from=2025-01-01&to=2025-12-31&posted=true")
+    assert posted.json["debit"] == posted.json["credit"]
+    get("/reports/trial-balance?from=2025-01-01&to=2025-12-31&posted=perhaps", expect=400)
     ledger = get(f"/reports/ledger?account={accounts['1930']}&from=2025-01-01&to=2025-12-31&limit=2")
     get(f"/reports/ledger?account={accounts['1930']}&from=2025-01-01&to=2025-12-31&limit=2"
         f"&after={ledger.json['next']}")
-    get(f"/reports/ledger?account={changed.json['id']}&from=2025-01-01&to=2025-12-31")
+    foreign_ledger = get(f"/reports/ledger?account={changed.json['id']}&from=2025-01-01&to=2025-12-31"
+                         "&posted=true")
+    assert foreign_ledger.json["lines"][0]["foreign_amount"] == "100.00"
+    assert foreign_ledger.json["lines"][0]["counter_accounts"] == ["1930"]
+    assert ledger.json["lines"][0]["voucher"] == "A 1"
+    # The whole ledger, a page at a time, to what the trial balance says.
+    closing, after = {}, ""
+    for _ in range(50):
+        page = get("/reports/general-ledger?from=2025-01-01&to=2025-12-31&limit=3&posted=false" + after)
+        for section in page.json["accounts"]:
+            closing[section["account"]["number"]] = section["closing"]
+        if "next" not in page.json:
+            break
+        after = f"&after={page.json['next']}"
+    assert closing == {row["number"]: row["closing"] for row in balance.json["rows"]}, closing
+    # The journal: the vouchers in the order they were entered.
+    journal = get("/vouchers?sort=entered&limit=1000").json["items"]
+    assert [voucher["sequence"] for voucher in journal] == sorted(voucher["sequence"] for voucher in journal)
+    get("/vouchers?sort=backwards", expect=400)
 
     # The stream of events.
     stream = host.events()

@@ -265,6 +265,10 @@ struct VoucherQuery
     int limit = 100;
     std::string after;       ///< The cursor from the page before.
     bool descending = false; ///< The latest first; the cursor goes on that way.
+    /** In the order the vouchers were entered, whatever their dates: the
+     *  order of the journal ("grundbok"). Otherwise by date and then in
+     *  the order of entry. */
+    bool by_entry = false;
 };
 
 /* --- Voucher templates ------------------------------------------------ */
@@ -411,6 +415,9 @@ struct TrialBalance
     std::string credit;
 };
 
+/** One entry on an account, with what the law asks of an entry in the
+ *  ledger: its voucher, its place in the order of entry, and what it was
+ *  entered against. */
 struct LedgerLine
 {
     std::string voucher_id;
@@ -419,6 +426,15 @@ struct LedgerLine
     std::string text;
     std::string amount;
     std::string balance;     ///< The account's balance after this line.
+    std::string series;
+    int64_t number;          ///< The number in the series; 0 until posted.
+    int64_t sequence;        ///< The voucher's place in the order of entry.
+    int64_t entered;         ///< When the voucher was first saved.
+    bool posted;
+    /** The numbers of the other accounts of the voucher, in its order. */
+    std::vector<std::string> counter_accounts;
+    /** On an account in another currency: the amount in that currency. */
+    std::string foreign_amount;
 };
 
 struct LedgerQuery
@@ -428,11 +444,12 @@ struct LedgerQuery
     std::string to;
     int limit = 500;
     std::string after;       ///< The cursor from the page before.
+    bool posted_only = false; ///< Leave out vouchers that are not posted.
 };
 
-/** One page of an account's ledger for a period. @a opening and
- *  @a closing are for the whole period; each line carries the balance
- *  after it, whichever page it is on. */
+/** One page of an account's ledger for a period. @a opening, @a debit,
+ *  @a credit and @a closing are for the whole period; each line carries
+ *  the balance after it, whichever page it is on. */
 struct Ledger
 {
     Account account;
@@ -442,6 +459,44 @@ struct Ledger
     std::string closing;
     std::vector<LedgerLine> lines;
     std::string next;        ///< The cursor for the next page; empty at the end.
+    std::string debit;       ///< The period's debits.
+    std::string credit;      ///< The period's credits, as a positive number.
+};
+
+struct GeneralLedgerQuery
+{
+    std::string from;
+    std::string to;
+    int limit = 500;         ///< Lines in all, over the accounts of the page.
+    std::string after;
+    bool posted_only = false;
+};
+
+/** One account of the general ledger. Its sums are for the whole period.
+ *  Where the lines of an account do not fit on a page, @a more says that
+ *  they go on on the next one, and there @a continued says that the
+ *  first of them were on the page before. */
+struct LedgerSection
+{
+    Account account;
+    std::string opening;
+    std::string debit;
+    std::string credit;
+    std::string closing;
+    std::vector<LedgerLine> lines;
+    bool continued;
+    bool more;
+};
+
+/** The whole ledger ("huvudbok") for a period: every account that has a
+ *  balance or an entry, in the order of the chart, a page at a time. */
+struct GeneralLedger
+{
+    std::string from;
+    std::string to;
+    std::string currency;
+    std::vector<LedgerSection> accounts;
+    std::string next;
 };
 
 /* --- The company's books ---------------------------------------------- */
@@ -544,9 +599,12 @@ public:
      *  time. */
     Result<std::vector<Issue>> verify ();
 
+    /** With @a posted_only, vouchers that are not posted are left out. */
     Result<TrialBalance> trial_balance (const std::string& from,
-                                        const std::string& to) const;
+                                        const std::string& to,
+                                        bool posted_only = false) const;
     Result<Ledger> ledger (const LedgerQuery& query) const;
+    Result<GeneralLedger> general_ledger (const GeneralLedgerQuery& query) const;
 
 private:
     struct Impl;
