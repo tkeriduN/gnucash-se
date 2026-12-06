@@ -63,6 +63,22 @@ beteende.
 | `libgnucash/engine/Transaction.cpp` | `xaccTransSetDatePostedGDate()` öppnar och stänger en redigeringsomgång runt hela funktionen | Funktionen skrev datumet till KVP (`date-posted`) *före* `xaccTransBeginEdit()`. Kopian som en återställning utgår från hade då redan det nya datumet, så ett nekat datumbyte låg kvar i KVP. Det är ett fel även utan SE | Liten: två rader. Kan försvinna om upstream rättar samma sak | 2026-11-26 |
 | `libgnucash/engine/qofsession.h`, `qofsession.cpp` | `qof_session_load_in_progress()` och en räknare runt de två anropen av `m_backend->load()` | En backend som läser in en bok skapar transaktionerna genom samma `Begin/CommitEdit` som en redigering. Vakten måste kunna skilja inläsning från redigering | Liten: räknaren rör inget annat | 2026-11-26 |
 
+## Plockat ur upstream i förväg
+
+Ändringar som upstream har gjort (eller Isak har gjort för upstream) men som inte har nått `upstream/future`
+än. De är inplockade commit för commit (`git cherry-pick -x`) och försvinner ur den här listan när en synk
+för in samma ändringar; är filerna då oförändrade går synken rent ihop.
+
+| Commit här | Ursprung | Innehåll | Sedan |
+|---|---|---|---|
+| `9465b30375`, `356ca1e65c`, `96e1cb6104` | `upstream/stable` `4a7b4d3c86`, `92350988b0`, `f0a06d4ff3` | Rättningar i de svenska kontomallarna (`bas_2019_k1`, `acctchrt_common`) | 2026-12-06 |
+| `af918f8818`, `cafe52ad83` | `upstream/stable` `8ac38c66cf`, `9219fd3536` | Mall-laddaren (`io-example-account.cpp`): läser inte förbi buffertens slut, och hoppar över en mall som inte går att läsa i stället för att ge upp hela katalogen. Testdelen av den andra commiten (`gtest-load-example-account.cpp`) är utelämnad: filen finns inte i `future`, där testet fortfarande heter `test-load-example-account.cpp` | 2026-12-06 |
+| `7259527665` | `4c567632d8` på grenen `feat/sv-se-bas-2026-templates` i upstreamspårets klon (inte i upstream än) | Kontomallarna BAS 2026: `bas_2026.gnucash-xea` (hela kontoplanen), `bas_2026_ab_k2.gnucash-xea` (aktiebolag, K2) och `bas_2026_ef.gnucash-xea` (enskild firma), och raderna för dem i `data/accounts/sv_SE/CMakeLists.txt` | 2026-12-06 |
+
+Inte plockad: `140aa9088e` (kontomatchningen i `gnc-account-merge.c`, #2380). Den ändrar också
+`gnucash/gnome/assistant-hierarchy.cpp`, som forken håller identisk med upstream, och forken slår inte ihop
+kontoträd: en kontoplansmall läses in i en tom kontoplan (design 10).
+
 ## Borttaget 2026-11-27
 
 När GTK-programmet togs ur bygget återställdes alla krokar under `gnucash/` till upstreams innehåll:

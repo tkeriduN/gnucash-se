@@ -279,7 +279,7 @@ WCAG 2.2 AA, tangentbordet först (kommandopalett, registrering utan mus).
 | Lås och numrering | Periodlåsning (ingen "Bokför direkt"); en serie per räkenskapsår som standard |
 | Myndigheter | SE skriver filer (SIE, eSKD-XML, SRU) som laddas upp i myndighetens e-tjänst. Ingen nätverkskod mot Skatteverket. Ändrat 2026-11-27 för Bolagsverket: steg 21 |
 | AI-märkning | Trailern `Assisted-by: Claude Code` i commits. Inget krav på `Signed-off-by` |
-| BAS-data | Kontonamn ur BAS filer läggs inte in innan rättighetsfrågan är utredd |
+| BAS-data | Ändrat 2026-12-06: BAS-kontoplanen används. Att använda kontoplanen är tillåtet; det är BAS egen leverans i JSON-format som är licensbelagd, och den används inte. Kontomallarna för BAS 2026 (hela, aktiebolag K2, enskild firma) är förval när ett företag läggs upp, och rapportuppställningarna för BAS är data som hör till kontoplanen (steg 5b, design 10) |
 
 ## 12. Avgränsning mot upstreamarbetet
 
@@ -290,8 +290,8 @@ byggs inte här.
 | Område | Upstreamspåret | Forken |
 |---|---|---|
 | Lås, numrering, rättelse, behandlingshistorik, räkenskapsår | Avvisat av upstream 2026-11-26, respektive inget arbete | Byggt här |
-| Rättningar av sv_SE-mallarna och mall-laddaren, BAS 2026-kontomallar | Pågår respektive planerat | Kommer via synk (datafiler och motorkod) |
-| Kontomatchning när kontoträd slås ihop | Buggfix planerad | Kommer via synk om den ligger i motorn |
+| Rättningar av sv_SE-mallarna och mall-laddaren, BAS 2026-kontomallar | Rättningarna är mergade i upstreams `stable`; BAS 2026-mallarna är inte skickade än | Inplockade i förväg 2026-12-06 ([avvikelser](avvikelser-mot-upstream.md), "Plockat ur upstream i förväg"); kommer annars via synk |
+| Kontomatchning när kontoträd slås ihop | Mergad i upstreams `stable` (#2380) | Kommer via synk; behövs inte här, där en mall läses in i en tom kontoplan |
 | SIE-export och -import | Planerat upstream (mot 6.0) | Byggs här genom API:t (import steg 9, export steg 12). Upstreams kod väntas hamna i GTK-programmet, som inte byggs här; hamnar tolkningen i motorn kan den återanvändas |
 | Redovisningskoder per konto | Skjutet till efter 6.0 | Egna `se/`-nycklar nu (steg 8); upstreams lösning mappas in om den kommer |
 | Moms: rapport och eSKD-fil | Inget beslutat | Byggs här (steg 8) |
