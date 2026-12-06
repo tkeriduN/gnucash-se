@@ -16,6 +16,8 @@ target_include_directories (gcse-core
     ${CMAKE_BINARY_DIR}/common # for config.h
     ${CMAKE_SOURCE_DIR}/common # for platform.h
 )
-target_link_libraries (gcse-core PRIVATE gnc-engine gnc-core-utils PkgConfig::GLIB2)
+# gnc-backend-xml-utils has the reader of account templates.
+target_link_libraries (gcse-core PRIVATE
+  gnc-engine gnc-core-utils gnc-backend-xml-utils PkgConfig::GLIB2)
 
 add_subdirectory (test)

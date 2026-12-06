@@ -32542,3 +32542,12 @@ msgstr "Konteringsmallen ”%s” ändrades."
 #, c-format
 msgid "The voucher template \"%s\" was removed."
 msgstr "Konteringsmallen ”%s” togs bort."
+
+#. Translators: the first %s is the name of a template for a chart of accounts, the second a checksum of its file.
+#, c-format
+msgid "The chart of accounts was read from the template %s (SHA-256 %s): %d accounts."
+msgstr "Kontoplanen lästes in från mallen %s (SHA-256 %s): %d konton."
+
+#, c-format
+msgid "Not read, as their numbers were already used: %s."
+msgstr "Inte inlästa, eftersom numren redan var använda: %s."

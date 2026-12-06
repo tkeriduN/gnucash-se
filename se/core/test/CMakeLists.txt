@@ -12,3 +12,10 @@ if (WITH_SQL)
   gnc_add_test (test-gcse-core test-gcse-core.cpp
     test_gcse_core_INCLUDES test_gcse_core_LIBS)
 endif()
+
+# Two small account templates for the tests, where the engine looks for
+# templates in the build tree. They are not installed.
+foreach (chart chart-test.gnucash-xea chart-bad.gnucash-xea)
+  configure_file (data/${chart}
+    ${DATADIR_BUILD}/gnucash/accounts/se-test/${chart} COPYONLY)
+endforeach()

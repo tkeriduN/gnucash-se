@@ -23,6 +23,7 @@
 #include <gnc-commodity.h>
 #include <gnc-date.h>
 #include <gnc-engine.h>
+#include <io-example-account.h>
 #include <gnc-path.h>
 #include <gnc-session.h>
 #include <qof.h>
@@ -36,7 +37,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <functional>
+#include <set>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 
 namespace gcse
@@ -449,7 +453,121 @@ start_engine ()
     xaccLogDisable ();
 }
 
+/* --- A chart of accounts from a template ------------------------------ */
+
+/* A template as the engine's own reader gives it: accounts in a book of
+ * their own. */
+struct TemplateFile
+{
+    /* What to read, parents before their children. */
+    struct Planned
+    {
+        const ::Account* from;
+        const ::Account* parent;
+    };
+
+    GncExampleAccount* example {};
+    std::string checksum; /* SHA-256 of the file. */
+    std::vector<Planned> plan;
+    std::vector<std::string> skipped; /* Numbers that were there twice. */
+
+    TemplateFile () = default;
+    ~TemplateFile ()
+    {
+        if (example)
+            gnc_destroy_example_account (example);
+    }
+    TemplateFile (const TemplateFile&) = delete;
+    TemplateFile& operator= (const TemplateFile&) = delete;
+};
+
+Result<std::unique_ptr<TemplateFile>>
+read_template (const ChartSource& source)
+{
+    /* A path below the directory of templates, and nowhere else. */
+    if (source.file.empty () || source.file.front () == '/' ||
+        source.file.find ("..") != std::string::npos)
+        return refuse ("chart.template-unreadable",
+                       "The template is not among the account templates.");
+    auto directory {gnc_path_get_accountsdir ()};
+    auto built {g_build_filename (directory, source.file.c_str (), nullptr)};
+    std::string path {built};
+    g_free (built);
+    g_free (directory);
+
+    auto file {std::make_unique<TemplateFile> ()};
+    gchar* contents = nullptr;
+    gsize length = 0;
+    if (!g_file_get_contents (path.c_str (), &contents, &length, nullptr))
+        return refuse ("chart.template-unreadable",
+                       "The template " + source.file + " cannot be read.");
+    auto sum {g_compute_checksum_for_data (
+        G_CHECKSUM_SHA256, reinterpret_cast<const guchar*> (contents), length)};
+    file->checksum = sum;
+    g_free (sum);
+    g_free (contents);
+
+    file->example = gnc_read_example_account (path.c_str ());
+    /* The reader turns the engine's transaction log on again. */
+    xaccLogDisable ();
+    if (!file->example || !file->example->root)
+        return refuse ("chart.template-unreadable",
+                       "The template " + source.file + " is not an account "
+                       "template.");
+
+    /* An account number is one account's here: of two accounts with the
+     * same number the first is read. */
+    std::set<std::string> numbers;
+    std::optional<Error> wrong;
+    std::function<void (const ::Account*)> walk {
+        [&] (const ::Account* parent)
+        {
+            auto children {gnc_account_get_children_sorted (parent)};
+            for (auto node = children; node && !wrong; node = node->next)
+            {
+                auto child {static_cast<const ::Account*> (node->data)};
+                auto number {text (xaccAccountGetCode (child))};
+                if (type_name (xaccAccountGetType (child)) == "other" ||
+                    text (xaccAccountGetName (child)).empty ())
+                {
+                    wrong = Error {"chart.template-invalid",
+                                   "The template has an account of a kind "
+                                   "that is not kept here, or one without a "
+                                   "name (" + number + ").", ""};
+                    break;
+                }
+                if (!number.empty () && !numbers.insert (number).second)
+                {
+                    if (gnc_account_n_children (child) > 0)
+                        wrong = Error {"chart.template-invalid",
+                                       "The template has two headings "
+                                       "numbered " + number + ".", ""};
+                    file->skipped.push_back (number);
+                    continue;
+                }
+                file->plan.push_back ({child, parent});
+                walk (child);
+            }
+            g_list_free (children);
+        }};
+    walk (file->example->root);
+    if (wrong)
+        return std::unexpected (*wrong);
+    if (file->plan.empty ())
+        return refuse ("chart.template-invalid", "The template has no accounts.");
+    return file;
+}
+
 } // namespace
+
+std::string
+data_directory ()
+{
+    auto directory {gnc_path_get_pkgdatadir ()};
+    std::string result {directory};
+    g_free (directory);
+    return result;
+}
 
 /* --- The process ------------------------------------------------------ */
 
@@ -948,6 +1066,63 @@ struct Company::Impl
         return false;
     }
 
+    /* The accounts of a template, into a chart that has none. */
+    Result<ChartLoaded> load_template (const TemplateFile& file,
+                                       const ChartSource& source)
+    {
+        if (gnc_account_n_descendants (root ()) > 0)
+            return refuse ("chart.not-empty",
+                           "The company already has accounts.");
+
+        ChartLoaded loaded {source.id, static_cast<int> (file.plan.size ()),
+                            file.skipped};
+
+        return run ([&] () -> Result<ChartLoaded> {
+            /* One entry in the processing history for all of them. */
+            gnc_se_history_hold (book);
+            std::unordered_map<const ::Account*, ::Account*> made;
+            for (const auto& one : file.plan)
+            {
+                auto found {made.find (one.parent)};
+                auto parent {found == made.end () ? root () : found->second};
+                auto account {xaccCloneAccount (one.from, book)};
+                xaccAccountBeginEdit (account);
+                /* The template is written in one currency; the accounts
+                 * are the company's. */
+                xaccAccountSetCommodity (account, currency);
+                gnc_account_append_child (parent, account);
+                xaccAccountCommitEdit (account);
+                made[one.from] = account;
+            }
+            gnc_se_book_set_setting (book, "chart-template", source.id);
+            if (!source.report_layout.empty ())
+                gnc_se_book_set_setting (book, "report-layout",
+                                         source.report_layout);
+
+            /* Translators: the first %s is the name of a template for a
+             * chart of accounts, the second a checksum of its file. */
+            auto told {g_strdup_printf (
+                _("The chart of accounts was read from the template %s "
+                  "(SHA-256 %s): %d accounts."),
+                source.id.c_str (), file.checksum.c_str (), loaded.accounts)};
+            std::string event {told};
+            g_free (told);
+            if (!loaded.skipped.empty ())
+            {
+                std::string list;
+                for (const auto& number : loaded.skipped)
+                    list += (list.empty () ? "" : ", ") + number;
+                auto more {g_strdup_printf (
+                    _("Not read, as their numbers were already used: %s."),
+                    list.c_str ())};
+                event += std::string {" "} + more;
+                g_free (more);
+            }
+            gnc_se_history_release (book, event);
+            return loaded;
+        });
+    }
+
     /* Runs a command as one unit in the storage. */
     template <typename Work> auto run (Work&& work) -> decltype (work ())
     {
@@ -1031,6 +1206,15 @@ Company::create (const std::string& uri, const NewCompany& company)
                        "The process runs in another language than the "
                        "company's.", "language");
     start_engine ();
+    /* A template that cannot be read creates no company. */
+    std::unique_ptr<TemplateFile> chart;
+    if (company.chart)
+    {
+        auto read {read_template (*company.chart)};
+        if (!read)
+            return std::unexpected (read.error ());
+        chart = std::move (*read);
+    }
 
     auto impl {std::make_unique<Impl> ()};
     impl->session = qof_session_new (qof_book_new ());
@@ -1079,7 +1263,14 @@ Company::create (const std::string& uri, const NewCompany& company)
      * would insert it once more at the next change; what has been loaded
      * it updates. A loaded book is also what the server always runs on. */
     impl.reset ();
-    return open (uri, {});
+    auto opened {open (uri, {})};
+    if (opened && chart)
+    {
+        auto loaded {(*opened)->m->load_template (*chart, *company.chart)};
+        if (!loaded)
+            return std::unexpected (loaded.error ());
+    }
+    return opened;
 }
 
 Result<std::unique_ptr<Company>>
@@ -1295,6 +1486,19 @@ Company::add_series (const NewSeries& series)
 }
 
 /* --- Accounts --------------------------------------------------------- */
+
+Result<ChartLoaded>
+Company::load_chart (const ChartSource& source)
+{
+    if (m->broken)
+        return Impl::reload ();
+    if (gnc_account_n_descendants (m->root ()) > 0)
+        return refuse ("chart.not-empty", "The company already has accounts.");
+    auto file {read_template (source)};
+    if (!file)
+        return std::unexpected (file.error ());
+    return m->load_template (**file, source);
+}
 
 Result<std::vector<Account>>
 Company::accounts () const
