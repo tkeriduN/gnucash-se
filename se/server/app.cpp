@@ -1137,10 +1137,13 @@ const std::array<Route, 46> routes_table {{
          auto limit {limit_of (context, 100)};
          if (!limit)
              return bad_query ("limit", "A number from 1 to 1000 is expected.");
-         return [limit = *limit, after = query (context, "after")] (
-                    gcse::Company& company)
+         auto order {query (context, "order")};
+         if (!order.empty () && order != "asc" && order != "desc")
+             return bad_query ("order", "asc or desc is expected.");
+         return [limit = *limit, after = query (context, "after"),
+                 descending = order == "desc"] (gcse::Company& company)
          {
-             auto page {company.history (limit, after)};
+             auto page {company.history (limit, after, descending)};
              if (!page)
                  return problem (page.error ());
              return json_response (200, list_json (page->items, page->next));

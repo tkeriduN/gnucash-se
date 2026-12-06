@@ -763,8 +763,14 @@ paths:
     get:
       tags: [history]
       operationId: listHistory
-      summary: The processing history, oldest first
+      summary: The processing history
       parameters:
+        - name: order
+          in: query
+          description: >
+            `asc` (the default) is the oldest entry first, `desc` the latest
+            first. A cursor goes on in the order it was given in.
+          schema: { enum: [asc, desc] }
         - $ref: "#/components/parameters/limit"
         - $ref: "#/components/parameters/after"
       responses:
