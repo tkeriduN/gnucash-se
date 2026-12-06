@@ -13,6 +13,7 @@ ingenting annat. Design: [`docs/design/09-webbklient.md`](../../docs/design/09-w
 | `src/routes/`                  | vyerna: `/` (start), `/c/[company]/…` (ett företag), `/dev/components` (provsidan för designsystemet)  |
 | `src/lib/api/`                 | datalagret; `schema.d.ts` genereras ur `../api/openapi.yaml` (`npm run api`)                           |
 | `src/lib/money.ts`, `dates.ts` | belopp (heltal i miljondelar, aldrig flyttal) och datum (`ÅÅÅÅ-MM-DD`)                                 |
+| `src/lib/reports/`             | rapporternas period och urval, som ligger i sidans adress                                              |
 | `src/lib/vouchers/`            | verifikationen medan den skrivs (`draft.ts`), det den skrivs mot (`books.ts`), snabbraden och mallarna |
 | `src/lib/i18n/`                | texterna: `sv.ts` är källan, `en.ts` måste ha samma form                                               |
 | `src/lib/components/ui/`       | komponenter ur shadcn-svelte (MIT, se `LICENSE` där), anpassade här                                    |
