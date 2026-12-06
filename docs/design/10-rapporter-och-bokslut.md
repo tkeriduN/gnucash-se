@@ -304,6 +304,28 @@ visar det kontrollen hittar, med länk till verifikationen.
 Lista (nyckel, första och sista dag, upplagt eller beräknat, avslutat av vem), lägg upp eller förläng,
 verifikation för årets resultat, avsluta året med bekräftelse.
 
+### 8.1 Som byggt (`feat/web-fiscal-years`)
+
+Ingen ändring i servern eller API:t.
+
+- **Vyn** (`routes/c/[company]/fiscal-years`, menygruppen Register, rättigheten `fiscal-years.read`): tabell
+  med år (nyckel), första och sista dag och läge (upplagt, avslutat och av vem). `GET …/fiscal-years` ger
+  bara upplagda år; innan något år är upplagt säger sidan att åren räknas från dagen då räkenskapsåret
+  börjar. (Ett år med `stored: false` skulle visas som "Beräknat" med knappen Lägg upp.)
+- **Lägg upp** (`fiscal-years.write`): dialog med första och sista dag. Förslaget är året efter det senaste,
+  eller, när inget år finns, det räkenskapsår som dagens datum ligger i. **Ändra sista dag** finns på det
+  senast upplagda året så länge det inte är avslutat (första dagen är då låst i dialogen); det är samma anrop
+  (`POST …/fiscal-years`). Motorns skäl visas vid nej (`fiscal-year.refused`), t.ex. längre än 18 månader.
+- **Årets resultat:** på ett år som har tagit slut och inte är avslutat. Dialogen frågar efter resultatkonto
+  (bara intäkts- och kostnadskonton erbjuds), konto för eget kapital (bara sådana) och text (förval "Årets
+  resultat <år>"). Inga kontonummer är förvalda: det vore att hårdkoda en kontoplan. Efteråt visas en notis
+  med länk till verifikationen, som är preliminär tills året avslutas.
+- **Avsluta året:** bara på det äldsta år som inte är avslutat, och först när det har tagit slut (motorn
+  kräver den ordningen). Bekräftelsedialog med Avbryt i fokus; efteråt sägs hur många verifikationer som
+  bokfördes, och företaget läses om så att låsdatumet stämmer i resten av klienten.
+- Tester: `tests/e2e/fiscal-years.spec.ts` (3 testfall: lägg upp och flytta sista dag, årets resultat och
+  avslut, läsarrollen), skärmbilderna `fiscal-years` och `fiscal-year-result`.
+
 ## 9. Inställningar
 
 Företagets uppgifter (namn, organisationsnummer, standardserie, anståndsregel), serier, rapportuppställning.
