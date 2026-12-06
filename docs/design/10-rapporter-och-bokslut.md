@@ -280,6 +280,25 @@ Ingen ändring i servern eller API:t: allt fanns sedan steg 4.
 `order=desc` på `listHistory`; vyn visar senaste först. Knappen Kontrollera bokföringen (`books.verify`)
 visar det kontrollen hittar, med länk till verifikationen.
 
+### 7.1 Som byggt (`feat/web-history`)
+
+- **API:** `order` (`asc`, `desc`) på `listHistory`; markören fortsätter i den ordning den gavs i.
+  `Company::history(limit, after, descending)`. Antalet anrop är oförändrat (46).
+- **Vyn** (`routes/c/[company]/history`, menygruppen System, rättigheten `history.read`): tabell med nummer,
+  tid (i läsarens tid), signatur, händelse och beskrivning, senaste först, 50 åt gången med "Visa fler"
+  (fokus flyttas till den första nya raden). Händelsetypen (`lock`, `correction`, `account`, `settings`,
+  `fiscal-year`, `template`, `tax-table`, `check`, `start`, `program`) visas med klientens ord; en okänd typ
+  visas som den är. Beskrivningen är motorns text, på företagets språk, som den skrevs.
+- **Kontrollen:** knappen Kontrollera bokföringen (`books.verify`) anropar `POST …/verify`. Resultatet visas
+  ovanför tabellen och får fokus: antingen att inget hittades, eller en lista där varje fel har klientens text
+  för koden, serie, period och nummer när de finns, och en länk till verifikationen när felet gäller en.
+  Historiken läses om efteråt, eftersom det som hittas förs in där.
+- Registreraren har inte `history.read` och ser inte menyvalet; läsaren ser historiken men inte kontrollen.
+- Inte gjort: filter på händelsetyp eller tid, och `gcse history` har ingen flagga för omvänd ordning.
+- Tester: `the_history_is_read_in_pages` (båda riktningarna), `test-gcse-http`, kontraktstestet;
+  `tests/e2e/history.spec.ts` (3 testfall) med skärmbilderna `history` och `history-check`. Felen i
+  kontrollens lista är inte provade i webbläsare (det går inte att åstadkomma dem genom API:t).
+
 ## 8. Räkenskapsår
 
 Lista (nyckel, första och sista dag, upplagt eller beräknat, avslutat av vem), lägg upp eller förläng,
