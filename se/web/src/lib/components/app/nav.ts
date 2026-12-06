@@ -3,12 +3,13 @@
 
 import BookOpenIcon from '@lucide/svelte/icons/book-open';
 import BookTextIcon from '@lucide/svelte/icons/book-text';
+import CalendarRangeIcon from '@lucide/svelte/icons/calendar-range';
 import ChartColumnIcon from '@lucide/svelte/icons/chart-column';
 import FilePlusIcon from '@lucide/svelte/icons/file-plus';
 import FileStackIcon from '@lucide/svelte/icons/file-stack';
+import HistoryIcon from '@lucide/svelte/icons/history';
 import LandmarkIcon from '@lucide/svelte/icons/landmark';
 import LayoutDashboardIcon from '@lucide/svelte/icons/layout-dashboard';
-import HistoryIcon from '@lucide/svelte/icons/history';
 import ListTreeIcon from '@lucide/svelte/icons/list-tree';
 import LockIcon from '@lucide/svelte/icons/lock';
 import ScaleIcon from '@lucide/svelte/icons/scale';
@@ -121,6 +122,14 @@ export function destinations(company: string): Destination[] {
 			href: resolve('/c/[company]/accounts', { company }),
 			icon: ListTreeIcon,
 			permission: 'accounts.read'
+		},
+		{
+			id: 'fiscal-years',
+			group: 'registers',
+			label: (t) => t.nav.fiscalYears,
+			href: resolve('/c/[company]/fiscal-years', { company }),
+			icon: CalendarRangeIcon,
+			permission: 'fiscal-years.read'
 		},
 		{
 			id: 'history',

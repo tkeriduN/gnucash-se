@@ -30,6 +30,7 @@ export const sv = {
 		resultReport: 'Resultatrapport',
 		journal: 'Grundbok',
 		history: 'Behandlingshistorik',
+		fiscalYears: 'Räkenskapsår',
 		groups: {
 			books: 'Bokföring',
 			reports: 'Rapporter',
@@ -357,6 +358,55 @@ export const sv = {
 			entered: 'Registrerad',
 			shown: (count: number) => `${count} verifikationer visas`
 		}
+	},
+	fiscalYears: {
+		title: 'Räkenskapsår',
+		intro:
+			'Verifikationerna numreras per räkenskapsår. Ett år läggs upp med första och sista dag, och avslutas när allt i det är bokfört.',
+		caption: 'Räkenskapsår, äldsta först',
+		none: (start: string) =>
+			`Inget räkenskapsår är upplagt än. Tills dess räknas åren från dagen då räkenskapsåret börjar (${start}).`,
+		year: 'År',
+		first: 'Första dag',
+		last: 'Sista dag',
+		status: 'Läge',
+		actions: 'Åtgärder',
+		open: 'Upplagt',
+		computed: 'Beräknat',
+		closed: 'Avslutat',
+		closedBy: (who: string) => `av ${who}`,
+		computedHelp:
+			'Ett beräknat år är inte upplagt: det följer av dagen då räkenskapsåret börjar. Lägg upp året för att bestämma dess sista dag.',
+		add: 'Lägg upp räkenskapsår',
+		addBody:
+			'Året får högst vara 18 månader och ska börja dagen efter det föregående årets sista dag.',
+		layUp: 'Lägg upp',
+		layUpYear: (key: string) => `Lägg upp räkenskapsåret ${key}`,
+		change: 'Ändra sista dag',
+		changeYear: (key: string) => `Ändra sista dag för räkenskapsåret ${key}`,
+		changeBody:
+			'Sista dagen kan flyttas så länge året inte är avslutat och inget är bokfört efter den nya dagen.',
+		saved: (key: string, start: string, end: string) =>
+			`Räkenskapsåret ${key} är upplagt: ${start} till ${end}.`,
+		result: 'Årets resultat',
+		resultYear: (key: string) => `Verifikation för årets resultat ${key}`,
+		resultBody:
+			'Årets resultat räknas fram ur intäkts- och kostnadskontona och förs om till eget kapital med en verifikation daterad årets sista dag. Den är preliminär tills året avslutas.',
+		resultAccount: 'Resultatkonto (intäkt eller kostnad)',
+		equityAccount: 'Konto för eget kapital',
+		resultText: (key: string) => `Årets resultat ${key}`,
+		accountMissing: 'Välj ett konto.',
+		textMissing: 'Skriv en text.',
+		enterResult: 'Registrera verifikationen',
+		resultEntered: (key: string) => `Verifikationen för årets resultat ${key} är registrerad`,
+		resultEnteredBody: 'Den är preliminär och bokförs när året avslutas.',
+		close: 'Avsluta året',
+		closeYear: (key: string) => `Avsluta året ${key}`,
+		closeTitle: (key: string) => `Avsluta räkenskapsåret ${key}?`,
+		closeBody: (end: string) =>
+			`Allt till och med ${end} bokförs och året avslutas. Det går inte att ångra, och inget mer kan registreras i året.`,
+		closedNow: (key: string, posted: number) =>
+			`Räkenskapsåret ${key} är avslutat. ${posted === 1 ? '1 verifikation' : `${posted} verifikationer`} bokfördes.`
 	},
 	history: {
 		title: 'Behandlingshistorik',
