@@ -64,6 +64,7 @@ function serverCodes(): string[] {
 		'company',
 		'account',
 		'chart',
+		'report-layout',
 		'voucher',
 		'template',
 		'series',

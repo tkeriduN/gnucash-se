@@ -568,6 +568,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/companies/{company}/reports/balance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The balance report
+         * @description What stands on the balance sheet accounts when the period begins, what the period changed, and what stands there when it ends, under the headings of the layout. The result that has not been carried to equity is a line of its own, so that the report balances.
+         */
+        get: operations["getBalanceReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/reports/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The result report
+         * @description Income and expenses of the period, and of the fiscal year up to the end of the period, under the headings of the layout. The voucher that carries a year's result to equity is not counted.
+         */
+        get: operations["getResultReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/report-layouts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The layouts that the balance report and the result report can be made with
+         * @description A layout says which accounts stand under which heading. It belongs to the chart of accounts: a chart that follows BAS has one, and there is one for any chart, by account type. A company chooses its layout (`report_layout`).
+         */
+        get: operations["listReportLayouts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/companies/{company}/events": {
         parameters: {
             query?: never;
@@ -679,6 +743,10 @@ export interface components {
              * @enum {unknown}
              */
             deferral: "month" | "quarter";
+            /** @description The layout of the balance report and the result report that the company has chosen. */
+            report_layout?: string;
+            /** @description The template that the chart of accounts was read from, if it was. */
+            chart_template?: string;
             etag: components["schemas"]["ETagValue"];
         };
         CompanyChange: {
@@ -687,6 +755,8 @@ export interface components {
             default_series?: components["schemas"]["SeriesCode"];
             /** @enum {unknown} */
             deferral?: "month" | "quarter";
+            /** @description The `id` of a layout of the reports. */
+            report_layout?: string;
         };
         Series: {
             code: components["schemas"]["SeriesCode"];
@@ -989,6 +1059,51 @@ export interface components {
             debit: components["schemas"]["Amount"];
             credit: components["schemas"]["Amount"];
         };
+        ReportLayout: {
+            id: string;
+            title: string;
+        };
+        ReportLayoutList: {
+            items: components["schemas"]["ReportLayout"][];
+        };
+        ReportColumn: {
+            /**
+             * @description The balance report has `opening` (the balance before the period), `period`, `closing` and, compared, `previous-closing`. The result report has `period`, `year` (the fiscal year up to the end of the period) and, compared, `previous-period` and `previous-year`.
+             * @enum {unknown}
+             */
+            id: "opening" | "period" | "closing" | "previous-closing" | "year" | "previous-period" | "previous-year";
+            /** @description Absent for a balance. */
+            from?: components["schemas"]["Date"];
+            to: components["schemas"]["Date"];
+        };
+        ReportRow: {
+            /**
+             * @description A `heading` carries the sum of what stands under it. `computed` is the result that is not carried to equity, in the balance report. A `total` sums every account above it.
+             * @enum {unknown}
+             */
+            kind: "heading" | "account" | "computed" | "total";
+            level: number;
+            /** @description The part of the layout; absent for accounts and the chart's own headings. */
+            id?: string;
+            label: string;
+            account?: components["schemas"]["Id"];
+            number?: string;
+            /** @description One for each column, with the sign it is to be shown with. */
+            amounts: components["schemas"]["Amount"][];
+        };
+        Report: {
+            /** @enum {unknown} */
+            report: "balance" | "result";
+            layout: string;
+            from: components["schemas"]["Date"];
+            to: components["schemas"]["Date"];
+            currency: string;
+            posted_only: boolean;
+            columns: components["schemas"]["ReportColumn"][];
+            rows: components["schemas"]["ReportRow"][];
+            /** @description The balance report only: assets less equity and liabilities for each column; zero when the books balance. */
+            difference?: components["schemas"]["Amount"][];
+        };
         LedgerLine: {
             voucher_id: components["schemas"]["Id"];
             /** @description E.g. `A 12`; absent for one that is not posted. */
@@ -1067,6 +1182,10 @@ export interface components {
         year: string;
         /** @description `true` leaves out the vouchers that are not posted. Without it, and with `false`, everything that is entered counts. */
         postedOnly: boolean;
+        /** @description `previous-year` adds columns for the same period a year earlier. */
+        compare: "previous-year";
+        /** @description The `id` of a layout of the reports; the company's own if absent. */
+        layout: string;
         /** @description The most items wanted; the server may give fewer. */
         limit: number;
         /** @description The `next` of the page before. */
@@ -2239,6 +2358,91 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GeneralLedger"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getBalanceReport: {
+        parameters: {
+            query: {
+                from: components["schemas"]["Date"];
+                to: components["schemas"]["Date"];
+                /** @description `true` leaves out the vouchers that are not posted. Without it, and with `false`, everything that is entered counts. */
+                posted?: components["parameters"]["postedOnly"];
+                /** @description `previous-year` adds columns for the same period a year earlier. */
+                compare?: components["parameters"]["compare"];
+                /** @description The `id` of a layout of the reports; the company's own if absent. */
+                layout?: components["parameters"]["layout"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The report. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Report"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getResultReport: {
+        parameters: {
+            query: {
+                from: components["schemas"]["Date"];
+                to: components["schemas"]["Date"];
+                /** @description `true` leaves out the vouchers that are not posted. Without it, and with `false`, everything that is entered counts. */
+                posted?: components["parameters"]["postedOnly"];
+                /** @description `previous-year` adds columns for the same period a year earlier. */
+                compare?: components["parameters"]["compare"];
+                /** @description The `id` of a layout of the reports; the company's own if absent. */
+                layout?: components["parameters"]["layout"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The report. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Report"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listReportLayouts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The layouts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportLayoutList"];
                 };
             };
             default: components["responses"]["Problem"];

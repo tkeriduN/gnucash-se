@@ -214,6 +214,106 @@ test('the journal is the books in the order they were entered', async ({
 	await expect(menu.getByRole('list', { name: 'Rapporter' }).getByRole('link')).toHaveText([
 		'Huvudbok',
 		'Saldobalans',
+		'Balansrapport',
+		'Resultatrapport',
 		'Grundbok'
 	]);
+});
+
+test('the balance report balances, with the result that is not carried to equity', async ({
+	signedIn: page,
+	host
+}) => {
+	await page.goto(host.companyPath(`/reports/balance?${period}`));
+	await expect(page.getByRole('heading', { level: 1, name: 'Balansrapport' })).toBeVisible();
+	const table = page.getByRole('table', { name: /Balansrapport för perioden/ });
+	await expect(table.getByRole('columnheader')).toHaveText([
+		'Rubrik och konto',
+		new RegExp(`Ingående balans\\s*${year - 1}-12-31`),
+		new RegExp(`Period\\s*${year}-01-01 – ${year}-12-31`),
+		new RegExp(`Utgående balans\\s*${year}-12-31`)
+	]);
+	const row = (name: string) => table.getByRole('row').filter({ hasText: name });
+	// What is posted: the bank and the euro account, and what they earned.
+	await expect(row('Tillgångar')).toContainText('600,00');
+	await expect(row('Företagskonto')).toContainText('−550,00');
+	await expect(row('Eurokonto')).toContainText('1 150,00');
+	await expect(row('Eget kapital och skulder')).toContainText('600,00');
+	await expect(row('Beräknat resultat')).toContainText('600,00');
+	await expect(page.getByText('Rapporten går inte jämnt upp')).toHaveCount(0);
+	await expectAccessible(page);
+	await picture(page, 'balance-report-sv-light');
+
+	// With what is not posted, and with the year before beside it.
+	await page.getByRole('checkbox', { name: 'Ta med preliminära' }).check();
+	await expect(row('Tillgångar')).toContainText('200,00');
+	await page.getByRole('checkbox', { name: 'Jämför med föregående år' }).check();
+	await expect(page).toHaveURL(/compare=1/);
+	await expect(table.getByRole('columnheader')).toHaveCount(5);
+	await expect(table.getByRole('columnheader').nth(4)).toContainText('Utgående balans året före');
+	// The headings alone.
+	await page.getByRole('checkbox', { name: 'Visa konton' }).uncheck();
+	await expect(row('Företagskonto')).toHaveCount(0);
+	await expect(row('Tillgångar')).toBeVisible();
+	await page.getByRole('checkbox', { name: 'Visa konton' }).check();
+	// An account leads to its page of the ledger, for the same period.
+	await table.getByRole('link', { name: 'Huvudbok för 1930 Företagskonto' }).click();
+	await expect(
+		page.getByRole('table', { name: 'Huvudbok för konto 1930 Företagskonto' })
+	).toBeVisible();
+	await expect(page.getByRole('checkbox', { name: 'Ta med preliminära' })).toBeChecked();
+});
+
+test('the result report sums the period and the year, in the layout of the company', async ({
+	signedIn: page,
+	host
+}) => {
+	await page.goto(host.companyPath(`/reports/result?${period}`));
+	await expect(page.getByRole('heading', { level: 1, name: 'Resultatrapport' })).toBeVisible();
+	const table = page.getByRole('table', { name: /Resultatrapport för perioden/ });
+	const row = (name: string) => table.getByRole('row').filter({ hasText: name });
+	await expect(table.getByRole('columnheader')).toHaveText([
+		'Rubrik och konto',
+		/Period/,
+		/Ackumulerat/
+	]);
+	// Income as it is read, costs with a minus, and what is left.
+	await expect(row('Intäkter')).toContainText('1 000,00');
+	await expect(row('Kostnader')).toContainText('−400,00');
+	await expect(row('Beräknat resultat')).toContainText('600,00');
+	await expect(table.locator('tr[data-kind="total"]')).toHaveCount(1);
+	await expectAccessible(page);
+	await picture(page, 'result-report-sv-light');
+	// On paper too.
+	await page.emulateMedia({ media: 'print' });
+	await expect(page.getByRole('checkbox', { name: 'Visa konton' })).toBeHidden();
+	await expect(page.getByRole('heading', { level: 1 })).toContainText('Testbolaget AB');
+	await page.emulateMedia({ media: 'screen' });
+
+	// A company that keeps a chart after BAS chooses the layout for it:
+	// the same accounts, under the headings that BAS has.
+	const company = await host.api<{ etag: string }>('GET', `/companies/${host.company}`);
+	const chosen = await fetch(`${host.url}/api/v1/companies/${host.company}`, {
+		method: 'PATCH',
+		headers: {
+			Authorization: `Bearer ${host.token}`,
+			'Content-Type': 'application/json',
+			'If-Match': `"${company.etag}"`
+		},
+		body: JSON.stringify({ report_layout: 'bas-2026' })
+	});
+	expect(chosen.status).toBe(200);
+	await page.reload();
+	await expect(row('Rörelsens intäkter')).toContainText('1 000,00');
+	await expect(row('Nettoomsättning')).toContainText('1 000,00');
+	await expect(row('Övriga externa kostnader')).toContainText('−400,00');
+	await expect(row('Rörelseresultat')).toContainText('600,00');
+	await expect(table.locator('tr[data-kind="total"]')).toHaveCount(3);
+	await page.goto(host.companyPath(`/reports/balance?${period}`));
+	const balance = page.getByRole('table', { name: /Balansrapport för perioden/ });
+	await expect(balance.getByRole('row').filter({ hasText: 'Kassa och bank' })).toContainText(
+		'600,00'
+	);
+	await expect(balance.getByRole('row').filter({ hasText: 'Omsättningstillgångar' })).toBeVisible();
+	await picture(page, 'balance-report-bas-sv-light');
 });

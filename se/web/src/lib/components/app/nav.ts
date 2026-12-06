@@ -3,8 +3,10 @@
 
 import BookOpenIcon from '@lucide/svelte/icons/book-open';
 import BookTextIcon from '@lucide/svelte/icons/book-text';
+import ChartColumnIcon from '@lucide/svelte/icons/chart-column';
 import FilePlusIcon from '@lucide/svelte/icons/file-plus';
 import FileStackIcon from '@lucide/svelte/icons/file-stack';
+import LandmarkIcon from '@lucide/svelte/icons/landmark';
 import LayoutDashboardIcon from '@lucide/svelte/icons/layout-dashboard';
 import ListTreeIcon from '@lucide/svelte/icons/list-tree';
 import ScaleIcon from '@lucide/svelte/icons/scale';
@@ -76,6 +78,22 @@ export function destinations(company: string): Destination[] {
 			label: (t) => t.nav.trialBalance,
 			href: resolve('/c/[company]/reports/trial-balance', { company }),
 			icon: ScaleIcon,
+			permission: 'reports.read'
+		},
+		{
+			id: 'balance-report',
+			group: 'reports',
+			label: (t) => t.nav.balanceReport,
+			href: resolve('/c/[company]/reports/balance', { company }),
+			icon: LandmarkIcon,
+			permission: 'reports.read'
+		},
+		{
+			id: 'result-report',
+			group: 'reports',
+			label: (t) => t.nav.resultReport,
+			href: resolve('/c/[company]/reports/result', { company }),
+			icon: ChartColumnIcon,
 			permission: 'reports.read'
 		},
 		{
