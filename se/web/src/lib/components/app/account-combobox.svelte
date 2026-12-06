@@ -57,8 +57,12 @@ keys are the form's to use (the next field, the row above or below).
 
 	$effect(() => {
 		if (value === shownFor) return;
+		const account = accounts.find((one) => one.id === value);
+		// The accounts may come after the value (a page opened by its
+		// address): the field waits for them rather than stay empty.
+		if (value && !account) return;
 		shownFor = value;
-		text = shownText(accounts.find((account) => account.id === value));
+		text = shownText(account);
 	});
 
 	/* A number matches from its start, a name anywhere in it; numbers first. */

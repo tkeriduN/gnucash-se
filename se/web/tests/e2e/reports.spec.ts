@@ -67,6 +67,10 @@ test('the ledger of an account is read like a page of the account book', async (
 	await expect(page).toHaveURL(/account=[0-9a-f]{32}/);
 	const table = page.getByRole('table', { name: 'Huvudbok för konto 1930 Företagskonto' });
 	await expect(table).toBeVisible();
+	// The address is enough to come back to the same page, the field filled in.
+	await page.reload();
+	await expect(table).toBeVisible();
+	await expect(account).toHaveValue('1930');
 	const rows = table.getByRole('row');
 	// What is posted: by date, each with the balance after it.
 	await expect(rows.nth(1)).toContainText('Ingående saldo');
