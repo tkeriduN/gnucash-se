@@ -1127,6 +1127,68 @@ TEST_P (CoreTest, a_layout_places_every_account_and_follows_the_chart)
                        }), "report-layout.invalid");
 }
 
+/* A voucher is found by what is remembered of it: a word, its number,
+ * an amount. */
+TEST_P (CoreTest, vouchers_are_searched_by_text_number_and_amount)
+{
+    ASSERT_TRUE (enter ("2025-01-10", "Hyra januari", "12000.00", "5010", "1930"));
+    ASSERT_TRUE (enter ("2025-01-20", "Försäljning ÅÄÖ", "2500.50", "1930", "3001"));
+    ASSERT_TRUE (m_company->create_voucher (
+        {"2025-01-25", "Diverse", "",
+         {{m_accounts["5010"], "400.00", "", "Hyra av släp", "", ""},
+          {m_accounts["1930"], "-400.00", "", "", "", ""}}}));
+    ASSERT_TRUE (lock ("2025-01-31"));
+    ASSERT_TRUE (enter ("2025-02-10", "Hyra februari", "12000.00", "5010", "1930"));
+    auto found {[this] (auto set)
+                {
+                    VoucherQuery query;
+                    set (query);
+                    auto page {m_company->vouchers (query)};
+                    if (!page)
+                        return page.error ().code + " " + page.error ().field;
+                    std::string texts;
+                    for (const auto& voucher : page->items)
+                        texts += (texts.empty () ? "" : "|") + voucher.text;
+                    return texts;
+                }};
+    using Q = VoucherQuery;
+    /* A word, in the voucher's text or a line's, whatever the case. */
+    EXPECT_EQ (found ([] (Q& q) { q.text = "hyra"; }),
+               "Hyra januari|Diverse|Hyra februari");
+    EXPECT_EQ (found ([] (Q& q) { q.text = "åäö"; }), "Försäljning ÅÄÖ");
+    EXPECT_EQ (found ([] (Q& q) { q.text = "släp"; }), "Diverse");
+    EXPECT_EQ (found ([] (Q& q) { q.text = "finns inte"; }), "");
+    /* The number, with its series or without. */
+    EXPECT_EQ (found ([] (Q& q) { q.voucher = "A 2"; }), "Försäljning ÅÄÖ");
+    EXPECT_EQ (found ([] (Q& q) { q.voucher = "a2"; }), "Försäljning ÅÄÖ");
+    EXPECT_EQ (found ([] (Q& q) { q.voucher = "3"; }), "Diverse");
+    EXPECT_EQ (found ([] (Q& q) { q.voucher = "B 2"; }), "");
+    EXPECT_EQ (found ([] (Q& q) { q.voucher = "A 9"; }), "");
+    EXPECT_EQ (found ([] (Q& q) { q.voucher = "A"; }), "voucher.number-invalid voucher");
+    EXPECT_EQ (found ([] (Q& q) { q.voucher = "A-2"; }),
+               "voucher.number-invalid voucher");
+    /* An amount, on either side. */
+    EXPECT_EQ (found ([] (Q& q) { q.amount = "12000"; }),
+               "Hyra januari|Hyra februari");
+    EXPECT_EQ (found ([] (Q& q) { q.amount = "-2500.50"; }), "Försäljning ÅÄÖ");
+    EXPECT_EQ (found ([] (Q& q) { q.amount = "2500.5"; }), "Försäljning ÅÄÖ");
+    EXPECT_EQ (found ([] (Q& q) { q.amount = "1"; }), "");
+    EXPECT_EQ (found ([] (Q& q) { q.amount = "tolv"; }), "amount.invalid amount");
+    /* Together, and with the other ways to narrow the list. */
+    EXPECT_EQ (found ([] (Q& q)
+                      {
+                          q.text = "hyra";
+                          q.amount = "12000.00";
+                          q.posted = false;
+                      }), "Hyra februari");
+    EXPECT_EQ (found ([] (Q& q)
+                      {
+                          q.text = "hyra";
+                          q.descending = true;
+                          q.limit = 2;
+                      }), "Hyra februari|Diverse");
+}
+
 /* The journal is the book in the order of entry, whatever the dates. */
 TEST_P (CoreTest, vouchers_are_listed_in_the_order_they_were_entered)
 {

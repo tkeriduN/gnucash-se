@@ -2290,6 +2290,84 @@ Company::vouchers (const VoucherQuery& query) const
     if (!query.account.empty () && !(account = m->find_account (query.account)))
         return refuse ("account.not-found", "There is no such account.",
                        "account");
+    /* What is searched for. */
+    std::string wanted_text;
+    if (!query.text.empty ())
+    {
+        auto fold {g_utf8_casefold (query.text.c_str (), -1)};
+        wanted_text = fold;
+        g_free (fold);
+    }
+    std::string wanted_series;
+    int64_t wanted_number = 0;
+    if (!query.voucher.empty ())
+    {
+        /* Letters and digits of a series, then the number; or the number
+         * alone. "A 12", "A12", "2024B 7". */
+        auto last_digits {query.voucher.find_last_not_of ("0123456789")};
+        auto digits {query.voucher.substr (
+            last_digits == std::string::npos ? 0 : last_digits + 1)};
+        auto series {query.voucher.substr (0, query.voucher.size () -
+                                              digits.size ())};
+        while (!series.empty () && series.back () == ' ')
+            series.pop_back ();
+        bool plain {std::all_of (series.begin (), series.end (),
+                                 [] (unsigned char c)
+                                 { return g_ascii_isalnum (c); })};
+        if (digits.empty () || digits.size () > 12 || series.size () > 8 || !plain)
+            return refuse ("voucher.number-invalid",
+                           "A voucher number is a series and a number, or a "
+                           "number.", "voucher");
+        wanted_series = series;
+        wanted_number = std::stoll (digits);
+    }
+    std::optional<gnc_numeric> wanted_amount;
+    if (!query.amount.empty ())
+    {
+        wanted_amount = parse_amount (query.amount);
+        if (!wanted_amount)
+            return refuse ("amount.invalid", "The amount is not a number.",
+                           "amount");
+        wanted_amount = gnc_numeric_abs (*wanted_amount);
+    }
+    auto has_text {[&wanted_text] (const char* value)
+                   {
+                       if (!value || !*value)
+                           return false;
+                       auto fold {g_utf8_casefold (value, -1)};
+                       bool found {std::strstr (fold, wanted_text.c_str ()) !=
+                                   nullptr};
+                       g_free (fold);
+                       return found;
+                   }};
+    auto matches {[&] (const Transaction* trans)
+                  {
+                      if (wanted_number > 0 &&
+                          (gnc_se_trans_get_number (trans) != wanted_number ||
+                           (!wanted_series.empty () &&
+                            g_ascii_strcasecmp (m->series_of (trans).c_str (),
+                                                wanted_series.c_str ()) != 0)))
+                          return false;
+                      if (wanted_text.empty () && !wanted_amount)
+                          return true;
+                      bool text_found {wanted_text.empty () ||
+                                       has_text (xaccTransGetDescription (trans))};
+                      bool amount_found {!wanted_amount};
+                      for (auto node = xaccTransGetSplitList (trans); node;
+                           node = node->next)
+                      {
+                          auto split {GNC_SPLIT (node->data)};
+                          if (!text_found && has_text (xaccSplitGetMemo (split)))
+                              text_found = true;
+                          if (!amount_found &&
+                              gnc_numeric_equal (
+                                  gnc_numeric_abs (xaccSplitGetValue (split)),
+                                  *wanted_amount))
+                              amount_found = true;
+                      }
+                      return text_found && amount_found;
+                  }};
+
     /* The cursor is the place of the last voucher of the page before:
      * its date, its place in the order of entry and its identity. */
     using Key = std::tuple<time64, int64_t, std::string>;
@@ -2324,6 +2402,8 @@ Company::vouchers (const VoucherQuery& query) const
         if (!query.series.empty () && m->series_of (trans) != query.series)
             continue;
         if (account && !xaccTransFindSplitByAccount (trans, account))
+            continue;
+        if (!matches (trans))
             continue;
         auto key {key_of (trans)};
         /* The page before ended at the cursor; this one goes on from

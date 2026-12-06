@@ -278,6 +278,14 @@ struct VoucherQuery
      *  order of the journal ("grundbok"). Otherwise by date and then in
      *  the order of entry. */
     bool by_entry = false;
+    /** Only vouchers with this in their text or in the text of a line,
+     *  whatever the case of the letters. */
+    std::string text;
+    /** Only the voucher with this number: "A 12", "A12", or "12" for
+     *  number 12 in any series. */
+    std::string voucher;
+    /** Only vouchers with a line of this amount, debit or credit. */
+    std::string amount;
 };
 
 /* --- Voucher templates ------------------------------------------------ */
