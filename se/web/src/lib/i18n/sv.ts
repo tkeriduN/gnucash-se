@@ -23,6 +23,7 @@ export const sv = {
 		newVoucher: 'Ny verifikation',
 		accounts: 'Kontoplan',
 		templates: 'Konteringsmallar',
+		posting: 'Bokför',
 		ledger: 'Huvudbok',
 		trialBalance: 'Saldobalans',
 		balanceReport: 'Balansrapport',
@@ -72,7 +73,8 @@ export const sv = {
 		fiscalYearStart: 'Räkenskapsåret börjar',
 		postedThrough: 'Bokfört till och med',
 		nothingPosted: 'Inget är bokfört än',
-		defaultSeries: 'Verifikationsserie'
+		defaultSeries: 'Verifikationsserie',
+		shortcuts: 'Genvägar'
 	},
 	accounts: {
 		title: 'Kontoplan',
@@ -354,6 +356,59 @@ export const sv = {
 			entered: 'Registrerad',
 			shown: (count: number) => `${count} verifikationer visas`
 		}
+	},
+	posting: {
+		title: 'Bokför',
+		intro:
+			'När en period bokförs får verifikationerna sina nummer och går inte längre att ändra eller ta bort. Det som har blivit fel rättas sedan med en rättelseverifikation.',
+		statusTitle: 'Läget',
+		overdue: 'Försenat',
+		nothingOverdue: 'Inget väntar på att bokföras efter sin tidsgräns.',
+		overdueCount: (cash: number, other: number) =>
+			(cash + other === 1
+				? '1 preliminär verifikation har passerat sin tidsgräns'
+				: `${cash + other} preliminära verifikationer har passerat sin tidsgräns`) +
+			` (${cash} kontanta, ${other} övriga).`,
+		overdueOldest: (date: string) => ` Den äldsta är daterad ${date}.`,
+		overdueHelp:
+			'Kontanta in- och utbetalningar ska bokföras senast påföljande arbetsdag, övriga affärshändelser så snart det kan ske.',
+		doTitle: 'Bokför en period',
+		through: 'Bokför till och med',
+		dateInvalid: 'Skriv ett datum.',
+		showPlan: 'Visa vad som bokförs',
+		refusedTitle: 'Det går inte att bokföra till det datumet',
+		planEmpty: (date: string) =>
+			`Det finns inga preliminära verifikationer till och med ${date}. Perioden låses ändå.`,
+		planTotal: (count: number, date: string) =>
+			count === 1
+				? `1 verifikation bokförs till och med ${date} och får det här numret:`
+				: `${count} verifikationer bokförs till och med ${date} och får de här numren:`,
+		planCaption: (date: string) => `Vad som bokförs till och med ${date}`,
+		period: 'Period',
+		count: 'Antal',
+		numbers: 'Nummer',
+		post: (date: string) => `Bokför till och med ${date}`,
+		confirmTitle: (date: string) => `Bokföra till och med ${date}?`,
+		confirmBody: (count: number) =>
+			`${count === 1 ? '1 verifikation' : `${count} verifikationer`} bokförs och perioden låses. Det går inte att ångra.`,
+		confirm: 'Bokför',
+		posted: (count: number, date: string) =>
+			`${count === 1 ? '1 verifikation' : `${count} verifikationer`} bokfördes. Bokfört till och med ${date}.`,
+		planChanged: 'Något har registrerats eller ändrats sedan planen visades. Här är den nya.',
+		correct: 'Rätta',
+		correctTitle: (voucher: string) => `Rätta verifikation ${voucher}`,
+		correctBody:
+			'En bokförd verifikation ändras inte. En rättelseverifikation skapas som tar tillbaka den, rad för rad. Den är preliminär tills den bokförs.',
+		correctDate: 'Rättelsens datum',
+		reason: 'Anledning',
+		reasonMissing: 'Skriv varför rättelsen görs.',
+		withReplacement: 'Skapa också en kopia av verifikationen att rätta till',
+		makeCorrection: 'Skapa rättelsen',
+		corrected: 'Rättelseverifikationen är skapad.',
+		correctedWithCopy: 'Rättelseverifikationen är skapad. Här är kopian att rätta till.',
+		signature: 'Signatur',
+		openVoucher: (voucher: string) => `Öppna verifikationen ${voucher}`,
+		unposted: 'preliminär'
 	},
 	quick: {
 		label: 'Snabbrad',

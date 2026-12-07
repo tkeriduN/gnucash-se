@@ -247,6 +247,34 @@ synliga texten, WCAG 2.5.3.)
   ska skapas). Verifikationssidan visar länkarna rättar, rättad av och ersätter, registreringstid och
   signatur.
 
+### 6.1 Som byggt (`feat/web-posting`)
+
+Ingen ändring i servern eller API:t: allt fanns sedan steg 4.
+
+- **Bokför** (`routes/c/[company]/posting`): läget ur `GET …/lock` (bokfört till och med, försenade med
+  antal kontanta och övriga och den äldstas datum). Den som har `posting.lock` får datumfältet (förval: sista
+  dagen i föregående månad om den inte redan är bokförd; kortformerna från registreringen), knappen "Visa vad
+  som bokförs" och planen ur `GET …/lock/plan` som tabell (serie, period, antal, första till sista nummer).
+  Bokföringen görs med planens `plan_etag` efter en bekräftelsedialog där Avbryt har fokus. Svarar servern
+  412 visas ett meddelande och den nya planen; inget bokförs förrän den är bekräftad. `lock.refused` visas med
+  motorns egen anledning. Efteråt läses företaget om (`company.open`), så att översikten och registreringen
+  ser det nya låsdatumet. Andra roller ser läget men inget att bokföra med, och menyvalet visas inte.
+- **Rättelse** (`correction-dialog.svelte`): knappen Rätta visas på en bokförd verifikation för den som har
+  `posting.correct`, och inte om verifikationen redan har en rättelse. Dialogen frågar efter datum (förval
+  dagens), anledning (obligatorisk) och om en kopia att rätta till ska skapas. Fel på datumet (t.ex.
+  `voucher.date-locked`) visas i fältet. Efteråt visas kopian om den skapades, annars rättelseverifikationen.
+- **Verifikationssidan** visar registreringstid (i läsarens tid), och länkarna Rättar, Rättad av och
+  Ersätter med den andra verifikationens nummer (eller "preliminär") och datum, samt anledning och signatur.
+  Länkarna visas också ovanför redigeringen av en preliminär rättelse eller kopia. De pekade verifikationerna
+  hämtas var för sig (högst tre anrop).
+- **Översikten** visar en notis om försenade verifikationer och genvägar (ny verifikation, bokför, huvudbok,
+  balansrapport, resultatrapport) efter vad rollen får göra.
+- Avvikelse från planen: ingen. Inte gjort: en länk från originalet till kopian ("ersatt av"); API:t har
+  bara pekaren åt andra hållet.
+- Tester: `tests/e2e/posting.spec.ts` (5 testfall: översikten, bokföring från tangentbordet, föråldrad plan,
+  rättelse med kopia, läsarrollen), med axe och skärmbilderna `overview-overdue`, `posting-plan`,
+  `posting-confirm`, `correction-dialog`, `voucher-corrected`.
+
 ## 7. Behandlingshistorik och kontroll
 
 `order=desc` på `listHistory`; vyn visar senaste först. Knappen Kontrollera bokföringen (`books.verify`)

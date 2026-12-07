@@ -22,6 +22,7 @@ export const en: Messages = {
 		newVoucher: 'New voucher',
 		accounts: 'Chart of accounts',
 		templates: 'Voucher templates',
+		posting: 'Post',
 		ledger: 'General ledger',
 		trialBalance: 'Trial balance',
 		balanceReport: 'Balance report',
@@ -72,7 +73,8 @@ export const en: Messages = {
 		fiscalYearStart: 'The fiscal year starts',
 		postedThrough: 'Posted through',
 		nothingPosted: 'Nothing is posted yet',
-		defaultSeries: 'Voucher series'
+		defaultSeries: 'Voucher series',
+		shortcuts: 'Shortcuts'
 	},
 	accounts: {
 		title: 'Chart of accounts',
@@ -357,6 +359,59 @@ export const en: Messages = {
 			entered: 'Entered',
 			shown: (count: number) => `${count} vouchers are shown`
 		}
+	},
+	posting: {
+		title: 'Post',
+		intro:
+			'When a period is posted, its vouchers get their numbers and can no longer be changed or removed. What has gone wrong is then put right with a correcting entry.',
+		statusTitle: 'How it stands',
+		overdue: 'Overdue',
+		nothingOverdue: 'Nothing is waiting to be posted past its time limit.',
+		overdueCount: (cash: number, other: number) =>
+			(cash + other === 1
+				? '1 voucher that is not posted is past its time limit'
+				: `${cash + other} vouchers that are not posted are past their time limit`) +
+			` (${cash} cash, ${other} other).`,
+		overdueOldest: (date: string) => ` The oldest is dated ${date}.`,
+		overdueHelp:
+			'Cash payments are to be posted by the next working day, other transactions as soon as it can be done.',
+		doTitle: 'Post a period',
+		through: 'Post through',
+		dateInvalid: 'Write a date.',
+		showPlan: 'Show what is posted',
+		refusedTitle: 'It cannot be posted through that date',
+		planEmpty: (date: string) =>
+			`There are no vouchers to post through ${date}. The period is locked all the same.`,
+		planTotal: (count: number, date: string) =>
+			count === 1
+				? `1 voucher is posted through ${date} and gets this number:`
+				: `${count} vouchers are posted through ${date} and get these numbers:`,
+		planCaption: (date: string) => `What is posted through ${date}`,
+		period: 'Period',
+		count: 'Number',
+		numbers: 'Numbers',
+		post: (date: string) => `Post through ${date}`,
+		confirmTitle: (date: string) => `Post through ${date}?`,
+		confirmBody: (count: number) =>
+			`${count === 1 ? '1 voucher is' : `${count} vouchers are`} posted and the period is locked. It cannot be undone.`,
+		confirm: 'Post',
+		posted: (count: number, date: string) =>
+			`${count === 1 ? '1 voucher was' : `${count} vouchers were`} posted. Posted through ${date}.`,
+		planChanged: 'Something was entered or changed since the plan was shown. Here is the new one.',
+		correct: 'Correct',
+		correctTitle: (voucher: string) => `Correct voucher ${voucher}`,
+		correctBody:
+			'A posted voucher is not changed. A correcting entry is made that takes it back, line by line. It is not posted until its period is.',
+		correctDate: 'The date of the correction',
+		reason: 'Reason',
+		reasonMissing: 'Say why the correction is made.',
+		withReplacement: 'Also make a copy of the voucher to put right',
+		makeCorrection: 'Make the correction',
+		corrected: 'The correcting entry is made.',
+		correctedWithCopy: 'The correcting entry is made. Here is the copy to put right.',
+		signature: 'Signature',
+		openVoucher: (voucher: string) => `Open the voucher ${voucher}`,
+		unposted: 'not posted'
 	},
 	quick: {
 		label: 'Quick line',
