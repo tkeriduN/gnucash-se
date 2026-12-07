@@ -7,6 +7,7 @@
  */
 
 #include "gcse-http.hpp"
+#include "catalog.hpp"
 #include "json-io.hpp"
 #include "static.hpp"
 
@@ -236,6 +237,7 @@ status_for (const gcse::Error& error)
         {"account.number-taken", 409},
         {"account.in-use", 409},
         {"account.in-template", 409},
+        {"chart.not-empty", 409},
         {"template.name-taken", 409},
         {"template.too-many", 409},
         {"template.refused", 409},
@@ -562,7 +564,7 @@ year_start (gcse::Company& company, const std::string& key)
         gcse::Error {"fiscal-year.not-found", "There is no such fiscal year.", ""});
 }
 
-const std::array<Route, 40> routes_table {{
+const std::array<Route, 42> routes_table {{
     {"GET", "/health", "getHealth", Permission::None, false, false, false,
      nullptr},
     {"GET", "/server", "getServer", Permission::None, false, false, false,
@@ -639,6 +641,51 @@ const std::array<Route, 40> routes_table {{
          {
              auto response {answer (company.add_series (series), 201)};
              response.changed = {"series", "history"};
+             return response;
+         };
+     }},
+
+    /* The charts of accounts that come with the program. */
+    {"GET", "/chart-templates", "listChartTemplates", Permission::AccountsRead,
+     false, false, false,
+     [] (const Context& context) -> Made
+     {
+         json::array items;
+         if (context.config.catalog)
+             for (const auto& chart : context.config.catalog->charts ())
+             {
+                 json::object item {
+                     {"id", chart.source.id},
+                     {"title", in_language (chart.title, context.config.language)}};
+                 auto description {
+                     in_language (chart.description, context.config.language)};
+                 if (!description.empty ())
+                     item["description"] = description;
+                 items.push_back (std::move (item));
+             }
+         return [items = std::move (items)] (gcse::Company&)
+         { return json_response (200, json::object {{"items", items}}); };
+     }},
+    {"POST", "/companies/{company}/chart", "loadChart", Permission::AccountsWrite,
+     false, true, true,
+     [] (const Context& context) -> Made
+     {
+         auto wanted {read_chart_request (context.request.body)};
+         if (!wanted)
+             return refuse (wanted.error ());
+         auto chart {context.config.catalog
+                     ? context.config.catalog->chart (wanted->chart_template)
+                     : nullptr};
+         if (!chart)
+             return refuse ({"chart.template-unknown",
+                             "There is no such chart of accounts to start from.",
+                             "template"});
+         return [source = chart->source] (gcse::Company& company)
+         {
+             auto loaded {company.load_chart (source)};
+             auto response {answer (loaded, 201)};
+             if (loaded)
+                 response.changed = {"accounts", "company", "history"};
              return response;
          };
      }},

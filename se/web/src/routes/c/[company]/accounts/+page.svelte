@@ -101,6 +101,11 @@ stands on each account so far this fiscal year.
 			accounts = chart.items;
 			balances = Object.fromEntries(balance.rows.map((row) => [row.account, row.closing]));
 			failure = '';
+			// An empty chart can be filled from a template, by one who may.
+			if (chart.items.length === 0 && mayWrite && templates.length === 0) {
+				templates = (await unwrap(api.GET('/chart-templates'))).items;
+				chosenTemplate = templates[0]?.id ?? '';
+			}
 		} catch (error) {
 			failure = describeFailure(error).message;
 		}
@@ -110,6 +115,40 @@ stands on each account so far this fiscal year.
 	$effect(() => {
 		void load();
 	});
+
+	/* --- A whole chart from a template -------------------------------- */
+
+	let templates = $state<Schemas['ChartTemplate'][]>([]);
+	let chosenTemplate = $state('');
+	let readingChart = $state(false);
+	let chartFailure = $state('');
+
+	async function readChart(event: SubmitEvent) {
+		event.preventDefault();
+		if (readingChart || !chosenTemplate) return;
+		readingChart = true;
+		chartFailure = '';
+		try {
+			const loaded = await unwrap(
+				api.POST('/companies/{company}/chart', {
+					params: {
+						path: { company: params.company },
+						header: { 'Idempotency-Key': idempotencyKey() }
+					},
+					body: { template: chosenTemplate }
+				})
+			);
+			toast.success(a.chart.loaded(loaded.accounts));
+			if (loaded.skipped.length > 0) toast.info(a.chart.skipped(loaded.skipped.join(', ')));
+			await load();
+		} catch (error) {
+			chartFailure = describeFailure(error).message;
+			// Someone else may have filled it in the meantime.
+			await load();
+		} finally {
+			readingChart = false;
+		}
+	}
 
 	/* --- Adding and changing ------------------------------------------ */
 
@@ -339,6 +378,50 @@ stands on each account so far this fiscal year.
 
 	{#if !loaded}
 		<p class="text-sm text-muted-foreground" role="status">{t.app.loading}</p>
+	{:else if accounts.length === 0 && !failure && mayWrite && templates.length > 0}
+		<form
+			class="flex max-w-2xl flex-col gap-4 rounded-lg border p-4"
+			aria-labelledby="chart-title"
+			onsubmit={readChart}
+		>
+			<h2 id="chart-title" class="text-base font-semibold">{a.chart.title}</h2>
+			<p class="text-sm text-muted-foreground">{a.chart.intro}</p>
+			{#if chartFailure}
+				<Alert.Root variant="destructive" role="alert">
+					<Alert.Description>{chartFailure}</Alert.Description>
+				</Alert.Root>
+			{/if}
+			<fieldset class="flex flex-col gap-3">
+				<legend class="mb-2 text-sm font-medium">{a.chart.legend}</legend>
+				{#each templates as template (template.id)}
+					<div class="flex items-start gap-2">
+						<input
+							type="radio"
+							id="chart-{template.id}"
+							name="template"
+							class="mt-1 size-4"
+							value={template.id}
+							aria-describedby={template.description ? `chart-${template.id}-help` : undefined}
+							bind:group={chosenTemplate}
+						/>
+						<div class="flex flex-col">
+							<label for="chart-{template.id}" class="text-sm font-medium">{template.title}</label>
+							{#if template.description}
+								<p id="chart-{template.id}-help" class="text-xs text-muted-foreground">
+									{template.description}
+								</p>
+							{/if}
+						</div>
+					</div>
+				{/each}
+			</fieldset>
+			<div class="flex items-center gap-3">
+				<Button type="submit" disabled={readingChart}>{a.chart.load}</Button>
+				<p class="text-sm text-muted-foreground" role="status">
+					{readingChart ? a.chart.loading : ''}
+				</p>
+			</div>
+		</form>
 	{:else if accounts.length === 0 && !failure}
 		<p class="text-sm text-muted-foreground">{a.empty}</p>
 	{:else if visible.length === 0}

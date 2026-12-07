@@ -2568,6 +2568,32 @@ gnc_se_history_sync (QofBook* book)
     history_busy = false;
 }
 
+void
+gnc_se_history_hold (QofBook* book)
+{
+    g_return_if_fail (book);
+    history_busy = true;
+}
+
+void
+gnc_se_history_release (QofBook* book, const std::string& text)
+{
+    g_return_if_fail (book);
+    history_busy = true;
+    if (gnc_se_book_is_se (book) && !qof_book_is_readonly (book))
+    {
+        BookEdit edit {book};
+        /* What is in the book now is what the history knows of; nothing
+         * of it is recorded again by the next sync. */
+        if (history_started (book))
+            sync_everything (book, false);
+        else
+            history_start (book);
+        write_event (book, "account", "", text);
+    }
+    history_busy = false;
+}
+
 /* Records a change of an account or a tax table as it happens. */
 static void
 history_event_handler (QofInstance* entity, QofEventId event_type,

@@ -1404,6 +1404,49 @@ TEST_F (SeHistoryTest, changes_to_the_accounts_are_recorded)
     EXPECT_TRUE (gnc_se_verify (m_book).empty ());
 }
 
+/* A chart of accounts read from a template is one entry, not one for
+ * each account, and none of them is recorded afterwards either. */
+TEST_F (SeHistoryTest, many_accounts_at_once_are_one_entry)
+{
+    auto root {gnc_book_get_root_account (m_book)};
+    gnc_se_history_hold (m_book);
+    for (int i = 0; i < 50; ++i)
+    {
+        auto account {xaccMallocAccount (m_book)};
+        xaccAccountBeginEdit (account);
+        xaccAccountSetName (account, ("Konto " + std::to_string (i)).c_str ());
+        xaccAccountSetCode (account, std::to_string (4000 + i).c_str ());
+        xaccAccountSetType (account, ACCT_TYPE_EXPENSE);
+        xaccAccountSetCommodity (account, m_sek);
+        gnc_account_append_child (root, account);
+        xaccAccountCommitEdit (account);
+    }
+    /* A setting that is changed meanwhile is recorded as always. */
+    ASSERT_TRUE (gnc_se_book_set_setting (m_book, "chart-template", "prov"));
+    EXPECT_EQ (recorded ().size (), 1u);
+    gnc_se_history_release (m_book, "Femtio konton lästes in.");
+
+    auto events {recorded ()};
+    ASSERT_EQ (events.size (), 2u);
+    EXPECT_EQ (events[0].type, "settings");
+    EXPECT_EQ (events[1].type, "account");
+    EXPECT_EQ (events[1].text, "Femtio konton lästes in.");
+
+    /* They are known: a sync finds nothing new, and a change of one of
+     * them is recorded like any other. */
+    gnc_se_history_sync (m_book);
+    EXPECT_EQ (recorded ().size (), 2u);
+    auto one {gnc_account_lookup_by_code (root, "4007")};
+    ASSERT_NE (one, nullptr);
+    xaccAccountBeginEdit (one);
+    xaccAccountSetName (one, "Nytt namn");
+    xaccAccountCommitEdit (one);
+    events = recorded ();
+    ASSERT_EQ (events.size (), 3u);
+    EXPECT_NE (events[2].text.find ("Nytt namn"), std::string::npos);
+    EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+}
+
 TEST_F (SeHistoryTest, changes_made_unseen_are_recorded_by_the_next_sync)
 {
     gnc_se_history_sync (m_book);

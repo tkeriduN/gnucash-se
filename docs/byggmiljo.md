@@ -185,9 +185,9 @@ utvecklingsservern, bygge från tom katalog:
 - Bygget utan GTK är grönt i CI på macOS och Windows (grenen `chore/drop-gtk-build`, 2026-11-27).
 - Med forkens egna tester (bara på Linux): `test-gcse-bench` (steg 1), `test-gcse-core` (steg 3) och från
   steg 4 `test-gcse-openapi`, `test-gcse-http`, `test-gcse-server`, `test-gcse-contract` och `test-gcse-cli`:
-  **98 av 98** (uppmätt 2026-12-05 på `feat/web-templates`; testerna tar ca 45 s, varav `test-gcse-server` är
-  det längsta). `test-gnc-se` har 76 testfall, `test-gcse-core` 28 (42 när det körs genom `pg-env`, då också mot
-  PostgreSQL), `test-gcse-http` 28, `test-gcse-server` 33 och `test-gcse-cli` 8 (från `feat/web-templates`, steg 5).
+  **98 av 98** (uppmätt 2026-12-06 på `feat/chart-templates`; testerna tar ca 50 s, varav `test-gcse-server` är
+  det längsta). `test-gnc-se` har 77 testfall, `test-gcse-core` 34 (51 när det körs genom `pg-env`, då också mot
+  PostgreSQL), `test-gcse-http` 29, `test-gcse-server` 34 och `test-gcse-cli` 9 (från `feat/chart-templates`, steg 5b).
 - `test-gcse-core` och servertesterna körs som en bokvärd, på svenska och svensk tid. Saknar systemet svenska
   språkfiler körs de på engelska, om inte `GCSE_REQUIRE_SV` är satt. `GCSE_TEST_LANGUAGE=en` kör dem på
   engelska även där svenska finns. Kör också testerna med en tom `LOCPATH` före en push (se "Bokvärden och

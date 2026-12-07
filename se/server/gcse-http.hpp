@@ -47,6 +47,7 @@ struct Request
 };
 
 class StaticFiles;
+class Catalog;
 
 struct Response
 {
@@ -181,6 +182,12 @@ struct Config
     /** Whether a browser can get a session for a one-time code. Over TCP
      *  only, and never together with trust_headers. */
     bool web_sessions = false;
+    /** What comes with the program as data: the charts of accounts to
+     *  start from. Nothing, if not set. */
+    std::shared_ptr<const Catalog> catalog;
+    /** The language of the process, "sv" or "en": the company's. Texts
+     *  that the server has in several languages are given in it. */
+    std::string language = "sv";
 };
 
 /** What a request comes to before the engine is asked: an answer, or a

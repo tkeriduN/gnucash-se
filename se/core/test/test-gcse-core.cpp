@@ -13,7 +13,10 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <iostream>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -70,11 +73,12 @@ protected:
             ASSERT_TRUE (psql ("CREATE DATABASE " + m_database + " OWNER gnc"));
             m_uri = std::string {g_getenv ("GCSE_PG_URL")} + "/" + m_database;
         }
-        auto created {Company::create (
-            m_uri, {"Testbolaget AB", "556000-0000", "SEK", 1, 1, test_language})};
+        auto created {Company::create (m_uri, new_company ())};
         ASSERT_TRUE (created.has_value ()) << created.error ().code;
         m_company = std::move (*created);
         m_company->set_actor ("anna");
+        if (!with_accounts ())
+            return;
         add_account ("1930", "Företagskonto", "bank");
         add_account ("1940", "Eurokonto", "bank", "EUR");
         add_account ("2099", "Årets resultat", "equity");
@@ -83,9 +87,19 @@ protected:
         add_account ("8999", "Årets resultat", "expense");
     }
 
+    /* What the company of a test is created as, and whether it gets the
+     * few accounts that most tests use. */
+    virtual NewCompany new_company () const
+    {
+        return {"Testbolaget AB", "556000-0000", "SEK", 1, 1, test_language};
+    }
+    virtual bool with_accounts () const { return true; }
+
     void TearDown () override
     {
         m_company.reset ();
+        for (const auto& extra : m_more_databases)
+            psql ("DROP DATABASE IF EXISTS " + extra + " WITH (FORCE)");
         if (!m_database.empty ())
         {
             /* Closing the company closes its connections; the server
@@ -155,6 +169,22 @@ protected:
         return m_company->lock_through (date, plan->etag);
     }
 
+    /* Storage for one more company: closed companies only, since a
+     * process has one company open at a time. */
+    std::string another_store (const std::string& name)
+    {
+        if (std::string {GetParam ()} != "postgres")
+            return std::string {GetParam ()} + "://" + m_dir + "/" + name +
+                ".gnucash";
+        auto database {"gcse_" + name + "_" +
+                       std::to_string (g_get_monotonic_time ())};
+        /* A name that needs no quoting. */
+        std::replace (database.begin (), database.end (), '-', '_');
+        EXPECT_TRUE (psql ("CREATE DATABASE " + database + " OWNER gnc"));
+        m_more_databases.push_back (database);
+        return std::string {g_getenv ("GCSE_PG_URL")} + "/" + database;
+    }
+
     void reopen ()
     {
         m_company.reset ();
@@ -171,6 +201,7 @@ protected:
 
     char* m_dir {};
     std::string m_database; /* Only with PostgreSQL. */
+    std::vector<std::string> m_more_databases;
     std::string m_uri;
     std::unique_ptr<Company> m_company;
     std::map<std::string, std::string> m_accounts;
@@ -1084,6 +1115,193 @@ TEST_P (CoreTest, voucher_templates_are_checked_kept_and_hold_their_accounts)
     EXPECT_TRUE (m_company->templates ()->empty ());
     EXPECT_TRUE (m_company->verify ()->empty ());
 }
+
+static std::vector<const char*> storages ();
+
+/* --- A chart of accounts from a template ------------------------------ */
+
+static const ChartSource test_chart {"se-test", "se-test/chart-test.gnucash-xea",
+                                     "by-type"};
+
+/* A company in euro, created with the small chart of the tests. */
+class ChartTest : public CoreTest
+{
+protected:
+    NewCompany new_company () const override
+    {
+        return {"Mallbolaget AB", "556000-0001", "EUR", 1, 1, test_language,
+                test_chart};
+    }
+    bool with_accounts () const override { return false; }
+};
+
+TEST_P (ChartTest, a_company_is_created_with_the_accounts_of_a_template)
+{
+    auto accounts {m_company->accounts ()};
+    ASSERT_TRUE (accounts.has_value ());
+    /* Twelve in the file; 3001 is there twice and read once. */
+    ASSERT_EQ (accounts->size (), 11u);
+    std::map<std::string, Account> by_number;
+    for (const auto& account : *accounts)
+    {
+        EXPECT_TRUE (by_number.emplace (account.number, account).second)
+            << account.number;
+        /* The template is written in kronor; the accounts are the company's. */
+        EXPECT_EQ (account.currency, "EUR") << account.number;
+        EXPECT_NE (account.type, "other") << account.number;
+    }
+    EXPECT_TRUE (by_number.at ("19").placeholder);
+    EXPECT_EQ (by_number.at ("19").parent, "");
+    EXPECT_EQ (by_number.at ("19").name, "Kassa och bank");
+    EXPECT_FALSE (by_number.at ("1930").placeholder);
+    EXPECT_EQ (by_number.at ("1930").type, "bank");
+    EXPECT_EQ (by_number.at ("1930").parent, by_number.at ("19").id);
+    EXPECT_EQ (by_number.at ("1931").parent, by_number.at ("1930").id);
+    EXPECT_EQ (by_number.at ("1910").type, "cash");
+    EXPECT_EQ (by_number.at ("3001").name, "Försäljning");
+    EXPECT_EQ (by_number.at ("8999").parent, "");
+
+    /* One entry in the history for the whole chart, with what it was
+     * read from; none for each account. */
+    auto history {m_company->history (1000)->items};
+    int charts = 0;
+    for (const auto& event : history)
+    {
+        EXPECT_EQ (event.text.find ("Lokalhyra"), std::string::npos) << event.text;
+        if (event.type != "account")
+            continue;
+        ++charts;
+        EXPECT_NE (event.text.find ("se-test"), std::string::npos) << event.text;
+        EXPECT_NE (event.text.find ("11 "), std::string::npos) << event.text;
+        EXPECT_NE (event.text.find ("3001"), std::string::npos) << event.text;
+        EXPECT_NE (event.text.find ("SHA-256 "), std::string::npos);
+    }
+    EXPECT_EQ (charts, 1);
+    auto events {history.size ()};
+
+    /* Nothing more is recorded when the company is opened again, and the
+     * accounts are there to enter vouchers on. */
+    ASSERT_NO_FATAL_FAILURE (reopen ());
+    EXPECT_EQ (m_company->history (1000)->items.size (), events);
+    EXPECT_EQ (m_company->accounts ()->size (), 11u);
+    auto entered {m_company->create_voucher (
+        {"2026-01-15", "Hyra", "",
+         {{by_number.at ("5010").id, "100.00", "", "", "", ""},
+          {by_number.at ("1930").id, "-100.00", "", "", "", ""}}})};
+    EXPECT_TRUE (entered.has_value ()) << code (entered);
+    EXPECT_EQ (code (m_company->create_voucher (
+                         {"2026-01-15", "Hyra", "",
+                          {{by_number.at ("50").id, "100.00", "", "", "", ""},
+                           {by_number.at ("1930").id, "-100.00", "", "", "", ""}}})),
+               "voucher.heading-account");
+    /* An account of the chart is changed like any other, and recorded. */
+    AccountChange rename;
+    rename.name = "Hyra för lokal";
+    EXPECT_TRUE (m_company->update_account (by_number.at ("5010").id, rename,
+                                            by_number.at ("5010").etag));
+    EXPECT_EQ (m_company->history (1000)->items.size (), events + 1);
+
+    /* A chart is read into a company that has none. */
+    EXPECT_EQ (code (m_company->load_chart (test_chart)), "chart.not-empty");
+    EXPECT_TRUE (m_company->verify ()->empty ());
+}
+
+TEST_P (ChartTest, a_template_that_cannot_be_used_changes_nothing)
+{
+    m_company.reset ();
+    auto uri {another_store ("bad")};
+    auto with {[] (const std::string& file)
+               {
+                   NewCompany company {"Felbolaget AB", "", "SEK", 1, 1,
+                                       test_language,
+                                       ChartSource {"x", file, ""}};
+                   return company;
+               }};
+    for (const char* file : {"se-test/not-there.gnucash-xea", "",
+                             "../accounts/se-test/chart-test.gnucash-xea",
+                             "/etc/passwd"})
+        EXPECT_EQ (code (Company::create (uri, with (file))),
+                   "chart.template-unreadable") << file;
+    /* No company was created by any of that: the storage is still free. */
+    auto created {Company::create (uri, with ("se-test/chart-bad.gnucash-xea"))};
+    EXPECT_EQ (code (created), "chart.template-invalid");
+    created = Company::create (uri, {"Felbolaget AB", "", "SEK", 1, 1,
+                                     test_language});
+    /* The company is there, without accounts; its chart can be read now. */
+    ASSERT_TRUE (created.has_value ()) << code (created);
+    EXPECT_TRUE ((*created)->accounts ()->empty ());
+    EXPECT_EQ (code ((*created)->load_chart (
+                         {"x", "se-test/chart-bad.gnucash-xea", ""})),
+               "chart.template-invalid");
+    EXPECT_TRUE ((*created)->accounts ()->empty ());
+    auto loaded {(*created)->load_chart (test_chart)};
+    ASSERT_TRUE (loaded.has_value ()) << code (loaded);
+    EXPECT_EQ (loaded->template_id, "se-test");
+    EXPECT_EQ (loaded->accounts, 11);
+    EXPECT_EQ (loaded->skipped, std::vector<std::string> {"3001"});
+    EXPECT_EQ ((*created)->accounts ()->size (), 11u);
+    (*created).reset ();
+}
+
+/* The charts that come with the program: each is read whole, and is a
+ * chart that vouchers can be entered on. */
+TEST_P (ChartTest, the_charts_of_bas_2026_are_read)
+{
+    m_company.reset ();
+    struct Shipped
+    {
+        const char* id;
+        const char* file;
+        size_t accounts;
+        std::vector<std::string> skipped;
+    };
+    for (const auto& chart :
+         {Shipped {"bas-2026-ab-k2", "sv_SE/bas_2026_ab_k2.gnucash-xea", 1280, {}},
+          Shipped {"bas-2026-ef", "sv_SE/bas_2026_ef.gnucash-xea", 1164, {}},
+          Shipped {"bas-2026", "sv_SE/bas_2026.gnucash-xea", 1353, {"2087"}}})
+    {
+        auto started {g_get_monotonic_time ()};
+        auto created {Company::create (
+            another_store (chart.id),
+            {"BAS-bolaget AB", "", "SEK", 1, 1, test_language,
+             ChartSource {chart.id, chart.file, "bas-2026"}})};
+        ASSERT_TRUE (created.has_value ()) << chart.id << " " << code (created);
+        auto seconds {static_cast<double> (g_get_monotonic_time () - started) /
+                      1e6};
+        std::cout << chart.id << " in " << GetParam () << ": " << seconds
+                  << " s\n";
+        auto accounts {(*created)->accounts ()};
+        ASSERT_TRUE (accounts.has_value ());
+        EXPECT_EQ (accounts->size (), chart.accounts) << chart.id;
+        std::set<std::string> numbers;
+        int headings = 0;
+        for (const auto& account : *accounts)
+        {
+            EXPECT_FALSE (account.number.empty ()) << account.name;
+            EXPECT_TRUE (numbers.insert (account.number).second)
+                << chart.id << " " << account.number;
+            EXPECT_NE (account.type, "other") << account.number;
+            /* The two-digit groups of BAS are the headings. */
+            if (account.placeholder)
+            {
+                ++headings;
+                EXPECT_EQ (account.number.size (), 2u) << account.number;
+                EXPECT_EQ (account.parent, "") << account.number;
+            }
+        }
+        EXPECT_GT (headings, 60) << chart.id;
+        EXPECT_TRUE (numbers.count ("1930"));
+        EXPECT_TRUE (numbers.count ("2099") || numbers.count ("2010"));
+        int charts = 0;
+        for (const auto& event : (*created)->history (1000)->items)
+            charts += event.type == "account";
+        EXPECT_EQ (charts, 1) << chart.id;
+        EXPECT_TRUE ((*created)->verify ()->empty ());
+        (*created).reset ();
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P (Storage, ChartTest, ::testing::ValuesIn (storages ()));
 
 static std::vector<const char*>
 storages ()

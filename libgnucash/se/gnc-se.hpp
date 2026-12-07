@@ -442,6 +442,20 @@ void gnc_se_history_sync (QofBook* book);
 void gnc_se_history_record_issues (QofBook* book,
                                    const std::vector<GncSeIssue>& issues);
 
+/** @name Many accounts at once
+ *
+ * An account that is added or changed gets an entry of its own. Where
+ * many are added in one go, as when a chart of accounts is read from a
+ * template, one entry says it better than a thousand. From
+ * gnc_se_history_hold() until gnc_se_history_release() accounts and tax
+ * tables are not recorded one by one; the release takes the book as it
+ * then is for known and records one entry with @a text. The two are
+ * called in pairs, by one caller at a time.
+ @{ */
+void gnc_se_history_hold (QofBook* book);
+void gnc_se_history_release (QofBook* book, const std::string& text);
+/** @} */
+
 /** The processing history as text: the entries, and every posted
  *  transaction with its voucher number and when it was entered and
  *  posted. */

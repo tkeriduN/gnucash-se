@@ -74,7 +74,34 @@ struct ProcessOptions
  *  language, and ("process.busy") once a company has been opened. */
 Result<void> init_process (const ProcessOptions& options);
 
+/** Where the data files that come with the program are: account
+ *  templates below "accounts", GnuCash SE's own below "se". */
+std::string data_directory ();
+
 /* --- The company ------------------------------------------------------ */
+
+/** A chart of accounts to start from: one of the engine's account
+ *  template files. @a file is its path below the directory of account
+ *  templates, e.g. "sv_SE/bas_2026_ab_k2.gnucash-xea". @a report_layout
+ *  is the layout of the reports that goes with the chart; it becomes the
+ *  company's unless it is empty. Which templates there are is for the
+ *  caller to know (se/data/charts.json). */
+struct ChartSource
+{
+    std::string id;
+    std::string file;
+    std::string report_layout;
+};
+
+/** What reading a template came to. Account numbers are unique here; a
+ *  number that the template has twice is read once, and said in
+ *  @a skipped. */
+struct ChartLoaded
+{
+    std::string template_id;
+    int accounts;
+    std::vector<std::string> skipped;
+};
 
 struct NewCompany
 {
@@ -84,6 +111,9 @@ struct NewCompany
     int fiscal_year_start_month = 1;
     int fiscal_year_start_day = 1;
     std::string language = "sv";  ///< See ProcessOptions; fixed once set.
+    /** The chart of accounts; none if not set. A template that cannot be
+     *  read creates no company. */
+    std::optional<ChartSource> chart = std::nullopt;
 };
 
 struct OpenOptions
@@ -446,6 +476,11 @@ public:
 
     Result<std::vector<Series>> series () const;
     Result<Series> add_series (const NewSeries& series);
+
+    /** Read a chart of accounts from a template into a company that has
+     *  no accounts ("chart.not-empty" otherwise). One unit in the storage
+     *  and one entry in the processing history. */
+    Result<ChartLoaded> load_chart (const ChartSource& source);
 
     Result<std::vector<Account>> accounts () const;
     Result<Account> account (const std::string& id) const;

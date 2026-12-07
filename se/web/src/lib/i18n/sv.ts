@@ -98,6 +98,17 @@ export const sv = {
 		saved: (account: string) => `Konto ${account} sparades.`,
 		removed: (account: string) => `Konto ${account} togs bort.`,
 		empty: 'Kontoplanen är tom.',
+		chart: {
+			title: 'Välj kontoplan',
+			intro:
+				'Kontoplanen är tom. Läs in en färdig kontoplan här, eller lägg upp konton ett och ett med Nytt konto.',
+			legend: 'Kontoplan att läsa in',
+			load: 'Läs in kontoplanen',
+			loading: 'Kontoplanen läses in …',
+			loaded: (count: number) => `${count} konton lästes in.`,
+			skipped: (numbers: string) =>
+				`Kontonummer som fanns två gånger i mallen lästes in en gång: ${numbers}.`
+		},
 		noMatch: 'Inget konto matchar sökningen.',
 		count: (shown: number, total: number) => `${shown} av ${total} konton`,
 		nameMissing: 'Kontot behöver ett namn.',
@@ -430,6 +441,10 @@ export const sv = {
 		'account.parent-not-found': 'Det överordnade kontot finns inte.',
 		'account.parent-invalid': 'Kontot kan inte ligga under det kontot.',
 		'account.in-template': 'Kontot används i en konteringsmall.',
+		'chart.not-empty': 'Företaget har redan konton. En kontoplan läses bara in i en tom kontoplan.',
+		'chart.template-unknown': 'Den kontoplanen finns inte att läsa in.',
+		'chart.template-unreadable': 'Kontoplanens fil går inte att läsa på servern.',
+		'chart.template-invalid': 'Kontoplanens fil innehåller något som inte går att läsa in.',
 		'template.not-found': 'Konteringsmallen finns inte.',
 		'template.name-missing': 'Mallen behöver ett namn.',
 		'template.name-invalid':
