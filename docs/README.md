@@ -73,7 +73,9 @@ fel; se [`design/01-las-och-numrering.md`](design/01-las-och-numrering.md).
 | [`design/`](design/) | designskisser, en per funktion: 01 lås och numrering, 02 rättelseverifikation, 03 behandlingshistorik, 04 räkenskapsår, 05 serverarkitektur och mätning, 06 motorn för server, 07 kommandolagret, 08 bokvärden, API v1 och `gcse` |
 | [`../se/README.md`](../se/README.md) | katalogen för server, API och webbklient, och dess licens |
 
-Kontoplanen BAS läggs inte in i forken innan rättighetsfrågan är utredd (se `svenska-krav.md`, avsnitt B4).
+Kontoplanen BAS används (beslut 2026-12-06, se `fardplan.md`): kontomallarna för BAS 2026 ligger i
+`data/accounts/sv_SE/`. BAS egen leverans i JSON-format är licensbelagd och används inte (`svenska-krav.md`,
+avsnitt B4).
 
 ## Licens
 
