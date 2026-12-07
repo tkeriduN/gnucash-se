@@ -16,7 +16,7 @@ The command palette: every view and action by name, from the keyboard.
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import { session } from '#lib/session.svelte.js';
 	import { theme } from '#lib/theme.svelte.js';
-	import type { Destination } from './nav.js';
+	import { groups, type Destination } from './nav.js';
 
 	let {
 		open = $bindable(false),
@@ -36,16 +36,21 @@ The command palette: every view and action by name, from the keyboard.
 	<Command.Input placeholder={t.palette.placeholder} />
 	<Command.List>
 		<Command.Empty>{t.palette.empty}</Command.Empty>
-		<Command.Group heading={t.palette.goTo}>
-			{#each destinations as destination (destination.id)}
-				{@const Icon = destination.icon}
-				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved in nav.ts -->
-				<Command.Item onSelect={() => run(() => goto(destination.href))}>
-					<Icon aria-hidden="true" />
-					<span>{destination.label(t)}</span>
-				</Command.Item>
-			{/each}
-		</Command.Group>
+		{#each groups as group (group)}
+			{@const inGroup = destinations.filter((destination) => destination.group === group)}
+			{#if inGroup.length > 0}
+				<Command.Group heading={group === 'start' ? t.palette.goTo : t.nav.groups[group]}>
+					{#each inGroup as destination (destination.id)}
+						{@const Icon = destination.icon}
+						<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved in nav.ts -->
+						<Command.Item onSelect={() => run(() => goto(destination.href))}>
+							<Icon aria-hidden="true" />
+							<span>{destination.label(t)}</span>
+						</Command.Item>
+					{/each}
+				</Command.Group>
+			{/if}
+		{/each}
 		<Command.Separator />
 		<Command.Group heading={t.palette.actions}>
 			<Command.Item onSelect={() => run(() => theme.set('light'))}>

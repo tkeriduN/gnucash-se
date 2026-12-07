@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+import { expect, expectAccessible, picture, test } from './bookhost';
+
+/* The books of last year: three vouchers that are posted, entered in
+ * another order than their dates, and one that is not posted. */
+const year = new Date().getFullYear() - 1;
+const period = `from=${year}-01-01&to=${year}-12-31`;
+
+test.beforeAll(async ({ host }) => {
+	const id: Record<string, string> = {};
+	for (const [number, name, type, more] of [
+		['1930', 'Företagskonto', 'bank', {}],
+		['1940', 'Eurokonto', 'bank', { currency: 'EUR' }],
+		['3001', 'Försäljning', 'income', {}],
+		['5010', 'Lokalhyra', 'expense', {}]
+	] as const)
+		id[number] = (
+			await host.api<{ id: string }>('POST', `/companies/${host.company}/accounts`, {
+				number,
+				name,
+				type,
+				...more
+			})
+		).id;
+	const enter = (date: string, text: string, lines: unknown[]) =>
+		host.api('POST', `/companies/${host.company}/vouchers`, { date, text, lines });
+	await enter(`${year}-01-20`, 'Försäljning', [
+		{ account: id['1930'], amount: '1000.00' },
+		{ account: id['3001'], amount: '-1000.00' }
+	]);
+	await enter(`${year}-01-10`, 'Hyra januari', [
+		{ account: id['5010'], amount: '400.00' },
+		{ account: id['1930'], amount: '-400.00' }
+	]);
+	await enter(`${year}-01-25`, 'Växling', [
+		{ account: id['1940'], amount: '1150.00', foreign_amount: '100.00' },
+		{ account: id['1930'], amount: '-1150.00' }
+	]);
+	const plan = await host.api<{ etag: string }>(
+		'GET',
+		`/companies/${host.company}/lock/plan?date=${year}-01-31`
+	);
+	await host.api('POST', `/companies/${host.company}/lock`, {
+		date: `${year}-01-31`,
+		plan_etag: plan.etag
+	});
+	await enter(`${year}-02-03`, 'Hyra februari', [
+		{ account: id['5010'], amount: '400.00' },
+		{ account: id['1930'], amount: '-400.00' }
+	]);
+});
+
+test('the ledger of an account is read like a page of the account book', async ({
+	signedIn: page,
+	host
+}) => {
+	await page.goto(host.companyPath(`/reports/ledger?${period}`));
+	await expect(page.getByRole('heading', { level: 1, name: 'Huvudbok' })).toBeVisible();
+	await expect(page.getByText('Välj ett konto för att se dess rörelser')).toBeVisible();
+
+	// The account is chosen by its number; the choice is kept in the address.
+	const account = page.getByRole('combobox', { name: 'Konto' });
+	await account.fill('1930');
+	await account.press('Tab');
+	await expect(page).toHaveURL(/account=[0-9a-f]{32}/);
+	const table = page.getByRole('table', { name: 'Huvudbok för konto 1930 Företagskonto' });
+	await expect(table).toBeVisible();
+	const rows = table.getByRole('row');
+	// What is posted: by date, each with the balance after it.
+	await expect(rows.nth(1)).toContainText('Ingående saldo');
+	await expect(rows.nth(2)).toContainText(`${year}-01-10`);
+	await expect(rows.nth(2)).toContainText('A 2');
+	await expect(rows.nth(2)).toContainText('Hyra januari');
+	await expect(rows.nth(2)).toContainText('5010');
+	await expect(rows.nth(2)).toContainText('−400,00');
+	await expect(rows.nth(3)).toContainText('A 1');
+	await expect(rows.nth(3)).toContainText('600,00');
+	await expect(rows.nth(4)).toContainText('1940');
+	await expect(rows.nth(4)).toContainText('−550,00');
+	await expect(table.getByRole('row', { name: /Periodens omslutning/ })).toContainText('1 000,00');
+	await expect(table.getByRole('row', { name: /Periodens omslutning/ })).toContainText('1 550,00');
+	await expect(table.getByRole('row', { name: /Utgående saldo/ })).toContainText('−550,00');
+	await expect(page.getByText('3 rader visas')).toBeVisible();
+	await expectAccessible(page);
+	await picture(page, 'ledger-sv-light');
+
+	// With what is not posted: one more line, said to be preliminary.
+	await page.getByRole('checkbox', { name: 'Ta med preliminära' }).check();
+	await expect(page).toHaveURL(/drafts=1/);
+	await expect(page.getByText('4 rader visas')).toBeVisible();
+	await expect(rows.nth(5)).toContainText('Preliminär');
+	await expect(rows.nth(5)).toContainText('Hyra februari');
+	await expect(table.getByRole('row', { name: /Utgående saldo/ })).toContainText('−950,00');
+
+	// An entry leads to its voucher, and back again the ledger is as it was.
+	await table.getByRole('link', { name: `Öppna verifikationen A 1 den ${year}-01-20` }).click();
+	await expect(page.getByRole('heading', { level: 1, name: 'Verifikation A 1' })).toBeVisible();
+	await page.goBack();
+	await expect(page.getByText('4 rader visas')).toBeVisible();
+	await expect(page.getByRole('checkbox', { name: 'Ta med preliminära' })).toBeChecked();
+
+	// The next account, from the keyboard: one in euro shows the amount there.
+	await page.keyboard.press('Alt+PageDown');
+	const euro = page.getByRole('table', { name: 'Huvudbok för konto 1940 Eurokonto' });
+	await expect(euro).toBeVisible();
+	await expect(euro.getByRole('columnheader', { name: 'I EUR' })).toBeVisible();
+	await expect(euro.getByRole('row').nth(2)).toContainText('100,00');
+	await expect(euro.getByRole('row').nth(2)).toContainText('1 150,00');
+	await expect(account).toHaveValue('1940');
+	await page.getByRole('button', { name: 'Föregående konto' }).click();
+	await expect(table).toBeVisible();
+});
+
+test('the whole ledger is read account after account, and printed', async ({
+	signedIn: page,
+	host
+}) => {
+	await page.goto(host.companyPath(`/reports/ledger?${period}`));
+	await page.getByLabel('Visa', { exact: true }).selectOption({ label: 'Alla konton' });
+	await expect(page).toHaveURL(/all=1/);
+	await expect(page.getByText('4 konton och 6 rader visas')).toBeVisible();
+	const headings = page.getByRole('heading', { level: 2 });
+	await expect(headings).toHaveText([
+		'1930 Företagskonto',
+		'1940 Eurokonto (EUR)',
+		'3001 Försäljning',
+		'5010 Lokalhyra'
+	]);
+	await expect(
+		page
+			.getByRole('table', { name: 'Huvudbok för konto 3001 Försäljning' })
+			.getByRole('row', { name: /Utgående saldo/ })
+	).toContainText('−1 000,00');
+	await expectAccessible(page);
+	await picture(page, 'ledger-all-sv-light');
+
+	// On paper: the report, what it is of, and nothing around it.
+	await page.emulateMedia({ media: 'print' });
+	await expect(page.getByRole('navigation', { name: 'Huvudmeny' })).toBeHidden();
+	await expect(page.getByRole('button', { name: 'Skriv ut' })).toBeHidden();
+	await expect(
+		page.getByText(`Perioden ${year}-01-01 – ${year}-12-31. Endast bokförda verifikationer.`)
+	).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1 })).toContainText('Testbolaget AB');
+	await picture(page, 'ledger-print');
+	await page.emulateMedia({ media: 'screen' });
+
+	// Another period: chosen in the list, or typed with the short forms.
+	await page.getByLabel('Från och med').fill(`${year}-02-01`);
+	await page.getByLabel('Från och med').press('Tab');
+	await expect(page).toHaveURL(new RegExp(`from=${year}-02-01`));
+	await expect(page.getByLabel('Period')).toHaveValue('custom');
+	// Nothing is posted in February; the accounts stand with what they had.
+	await expect(page.getByText('4 konton och 0 rader visas')).toBeVisible();
+	await page.getByLabel('Till och med').fill('nonsens');
+	await page.getByLabel('Till och med').press('Tab');
+	await expect(page.getByRole('alert')).toContainText('Perioden ska vara två datum');
+});
+
+test('the trial balance leads to the ledger of each account', async ({ signedIn: page, host }) => {
+	await page.goto(host.companyPath(`/reports/trial-balance?${period}`));
+	await expect(page.getByRole('heading', { level: 1, name: 'Saldobalans' })).toBeVisible();
+	const table = page.getByRole('table', { name: /Saldobalans för perioden/ });
+	await expect(table.getByRole('row')).toHaveCount(6);
+	await expect(table.getByRole('row').filter({ hasText: 'Företagskonto' })).toContainText(
+		'−550,00'
+	);
+	await expect(page.getByTestId('sum-debit')).toHaveText('2 550,00');
+	await expect(page.getByTestId('sum-credit')).toHaveText('2 550,00');
+	await expect(page.getByTestId('sum-closing')).toHaveText('0,00');
+	await expectAccessible(page);
+	await picture(page, 'trial-balance-sv-light');
+
+	await page.getByRole('checkbox', { name: 'Ta med preliminära' }).check();
+	await expect(page.getByTestId('sum-debit')).toHaveText('2 950,00');
+	// The same period, and what is counted, follow along to the ledger.
+	await page.getByRole('link', { name: 'Huvudbok för 5010 Lokalhyra' }).click();
+	await expect(page.getByRole('heading', { level: 1, name: 'Huvudbok' })).toBeVisible();
+	await expect(
+		page.getByRole('table', { name: 'Huvudbok för konto 5010 Lokalhyra' })
+	).toBeVisible();
+	await expect(page.getByText('2 rader visas')).toBeVisible();
+	await expect(page.getByLabel('Från och med')).toHaveValue(`${year}-01-01`);
+});
+
+test('the journal is the books in the order they were entered', async ({
+	signedIn: page,
+	host
+}) => {
+	await page.goto(host.companyPath(`/reports/journal?${period}`));
+	await expect(page.getByRole('heading', { level: 1, name: 'Grundbok' })).toBeVisible();
+	await expect(page.getByText('3 verifikationer visas')).toBeVisible();
+	const table = page.getByRole('table', { name: 'Verifikationer i registreringsordning' });
+	// The sale was entered first, though the rent is dated before it.
+	const vouchers = table.locator('tbody');
+	await expect(vouchers.nth(0)).toContainText('A 1');
+	await expect(vouchers.nth(0)).toContainText(`${year}-01-20`);
+	await expect(vouchers.nth(0)).toContainText('Försäljning');
+	await expect(vouchers.nth(1)).toContainText('A 2');
+	await expect(vouchers.nth(1)).toContainText(`${year}-01-10`);
+	await expect(vouchers.nth(1).getByRole('row').nth(1)).toContainText('5010');
+	await expect(vouchers.nth(1).getByRole('row').nth(1)).toContainText('400,00');
+	await expectAccessible(page);
+	await picture(page, 'journal-sv-light');
+
+	await page.getByRole('checkbox', { name: 'Ta med preliminära' }).check();
+	await expect(page.getByText('4 verifikationer visas')).toBeVisible();
+	await expect(vouchers.nth(3)).toContainText('Preliminär');
+
+	// The reports are in the menu, under a heading of their own.
+	const menu = page.getByRole('navigation', { name: 'Huvudmeny' });
+	await expect(menu.getByRole('list', { name: 'Rapporter' }).getByRole('link')).toHaveText([
+		'Huvudbok',
+		'Saldobalans',
+		'Grundbok'
+	]);
+});

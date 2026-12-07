@@ -721,6 +721,182 @@ TEST_P (CoreTest, the_reports_follow_the_fiscal_year)
     EXPECT_EQ (code (m_company->ledger (pages)), "cursor.invalid");
 }
 
+/* The ledger is the book in systematic order: for each entry its
+ * voucher, its place in the order of entry and what it was entered
+ * against (BFNAR 2013:2, points 2.2 and 2.3). */
+TEST_P (CoreTest, the_ledger_says_what_an_entry_is_and_the_whole_book_is_read)
+{
+    ASSERT_TRUE (enter ("2024-12-20", "Försäljning 2024", "3000.00", "1930",
+                        "3001"));
+    ASSERT_TRUE (enter ("2025-01-10", "Hyra", "400.00", "5010", "1930"));
+    ASSERT_TRUE (enter ("2025-01-20", "Försäljning", "1000.00", "1930", "3001"));
+    ASSERT_TRUE (m_company->create_voucher (
+        {"2025-01-25", "Växling", "",
+         {{m_accounts["1940"], "1150.00", "100.00", "Euro", "", ""},
+          {m_accounts["1930"], "-1150.00", "", "", "", ""}}}));
+    ASSERT_TRUE (lock ("2025-01-31"));
+    ASSERT_TRUE (enter ("2025-02-03", "Hyra februari", "400.00", "5010", "1930"));
+
+    auto ledger {m_company->ledger ({m_accounts["1930"], "2025-01-01",
+                                     "2025-12-31"})};
+    ASSERT_TRUE (ledger.has_value ());
+    EXPECT_EQ (ledger->opening, "3000.00");
+    EXPECT_EQ (ledger->debit, "1000.00");
+    EXPECT_EQ (ledger->credit, "1950.00");
+    EXPECT_EQ (ledger->closing, "2050.00");
+    ASSERT_EQ (ledger->lines.size (), 4u);
+    const auto& rent {ledger->lines[0]};
+    EXPECT_EQ (rent.voucher, "A 1");
+    EXPECT_EQ (rent.series, "A");
+    EXPECT_EQ (rent.number, 1);
+    EXPECT_TRUE (rent.posted);
+    EXPECT_GT (rent.entered, 0);
+    EXPECT_EQ (rent.counter_accounts, std::vector<std::string> {"5010"});
+    EXPECT_EQ (rent.foreign_amount, "");
+    EXPECT_EQ (ledger->lines[2].counter_accounts,
+               std::vector<std::string> {"1940"});
+    /* In the order of entry within the order of dates. */
+    for (size_t i = 1; i < ledger->lines.size (); ++i)
+        EXPECT_GT (ledger->lines[i].sequence, ledger->lines[i - 1].sequence);
+    const auto& open {ledger->lines[3]};
+    EXPECT_FALSE (open.posted);
+    EXPECT_EQ (open.voucher, "");
+    EXPECT_EQ (open.number, 0);
+    EXPECT_EQ (open.series, "A");
+    EXPECT_EQ (open.text, "Hyra februari");
+
+    /* On an account in another currency, the amount there as well. */
+    auto euro {m_company->ledger ({m_accounts["1940"], "2025-01-01",
+                                   "2025-12-31"})};
+    ASSERT_TRUE (euro.has_value ());
+    ASSERT_EQ (euro->lines.size (), 1u);
+    EXPECT_EQ (euro->lines[0].amount, "1150.00");
+    EXPECT_EQ (euro->lines[0].foreign_amount, "100.00");
+    EXPECT_EQ (euro->lines[0].text, "Euro");
+
+    /* What is posted only: February is not there. */
+    LedgerQuery posted {m_accounts["1930"], "2025-01-01", "2025-12-31"};
+    posted.posted_only = true;
+    auto books {m_company->ledger (posted)};
+    ASSERT_TRUE (books.has_value ());
+    EXPECT_EQ (books->lines.size (), 3u);
+    EXPECT_EQ (books->closing, "2450.00");
+    auto balance {m_company->trial_balance ("2025-01-01", "2025-12-31", true)};
+    ASSERT_TRUE (balance.has_value ());
+    EXPECT_EQ (balance->debit, "2550.00");
+    for (const auto& row : balance->rows)
+    {
+        if (row.number == "5010")
+        {
+            EXPECT_EQ (row.closing, "400.00");
+        }
+    }
+    EXPECT_EQ (m_company->trial_balance ("2025-01-01", "2025-12-31")->debit,
+               "2950.00");
+
+    /* The whole book, in pages of three lines: the accounts in the order
+     * of the chart, an account that does not fit going on on the next. */
+    GeneralLedgerQuery whole {"2025-01-01", "2025-12-31", 3, ""};
+    std::vector<std::pair<std::string, LedgerLine>> lines;
+    std::map<std::string, std::string> closing;
+    std::vector<std::string> shape;
+    for (int page = 0; page < 10; ++page)
+    {
+        auto read {m_company->general_ledger (whole)};
+        ASSERT_TRUE (read.has_value ()) << code (read);
+        EXPECT_EQ (read->currency, "SEK");
+        std::string accounts;
+        for (const auto& section : read->accounts)
+        {
+            accounts += section.account.number +
+                (section.continued ? "<" : "") + (section.more ? ">" : "") + " ";
+            closing[section.account.number] = section.closing;
+            for (const auto& line : section.lines)
+                lines.emplace_back (section.account.number, line);
+        }
+        shape.push_back (accounts);
+        whole.after = read->next;
+        if (read->next.empty ())
+            break;
+    }
+    EXPECT_EQ (shape, (std::vector<std::string> {"1930> ", "1930< 1940 3001 ",
+                                                 "5010 "}));
+    ASSERT_EQ (lines.size (), 8u);
+    /* The balance runs on over the pages, to what the trial balance says. */
+    EXPECT_EQ (lines[3].first, "1930");
+    EXPECT_EQ (lines[3].second.balance, "2050.00");
+    EXPECT_EQ (closing["1930"], "2050.00");
+    EXPECT_EQ (closing["1940"], "1150.00");
+    EXPECT_EQ (closing["3001"], "-1000.00");
+    EXPECT_EQ (closing["5010"], "800.00");
+    for (const auto& row : m_company->trial_balance ("2025-01-01", "2025-12-31")
+                               ->rows)
+        EXPECT_EQ (closing[row.number], row.closing) << row.number;
+
+    /* A period without entries: the accounts are there with what stands
+     * on them. And what is posted only. */
+    auto march {m_company->general_ledger ({"2025-03-01", "2025-03-31"})};
+    ASSERT_TRUE (march.has_value ());
+    ASSERT_EQ (march->accounts.size (), 4u);
+    for (const auto& section : march->accounts)
+    {
+        EXPECT_TRUE (section.lines.empty ()) << section.account.number;
+        EXPECT_EQ (section.opening, section.closing);
+    }
+    EXPECT_EQ (march->accounts[0].closing, "2050.00");
+    EXPECT_TRUE (march->next.empty ());
+    GeneralLedgerQuery only {"2025-01-01", "2025-12-31"};
+    only.posted_only = true;
+    auto kept {m_company->general_ledger (only)};
+    ASSERT_TRUE (kept.has_value ());
+    EXPECT_EQ (kept->accounts[0].closing, "2450.00");
+    EXPECT_EQ (kept->accounts[0].lines.size (), 3u);
+
+    for (const char* cursor : {"x", "1", ".5", "1.x", "-1.0"})
+    {
+        whole.after = cursor;
+        EXPECT_EQ (code (m_company->general_ledger (whole)), "cursor.invalid")
+            << cursor;
+    }
+    EXPECT_EQ (code (m_company->general_ledger ({"2025-02-01", "2025-01-01"})),
+               "date.invalid");
+}
+
+/* The journal is the book in the order of entry, whatever the dates. */
+TEST_P (CoreTest, vouchers_are_listed_in_the_order_they_were_entered)
+{
+    ASSERT_TRUE (enter ("2025-03-10", "Tredje dagen, först", "1.00", "5010",
+                        "1930"));
+    ASSERT_TRUE (enter ("2025-01-10", "Första dagen, sedan", "2.00", "5010",
+                        "1930"));
+    ASSERT_TRUE (enter ("2025-02-10", "Andra dagen, sist", "3.00", "5010",
+                        "1930"));
+    auto texts {[this] (VoucherQuery query)
+                {
+                    std::vector<std::string> all;
+                    for (int page = 0; page < 10; ++page)
+                    {
+                        auto read {m_company->vouchers (query)};
+                        for (const auto& voucher : read->items)
+                            all.push_back (voucher.text.substr (0, 6));
+                        query.after = read->next;
+                        if (read->next.empty ())
+                            break;
+                    }
+                    return all;
+                }};
+    using Texts = std::vector<std::string>;
+    VoucherQuery query;
+    query.limit = 2;
+    EXPECT_EQ (texts (query), (Texts {"Först", "Andra ", "Tredje"}));
+    query.by_entry = true;
+    EXPECT_EQ (texts (query), (Texts {"Tredje", "Först", "Andra "}));
+    query.descending = true;
+    EXPECT_EQ (texts (query), (Texts {"Andra ", "Först", "Tredje"}));
+    query.from = "2025-02-01";
+    EXPECT_EQ (texts (query), (Texts {"Andra ", "Tredje"}));
+}
+
 TEST_P (CoreTest, a_fiscal_year_gets_its_result_and_is_closed)
 {
     ASSERT_TRUE (enter ("2025-03-10", "Hyra", "400.00", "5010", "1930"));

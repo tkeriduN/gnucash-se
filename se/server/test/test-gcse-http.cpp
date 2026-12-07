@@ -359,7 +359,7 @@ TEST (Http, Journal)
 TEST (Http, RouteTable)
 {
     auto routes {App::routes ()};
-    EXPECT_EQ (routes.size (), 42U);
+    EXPECT_EQ (routes.size (), 43U);
     std::set<std::string> operations;
     for (const auto& route : routes)
     {
@@ -642,6 +642,7 @@ TEST_F (HttpTest, RoleMatrix)
         {"createResultVoucher", "ar"}, {"listHistory", "arl"},
         {"verify", "ar"},            {"getTrialBalance", "arcl"},
         {"getLedger", "arcl"},       {"streamEvents", "arcl"},
+        {"getGeneralLedger", "arcl"},
         {"getHealth", "arcl"},       {"getServer", "arcl"},
         {"getOpenApi", "arcl"},      {"createSession", "arcl"},
         {"createSessionCode", "arcl"}, {"getSession", "arcl"},
@@ -1349,6 +1350,55 @@ TEST_F (HttpTest, FiscalYearsHistoryAndReports)
 }
 
 /* --- Repeated requests ------------------------------------------------ */
+
+TEST_F (HttpTest, TheLedgerInWhole)
+{
+    ASSERT_EQ (post ("/vouchers", voucher ("2026-01-15", "100.00")).status (), 201);
+    ASSERT_EQ (lock ("2026-01-31").status (), 200);
+    ASSERT_EQ (post ("/vouchers", voucher ("2026-02-15", "50.00")).status (), 201);
+
+    EXPECT_EQ (get ("/reports/general-ledger").status (), 400);
+    EXPECT_EQ (get ("/reports/general-ledger?from=2026-01-01").text ("field"), "to");
+    EXPECT_EQ (get ("/reports/general-ledger?from=2026-01-01&to=2026-12-31"
+                    "&posted=perhaps").text ("field"), "posted");
+    EXPECT_EQ (get ("/reports/general-ledger?from=2026-01-01&to=2026-12-31"
+                    "&after=x").code (), "cursor.invalid");
+    auto whole {get ("/reports/general-ledger?from=2026-01-01&to=2026-12-31")};
+    ASSERT_EQ (whole.status (), 200) << whole.response.body;
+    const auto& accounts = whole.body.as_object ().at ("accounts").as_array ();
+    ASSERT_EQ (accounts.size (), 2U);
+    const auto& bank = accounts[0].as_object ();
+    EXPECT_EQ (bank.at ("account").as_object ().at ("number").as_string (), "1930");
+    EXPECT_EQ (bank.at ("closing").as_string (), "-150.00");
+    EXPECT_FALSE (bank.contains ("more"));
+    const auto& lines = bank.at ("lines").as_array ();
+    ASSERT_EQ (lines.size (), 2U);
+    /* The posted one has its number; the other one is said not to be. */
+    EXPECT_EQ (lines[0].as_object ().at ("voucher").as_string (), "A 1");
+    EXPECT_EQ (lines[0].as_object ().at ("number").as_int64 (), 1);
+    EXPECT_TRUE (lines[0].as_object ().at ("posted").as_bool ());
+    EXPECT_EQ (lines[0].as_object ().at ("counter_accounts").as_array ()[0].as_string (),
+               "5010");
+    EXPECT_FALSE (lines[1].as_object ().at ("posted").as_bool ());
+    EXPECT_FALSE (lines[1].as_object ().contains ("voucher"));
+    EXPECT_FALSE (lines[1].as_object ().contains ("number"));
+    EXPECT_FALSE (lines[1].as_object ().contains ("foreign_amount"));
+
+    /* What is posted only, in each of the reports. */
+    auto posted {get ("/reports/general-ledger?from=2026-01-01&to=2026-12-31"
+                      "&posted=true")};
+    EXPECT_EQ (posted.body.as_object ().at ("accounts").as_array ()[0].as_object ()
+                   .at ("closing").as_string (), "-100.00");
+    EXPECT_EQ (get ("/reports/trial-balance?from=2026-01-01&to=2026-12-31"
+                    "&posted=true").text ("debit"), "100.00");
+    EXPECT_EQ (get ("/reports/trial-balance?from=2026-01-01&to=2026-12-31")
+                   .text ("debit"), "150.00");
+    EXPECT_EQ (get ("/reports/ledger?account=" + m_accounts["1930"] +
+                    "&from=2026-01-01&to=2026-12-31&posted=true").text ("closing"),
+               "-100.00");
+    EXPECT_EQ (get ("/vouchers?sort=sideways").text ("field"), "sort");
+    EXPECT_EQ (get ("/vouchers?sort=entered&order=desc").items ().size (), 2U);
+}
 
 TEST_F (HttpTest, IdempotencyKey)
 {

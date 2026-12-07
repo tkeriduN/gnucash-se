@@ -1123,6 +1123,134 @@ struct Company::Impl
         });
     }
 
+    /* What stands on an account for a period: what it opens with, and
+     * the entries of the period by date and, within a date, in the order
+     * of entry. Balance sheet accounts open with everything before the
+     * period; income and expense accounts with what the fiscal year has
+     * come to so far. */
+    struct AccountLedger
+    {
+        gnc_numeric opening = gnc_numeric_zero ();
+        gnc_numeric debit = gnc_numeric_zero ();
+        gnc_numeric credit = gnc_numeric_zero ();
+        std::vector<const Split*> period;
+        bool any = false;
+
+        gnc_numeric closing () const
+        {
+            return gnc_numeric_sub_fixed (gnc_numeric_add_fixed (opening, debit),
+                                          credit);
+        }
+    };
+
+    AccountLedger account_ledger (const ::Account* account, time64 start,
+                                  time64 end, time64 year_start,
+                                  bool posted_only, bool with_lines) const
+    {
+        AccountLedger result;
+        bool result_account {is_result_type (xaccAccountGetType (account))};
+        for (auto split : xaccAccountGetSplits (account))
+        {
+            auto trans {xaccSplitGetParent (split)};
+            if (!trans || xaccTransGetVoidStatus (trans) ||
+                (posted_only && !gnc_se_trans_is_locked (trans)))
+                continue;
+            auto posted {xaccTransRetDatePosted (trans)};
+            if (posted > end)
+                continue;
+            auto value {xaccSplitGetValue (split)};
+            if (posted < start)
+            {
+                if (!result_account || posted >= year_start)
+                {
+                    result.opening = gnc_numeric_add_fixed (result.opening, value);
+                    result.any = true;
+                }
+                continue;
+            }
+            result.any = true;
+            if (gnc_numeric_negative_p (value))
+                result.credit = gnc_numeric_add_fixed (result.credit,
+                                                       gnc_numeric_neg (value));
+            else
+                result.debit = gnc_numeric_add_fixed (result.debit, value);
+            if (with_lines)
+                result.period.push_back (split);
+        }
+        std::stable_sort (result.period.begin (), result.period.end (),
+                          [] (const Split* a, const Split* b)
+                          {
+                              auto ta {xaccSplitGetParent (a)};
+                              auto tb {xaccSplitGetParent (b)};
+                              return std::make_pair (xaccTransRetDatePosted (ta),
+                                                     gnc_se_trans_get_seq (ta)) <
+                                     std::make_pair (xaccTransRetDatePosted (tb),
+                                                     gnc_se_trans_get_seq (tb));
+                          });
+        return result;
+    }
+
+    LedgerLine ledger_line (const ::Account* account, const Split* split,
+                            gnc_numeric balance) const
+    {
+        auto trans {xaccSplitGetParent (split)};
+        auto memo {text (xaccSplitGetMemo (split))};
+        LedgerLine line {};
+        line.voucher_id = id_of (xaccTransGetGUID (trans));
+        line.voucher = gnc_se_trans_get_voucher (trans);
+        line.date = format_date (xaccTransGetDatePostedGDate (trans));
+        line.text = memo.empty () ? text (xaccTransGetDescription (trans)) : memo;
+        line.amount = amount (xaccSplitGetValue (split));
+        line.balance = amount (balance);
+        line.series = series_of (trans);
+        line.number = gnc_se_trans_get_number (trans);
+        line.sequence = gnc_se_trans_get_seq (trans);
+        line.entered = xaccTransGetDateEntered (trans);
+        line.posted = gnc_se_trans_is_locked (trans) != 0;
+        for (auto node = xaccTransGetSplitList (trans); node; node = node->next)
+        {
+            auto other {xaccSplitGetAccount (GNC_SPLIT (node->data))};
+            if (!other || other == account)
+                continue;
+            auto number {text (xaccAccountGetCode (other))};
+            if (number.empty ())
+                number = text (xaccAccountGetName (other));
+            if (std::find (line.counter_accounts.begin (),
+                           line.counter_accounts.end (), number) ==
+                line.counter_accounts.end ())
+                line.counter_accounts.push_back (number);
+        }
+        std::sort (line.counter_accounts.begin (), line.counter_accounts.end ());
+        auto commodity {xaccAccountGetCommodity (account)};
+        if (!gnc_commodity_equal (commodity, currency))
+            line.foreign_amount = format_amount (
+                xaccSplitGetAmount (split), gnc_commodity_get_fraction (commodity));
+        return line;
+    }
+
+    /* The period of a report, checked: the first and the last moment of
+     * it, and the first of the fiscal year that it begins in. */
+    struct Period
+    {
+        time64 start;
+        time64 end;
+        time64 year_start;
+    };
+    Result<Period> period (const std::string& from, const std::string& to) const
+    {
+        auto first {parse_date (from)};
+        auto last {parse_date (to)};
+        if (!first)
+            return refuse ("date.invalid", "The date is not a date.", "from");
+        if (!last || g_date_compare (&*last, &*first) < 0)
+            return refuse ("date.invalid", "The period ends before it begins.",
+                           "to");
+        auto year {gnc_se_book_get_fiscal_year (book, *first)};
+        return Period {gnc_time64_get_day_start_gdate (&*first),
+                       gnc_time64_get_day_end_gdate (&*last),
+                       gnc_time64_get_day_start_gdate (&year.start)};
+    }
+
     /* Runs a command as one unit in the storage. */
     template <typename Work> auto run (Work&& work) -> decltype (work ())
     {
@@ -1738,8 +1866,10 @@ Company::vouchers (const VoucherQuery& query) const
                            "after");
         after = Key {posted, sequence, id};
     }
-    auto key_of {[] (const Transaction* trans) {
-        return Key {xaccTransRetDatePosted (trans), gnc_se_trans_get_seq (trans),
+    /* In the order of entry the date is no part of the place. */
+    auto key_of {[&query] (const Transaction* trans) {
+        return Key {query.by_entry ? 0 : xaccTransRetDatePosted (trans),
+                    gnc_se_trans_get_seq (trans),
                     id_of (xaccTransGetGUID (trans))};
     }};
 
@@ -2193,21 +2323,14 @@ Company::verify ()
 /* --- Reports ---------------------------------------------------------- */
 
 Result<TrialBalance>
-Company::trial_balance (const std::string& from, const std::string& to) const
+Company::trial_balance (const std::string& from, const std::string& to,
+                        bool posted_only) const
 {
     if (m->broken)
         return Impl::reload ();
-    auto first {parse_date (from)};
-    auto last {parse_date (to)};
-    if (!first)
-        return refuse ("date.invalid", "The date is not a date.", "from");
-    if (!last || g_date_compare (&*last, &*first) < 0)
-        return refuse ("date.invalid", "The period ends before it begins.",
-                       "to");
-    auto start {gnc_time64_get_day_start_gdate (&*first)};
-    auto end {gnc_time64_get_day_end_gdate (&*last)};
-    auto year {gnc_se_book_get_fiscal_year (m->book, *first)};
-    auto year_start {gnc_time64_get_day_start_gdate (&year.start)};
+    auto period {m->period (from, to)};
+    if (!period)
+        return std::unexpected (period.error ());
 
     TrialBalance result {from, to, text (gnc_commodity_get_mnemonic (m->currency)),
                          {}, "", ""};
@@ -2217,47 +2340,19 @@ Company::trial_balance (const std::string& from, const std::string& to) const
     for (auto node = list; node; node = node->next)
     {
         auto account {static_cast<::Account*> (node->data)};
-        bool result_account {is_result_type (xaccAccountGetType (account))};
-        auto opening {gnc_numeric_zero ()};
-        auto debit {gnc_numeric_zero ()};
-        auto credit {gnc_numeric_zero ()};
-        bool any = false;
-        for (auto split : xaccAccountGetSplits (account))
-        {
-            auto trans {xaccSplitGetParent (split)};
-            if (!trans || xaccTransGetVoidStatus (trans))
-                continue;
-            auto posted {xaccTransRetDatePosted (trans)};
-            auto value {xaccSplitGetValue (split)};
-            if (posted > end)
-                continue;
-            if (posted < start)
-            {
-                if (!result_account || posted >= year_start)
-                {
-                    opening = gnc_numeric_add_fixed (opening, value);
-                    any = true;
-                }
-                continue;
-            }
-            any = true;
-            if (gnc_numeric_negative_p (value))
-                credit = gnc_numeric_add_fixed (credit, gnc_numeric_neg (value));
-            else
-                debit = gnc_numeric_add_fixed (debit, value);
-        }
-        if (!any)
+        auto sums {m->account_ledger (account, period->start, period->end,
+                                      period->year_start, posted_only, false)};
+        if (!sums.any)
             continue;
-        total_debit = gnc_numeric_add_fixed (total_debit, debit);
-        total_credit = gnc_numeric_add_fixed (total_credit, credit);
-        auto closing {gnc_numeric_sub_fixed (
-            gnc_numeric_add_fixed (opening, debit), credit)};
+        total_debit = gnc_numeric_add_fixed (total_debit, sums.debit);
+        total_credit = gnc_numeric_add_fixed (total_credit, sums.credit);
         result.rows.push_back (
             {id_of (xaccAccountGetGUID (account)),
              text (xaccAccountGetCode (account)),
              text (xaccAccountGetName (account)),
-             type_name (xaccAccountGetType (account)), m->amount (opening),
-             m->amount (debit), m->amount (credit), m->amount (closing)});
+             type_name (xaccAccountGetType (account)), m->amount (sums.opening),
+             m->amount (sums.debit), m->amount (sums.credit),
+             m->amount (sums.closing ())});
     }
     g_list_free (list);
     result.debit = m->amount (total_debit);
@@ -2265,93 +2360,138 @@ Company::trial_balance (const std::string& from, const std::string& to) const
     return result;
 }
 
+namespace
+{
+
+/* A cursor that is a number of lines: how many have been given. */
+std::optional<size_t>
+parse_count (const std::string& cursor)
+{
+    if (cursor.empty ())
+        return 0;
+    gchar* end = nullptr;
+    auto given {g_ascii_strtoll (cursor.c_str (), &end, 10)};
+    if (!end || *end != '\0' || given < 0)
+        return std::nullopt;
+    return static_cast<size_t> (given);
+}
+
+} // namespace
+
 Result<Ledger>
 Company::ledger (const LedgerQuery& query) const
 {
     if (m->broken)
         return Impl::reload ();
-    const auto& account {query.account};
-    const auto& from {query.from};
-    const auto& to {query.to};
     /* The cursor is how many lines of the period have been given. */
-    size_t skip = 0;
-    if (!query.after.empty ())
-    {
-        gchar* end = nullptr;
-        auto given {g_ascii_strtoll (query.after.c_str (), &end, 10)};
-        if (!end || *end != '\0' || given < 0)
-            return refuse ("cursor.invalid", "The cursor is not one of ours.",
-                           "after");
-        skip = static_cast<size_t> (given);
-    }
+    auto skip {parse_count (query.after)};
+    if (!skip)
+        return refuse ("cursor.invalid", "The cursor is not one of ours.",
+                       "after");
     auto limit {static_cast<size_t> (std::clamp (query.limit, 1, 5000))};
-    auto found {m->find_account (account)};
+    auto found {m->find_account (query.account)};
     if (!found)
         return refuse ("account.not-found", "There is no such account.",
                        "account");
-    auto first {parse_date (from)};
-    auto last {parse_date (to)};
-    if (!first)
-        return refuse ("date.invalid", "The date is not a date.", "from");
-    if (!last || g_date_compare (&*last, &*first) < 0)
-        return refuse ("date.invalid", "The period ends before it begins.",
-                       "to");
-    auto start {gnc_time64_get_day_start_gdate (&*first)};
-    auto end {gnc_time64_get_day_end_gdate (&*last)};
-    bool result_account {is_result_type (xaccAccountGetType (found))};
-    auto year {gnc_se_book_get_fiscal_year (m->book, *first)};
-    auto year_start {gnc_time64_get_day_start_gdate (&year.start)};
+    auto period {m->period (query.from, query.to)};
+    if (!period)
+        return std::unexpected (period.error ());
+    auto sums {m->account_ledger (found, period->start, period->end,
+                                  period->year_start, query.posted_only, true)};
 
-    Ledger result {m->to_account (found), from, to, "", "", {}, ""};
-    auto balance {gnc_numeric_zero ()};
-    std::vector<const Split*> period;
-    for (auto split : xaccAccountGetSplits (found))
+    Ledger result {m->to_account (found), query.from, query.to,
+                   m->amount (sums.opening), m->amount (sums.closing ()), {}, "",
+                   m->amount (sums.debit), m->amount (sums.credit)};
+    auto balance {sums.opening};
+    for (size_t place = 0; place < sums.period.size (); ++place)
     {
-        auto trans {xaccSplitGetParent (split)};
-        if (!trans || xaccTransGetVoidStatus (trans))
+        auto split {sums.period[place]};
+        balance = gnc_numeric_add_fixed (balance, xaccSplitGetValue (split));
+        if (place >= *skip && place < *skip + limit)
+            result.lines.push_back (m->ledger_line (found, split, balance));
+    }
+    if (*skip + limit < sums.period.size ())
+        result.next = std::to_string (*skip + limit);
+    return result;
+}
+
+Result<GeneralLedger>
+Company::general_ledger (const GeneralLedgerQuery& query) const
+{
+    if (m->broken)
+        return Impl::reload ();
+    /* The cursor is the place of the account in the chart and how many of
+     * its lines have been given: "12.500". */
+    size_t first_account = 0, skip = 0;
+    if (!query.after.empty ())
+    {
+        auto dot {query.after.find ('.')};
+        auto account {parse_count (query.after.substr (0, dot))};
+        auto lines {dot == std::string::npos
+                    ? std::nullopt
+                    : parse_count (query.after.substr (dot + 1))};
+        if (dot == 0 || !account || !lines)
+            return refuse ("cursor.invalid", "The cursor is not one of ours.",
+                           "after");
+        first_account = *account;
+        skip = *lines;
+    }
+    auto limit {static_cast<size_t> (std::clamp (query.limit, 1, 5000))};
+    auto period {m->period (query.from, query.to)};
+    if (!period)
+        return std::unexpected (period.error ());
+
+    GeneralLedger result {query.from, query.to,
+                          text (gnc_commodity_get_mnemonic (m->currency)), {}, ""};
+    std::vector<::Account*> chart;
+    auto list {gnc_account_get_descendants_sorted (m->root ())};
+    for (auto node = list; node; node = node->next)
+        chart.push_back (static_cast<::Account*> (node->data));
+    g_list_free (list);
+
+    size_t room {limit};
+    for (size_t index = first_account; index < chart.size (); ++index)
+    {
+        auto account {chart[index]};
+        auto sums {m->account_ledger (account, period->start, period->end,
+                                      period->year_start, query.posted_only,
+                                      true)};
+        auto from_line {index == first_account ? skip : 0};
+        if (!sums.any || (from_line > 0 && from_line >= sums.period.size ()))
             continue;
-        auto posted {xaccTransRetDatePosted (trans)};
-        if (posted > end)
-            continue;
-        if (posted < start)
+        if (room == 0)
         {
-            if (!result_account || posted >= year_start)
-                balance = gnc_numeric_add_fixed (balance,
-                                                 xaccSplitGetValue (split));
-            continue;
+            result.next = std::to_string (index) + ".0";
+            break;
         }
-        period.push_back (split);
+        LedgerSection section {m->to_account (account), m->amount (sums.opening),
+                               m->amount (sums.debit), m->amount (sums.credit),
+                               m->amount (sums.closing ()), {}, from_line > 0,
+                               false};
+        auto balance {sums.opening};
+        size_t given = 0;
+        for (size_t place = 0; place < sums.period.size (); ++place)
+        {
+            auto split {sums.period[place]};
+            balance = gnc_numeric_add_fixed (balance, xaccSplitGetValue (split));
+            if (place < from_line)
+                continue;
+            if (given == room)
+            {
+                section.more = true;
+                result.next = std::to_string (index) + "." + std::to_string (place);
+                break;
+            }
+            section.lines.push_back (m->ledger_line (account, split, balance));
+            ++given;
+        }
+        /* An account without entries in the period takes the room of one
+         * line: its balance is a line in the book too. */
+        room -= std::min (room, std::max<size_t> (given, 1));
+        result.accounts.push_back (std::move (section));
+        if (!result.next.empty ())
+            break;
     }
-    /* By date, and within a date in the order of entry. */
-    std::stable_sort (period.begin (), period.end (),
-                      [] (const Split* a, const Split* b)
-                      {
-                          auto ta {xaccSplitGetParent (a)};
-                          auto tb {xaccSplitGetParent (b)};
-                          return std::make_pair (xaccTransRetDatePosted (ta),
-                                                 gnc_se_trans_get_seq (ta)) <
-                                 std::make_pair (xaccTransRetDatePosted (tb),
-                                                 gnc_se_trans_get_seq (tb));
-                      });
-    result.opening = m->amount (balance);
-    for (size_t place = 0; place < period.size (); ++place)
-    {
-        auto split {period[place]};
-        auto trans {xaccSplitGetParent (split)};
-        auto value {xaccSplitGetValue (split)};
-        balance = gnc_numeric_add_fixed (balance, value);
-        if (place < skip || place >= skip + limit)
-            continue;
-        auto memo {text (xaccSplitGetMemo (split))};
-        result.lines.push_back (
-            {id_of (xaccTransGetGUID (trans)), gnc_se_trans_get_voucher (trans),
-             format_date (xaccTransGetDatePostedGDate (trans)),
-             memo.empty () ? text (xaccTransGetDescription (trans)) : memo,
-             m->amount (value), m->amount (balance)});
-    }
-    result.closing = m->amount (balance);
-    if (skip + limit < period.size ())
-        result.next = std::to_string (skip + limit);
     return result;
 }
 

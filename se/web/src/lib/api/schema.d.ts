@@ -546,6 +546,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/companies/{company}/reports/general-ledger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The whole ledger for a period, account by account
+         * @description Every account that has a balance or an entry in the period, in the order of the chart, each with its opening balance, its lines and its closing balance. `limit` counts lines over the accounts of a page; an account whose lines do not fit goes on on the next page.
+         */
+        get: operations["getGeneralLedger"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/companies/{company}/events": {
         parameters: {
             query?: never;
@@ -971,9 +993,21 @@ export interface components {
             voucher_id: components["schemas"]["Id"];
             /** @description E.g. `A 12`; absent for one that is not posted. */
             voucher?: string;
+            series: components["schemas"]["SeriesCode"];
+            /** @description The number in the series */
+            number?: number;
+            /** @description The voucher's place in the order of entry. */
+            sequence: number;
+            entered_at: components["schemas"]["Time"];
+            posted: boolean;
             date: components["schemas"]["Date"];
+            /** @description The text of the line, or else the voucher's. */
             text: string;
+            /** @description The numbers of the other accounts of the voucher. */
+            counter_accounts: string[];
             amount: components["schemas"]["Amount"];
+            /** @description On an account in another currency, the amount in that currency. */
+            foreign_amount?: components["schemas"]["Amount"];
             /** @description The account's balance after this line. */
             balance: components["schemas"]["Amount"];
         };
@@ -983,9 +1017,33 @@ export interface components {
             to: components["schemas"]["Date"];
             /** @description For the whole period. */
             opening: components["schemas"]["Amount"];
+            /** @description The debits of the whole period. */
+            debit: components["schemas"]["Amount"];
+            /** @description The credits of the whole period, as a positive number. */
+            credit: components["schemas"]["Amount"];
             /** @description For the whole period. */
             closing: components["schemas"]["Amount"];
             lines: components["schemas"]["LedgerLine"][];
+            next?: string;
+        };
+        /** @description One account of the general ledger; its sums are for the whole period. */
+        LedgerSection: {
+            account: components["schemas"]["Account"];
+            opening: components["schemas"]["Amount"];
+            debit: components["schemas"]["Amount"];
+            credit: components["schemas"]["Amount"];
+            closing: components["schemas"]["Amount"];
+            lines: components["schemas"]["LedgerLine"][];
+            /** @description The first lines of the account were on the page before. */
+            continued?: boolean;
+            /** @description The lines of the account go on on the next page. */
+            more?: boolean;
+        };
+        GeneralLedger: {
+            from: components["schemas"]["Date"];
+            to: components["schemas"]["Date"];
+            currency: string;
+            accounts: components["schemas"]["LedgerSection"][];
             next?: string;
         };
     };
@@ -1007,6 +1065,8 @@ export interface components {
         template: components["schemas"]["Id"];
         /** @description The key of a fiscal year. */
         year: string;
+        /** @description `true` leaves out the vouchers that are not posted. Without it, and with `false`, everything that is entered counts. */
+        postedOnly: boolean;
         /** @description The most items wanted; the server may give fewer. */
         limit: number;
         /** @description The `next` of the page before. */
@@ -1516,6 +1576,8 @@ export interface operations {
             query?: {
                 /** @description `asc` (the default) is the earliest first, `desc` the latest first. A cursor goes on in the order it was given in. */
                 order?: "asc" | "desc";
+                /** @description `date` (the default) is by date and, within a date, in the order the vouchers were entered. `entered` is the order of entry alone, whatever the dates: the order of the journal. */
+                sort?: "date" | "entered";
                 /** @description The first date. */
                 from?: components["schemas"]["Date"];
                 /** @description The last date. */
@@ -2094,6 +2156,8 @@ export interface operations {
             query: {
                 from: components["schemas"]["Date"];
                 to: components["schemas"]["Date"];
+                /** @description `true` leaves out the vouchers that are not posted. Without it, and with `false`, everything that is entered counts. */
+                posted?: components["parameters"]["postedOnly"];
             };
             header?: never;
             path: {
@@ -2121,6 +2185,8 @@ export interface operations {
                 account: components["schemas"]["Id"];
                 from: components["schemas"]["Date"];
                 to: components["schemas"]["Date"];
+                /** @description `true` leaves out the vouchers that are not posted. Without it, and with `false`, everything that is entered counts. */
+                posted?: components["parameters"]["postedOnly"];
                 /** @description The most items wanted; the server may give fewer. */
                 limit?: components["parameters"]["limit"];
                 /** @description The `next` of the page before. */
@@ -2141,6 +2207,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Ledger"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getGeneralLedger: {
+        parameters: {
+            query: {
+                from: components["schemas"]["Date"];
+                to: components["schemas"]["Date"];
+                /** @description `true` leaves out the vouchers that are not posted. Without it, and with `false`, everything that is entered counts. */
+                posted?: components["parameters"]["postedOnly"];
+                /** @description The most items wanted; the server may give fewer. */
+                limit?: components["parameters"]["limit"];
+                /** @description The `next` of the page before. */
+                after?: components["parameters"]["after"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the general ledger. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GeneralLedger"];
                 };
             };
             default: components["responses"]["Problem"];

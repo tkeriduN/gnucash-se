@@ -20,7 +20,7 @@ header with search, and who is logged in.
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import { session } from '#lib/session.svelte.js';
 	import CommandPalette from './command-palette.svelte';
-	import { destinations as allDestinations } from './nav.js';
+	import { destinations as allDestinations, groups } from './nav.js';
 	import PreferencesMenu from './preferences-menu.svelte';
 	import ShortcutsDialog from './shortcuts-dialog.svelte';
 
@@ -70,7 +70,7 @@ header with search, and who is logged in.
 <svelte:window {onkeydown} />
 
 <Sidebar.Provider bind:open={sidebarOpen}>
-	<Sidebar.Root collapsible="icon">
+	<Sidebar.Root collapsible="icon" class="print:hidden">
 		<Sidebar.Header>
 			<div class="flex flex-col gap-0.5 px-2 py-1 group-data-[collapsible=icon]:hidden">
 				<span class="text-xs text-muted-foreground">{t.app.name}</span>
@@ -78,36 +78,48 @@ header with search, and who is logged in.
 			</div>
 		</Sidebar.Header>
 		<Sidebar.Content>
-			<Sidebar.Group>
-				<Sidebar.GroupContent>
-					<nav aria-label={t.nav.main}>
-						<Sidebar.Menu>
-							{#each destinations as destination (destination.id)}
-								{@const Icon = destination.icon}
-								<Sidebar.MenuItem>
-									<Sidebar.MenuButton
-										isActive={current === destination.id}
-										tooltipContent={destination.label(t)}
-									>
-										{#snippet child({ props })}
-											<!-- eslint-disable svelte/no-navigation-without-resolve -- resolved in nav.ts -->
-											<a
-												href={destination.href}
-												{...props}
-												aria-current={current === destination.id ? 'page' : undefined}
+			<nav aria-label={t.nav.main}>
+				{#each groups as group (group)}
+					{@const inGroup = destinations.filter((destination) => destination.group === group)}
+					{#if inGroup.length > 0}
+						<Sidebar.Group class="py-1">
+							{#if group !== 'start'}
+								<Sidebar.GroupLabel id="nav-group-{group}">
+									{t.nav.groups[group]}
+								</Sidebar.GroupLabel>
+							{/if}
+							<Sidebar.GroupContent>
+								<Sidebar.Menu
+									aria-labelledby={group === 'start' ? undefined : `nav-group-${group}`}
+								>
+									{#each inGroup as destination (destination.id)}
+										{@const Icon = destination.icon}
+										<Sidebar.MenuItem>
+											<Sidebar.MenuButton
+												isActive={current === destination.id}
+												tooltipContent={destination.label(t)}
 											>
-												<Icon aria-hidden="true" />
-												<span>{destination.label(t)}</span>
-											</a>
-											<!-- eslint-enable svelte/no-navigation-without-resolve -->
-										{/snippet}
-									</Sidebar.MenuButton>
-								</Sidebar.MenuItem>
-							{/each}
-						</Sidebar.Menu>
-					</nav>
-				</Sidebar.GroupContent>
-			</Sidebar.Group>
+												{#snippet child({ props })}
+													<!-- eslint-disable svelte/no-navigation-without-resolve -- resolved in nav.ts -->
+													<a
+														href={destination.href}
+														{...props}
+														aria-current={current === destination.id ? 'page' : undefined}
+													>
+														<Icon aria-hidden="true" />
+														<span>{destination.label(t)}</span>
+													</a>
+													<!-- eslint-enable svelte/no-navigation-without-resolve -->
+												{/snippet}
+											</Sidebar.MenuButton>
+										</Sidebar.MenuItem>
+									{/each}
+								</Sidebar.Menu>
+							</Sidebar.GroupContent>
+						</Sidebar.Group>
+					{/if}
+				{/each}
+			</nav>
 		</Sidebar.Content>
 		<Sidebar.Footer>
 			{#if company.server}
@@ -136,7 +148,7 @@ header with search, and who is logged in.
 	</Sidebar.Root>
 	<Sidebar.Inset>
 		<header
-			class="sticky top-0 z-10 flex h-12 shrink-0 items-center gap-2 border-b bg-background/95 px-3"
+			class="sticky top-0 z-10 flex h-12 shrink-0 items-center gap-2 border-b bg-background/95 px-3 print:hidden"
 		>
 			<Sidebar.Trigger />
 			<Button
@@ -178,7 +190,7 @@ header with search, and who is logged in.
 				</DropdownMenu.Root>
 			</div>
 		</header>
-		<main id="main" tabindex="-1" class="flex-1 p-4 outline-none md:p-6">
+		<main id="main" tabindex="-1" class="flex-1 p-4 outline-none md:p-6 print:p-0">
 			{@render children()}
 		</main>
 	</Sidebar.Inset>

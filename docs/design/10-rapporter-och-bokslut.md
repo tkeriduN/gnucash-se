@@ -127,6 +127,33 @@ I klienten erbjuder sidan Kontoplan valet av mall när kontoplanen är tom, för
   upprepar tabellhuvudet och bryter sida mellan konton. PDF på servern kommer i steg 10.
 - **Menyn** grupperas: Bokföring, Rapporter, Register, System.
 
+### 3.1 Som byggt (gren `feat/report-ledger`)
+
+- **Kommandolagret:** `Impl::account_ledger()` (ingående saldo, periodens debet och kredit, och raderna i
+  datum- och registreringsordning; med filtret på bokförda) är den gemensamma genomgången för
+  `trial_balance(from, to, posted_only)`, `ledger()` och nya `general_ledger()`. `LedgerLine` har `series`,
+  `number`, `sequence`, `entered`, `posted`, `counter_accounts` (motkontonas nummer, sorterade) och
+  `foreign_amount`; `Ledger` har periodens `debit` och `credit`. `VoucherQuery.by_entry` ger
+  registreringsordning. (`sum_splits` över godtyckliga intervall kommer med balans- och resultatrapporten.)
+- **Hela huvudboken:** markören är kontots plats i kontoplanen och hur många av dess rader som är givna
+  (`12.500`). `limit` räknar rader över sidans konton; ett konto utan rörelser i perioden tar en rads plats.
+  Ett konto vars rader inte ryms har `more`, och fortsätter på nästa sida med `continued`. Summorna gäller
+  alltid hela perioden.
+- **API:** `getGeneralLedger`, `posted` på de tre rapportanropen (`true` = bara bokförda; utelämnat eller
+  `false` = allt), `sort=entered` på `listVouchers`. API:t har 43 anrop.
+- **Klienten:** `src/lib/reports/period.ts` (perioden och växeln ligger i sidans adress, så att en rapport
+  går att länka till och ladda om), `report-controls.svelte` (räkenskapsåren ur API:t, den här och förra
+  månaden, eget intervall med datumfältens kortformer, växeln Ta med preliminära, Skriv ut),
+  `ledger-table.svelte`, och vyerna under `src/routes/c/[company]/reports/`. I huvudboken byter
+  Alt+PageUp och Alt+PageDown konto. Raderna hämtas 500 åt gången; "Läs in alla rader" hämtar resten inför
+  en utskrift.
+- **Utskrift:** `@media print` i `layout.css` och Tailwinds `print:`-klasser; sidofältet, sidhuvudet och
+  reglagen göms, och rapporten får en rad som säger period och om preliminära är med.
+- **Kontoplanens saldon** (sidan Kontoplan) räknar fortfarande allt som är registrerat, också preliminärt.
+- **Fel som hittades:** layouten för ett företag öppnade företaget i en effekt som också läste företagets
+  uppgifter, så att varje sida frågade servern efter företaget i en ändlös slinga (drygt 500 anrop per
+  sekund) ända sedan 5a. Rättat (`untrack`), med ett test som lämnar fem vyer ifred och räknar anropen.
+
 ## 4. Balansrapport och resultatrapport
 
 ### 4.1 Uppställningar som data

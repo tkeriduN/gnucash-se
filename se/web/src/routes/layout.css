@@ -167,6 +167,46 @@
 	}
 }
 
+/* On paper: the report and nothing around it. Black on white whatever the
+ * theme, the head of a table again on every page, no row split over two
+ * pages, and each account of the ledger kept together where it fits. */
+@media print {
+	:root {
+		color-scheme: light;
+	}
+	html,
+	body {
+		background: #fff !important;
+		color: #000 !important;
+		font-size: 10pt;
+	}
+	@page {
+		margin: 15mm 12mm;
+	}
+	thead {
+		display: table-header-group;
+	}
+	tr {
+		break-inside: avoid;
+	}
+	h1,
+	h2 {
+		break-after: avoid;
+	}
+	.ledger-account {
+		break-inside: avoid-page;
+	}
+	a {
+		color: inherit !important;
+		text-decoration: none !important;
+	}
+	/* The sidebar and the room it keeps for itself, and the notices. */
+	[data-slot='sidebar'],
+	[data-sonner-toaster] {
+		display: none !important;
+	}
+}
+
 @layer utilities {
 	/* Amounts: digits of one width, so that columns line up. */
 	.amount {

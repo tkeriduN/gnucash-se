@@ -81,3 +81,20 @@ test('the source of the program is offered', async ({ signedIn: page }) => {
 	const source = page.getByRole('link', { name: /Källkod/ });
 	await expect(source).toHaveAttribute('href', /^https:\/\//);
 });
+
+test('a page that is left alone leaves the server alone', async ({ signedIn: page, host }) => {
+	// What a view asks the server, it asks once; nothing asks again on its own.
+	for (const path of ['', '/accounts', '/vouchers', '/vouchers/new', '/reports/trial-balance']) {
+		await page.goto(host.companyPath(path));
+		await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+		await page.waitForLoadState('networkidle');
+		let asked = 0;
+		const count = (request: { url(): string }) => {
+			if (request.url().includes('/api/v1/')) ++asked;
+		};
+		page.on('request', count);
+		await page.waitForTimeout(1500);
+		page.off('request', count);
+		expect(asked, `requests while ${path || 'the overview'} was left alone`).toBe(0);
+	}
+});
