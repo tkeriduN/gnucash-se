@@ -25,6 +25,8 @@ export const sv = {
 		templates: 'Konteringsmallar',
 		ledger: 'Huvudbok',
 		trialBalance: 'Saldobalans',
+		balanceReport: 'Balansrapport',
+		resultReport: 'Resultatrapport',
 		journal: 'Grundbok',
 		groups: {
 			books: 'Bokföring',
@@ -317,6 +319,27 @@ export const sv = {
 			openLedger: (account: string) => `Huvudbok för ${account}`,
 			count: (accounts: number) => `${accounts} konton`
 		},
+		statements: {
+			balanceTitle: 'Balansrapport',
+			resultTitle: 'Resultatrapport',
+			caption: (title: string, from: string, to: string) =>
+				`${title} för perioden ${from} till ${to}`,
+			item: 'Rubrik och konto',
+			compare: 'Jämför med föregående år',
+			showAccounts: 'Visa konton',
+			unbalancedTitle: 'Rapporten går inte jämnt upp',
+			unbalanced: (amount: string) =>
+				`Tillgångarna skiljer sig från eget kapital och skulder med ${amount}. Kontrollera bokföringen.`,
+			columns: {
+				opening: 'Ingående balans',
+				period: 'Period',
+				closing: 'Utgående balans',
+				'previous-closing': 'Utgående balans året före',
+				year: 'Ackumulerat',
+				'previous-period': 'Period året före',
+				'previous-year': 'Ackumulerat året före'
+			}
+		},
 		journal: {
 			title: 'Grundbok',
 			intro: 'Verifikationerna i den ordning de registrerades.',
@@ -508,6 +531,9 @@ export const sv = {
 		'account.parent-not-found': 'Det överordnade kontot finns inte.',
 		'account.parent-invalid': 'Kontot kan inte ligga under det kontot.',
 		'account.in-template': 'Kontot används i en konteringsmall.',
+		'report-layout.unknown': 'Rapportuppställningen finns inte.',
+		'report-layout.invalid': 'Rapportuppställningen går inte att använda.',
+		'report-layout.missing': 'Servern saknar rapportuppställningar.',
 		'chart.not-empty': 'Företaget har redan konton. En kontoplan läses bara in i en tom kontoplan.',
 		'chart.template-unknown': 'Den kontoplanen finns inte att läsa in.',
 		'chart.template-unreadable': 'Kontoplanens fil går inte att läsa på servern.',

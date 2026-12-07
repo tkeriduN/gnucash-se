@@ -24,6 +24,8 @@ export const en: Messages = {
 		templates: 'Voucher templates',
 		ledger: 'General ledger',
 		trialBalance: 'Trial balance',
+		balanceReport: 'Balance report',
+		resultReport: 'Result report',
 		journal: 'Journal',
 		groups: {
 			books: 'Bookkeeping',
@@ -320,6 +322,27 @@ export const en: Messages = {
 			openLedger: (account: string) => `The ledger of ${account}`,
 			count: (accounts: number) => `${accounts} accounts`
 		},
+		statements: {
+			balanceTitle: 'Balance report',
+			resultTitle: 'Result report',
+			caption: (title: string, from: string, to: string) =>
+				`${title} for the period ${from} to ${to}`,
+			item: 'Heading and account',
+			compare: 'Compare with the year before',
+			showAccounts: 'Show accounts',
+			unbalancedTitle: 'The report does not balance',
+			unbalanced: (amount: string) =>
+				`Assets differ from equity and liabilities by ${amount}. Check the books.`,
+			columns: {
+				opening: 'Opening balance',
+				period: 'Period',
+				closing: 'Closing balance',
+				'previous-closing': 'Closing balance the year before',
+				year: 'Year to date',
+				'previous-period': 'Period the year before',
+				'previous-year': 'Year to date the year before'
+			}
+		},
 		journal: {
 			title: 'Journal',
 			intro: 'The vouchers in the order they were entered.',
@@ -510,6 +533,9 @@ export const en: Messages = {
 		'account.parent-not-found': 'The account above does not exist.',
 		'account.parent-invalid': 'The account cannot be placed under that account.',
 		'account.in-template': 'A voucher template uses the account.',
+		'report-layout.unknown': 'There is no such layout of the reports.',
+		'report-layout.invalid': 'The layout of the reports cannot be used.',
+		'report-layout.missing': 'The server has no layouts of the reports.',
 		'chart.not-empty':
 			'The company already has accounts. A chart is read into an empty chart of accounts only.',
 		'chart.template-unknown': 'There is no such chart of accounts to read.',

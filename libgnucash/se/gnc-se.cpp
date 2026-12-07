@@ -910,6 +910,25 @@ gnc_se_trans_get_number (const Transaction* trans)
     return get_int (inst (trans), {SE, "number"});
 }
 
+void
+gnc_se_trans_mark_result_transfer (Transaction* trans)
+{
+    g_return_if_fail (trans);
+    if (gnc_se_trans_is_result_transfer (trans))
+        return;
+    xaccTransBeginEdit (trans);
+    set_int (inst (trans), {SE, "result-transfer"}, 1);
+    qof_instance_set_dirty (inst (trans));
+    xaccTransCommitEdit (trans);
+}
+
+bool
+gnc_se_trans_is_result_transfer (const Transaction* trans)
+{
+    g_return_val_if_fail (trans, false);
+    return get_int (inst (trans), {SE, "result-transfer"}) != 0;
+}
+
 int64_t
 gnc_se_trans_get_seq (const Transaction* trans)
 {

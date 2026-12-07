@@ -862,6 +862,271 @@ TEST_P (CoreTest, the_ledger_says_what_an_entry_is_and_the_whole_book_is_read)
                "date.invalid");
 }
 
+/* --- The balance report and the result report ------------------------- */
+
+static LayoutNode
+part (const std::string& kind, const std::string& id, bool credit = false,
+      std::vector<std::string> ranges = {}, std::vector<std::string> types = {},
+      std::vector<LayoutNode> children = {})
+{
+    LayoutNode node;
+    node.kind = kind;
+    node.id = id;
+    node.title = {{"sv", "sv:" + id}, {"en", "en:" + id}};
+    node.credit = credit;
+    node.ranges = std::move (ranges);
+    node.types = std::move (types);
+    node.children = std::move (children);
+    return node;
+}
+
+/* A layout by account numbers, as the one for BAS is, in small. */
+static ReportLayout
+numbered_layout ()
+{
+    return {"numbered",
+            {part ("group", "assets", false, {}, {},
+                   {part ("accounts", "bank", false, {"19"})}),
+             part ("group", "equity-liabilities", true, {}, {},
+                   {part ("accounts", "equity", false, {"20-21"}),
+                    part ("result", "carried")})},
+            {part ("accounts", "income", true, {"30-39"}),
+             part ("accounts", "costs", true, {"50-59"}),
+             part ("total", "result", true)}};
+}
+
+/* The rows of a report, each on a line: easy to compare and to read. */
+static std::string
+rows_of (const Result<Report>& report)
+{
+    if (!report)
+        return report.error ().code + " " + report.error ().field;
+    std::string text;
+    for (const auto& row : report->rows)
+    {
+        text += std::string (static_cast<size_t> (row.level) * 2, ' ') +
+            row.kind + " " + (row.number.empty () ? "" : row.number + " ") +
+            row.label + ":";
+        for (const auto& amount : row.amounts)
+            text += " " + amount;
+        text += "\n";
+    }
+    return text;
+}
+
+TEST_P (CoreTest, the_balance_report_balances_and_the_result_report_sums_up)
+{
+    ASSERT_TRUE (enter ("2024-12-20", "Försäljning 2024", "3000.00", "1930",
+                        "3001"));
+    ASSERT_TRUE (enter ("2025-01-10", "Hyra", "400.00", "5010", "1930"));
+    ASSERT_TRUE (enter ("2025-01-20", "Försäljning", "1000.00", "1930", "3001"));
+    ASSERT_TRUE (enter ("2025-02-03", "Hyra februari", "400.00", "5010", "1930"));
+    auto layout {numbered_layout ()};
+    /* The texts are the company's language's. */
+    auto l {[] (const std::string& id) { return test_language + ":" + id; }};
+
+    /* What stood there when the year began, what the year has changed,
+     * and what stands there now. What 2024 earned has not been carried to
+     * equity: it is the result that the balance report works out. */
+    auto balance {m_company->balance_report (layout, {"2025-01-01", "2025-12-31"})};
+    ASSERT_TRUE (balance.has_value ()) << code (balance);
+    EXPECT_EQ (balance->kind, "balance");
+    EXPECT_EQ (balance->layout, "numbered");
+    EXPECT_EQ (balance->currency, "SEK");
+    ASSERT_EQ (balance->columns.size (), 3u);
+    EXPECT_EQ (balance->columns[0].id, "opening");
+    EXPECT_EQ (balance->columns[0].from, "");
+    EXPECT_EQ (balance->columns[0].to, "2024-12-31");
+    EXPECT_EQ (balance->columns[1].id, "period");
+    EXPECT_EQ (balance->columns[1].from, "2025-01-01");
+    EXPECT_EQ (balance->columns[2].id, "closing");
+    EXPECT_EQ (balance->columns[2].to, "2025-12-31");
+    EXPECT_EQ (rows_of (balance),
+               "heading " + l ("assets") + ": 3000.00 200.00 3200.00\n"
+               "  heading " + l ("bank") + ": 3000.00 200.00 3200.00\n"
+               "    account 1930 Företagskonto: 3000.00 200.00 3200.00\n"
+               "heading " + l ("equity-liabilities") + ": 3000.00 200.00 3200.00\n"
+               "  computed " + l ("carried") + ": 3000.00 200.00 3200.00\n");
+    EXPECT_EQ (balance->difference,
+               (std::vector<std::string> {"0.00", "0.00", "0.00"}));
+    EXPECT_EQ (balance->rows[2].account, m_accounts["1930"]);
+
+    /* The result report: income and costs with the sign they are read
+     * with, and what they come to. The period, and the year so far. */
+    auto result {m_company->result_report (layout, {"2025-02-01", "2025-02-28"})};
+    ASSERT_TRUE (result.has_value ()) << code (result);
+    EXPECT_EQ (result->kind, "result");
+    ASSERT_EQ (result->columns.size (), 2u);
+    EXPECT_EQ (result->columns[1].id, "year");
+    EXPECT_EQ (result->columns[1].from, "2025-01-01");
+    EXPECT_EQ (result->columns[1].to, "2025-02-28");
+    EXPECT_TRUE (result->difference.empty ());
+    EXPECT_EQ (rows_of (result),
+               "heading " + l ("income") + ": 0.00 1000.00\n"
+               "  account 3001 Försäljning: 0.00 1000.00\n"
+               "heading " + l ("costs") + ": -400.00 -800.00\n"
+               "  account 5010 Lokalhyra: -400.00 -800.00\n"
+               "total " + l ("result") + ": -400.00 200.00\n");
+    ReportQuery compared {"2025-12-01", "2025-12-31", false, true};
+    result = m_company->result_report (layout, compared);
+    ASSERT_TRUE (result.has_value ());
+    ASSERT_EQ (result->columns.size (), 4u);
+    EXPECT_EQ (result->columns[2].id, "previous-period");
+    EXPECT_EQ (result->columns[2].from, "2024-12-01");
+    EXPECT_EQ (result->columns[3].id, "previous-year");
+    EXPECT_EQ (result->columns[3].from, "2024-01-01");
+    EXPECT_EQ (result->rows.back ().amounts,
+               (std::vector<std::string> {"0.00", "200.00", "3000.00",
+                                          "3000.00"}));
+
+    /* The year's result is carried to equity. The result report of the
+     * year says the same as before, the balance report now has it as
+     * equity, and still balances. */
+    ASSERT_TRUE (m_company->result_voucher ("2024-12-31", m_accounts["8999"],
+                                            m_accounts["2099"], "Årets resultat"));
+    result = m_company->result_report (layout, {"2024-01-01", "2024-12-31"});
+    EXPECT_EQ (rows_of (result),
+               "heading " + l ("income") + ": 3000.00 3000.00\n"
+               "  account 3001 Försäljning: 3000.00 3000.00\n"
+               "total " + l ("result") + ": 3000.00 3000.00\n");
+    balance = m_company->balance_report (layout, {"2025-01-01", "2025-12-31"});
+    EXPECT_EQ (rows_of (balance),
+               "heading " + l ("assets") + ": 3000.00 200.00 3200.00\n"
+               "  heading " + l ("bank") + ": 3000.00 200.00 3200.00\n"
+               "    account 1930 Företagskonto: 3000.00 200.00 3200.00\n"
+               "heading " + l ("equity-liabilities") + ": 3000.00 200.00 3200.00\n"
+               "  heading " + l ("equity") + ": 3000.00 0.00 3000.00\n"
+               "    account 2099 Årets resultat: 3000.00 0.00 3000.00\n"
+               "  computed " + l ("carried") + ": 0.00 200.00 200.00\n");
+    EXPECT_EQ (balance->difference,
+               (std::vector<std::string> {"0.00", "0.00", "0.00"}));
+
+    /* What is posted only; and beside it where the year before stood. */
+    ASSERT_TRUE (lock ("2025-01-31"));
+    ReportQuery posted {"2025-01-01", "2025-12-31", true, true};
+    balance = m_company->balance_report (layout, posted);
+    ASSERT_TRUE (balance.has_value ());
+    EXPECT_TRUE (balance->posted_only);
+    ASSERT_EQ (balance->columns.size (), 4u);
+    EXPECT_EQ (balance->columns[3].id, "previous-closing");
+    EXPECT_EQ (balance->columns[3].to, "2024-12-31");
+    EXPECT_EQ (balance->rows[2].amounts,
+               (std::vector<std::string> {"3000.00", "600.00", "3600.00",
+                                          "3000.00"}));
+
+    EXPECT_EQ (rows_of (m_company->balance_report (layout, {"2025-02-01",
+                                                            "2025-01-01"})),
+               "date.invalid to");
+    EXPECT_EQ (rows_of (m_company->result_report (layout, {"x", "2025-01-01"})),
+               "date.invalid from");
+}
+
+TEST_P (CoreTest, a_layout_places_every_account_and_follows_the_chart)
+{
+    /* Costs under a heading of the chart and beside it, and an account
+     * that the layout by numbers does not point out. */
+    auto heading {m_company->create_account (
+        NewAccount {"60", "Övriga kostnader", "expense", "", "", "", true})};
+    ASSERT_TRUE (heading.has_value ());
+    auto under {m_company->create_account (
+        NewAccount {"6010", "Kontorsmaterial", "expense", "", heading->id})};
+    ASSERT_TRUE (under.has_value ());
+    m_accounts["6010"] = under->id;
+    ASSERT_TRUE (enter ("2025-01-10", "Hyra", "400.00", "5010", "1930"));
+    ASSERT_TRUE (enter ("2025-01-11", "Pennor", "50.00", "6010", "1930"));
+    ASSERT_TRUE (enter ("2025-01-12", "Eget", "7.00", "8999", "1930"));
+    auto l {[] (const std::string& id) { return test_language + ":" + id; }};
+    auto other {test_language == "sv" ? "Övriga konton" : "Other accounts"};
+
+    /* No account that has anything on it is left out: what the layout
+     * does not point out stands under a heading of its own. */
+    auto numbered {numbered_layout ()};
+    EXPECT_EQ (rows_of (m_company->result_report (numbered, {"2025-01-01",
+                                                             "2025-12-31"})),
+               "heading " + l ("costs") + ": -400.00 -400.00\n"
+               "  account 5010 Lokalhyra: -400.00 -400.00\n"
+               "total " + l ("result") + ": -400.00 -400.00\n"
+               "heading " + other + ": -57.00 -57.00\n"
+               "  account 6010 Kontorsmaterial: -50.00 -50.00\n"
+               "  account 8999 Årets resultat: -7.00 -7.00\n");
+    /* With a part for the rest, they stand there, before the total. */
+    numbered.result.insert (numbered.result.begin () + 2,
+                            part ("rest", "others", true));
+    auto rows {rows_of (m_company->result_report (numbered, {"2025-01-01",
+                                                             "2025-12-31"}))};
+    EXPECT_NE (rows.find ("heading " + l ("others") + ": -57.00 -57.00\n"),
+               std::string::npos) << rows;
+    EXPECT_NE (rows.find ("total " + l ("result") + ": -457.00 -457.00\n"),
+               std::string::npos) << rows;
+
+    /* By account type, under the chart's own headings where the accounts
+     * have them. */
+    auto costs {part ("accounts", "costs", true, {}, {"expense"})};
+    costs.chart_headings = true;
+    ReportLayout typed {"typed",
+                        {part ("accounts", "assets", false, {},
+                               {"asset", "bank", "cash", "receivable"}),
+                         part ("result", "carried", true)},
+                        {costs, part ("total", "result", true)}};
+    EXPECT_EQ (rows_of (m_company->result_report (typed, {"2025-01-01",
+                                                          "2025-12-31"})),
+               "heading " + l ("costs") + ": -457.00 -457.00\n"
+               "  account 5010 Lokalhyra: -400.00 -400.00\n"
+               "  account 8999 Årets resultat: -7.00 -7.00\n"
+               "  heading 60 60 Övriga kostnader: -50.00 -50.00\n"
+               "    account 6010 Kontorsmaterial: -50.00 -50.00\n"
+               "total " + l ("result") + ": -457.00 -457.00\n");
+    auto balance {m_company->balance_report (typed, {"2025-01-01", "2025-12-31"})};
+    ASSERT_TRUE (balance.has_value ());
+    EXPECT_EQ (balance->rows.back ().kind, "computed");
+    EXPECT_EQ (balance->rows.back ().amounts.back (), "-457.00");
+    EXPECT_EQ (balance->difference.back (), "0.00");
+
+    /* A layout that the reports cannot be made with is said to be one. */
+    auto broken {[&] (auto change)
+                 {
+                     auto layout {numbered_layout ()};
+                     change (layout);
+                     auto checked {check_layout (layout)};
+                     EXPECT_EQ (code (m_company->result_report (
+                                          layout, {"2025-01-01", "2025-12-31"})),
+                                checked ? "" : checked.error ().code);
+                     return checked ? std::string {"fine"} : checked.error ().code;
+                 }};
+    using L = ReportLayout;
+    EXPECT_EQ (broken ([] (L&) {}), "fine");
+    EXPECT_EQ (broken ([] (L& l) { l.id = ""; }), "report-layout.invalid");
+    EXPECT_EQ (broken ([] (L& l) { l.result.clear (); }), "report-layout.invalid");
+    EXPECT_EQ (broken ([] (L& l) { l.result[0].ranges = {"3x"}; }),
+               "report-layout.invalid");
+    EXPECT_EQ (broken ([] (L& l) { l.result[0].ranges = {"39-30"}; }),
+               "report-layout.invalid");
+    EXPECT_EQ (broken ([] (L& l) { l.result[0].ranges = {"3-39"}; }),
+               "report-layout.invalid");
+    EXPECT_EQ (broken ([] (L& l) { l.result[0].types = {"income"}; }),
+               "report-layout.invalid");
+    EXPECT_EQ (broken ([] (L& l)
+                       {
+                           l.result[0].ranges.clear ();
+                           l.result[0].types = {"castle"};
+                       }), "report-layout.invalid");
+    EXPECT_EQ (broken ([] (L& l) { l.result[1].id = "income"; }),
+               "report-layout.invalid");
+    EXPECT_EQ (broken ([] (L& l) { l.result[0].title.clear (); }),
+               "report-layout.invalid");
+    EXPECT_EQ (broken ([] (L& l) { l.balance[0].children.clear (); }),
+               "report-layout.invalid");
+    EXPECT_EQ (broken ([] (L& l) { l.result.push_back (part ("result", "x")); }),
+               "report-layout.invalid");
+    EXPECT_EQ (broken ([] (L& l) { l.result.push_back (part ("fog", "x")); }),
+               "report-layout.invalid");
+    EXPECT_EQ (broken ([] (L& l)
+                       {
+                           l.result.push_back (part ("rest", "x"));
+                           l.result.push_back (part ("rest", "y"));
+                       }), "report-layout.invalid");
+}
+
 /* The journal is the book in the order of entry, whatever the dates. */
 TEST_P (CoreTest, vouchers_are_listed_in_the_order_they_were_entered)
 {

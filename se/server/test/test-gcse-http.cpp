@@ -109,6 +109,7 @@ protected:
         auto catalog {Catalog::load (gcse::data_directory () + "/se")};
         ASSERT_TRUE (catalog.has_value ()) << catalog.error ();
         config.catalog = *catalog;
+        config.language = test_language;
         m_app = std::make_unique<App> (config);
         m_id = m_company->info ()->id;
         m_app->set_company (m_id);
@@ -231,6 +232,12 @@ protected:
                                             {"plan_etag", plan.etag ()}});
     }
 
+    /* A text of the server's, in the language that the tests run in. */
+    static std::string said (const char* swedish, const char* english)
+    {
+        return test_language == "sv" ? swedish : english;
+    }
+
     char* m_dir {};
     std::string m_uri;
     std::string m_id;
@@ -283,7 +290,7 @@ TEST (Http, StatusForEachCode)
     for (auto code : {"date.invalid", "amount.invalid", "voucher.unbalanced",
                       "account.name-missing", "currency.unknown",
                       "template.rest-line", "template.too-large",
-                      "something.new"})
+                      "report-layout.unknown", "something.new"})
         EXPECT_EQ (status (code), 422) << code;
     EXPECT_EQ (status ("precondition.required"), 428);
     for (auto code : {"company.loading", "server.busy", "reload-required",
@@ -359,7 +366,7 @@ TEST (Http, Journal)
 TEST (Http, RouteTable)
 {
     auto routes {App::routes ()};
-    EXPECT_EQ (routes.size (), 43U);
+    EXPECT_EQ (routes.size (), 46U);
     std::set<std::string> operations;
     for (const auto& route : routes)
     {
@@ -642,7 +649,8 @@ TEST_F (HttpTest, RoleMatrix)
         {"createResultVoucher", "ar"}, {"listHistory", "arl"},
         {"verify", "ar"},            {"getTrialBalance", "arcl"},
         {"getLedger", "arcl"},       {"streamEvents", "arcl"},
-        {"getGeneralLedger", "arcl"},
+        {"getGeneralLedger", "arcl"}, {"getBalanceReport", "arcl"},
+        {"getResultReport", "arcl"},  {"listReportLayouts", "arcl"},
         {"getHealth", "arcl"},       {"getServer", "arcl"},
         {"getOpenApi", "arcl"},      {"createSession", "arcl"},
         {"createSessionCode", "arcl"}, {"getSession", "arcl"},
@@ -858,7 +866,8 @@ TEST_F (HttpTest, ChartTemplates)
     EXPECT_EQ (ids, (std::vector<std::string> {"bas-2026-ab-k2", "bas-2026-ef",
                                                "bas-2026"}));
     EXPECT_EQ (all.items ()[0].as_object ().at ("title").as_string (),
-               "BAS 2026 för aktiebolag (K2)");
+               said ("BAS 2026 för aktiebolag (K2)",
+                     "BAS 2026 for limited companies (K2)"));
     EXPECT_TRUE (all.items ()[0].as_object ().contains ("description"));
 
     /* A chart is read into a company that has no accounts; this one has. */
@@ -1398,6 +1407,116 @@ TEST_F (HttpTest, TheLedgerInWhole)
                "-100.00");
     EXPECT_EQ (get ("/vouchers?sort=sideways").text ("field"), "sort");
     EXPECT_EQ (get ("/vouchers?sort=entered&order=desc").items ().size (), 2U);
+}
+
+TEST_F (HttpTest, BalanceAndResultReports)
+{
+    /* The layouts that come with the program. */
+    auto layouts {get ("/api/v1/report-layouts")};
+    ASSERT_EQ (layouts.status (), 200) << layouts.response.body;
+    ASSERT_EQ (layouts.items ().size (), 2U);
+    EXPECT_EQ (layouts.items ()[0].as_object ().at ("id").as_string (), "bas-2026");
+    EXPECT_EQ (layouts.items ()[1].as_object ().at ("id").as_string (), "by-type");
+    EXPECT_EQ (layouts.items ()[1].as_object ().at ("title").as_string (),
+               said ("Efter kontotyp", "By account type"));
+
+    ASSERT_EQ (post ("/vouchers", voucher ("2026-01-15", "100.00")).status (), 201);
+    ASSERT_EQ (lock ("2026-01-31").status (), 200);
+    ASSERT_EQ (post ("/vouchers", voucher ("2026-02-15", "50.00")).status (), 201);
+    const std::string period {"from=2026-01-01&to=2026-12-31"};
+    auto labels {[] (const Answer& report)
+                 {
+                     std::vector<std::string> all;
+                     for (const auto& row :
+                          report.body.as_object ().at ("rows").as_array ())
+                         all.emplace_back (row.as_object ().at ("label").as_string ());
+                     return all;
+                 }};
+    auto has {[&] (const Answer& report, const char* swedish, const char* english)
+              {
+                  auto all {labels (report)};
+                  return std::find (all.begin (), all.end (),
+                                    said (swedish, english)) != all.end ();
+              }};
+
+    /* A company that has chosen no layout gets the one for any chart. */
+    auto balance {get ("/reports/balance?" + period)};
+    ASSERT_EQ (balance.status (), 200) << balance.response.body;
+    EXPECT_EQ (balance.text ("report"), "balance");
+    EXPECT_EQ (balance.text ("layout"), "by-type");
+    EXPECT_FALSE (balance.body.as_object ().at ("posted_only").as_bool ());
+    EXPECT_TRUE (has (balance, "Tillgångar", "Assets"));
+    EXPECT_TRUE (has (balance, "Beräknat resultat", "Calculated result"));
+    EXPECT_FALSE (has (balance, "Kassa och bank", "Cash and bank"));
+    const auto& difference = balance.body.as_object ().at ("difference").as_array ();
+    ASSERT_EQ (difference.size (), 3U);
+    for (const auto& amount : difference)
+        EXPECT_EQ (amount.as_string (), "0.00");
+    const auto& columns = balance.body.as_object ().at ("columns").as_array ();
+    EXPECT_EQ (columns[0].as_object ().at ("id").as_string (), "opening");
+    EXPECT_FALSE (columns[0].as_object ().contains ("from"));
+    EXPECT_EQ (columns[1].as_object ().at ("from").as_string (), "2026-01-01");
+
+    /* The layout asked for; what is posted only; the year before beside. */
+    auto bas {get ("/reports/balance?" + period +
+                   "&layout=bas-2026&posted=true&compare=previous-year")};
+    ASSERT_EQ (bas.status (), 200) << bas.response.body;
+    EXPECT_EQ (bas.text ("layout"), "bas-2026");
+    EXPECT_TRUE (bas.body.as_object ().at ("posted_only").as_bool ());
+    EXPECT_TRUE (has (bas, "Kassa och bank", "Cash and bank"));
+    EXPECT_EQ (bas.body.as_object ().at ("columns").as_array ().size (), 4U);
+    auto result {get ("/reports/result?" + period + "&layout=bas-2026")};
+    ASSERT_EQ (result.status (), 200) << result.response.body;
+    EXPECT_EQ (result.text ("report"), "result");
+    EXPECT_FALSE (result.body.as_object ().contains ("difference"));
+    EXPECT_TRUE (has (result, "Övriga externa kostnader", "Other external expenses"));
+    EXPECT_TRUE (has (result, "Rörelseresultat", "Operating result"));
+    const auto& last = result.body.as_object ().at ("rows").as_array ().back ();
+    EXPECT_EQ (last.as_object ().at ("kind").as_string (), "total");
+    EXPECT_EQ (last.as_object ().at ("label").as_string (),
+               said ("Beräknat resultat", "Calculated result"));
+    EXPECT_EQ (last.as_object ().at ("amounts").as_array ()[0].as_string (),
+               "-150.00");
+
+    /* What the request must say. */
+    EXPECT_EQ (get ("/reports/balance?to=2026-12-31").text ("field"), "from");
+    EXPECT_EQ (get ("/reports/result?from=2026-01-01").text ("field"), "to");
+    EXPECT_EQ (get ("/reports/result?" + period + "&compare=last-year")
+                   .text ("field"), "compare");
+    EXPECT_EQ (get ("/reports/result?" + period + "&posted=some").text ("field"),
+               "posted");
+    auto unknown {get ("/reports/balance?" + period + "&layout=nope")};
+    EXPECT_EQ (unknown.status (), 422);
+    EXPECT_EQ (unknown.code (), "report-layout.unknown");
+    EXPECT_EQ (unknown.text ("field"), "layout");
+
+    /* The company chooses its layout among those that there are. */
+    auto company {get ("")};
+    EXPECT_FALSE (company.body.as_object ().contains ("report_layout"));
+    auto refused {call ("PATCH", "", R"({"report_layout": "nope"})",
+                        {{"if-match", company.header ("ETag")}})};
+    EXPECT_EQ (refused.status (), 422);
+    EXPECT_EQ (refused.code (), "report-layout.unknown");
+    EXPECT_EQ (refused.text ("field"), "report_layout");
+    auto chosen {call ("PATCH", "", R"({"report_layout": "bas-2026"})",
+                       {{"if-match", company.header ("ETag")}})};
+    ASSERT_EQ (chosen.status (), 200) << chosen.response.body;
+    EXPECT_EQ (chosen.text ("report_layout"), "bas-2026");
+    EXPECT_NE (chosen.etag (), company.etag ());
+    EXPECT_EQ (get ("/reports/balance?" + period).text ("layout"), "bas-2026");
+
+    /* A book host without the data files has no reports to give. */
+    Config config;
+    config.trust_headers = true;
+    App bare {config};
+    bare.set_company (m_id);
+    auto made {request ("GET", "/reports/balance?" + period, "",
+                        {{"x-gcse-user", "anna"}, {"x-gcse-role", "reader"}})};
+    made.local_socket = true;
+    auto none {bare.handle (made, *m_company)};
+    EXPECT_EQ (none.status, 503);
+    EXPECT_EQ (json::parse (none.body).as_object ().at ("code").as_string (),
+               "report-layout.missing");
 }
 
 TEST_F (HttpTest, IdempotencyKey)

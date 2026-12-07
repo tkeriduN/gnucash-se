@@ -239,6 +239,8 @@ to_json (const gcse::CompanyInfo& company)
                          {"etag", company.etag}};
     put (object, "organisation_number", company.organisation_number);
     put (object, "lock_date", company.lock_date);
+    put (object, "report_layout", company.report_layout);
+    put (object, "chart_template", company.chart_template);
     return object;
 }
 
@@ -499,6 +501,48 @@ to_json (const gcse::GeneralLedger& ledger)
     return object;
 }
 
+json::object
+to_json (const gcse::Report& report)
+{
+    json::array columns;
+    for (const auto& column : report.columns)
+    {
+        json::object object {{"id", column.id}, {"to", column.to}};
+        put (object, "from", column.from);
+        columns.push_back (std::move (object));
+    }
+    auto amounts {[] (const std::vector<std::string>& values)
+                  {
+                      json::array array;
+                      for (const auto& value : values)
+                          array.emplace_back (value);
+                      return array;
+                  }};
+    json::array rows;
+    for (const auto& row : report.rows)
+    {
+        json::object object {{"kind", row.kind},
+                             {"level", row.level},
+                             {"label", row.label},
+                             {"amounts", amounts (row.amounts)}};
+        put (object, "id", row.id);
+        put (object, "account", row.account);
+        put (object, "number", row.number);
+        rows.push_back (std::move (object));
+    }
+    json::object object {{"report", report.kind},
+                         {"layout", report.layout},
+                         {"from", report.from},
+                         {"to", report.to},
+                         {"currency", report.currency},
+                         {"posted_only", report.posted_only},
+                         {"columns", std::move (columns)},
+                         {"rows", std::move (rows)}};
+    if (!report.difference.empty ())
+        object["difference"] = amounts (report.difference);
+    return object;
+}
+
 /* --- In --------------------------------------------------------------- */
 
 Read<gcse::CompanyChange>
@@ -511,9 +555,10 @@ read_company_change (const std::string& body)
             out.organisation_number = in.optional_string ("organisation_number", 40);
             out.default_series = in.optional_string ("default_series", 8);
             out.deferral = in.optional_string ("deferral", 16);
+            out.report_layout = in.optional_string ("report_layout", 40);
             in.no_others ();
             if (!out.name && !out.organisation_number && !out.default_series &&
-                !out.deferral)
+                !out.deferral && !out.report_layout)
                 in.fail ("", "There is nothing to change.");
         });
 }

@@ -537,6 +537,18 @@ bool gnc_se_book_remove_template (QofBook* book, const std::string& id);
  *  when it was first saved in GnuCash SE, or 0 if it has none. */
 int64_t gnc_se_trans_get_seq (const Transaction* trans);
 
+/** @name The voucher that carries the year's result
+ *
+ * At the end of a fiscal year its result is carried from the income
+ * statement accounts to equity with a voucher. A report of the year's
+ * income and expenses has to be able to leave that voucher out, or it
+ * would always come to nothing. The mark is set when the voucher is
+ * made, while it is preliminary.
+ @{ */
+void gnc_se_trans_mark_result_transfer (Transaction* trans);
+bool gnc_se_trans_is_result_transfer (const Transaction* trans);
+/** @} */
+
 /** @name The order of a voucher's lines
  *
  * The engine does not promise to keep a transaction's splits in the

@@ -191,6 +191,38 @@ Företaget väljer uppställning med inställningen `report-layout`. Kontoplansm
 Verifikationen för årets resultat (bokslutsomföringen) märks när den skapas, så att resultatrapporten kan
 visa resultatet före omföringen också efter att den är gjord.
 
+### 4.3 Som byggt (gren `feat/report-statements`)
+
+- **Filformatet** (`se/data/report-layouts/bas-2026.json`, `by-type.json`): `format`, `id` (= filnamnet),
+  `title` och listorna `balance` och `result`. En del är en av fem sorter, som avgörs av vilka nycklar den
+  har: `children` (grupp), `accounts` eller `types` (konton), `rest`, `computed: "result"` och `total`.
+  `sign: "credit"` gäller delen och allt under den. En okänd nyckel nekas, så att ett stavfel inte tyst
+  ändrar en rapport.
+- **Kontroll:** `gcse::check_layout()` (unika id, giltiga intervall och kontotyper, högst en restdel,
+  resultatraden bara i balansrapporten). Bokvärden läser alla filer i `report-layouts/` vid start
+  (`Catalog`) och startar inte med en uppställning som inte går att använda.
+- **Kommandolagret:** `LayoutNode`, `ReportLayout`, `ReportQuery`, `Report` med `ReportColumn` och
+  `ReportRow`; `Impl::sum_splits()` summerar varje konto över en uppsättning tidsspann i en genomgång;
+  `Impl::report()` lägger ut rapporten. Ett konto ställs under den första del som pekar ut det. En rubrikrad
+  bär summan av det som står under den. Kontoplanens egna rubrikkonton används som mellanrubriker när
+  delen har `headings: "chart"` och kontona under delen har olika rubrikkonton (har alla samma, skulle
+  rubriken sägas två gånger). Saknar uppställningen en restdel läggs "Övriga konton" till sist.
+- **Balansrapporten** har alltid raden för resultatet som inte är omfört: summan av alla intäkts- och
+  kostnadskonton fram till kolumnens datum, med omföringsverifikationerna medräknade. `difference` är
+  summan av allt i varje kolumn och är noll när boken balanserar.
+- **Resultatrapporten** räknar inte verifikationer märkta som bokslutsomföring
+  (`gnc_se_trans_mark_result_transfer()`, nyckeln `se-result-transfer`). I BAS-uppställningen står
+  kontona 8990–8999 efter summan Beräknat resultat, för den som har fört om resultatet för hand.
+- **Jämförelsen** flyttar perioden ett år bakåt (`g_date_subtract_years`); den ackumulerade kolumnen börjar
+  då vid början av det räkenskapsår som den flyttade perioden börjar i.
+- **Företaget:** `report_layout` och `chart_template` i `Company`; `report_layout` i `CompanyChange`
+  (422 `report-layout.unknown` för en uppställning som inte finns). Utan val, eller med ett val som inte
+  längre finns, används `by-type`.
+- **API:** `getBalanceReport`, `getResultReport` (`from`, `to`, `posted`, `compare=previous-year`,
+  `layout`) och `listReportLayouts`. API:t har 46 anrop.
+- **Klienten:** `statement.svelte` är båda vyerna. Växlarna Jämför med föregående år och Visa konton ligger
+  i adressen med perioden. Valet av uppställning kommer med inställningarna (avsnitt 9).
+
 ## 5. Sökning
 
 `listVouchers` får `text` (verifikationens text och radernas), `voucher` ("A 12" eller "12") och `amount`.

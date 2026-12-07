@@ -844,6 +844,75 @@ paths:
               schema: { $ref: "#/components/schemas/GeneralLedger" }
         default: { $ref: "#/components/responses/Problem" }
 
+  /companies/{company}/reports/balance:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [reports]
+      operationId: getBalanceReport
+      summary: The balance report
+      description: >
+        What stands on the balance sheet accounts when the period begins,
+        what the period changed, and what stands there when it ends, under
+        the headings of the layout. The result that has not been carried to
+        equity is a line of its own, so that the report balances.
+      parameters:
+        - { name: from, in: query, required: true, schema: { $ref: "#/components/schemas/Date" } }
+        - { name: to, in: query, required: true, schema: { $ref: "#/components/schemas/Date" } }
+        - $ref: "#/components/parameters/postedOnly"
+        - $ref: "#/components/parameters/compare"
+        - $ref: "#/components/parameters/layout"
+      responses:
+        "200":
+          description: The report.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Report" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/reports/result:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [reports]
+      operationId: getResultReport
+      summary: The result report
+      description: >
+        Income and expenses of the period, and of the fiscal year up to the
+        end of the period, under the headings of the layout. The voucher
+        that carries a year's result to equity is not counted.
+      parameters:
+        - { name: from, in: query, required: true, schema: { $ref: "#/components/schemas/Date" } }
+        - { name: to, in: query, required: true, schema: { $ref: "#/components/schemas/Date" } }
+        - $ref: "#/components/parameters/postedOnly"
+        - $ref: "#/components/parameters/compare"
+        - $ref: "#/components/parameters/layout"
+      responses:
+        "200":
+          description: The report.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Report" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /report-layouts:
+    get:
+      tags: [reports]
+      operationId: listReportLayouts
+      summary: The layouts that the balance report and the result report can be made with
+      description: >
+        A layout says which accounts stand under which heading. It belongs
+        to the chart of accounts: a chart that follows BAS has one, and there
+        is one for any chart, by account type. A company chooses its layout
+        (`report_layout`).
+      responses:
+        "200":
+          description: The layouts.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReportLayoutList" }
+        default: { $ref: "#/components/responses/Problem" }
+
   /companies/{company}/events:
     parameters:
       - $ref: "#/components/parameters/company"
@@ -910,6 +979,16 @@ components:
         `true` leaves out the vouchers that are not posted. Without it, and
         with `false`, everything that is entered counts.
       schema: { type: boolean }
+    compare:
+      name: compare
+      in: query
+      description: "`previous-year` adds columns for the same period a year earlier."
+      schema: { enum: [previous-year] }
+    layout:
+      name: layout
+      in: query
+      description: The `id` of a layout of the reports; the company's own if absent.
+      schema: { type: string, pattern: "^[a-z0-9-]{1,40}$" }
     limit:
       name: limit
       in: query
@@ -1091,6 +1170,12 @@ components:
         deferral:
           enum: [month, quarter]
           description: Posting may be put off until 50 days after the end of the month, or of the quarter.
+        report_layout:
+          type: string
+          description: The layout of the balance report and the result report that the company has chosen.
+        chart_template:
+          type: string
+          description: The template that the chart of accounts was read from, if it was.
         etag: { $ref: "#/components/schemas/ETagValue" }
 
     CompanyChange:
@@ -1102,6 +1187,7 @@ components:
         organisation_number: { type: string, maxLength: 40 }
         default_series: { $ref: "#/components/schemas/SeriesCode" }
         deferral: { enum: [month, quarter] }
+        report_layout: { type: string, pattern: "^[a-z0-9-]{1,40}$", description: The `id` of a layout of the reports. }
 
     Series:
       type: object
@@ -1579,6 +1665,83 @@ components:
           items: { $ref: "#/components/schemas/TrialBalanceRow" }
         debit: { $ref: "#/components/schemas/Amount" }
         credit: { $ref: "#/components/schemas/Amount" }
+
+    ReportLayout:
+      type: object
+      required: [id, title]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        title: { type: string }
+
+    ReportLayoutList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ReportLayout" }
+
+    ReportColumn:
+      type: object
+      required: [id, to]
+      additionalProperties: false
+      properties:
+        id:
+          enum: [opening, period, closing, previous-closing, year, previous-period, previous-year]
+          description: >
+            The balance report has `opening` (the balance before the period),
+            `period`, `closing` and, compared, `previous-closing`. The result
+            report has `period`, `year` (the fiscal year up to the end of the
+            period) and, compared, `previous-period` and `previous-year`.
+        from: { $ref: "#/components/schemas/Date", description: Absent for a balance. }
+        to: { $ref: "#/components/schemas/Date" }
+
+    ReportRow:
+      type: object
+      required: [kind, level, label, amounts]
+      additionalProperties: false
+      properties:
+        kind:
+          enum: [heading, account, computed, total]
+          description: >
+            A `heading` carries the sum of what stands under it. `computed`
+            is the result that is not carried to equity, in the balance
+            report. A `total` sums every account above it.
+        level: { type: integer, minimum: 0 }
+        id: { type: string, description: The part of the layout; absent for accounts and the chart's own headings. }
+        label: { type: string }
+        account: { $ref: "#/components/schemas/Id" }
+        number: { type: string }
+        amounts:
+          type: array
+          description: One for each column, with the sign it is to be shown with.
+          items: { $ref: "#/components/schemas/Amount" }
+
+    Report:
+      type: object
+      required: [report, layout, from, to, currency, posted_only, columns, rows]
+      additionalProperties: false
+      properties:
+        report: { enum: [balance, result] }
+        layout: { type: string }
+        from: { $ref: "#/components/schemas/Date" }
+        to: { $ref: "#/components/schemas/Date" }
+        currency: { type: string }
+        posted_only: { type: boolean }
+        columns:
+          type: array
+          items: { $ref: "#/components/schemas/ReportColumn" }
+        rows:
+          type: array
+          items: { $ref: "#/components/schemas/ReportRow" }
+        difference:
+          type: array
+          description: >
+            The balance report only: assets less equity and liabilities for
+            each column; zero when the books balance.
+          items: { $ref: "#/components/schemas/Amount" }
 
     LedgerLine:
       type: object

@@ -32,7 +32,8 @@ fields beside these through the snippet.
 		query,
 		fallback,
 		more = {},
-		children
+		children,
+		options
 	}: {
 		companyId: string;
 		/** What the address says now. */
@@ -41,7 +42,10 @@ fields beside these through the snippet.
 		fallback: Period;
 		/** What else the view keeps in the address, to carry along. */
 		more?: Record<string, string>;
+		/** The view's own fields, before the period. */
 		children?: Snippet;
+		/** The view's own switches, beside the one for vouchers not posted. */
+		options?: Snippet;
 	} = $props();
 
 	const r = $derived(i18n.t.reports);
@@ -163,6 +167,7 @@ fields beside these through the snippet.
 		/>
 		{r.includeDrafts}
 	</label>
+	{@render options?.()}
 	<Button type="button" variant="outline" class="ml-auto" onclick={() => window.print()}>
 		<PrinterIcon aria-hidden="true" />
 		{r.print}

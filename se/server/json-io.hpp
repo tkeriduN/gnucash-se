@@ -42,6 +42,7 @@ boost::json::object to_json (const gcse::Issue& issue);
 boost::json::object to_json (const gcse::TrialBalance& balance);
 boost::json::object to_json (const gcse::Ledger& ledger);
 boost::json::object to_json (const gcse::GeneralLedger& ledger);
+boost::json::object to_json (const gcse::Report& report);
 
 /** {"items": [...]}, and "next" when there is another page. */
 template <typename T>
