@@ -647,6 +647,24 @@ TEST_P (CoreTest, the_history_is_read_in_pages)
     ASSERT_EQ (numbers.size (), all.items.size ());
     for (size_t i = 0; i < numbers.size (); ++i)
         EXPECT_EQ (numbers[i], all.items[i].number);
+
+    /* And the latest first: the same entries, the other way round. */
+    std::vector<int64_t> backwards;
+    after.clear ();
+    for (int pages = 0; pages < 100; ++pages)
+    {
+        auto page {*m_company->history (2, after, true)};
+        EXPECT_LE (page.items.size (), 2u);
+        for (const auto& event : page.items)
+            backwards.push_back (event.number);
+        if (page.next.empty ())
+            break;
+        after = page.next;
+    }
+    ASSERT_EQ (backwards.size (), numbers.size ());
+    EXPECT_TRUE (std::equal (backwards.begin (), backwards.end (),
+                             numbers.rbegin ()));
+    EXPECT_EQ (m_company->history (1, "", true)->items.front ().type, "lock");
 }
 
 TEST_P (CoreTest, the_reports_follow_the_fiscal_year)

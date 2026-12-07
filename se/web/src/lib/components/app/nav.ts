@@ -8,6 +8,7 @@ import FilePlusIcon from '@lucide/svelte/icons/file-plus';
 import FileStackIcon from '@lucide/svelte/icons/file-stack';
 import LandmarkIcon from '@lucide/svelte/icons/landmark';
 import LayoutDashboardIcon from '@lucide/svelte/icons/layout-dashboard';
+import HistoryIcon from '@lucide/svelte/icons/history';
 import ListTreeIcon from '@lucide/svelte/icons/list-tree';
 import LockIcon from '@lucide/svelte/icons/lock';
 import ScaleIcon from '@lucide/svelte/icons/scale';
@@ -17,7 +18,7 @@ import { resolve } from '$app/paths';
 import type { Messages } from '#lib/i18n/index.svelte.js';
 
 /** The parts of the menu, in its order. The first has no heading. */
-export const groups = ['start', 'books', 'reports', 'registers'] as const;
+export const groups = ['start', 'books', 'reports', 'registers', 'system'] as const;
 export type Group = (typeof groups)[number];
 
 /** One place in the client that the sidebar and the command palette lead to. */
@@ -120,6 +121,14 @@ export function destinations(company: string): Destination[] {
 			href: resolve('/c/[company]/accounts', { company }),
 			icon: ListTreeIcon,
 			permission: 'accounts.read'
+		},
+		{
+			id: 'history',
+			group: 'system',
+			label: (t) => t.nav.history,
+			href: resolve('/c/[company]/history', { company }),
+			icon: HistoryIcon,
+			permission: 'history.read'
 		}
 	];
 }

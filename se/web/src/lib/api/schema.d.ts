@@ -476,7 +476,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** The processing history, oldest first */
+        /** The processing history */
         get: operations["listHistory"];
         put?: never;
         post?: never;
@@ -2228,6 +2228,8 @@ export interface operations {
     listHistory: {
         parameters: {
             query?: {
+                /** @description `asc` (the default) is the oldest entry first, `desc` the latest first. A cursor goes on in the order it was given in. */
+                order?: "asc" | "desc";
                 /** @description The most items wanted; the server may give fewer. */
                 limit?: components["parameters"]["limit"];
                 /** @description The `next` of the page before. */

@@ -2806,7 +2806,7 @@ Company::result_voucher (const std::string& date,
 /* --- History and checks ----------------------------------------------- */
 
 Result<Page<Event>>
-Company::history (int limit, const std::string& after) const
+Company::history (int limit, const std::string& after, bool descending) const
 {
     if (m->broken)
         return Impl::reload ();
@@ -2821,17 +2821,30 @@ Company::history (int limit, const std::string& after) const
     }
     auto count {static_cast<size_t> (std::clamp (limit, 1, 1000))};
     Page<Event> page;
-    for (const auto& event : gnc_se_book_get_history (m->book))
+    /* False when the page is full and there is more. */
+    auto take = [&] (const GncSeEvent& event)
     {
-        if (event.number <= from)
-            continue;
         if (page.items.size () == count)
         {
             page.next = std::to_string (page.items.back ().number);
-            break;
+            return false;
         }
         page.items.push_back ({event.number, event.time, event.type,
                                event.signature, event.text});
+        return true;
+    };
+    auto events {gnc_se_book_get_history (m->book)};
+    if (descending)
+    {
+        for (auto event = events.rbegin (); event != events.rend (); ++event)
+            if ((after.empty () || event->number < from) && !take (*event))
+                break;
+    }
+    else
+    {
+        for (const auto& event : events)
+            if (event.number > from && !take (event))
+                break;
     }
     return page;
 }

@@ -28,6 +28,7 @@ export const en: Messages = {
 		balanceReport: 'Balance report',
 		resultReport: 'Result report',
 		journal: 'Journal',
+		history: 'Processing history',
 		groups: {
 			books: 'Bookkeeping',
 			reports: 'Reports',
@@ -358,6 +359,60 @@ export const en: Messages = {
 			order: 'No.',
 			entered: 'Entered',
 			shown: (count: number) => `${count} vouchers are shown`
+		}
+	},
+	history: {
+		title: 'Processing history',
+		intro:
+			'What has been done to the books, in the order it was done, the latest first. The history is kept by the program and cannot be changed.',
+		caption: 'Processing history, the latest first',
+		number: 'No',
+		time: 'Time',
+		signature: 'Signature',
+		kind: 'Event',
+		text: 'Description',
+		kinds: {
+			start: 'The books were set up',
+			program: 'Program version',
+			settings: 'Setting',
+			account: 'Chart of accounts',
+			'tax-table': 'Tax table',
+			template: 'Voucher template',
+			lock: 'Posting',
+			correction: 'Correction',
+			'fiscal-year': 'Fiscal year',
+			check: 'Check'
+		},
+		shownAll: (count: number) => (count === 1 ? '1 event.' : `${count} events.`),
+		shownSome: (count: number) => `The ${count} latest events are shown.`,
+		more: 'Show more',
+		checkTitle: 'Check of the books',
+		checkIntro:
+			'The check goes through that the voucher numbers are unbroken and that nothing posted, and nothing in the history, has been changed afterwards. What is found is written in the history.',
+		check: 'Check the books',
+		nothingFound: 'The check found nothing wrong',
+		nothingFoundBody:
+			'The voucher numbers are unbroken, and what is posted and the history are unchanged.',
+		found: (count: number) =>
+			count === 1 ? 'The check found 1 fault' : `The check found ${count} faults`,
+		showVoucher: 'Show the voucher',
+		where: (series: string, period: string, number: number) =>
+			`(series ${series}${period ? ` ${period}` : ''}${number ? `, number ${number}` : ''})`,
+		issues: {
+			gap: 'A number is missing in the voucher series.',
+			'duplicate-number': 'A number is there more than once in the voucher series.',
+			changed: 'A posted voucher has been changed afterwards.',
+			'head-mismatch': 'The latest voucher of the series is not the one that is noted.',
+			'counter-mismatch': 'The counter of the series does not agree with the vouchers.',
+			'unknown-series': 'A posted voucher belongs to a series that does not exist.',
+			'missing-read-only': 'A posted voucher lacks its mark as read-only.',
+			'posted-after-lock-date':
+				'A voucher is posted though it is dated after the date the books are posted through.',
+			'unposted-before-lock-date': 'A voucher in a posted period is not posted.',
+			'correction-without-original': 'A correcting entry points at a voucher that does not exist.',
+			'history-changed': 'The processing history has been changed afterwards.',
+			'period-mismatch': 'A posted voucher is in the wrong period.',
+			unknown: 'A fault of a kind that this client does not know.'
 		}
 	},
 	posting: {

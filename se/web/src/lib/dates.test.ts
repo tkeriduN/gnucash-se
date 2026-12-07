@@ -2,7 +2,15 @@
 // SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 import { describe, expect, it } from 'vitest';
-import { addDays, fiscalYearStart, isDate, isoDate, parseDateInput, today } from './dates';
+import {
+	addDays,
+	fiscalYearStart,
+	isDate,
+	isoDate,
+	localMoment,
+	parseDateInput,
+	today
+} from './dates';
 
 describe('dates', () => {
 	it('are written as the books have them', () => {
@@ -33,6 +41,15 @@ describe('dates', () => {
 		expect(fiscalYearStart('2026-12-05', '07-01')).toBe('2026-07-01');
 		expect(fiscalYearStart('2026-06-30', '07-01')).toBe('2025-07-01');
 		expect(fiscalYearStart('2026-07-01', '07-01')).toBe('2026-07-01');
+	});
+});
+
+describe('a point in time', () => {
+	it('is shown to the minute, in the time of the one who reads', () => {
+		// Written from the parts of a local time, so the test holds in any zone.
+		const at = new Date(2026, 2, 5, 7, 9, 30);
+		expect(localMoment(at.toISOString())).toBe('2026-03-05 07:09');
+		expect(localMoment(new Date(2026, 11, 31, 23, 59).toISOString())).toBe('2026-12-31 23:59');
 	});
 });
 

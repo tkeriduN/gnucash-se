@@ -400,6 +400,9 @@ def scenario(host, client):
     history = get("/history?limit=3")
     assert len(history.json["items"]) == 3
     get(f"/history?limit=3&after={history.json['next']}")
+    latest = get("/history?limit=3&order=desc")
+    assert latest.json["items"][0]["number"] > history.json["items"][0]["number"]
+    get(f"/history?limit=3&order=desc&after={latest.json['next']}")
     assert call("POST", "/verify", expect=200).json == {"issues": []}
     balance = get("/reports/trial-balance?from=2025-01-01&to=2025-12-31")
     assert balance.json["debit"] == balance.json["credit"]

@@ -697,8 +697,12 @@ public:
                                     const std::string& equity_account,
                                     const std::string& text);
 
+    /** The processing history: the oldest entry first, or with
+     *  @a descending the latest first. The cursor goes on in the order it
+     *  was given in. */
     Result<Page<Event>> history (int limit = 100,
-                                 const std::string& after = "") const;
+                                 const std::string& after = "",
+                                 bool descending = false) const;
     /** Check the series and the processing history. What is found is
      *  recorded in the history, unless it is what was found the last
      *  time. */

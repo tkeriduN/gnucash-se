@@ -1327,6 +1327,20 @@ TEST_F (HttpTest, FiscalYearsHistoryAndReports)
     EXPECT_EQ (std::string {event.at ("at").as_string ()}.back (), 'Z');
     EXPECT_EQ (get ("/history?limit=0").status (), 400);
     EXPECT_EQ (get ("/history?after=nonsense").status (), 400);
+    /* The latest first, and on from there. */
+    auto latest {get ("/history?limit=2&order=desc")};
+    ASSERT_EQ (latest.status (), 200) << latest.response.body;
+    ASSERT_EQ (latest.items ().size (), 2U);
+    auto newest {latest.items ()[0].as_object ().at ("number").as_int64 ()};
+    EXPECT_GT (newest, event.at ("number").as_int64 ());
+    EXPECT_EQ (latest.items ()[1].as_object ().at ("number").as_int64 (),
+               newest - 1);
+    auto before {get ("/history?limit=2&order=desc&after=" +
+                      latest.text ("next"))};
+    ASSERT_EQ (before.status (), 200) << before.response.body;
+    EXPECT_EQ (before.items ()[0].as_object ().at ("number").as_int64 (),
+               newest - 2);
+    EXPECT_EQ (get ("/history?order=sideways").status (), 400);
 
     /* The check of the books: nothing to find. */
     auto verified {call ("POST", "/verify", "{}")};
