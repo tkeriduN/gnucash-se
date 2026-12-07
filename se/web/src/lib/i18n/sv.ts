@@ -359,6 +359,46 @@ export const sv = {
 			shown: (count: number) => `${count} verifikationer visas`
 		}
 	},
+	settings: {
+		title: 'Inställningar',
+		detailsTitle: 'Företagets uppgifter',
+		name: 'Företagets namn',
+		defaultSeries: 'Verifikationsserie som föreslås',
+		defaultSeriesHelp: 'Serien som en ny verifikation får om ingen annan väljs.',
+		deferral: 'Anståndsregel',
+		deferralMonth: 'Per månad',
+		deferralQuarter: 'Per kvartal',
+		deferralHelp:
+			'Andra affärshändelser än kontanta får bokföras senast 50 dagar efter utgången av månaden, eller av kvartalet för den som får vänta så länge. Regeln styr vad som räknas som försenat.',
+		layout: 'Rapportuppställning',
+		layoutDefault: 'Förvald (efter kontotyp)',
+		layoutHelp:
+			'Uppställningen bestämmer rubrikerna i balansrapporten och resultatrapporten. Den hör till kontoplanen.',
+		saved: 'Inställningarna är sparade.',
+		unsaved: 'Det finns ändringar som inte är sparade.',
+		reset: 'Återställ',
+		changedElsewhere:
+			'Någon annan har ändrat företagets uppgifter under tiden. Här är de som de är nu; gör om ändringen.',
+		readOnly: 'Uppgifterna ändras av en administratör.',
+		fixedTitle: 'Bestämt när bokföringen lades upp',
+		fixedHelp: 'De här uppgifterna kan inte ändras i en bokföring som är påbörjad.',
+		language: 'Språk',
+		swedish: 'Svenska',
+		english: 'Engelska',
+		chartTemplate: 'Kontoplanen lästes in från',
+		seriesTitle: 'Verifikationsserier',
+		seriesHelp:
+			'En serie numrerar sina verifikationer i en obruten följd. En serie som har lagts till kan inte tas bort.',
+		addSeries: 'Lägg till serie',
+		addSeriesBody: 'Koden är högst åtta bokstäver och siffror, till exempel B eller LON.',
+		code: 'Serie',
+		description: 'Beskrivning',
+		numbering: 'Numrering',
+		perYear: 'Börjar om varje räkenskapsår',
+		continuous: 'Löpande utan avbrott',
+		isDefault: 'föreslås',
+		seriesAdded: (code: string) => `Serien ${code} är tillagd.`
+	},
 	fiscalYears: {
 		title: 'Räkenskapsår',
 		intro:
