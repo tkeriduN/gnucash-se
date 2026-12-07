@@ -29,6 +29,7 @@ export const en: Messages = {
 		resultReport: 'Result report',
 		journal: 'Journal',
 		history: 'Processing history',
+		fiscalYears: 'Fiscal years',
 		groups: {
 			books: 'Bookkeeping',
 			reports: 'Reports',
@@ -360,6 +361,55 @@ export const en: Messages = {
 			entered: 'Entered',
 			shown: (count: number) => `${count} vouchers are shown`
 		}
+	},
+	fiscalYears: {
+		title: 'Fiscal years',
+		intro:
+			'The vouchers are numbered by fiscal year. A year is laid up with its first and last day, and is closed when everything in it is posted.',
+		caption: 'Fiscal years, the oldest first',
+		none: (start: string) =>
+			`No fiscal year is laid up yet. Until then the years are counted from the day the fiscal year begins (${start}).`,
+		year: 'Year',
+		first: 'First day',
+		last: 'Last day',
+		status: 'State',
+		actions: 'Actions',
+		open: 'Laid up',
+		computed: 'Worked out',
+		closed: 'Closed',
+		closedBy: (who: string) => `by ${who}`,
+		computedHelp:
+			'A year that is worked out is not laid up: it follows from the day the fiscal year begins. Lay the year up to settle its last day.',
+		add: 'Lay up a fiscal year',
+		addBody:
+			'The year is at most 18 months and begins the day after the last day of the year before.',
+		layUp: 'Lay up',
+		layUpYear: (key: string) => `Lay up the fiscal year ${key}`,
+		change: 'Change the last day',
+		changeYear: (key: string) => `Change the last day of the fiscal year ${key}`,
+		changeBody:
+			'The last day can be moved as long as the year is not closed and nothing is posted after the new day.',
+		saved: (key: string, start: string, end: string) =>
+			`The fiscal year ${key} is laid up: ${start} to ${end}.`,
+		result: "The year's result",
+		resultYear: (key: string) => `Voucher for the result of the year ${key}`,
+		resultBody:
+			"The year's result is worked out from the income and expense accounts and carried to equity with a voucher dated the last day of the year. It is not posted until the year is closed.",
+		resultAccount: 'Result account (income or expense)',
+		equityAccount: 'Equity account',
+		resultText: (key: string) => `Result of the year ${key}`,
+		accountMissing: 'Choose an account.',
+		textMissing: 'Write a text.',
+		enterResult: 'Enter the voucher',
+		resultEntered: (key: string) => `The voucher for the result of the year ${key} is entered`,
+		resultEnteredBody: 'It is not posted until the year is closed.',
+		close: 'Close the year',
+		closeYear: (key: string) => `Close the year ${key}`,
+		closeTitle: (key: string) => `Close the fiscal year ${key}?`,
+		closeBody: (end: string) =>
+			`Everything through ${end} is posted and the year is closed. It cannot be undone, and nothing more can be entered in the year.`,
+		closedNow: (key: string, posted: number) =>
+			`The fiscal year ${key} is closed. ${posted === 1 ? '1 voucher was' : `${posted} vouchers were`} posted.`
 	},
 	history: {
 		title: 'Processing history',
