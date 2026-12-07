@@ -401,6 +401,23 @@ paths:
         - { name: series, in: query, schema: { $ref: "#/components/schemas/SeriesCode" } }
         - { name: posted, in: query, schema: { type: boolean }, description: Only posted vouchers, or only those that are not. }
         - { name: account, in: query, schema: { $ref: "#/components/schemas/Id" }, description: Only vouchers with a line on this account. }
+        - name: text
+          in: query
+          description: >
+            Only vouchers with this in their text or in the text of one of
+            their lines, whatever the case of the letters.
+          schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: voucher
+          in: query
+          description: >
+            Only the voucher with this number: `A 12` or `A12`, or `12` for
+            number 12 in any series. A voucher that is not posted has no
+            number.
+          schema: { type: string, pattern: "^[A-Za-z0-9]{0,8} ?[0-9]{1,12}$" }
+        - name: amount
+          in: query
+          description: Only vouchers with a line of this amount, debit or credit.
+          schema: { $ref: "#/components/schemas/Amount" }
         - $ref: "#/components/parameters/limit"
         - $ref: "#/components/parameters/after"
       responses:

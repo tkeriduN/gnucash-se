@@ -192,6 +192,12 @@ export const sv = {
 		backToList: 'Till verifikationslistan',
 		list: {
 			caption: 'Verifikationer, senaste först',
+			search: 'Sök',
+			searchPlaceholder: 'Text, belopp eller A 12',
+			searchHelp: 'Text, ett belopp, eller ett verifikationsnummer som A 12 eller #12.',
+			searchedText: (text: string) => `Söker texten ”${text}”.`,
+			searchedAmount: (amount: string) => `Söker beloppet ${amount}.`,
+			searchedVoucher: (voucher: string) => `Söker verifikation nummer ${voucher}.`,
 			from: 'Från och med',
 			to: 'Till och med',
 			status: 'Status',
@@ -553,6 +559,8 @@ export const sv = {
 		'template.too-large': 'Mallen innehåller mer text än som får plats.',
 		'template.refused': 'Mallen gick inte att spara.',
 		'voucher.not-found': 'Verifikationen finns inte.',
+		'voucher.number-invalid':
+			'Ett verifikationsnummer är en serie och ett nummer, eller bara ett nummer.',
 		'voucher.unbalanced': 'Debet och kredit är inte lika.',
 		'voucher.too-few-lines': 'En verifikation behöver minst två rader.',
 		'voucher.zero-line': 'En rad saknar belopp.',

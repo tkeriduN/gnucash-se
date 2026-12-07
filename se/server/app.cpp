@@ -847,6 +847,9 @@ const std::array<Route, 46> routes_table {{
              wanted.descending = true;
          else if (!order.empty () && order != "asc")
              return bad_query ("order", "asc or desc is expected.");
+         wanted.text = query (context, "text");
+         wanted.voucher = query (context, "voucher");
+         wanted.amount = query (context, "amount");
          auto sort {query (context, "sort")};
          if (sort == "entered")
              wanted.by_entry = true;

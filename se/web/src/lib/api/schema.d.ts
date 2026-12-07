@@ -1706,6 +1706,12 @@ export interface operations {
                 posted?: boolean;
                 /** @description Only vouchers with a line on this account. */
                 account?: components["schemas"]["Id"];
+                /** @description Only vouchers with this in their text or in the text of one of their lines, whatever the case of the letters. */
+                text?: string;
+                /** @description Only the voucher with this number: `A 12` or `A12`, or `12` for number 12 in any series. A voucher that is not posted has no number. */
+                voucher?: string;
+                /** @description Only vouchers with a line of this amount, debit or credit. */
+                amount?: components["schemas"]["Amount"];
                 /** @description The most items wanted; the server may give fewer. */
                 limit?: components["parameters"]["limit"];
                 /** @description The `next` of the page before. */

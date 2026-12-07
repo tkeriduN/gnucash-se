@@ -135,3 +135,42 @@ test('the list is narrowed by date, series, status and account', async ({
 	await expect(rows).toHaveCount(0);
 	await expect(page.getByText('Inga verifikationer matchar urvalet.')).toBeVisible();
 });
+
+test('a voucher is found by a word, its number or an amount', async ({ signedIn: page, host }) => {
+	await page.goto(host.companyPath('/vouchers'));
+	const rows = page.locator('tbody tr');
+	await expect(rows).toHaveCount(50);
+	const search = page.getByRole('searchbox', { name: 'Sök' });
+
+	// A word, whatever the case: asked for with Enter, said back as it was read.
+	await search.fill('FEBRUARI 1');
+	await search.press('Enter');
+	await expect(page.getByText('Söker texten ”FEBRUARI 1”.')).toBeVisible();
+	await expect(page.getByText('11 verifikationer visas')).toBeVisible();
+	await expect(rows.first()).toContainText('Februari 19');
+	// A number is an amount.
+	await search.fill('28,50');
+	await search.press('Enter');
+	await expect(page.getByText('Söker beloppet 28,50.')).toBeVisible();
+	await expect(rows).toHaveCount(1);
+	await expect(rows.first()).toContainText('Mars 28');
+	// A voucher number, with its series or with "#" for any series.
+	await search.fill('b1');
+	await search.press('Enter');
+	await expect(page.getByText('Söker verifikation nummer B 1.')).toBeVisible();
+	await expect(rows).toHaveCount(1);
+	await expect(rows.first()).toContainText('Försäljning januari');
+	await search.fill('#1');
+	await search.press('Enter');
+	await expect(rows).toHaveCount(2);
+	// Together with the rest of the selection, and cleared again.
+	await page.getByLabel('Serie').selectOption('A');
+	await expect(rows).toHaveCount(1);
+	await expect(rows.first()).toContainText('A 1');
+	await expectAccessible(page);
+	await page.getByLabel('Serie').selectOption({ label: 'Alla serier' });
+	await search.fill('');
+	await search.press('Enter');
+	await expect(rows).toHaveCount(50);
+	await expect(page.getByText('Text, ett belopp, eller ett verifikationsnummer')).toBeVisible();
+});

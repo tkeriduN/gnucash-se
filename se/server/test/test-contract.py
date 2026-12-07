@@ -445,6 +445,13 @@ def scenario(host, client):
     journal = get("/vouchers?sort=entered&limit=1000").json["items"]
     assert [voucher["sequence"] for voucher in journal] == sorted(voucher["sequence"] for voucher in journal)
     get("/vouchers?sort=backwards", expect=400)
+    # Searching: a word, a number, an amount.
+    found = [voucher["text"] for voucher in get("/vouchers?text=v%C3%A4xling").json["items"]]
+    assert "Växling" in found and all("växling" in text.lower() for text in found), found
+    assert get("/vouchers?text=finns%20inte").json["items"] == []
+    assert get("/vouchers?voucher=A%201").json["items"][0]["voucher"] == "A 1"
+    assert len(get("/vouchers?amount=1150.00").json["items"]) >= 1
+    get("/vouchers?amount=mycket", expect=422)
 
     # The stream of events.
     stream = host.events()
