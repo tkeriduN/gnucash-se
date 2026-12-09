@@ -70,7 +70,7 @@ fel; se [`design/01-las-och-numrering.md`](design/01-las-och-numrering.md).
 | [`svenska-krav.md`](svenska-krav.md) | lagkrav och tekniska gränssnitt (BFL, BFNAR, BAS, SIE, moms, deklaration, årsredovisning) |
 | [`avvikelser-mot-upstream.md`](avvikelser-mot-upstream.md) | allt forken ändrar i upstreams filer |
 | [`byggmiljo.md`](byggmiljo.md) | bygga och testa forken |
-| [`design/`](design/) | designskisser, en per funktion: 01 lås och numrering, 02 rättelseverifikation, 03 behandlingshistorik, 04 räkenskapsår, 05 serverarkitektur och mätning, 06 motorn för server, 07 kommandolagret, 08 bokvärden, API v1 och `gcse` |
+| [`design/`](design/) | designskisser, en per funktion: 01 lås och numrering, 02 rättelseverifikation, 03 behandlingshistorik, 04 räkenskapsår, 05 serverarkitektur och mätning, 06 motorn för server, 07 kommandolagret, 08 bokvärden, API v1 och `gcse`, 09 webbklienten, 10 rapporter och bokslut, 11 gatewayen och mätningen för K1 |
 | [`../se/README.md`](../se/README.md) | katalogen för server, API och webbklient, och dess licens |
 
 Kontoplanen BAS används (beslut 2026-12-06, se `fardplan.md`): kontomallarna för BAS 2026 ligger i

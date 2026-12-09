@@ -37,7 +37,7 @@ beteende.
 | `libgnucash/se/` | låsdatum, verifikationsserier, numrering vid låsning, vakten, kontrollsummekedja, kontroll, tidsgränser, rättelseverifikation, behandlingshistorik och räkenskapsår (`gnc-se.h`, `gnc-se.hpp`, `gnc-se.cpp`), med tester i `test/`. Källorna kompileras in i `gnc-engine` | ingen (använder motorns publika funktioner samt `qofinstance-p.h` och `kvp-frame.hpp` för KVP) |
 | `libgnucash/backend/sql/gnc-se-sql.cpp`, `gnc-se-sql.h` | behandlingshistoriken i egna tabeller (`se_events`, `se_watched`) när boken lagras i SQL: en objektbackend som de övriga i katalogen (design 06) | liten: följer `GncSqlObjectBackend`. Ändras det gränssnittet eller `GncSqlBackend` måste filen följa med |
 | `se/` | forkens standardvärden för bygget (`cmake/SeDefaults.cmake`), licenstexten för AGPL och platsen för kommandolager, server, CLI och webbklient | ingen |
-| `.github/workflows/se-ci.yml` | forkens egna CI-jobb: kontrollen att `gnucash/` är orörd, databastesterna mot PostgreSQL, och ett fullständigt bygge med GTK på grenar som heter `chore/sync-upstream-…` | ingen |
+| `.github/workflows/se-ci.yml` | forkens egna CI-jobb: kontrollen att `gnucash/` är orörd, SE-testerna mot PostgreSQL och under ASAN (med gatewayen, som de ärvda arbetsflödena inte bygger), webbklienten för sig och i webbläsare, och ett fullständigt bygge med GTK på grenar som heter `chore/sync-upstream-…` | ingen |
 | `util/se/` | byggcontainer för `future` (`future-env`, `containers/`). Ligger utanför `util_DIST` i `util/CMakeLists.txt` och kommer därför inte med i källtarbollen | ingen |
 
 ## Ändringar i upstreams filer
