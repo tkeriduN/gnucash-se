@@ -33,6 +33,15 @@ if (Python3_Interpreter_FOUND)
     set_tests_properties (test-gcse-gateway-supervisor PROPERTIES
       ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
       TIMEOUT 600)
+
+    # The gateway as callers meet it: who they are, which companies they
+    # reach, and their requests passed on to the company's book host.
+    add_test (NAME test-gcse-gateway-proxy
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-proxy.py
+              $<TARGET_FILE:gcse-gateway> $<TARGET_FILE:gcse-server>)
+    set_tests_properties (test-gcse-gateway-proxy PROPERTIES
+      ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
+      TIMEOUT 600)
   endif()
 endif()
 

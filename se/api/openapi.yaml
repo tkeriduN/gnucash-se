@@ -262,8 +262,11 @@ paths:
       summary: The charts of accounts that a company can start from
       description: >
         The account templates that come with the program, such as the
-        Swedish BAS chart in its variants. Titles are in the language of the
-        server.
+        Swedish BAS chart in its variants. A book host gives the titles in
+        the language of its company; the gateway, which has several
+        companies, in the language that is asked for.
+      parameters:
+        - $ref: "#/components/parameters/catalogLanguage"
       responses:
         "200":
           description: The templates.
@@ -940,6 +943,8 @@ paths:
         to the chart of accounts: a chart that follows BAS has one, and there
         is one for any chart, by account type. A company chooses its layout
         (`report_layout`).
+      parameters:
+        - $ref: "#/components/parameters/catalogLanguage"
       responses:
         "200":
           description: The layouts.
@@ -981,6 +986,12 @@ components:
         with. Behind the gateway, the gateway logs the caller in.
 
   parameters:
+    catalogLanguage:
+      name: language
+      in: query
+      x-gcse-served-by: [gateway]
+      description: The language of the titles; Swedish if it is not said.
+      schema: { enum: [sv, en] }
     company:
       name: company
       in: path

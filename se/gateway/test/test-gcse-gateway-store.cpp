@@ -558,6 +558,162 @@ TEST_F (StoreTest, a_company_is_entered_once_with_where_its_books_are)
     EXPECT_EQ (everything_stored ().find ("://"), std::string::npos);
 }
 
+TEST_F (StoreTest, a_role_in_a_company_is_given_changed_and_taken_away)
+{
+    active_user ("anna", true);
+    active_user ("bob");
+    CompanyRecord company;
+    company.id = std::string (32, 'a');
+    company.slug = "0123456789ab";
+    company.name = "Alfa AB";
+    company.language = "sv";
+    company.timezone = "Europe/Stockholm";
+    company.storage_kind = "sqlite";
+    company.storage_name = "book.gnucash";
+    ASSERT_TRUE (m_store->add_company (company, "", "anna", cli));
+    auto other {company};
+    other.id = std::string (32, 'b');
+    other.slug = "ba9876543210";
+    other.name = "Beta AB";
+    ASSERT_TRUE (m_store->add_company (other, "", "", cli));
+
+    EXPECT_EQ (m_store->member_role ("anna", company.id), "administrator");
+    EXPECT_FALSE (m_store->member_role ("bob", company.id));
+    EXPECT_FALSE (m_store->member_role ("anna", other.id));
+
+    auto reader {m_store->set_member (company.id, "bob", "reader", cli)};
+    ASSERT_TRUE (reader) << reader.error ().detail;
+    EXPECT_EQ (reader->role, "reader");
+    EXPECT_EQ (reader->display_name, "bob");
+    ASSERT_TRUE (m_store->set_member (company.id, "bob", "accountant", cli));
+    EXPECT_EQ (m_store->member_role ("bob", company.id), "accountant");
+    /* The same role again is not something that was done. */
+    auto before {m_store->audit_log ().size ()};
+    ASSERT_TRUE (m_store->set_member (company.id, "bob", "accountant", cli));
+    EXPECT_EQ (m_store->audit_log ().size (), before);
+
+    EXPECT_EQ (m_store->set_member (company.id, "bob", "owner", cli).error ().code,
+               "member.role-unknown");
+    EXPECT_EQ (m_store->set_member (company.id, "nobody", "reader", cli).error ().code,
+               "user.not-found");
+    EXPECT_EQ (m_store->set_member (std::string (32, 'c'), "bob", "reader", cli)
+                   .error ().code, "company.not-found");
+
+    auto members {m_store->members (company.id)};
+    ASSERT_EQ (members.size (), 2u);
+    EXPECT_EQ (members[0].username + " " + members[0].role, "anna administrator");
+    EXPECT_EQ (members[1].username + " " + members[1].role, "bob accountant");
+    EXPECT_TRUE (m_store->members (other.id).empty ());
+
+    /* The companies that each of them reaches, and as what. */
+    auto annas {m_store->companies_of ("anna")};
+    ASSERT_EQ (annas.size (), 1u);
+    EXPECT_EQ (annas[0].company.name + " " + annas[0].role, "Alfa AB administrator");
+    ASSERT_TRUE (m_store->set_member (other.id, "bob", "clerk", cli));
+    auto bobs {m_store->companies_of ("bob")};
+    ASSERT_EQ (bobs.size (), 2u);
+    EXPECT_EQ (bobs[1].company.name + " " + bobs[1].role, "Beta AB clerk");
+    EXPECT_TRUE (m_store->companies_of ("nobody").empty ());
+
+    ASSERT_TRUE (m_store->remove_member (company.id, "bob", cli));
+    EXPECT_FALSE (m_store->member_role ("bob", company.id));
+    EXPECT_EQ (m_store->remove_member (company.id, "bob", cli).error ().code,
+               "member.not-found");
+    EXPECT_EQ (m_store->audit_log ({company.id, 1, 0})[0].action, "member.removed");
+}
+
+TEST_F (StoreTest, a_key_lets_its_owner_in_and_is_stored_as_nothing_that_does)
+{
+    active_user ("anna", true);
+    CompanyRecord company;
+    company.id = std::string (32, 'a');
+    company.slug = "0123456789ab";
+    company.name = "Alfa AB";
+    company.language = "sv";
+    company.timezone = "Europe/Stockholm";
+    company.storage_kind = "sqlite";
+    company.storage_name = "book.gnucash";
+    ASSERT_TRUE (m_store->add_company (company, "", "anna", cli));
+
+    auto made {m_store->create_api_key ("anna", "Löneprogrammet", "", "", 0, cli)};
+    ASSERT_TRUE (made) << made.error ().detail;
+    EXPECT_EQ (made->token.size (), 5u + 16 + 1 + 64);
+    EXPECT_EQ (made->token.rfind ("gcse_" + made->key.id + "_", 0), 0u);
+    EXPECT_EQ (made->key.name, "Löneprogrammet");
+    EXPECT_EQ (made->key.created_at, m_now);
+
+    auto holder {m_store->api_key_holder (made->token)};
+    ASSERT_TRUE (holder);
+    EXPECT_EQ (holder->user.username, "anna");
+    EXPECT_TRUE (holder->user.administrator);
+    EXPECT_EQ (holder->key.id, made->key.id);
+    EXPECT_EQ (m_store->api_keys ("anna")[0].last_used_at, m_now);
+    /* When it was last used is noted to the minute, not at every use. */
+    m_now += 30;
+    ASSERT_TRUE (m_store->api_key_holder (made->token));
+    EXPECT_EQ (m_store->api_keys ("anna")[0].last_used_at, m_now - 30);
+    m_now += 30;
+    ASSERT_TRUE (m_store->api_key_holder (made->token));
+    EXPECT_EQ (m_store->api_keys ("anna")[0].last_used_at, m_now);
+
+    /* Nothing but the whole key is the key. */
+    auto wrong {made->token};
+    wrong.back () = wrong.back () == '0' ? '1' : '0';
+    for (const auto& token :
+         {wrong, made->token.substr (0, made->token.size () - 1), made->token + "0",
+          std::string {"gcse_"} + std::string (16, '0') + "_" + std::string (64, '0'),
+          std::string {"GCSE_"} + made->token.substr (5), std::string {}, std::string {"x"}})
+        EXPECT_FALSE (m_store->api_key_holder (token)) << token;
+    /* Neither it nor its secret half is in the database. */
+    auto stored {everything_stored ()};
+    EXPECT_EQ (stored.find (made->token), std::string::npos);
+    EXPECT_EQ (stored.find (made->token.substr (22)), std::string::npos);
+    EXPECT_NE (stored.find (made->key.id), std::string::npos);
+
+    /* A key for one company and with a cap says so; one that would be
+     * too old already, for nobody, or for nothing that exists, is not made. */
+    auto narrow {m_store->create_api_key ("anna", "Revisorn", company.id, "reader",
+                                          m_now + 3600, cli)};
+    ASSERT_TRUE (narrow) << narrow.error ().detail;
+    EXPECT_EQ (narrow->key.company, company.id);
+    EXPECT_EQ (narrow->key.role_cap, "reader");
+    EXPECT_EQ (m_store->create_api_key ("anna", "", "", "", 0, cli).error ().field,
+               "name");
+    EXPECT_EQ (m_store->create_api_key ("anna", "X", "", "owner", 0, cli).error ().code,
+               "member.role-unknown");
+    EXPECT_EQ (m_store->create_api_key ("anna", "X", "", "", m_now, cli).error ().code,
+               "key.expiry-invalid");
+    EXPECT_EQ (m_store->create_api_key ("nobody", "X", "", "", 0, cli).error ().code,
+               "user.not-found");
+    EXPECT_EQ (m_store->create_api_key ("anna", "X", std::string (32, 'c'), "", 0, cli)
+                   .error ().code, "company.not-found");
+    EXPECT_EQ (m_store->api_keys ("anna").size (), 2u);
+
+    /* It grows old; */
+    m_now += 3599;
+    EXPECT_TRUE (m_store->api_key_holder (narrow->token));
+    m_now += 1;
+    EXPECT_FALSE (m_store->api_key_holder (narrow->token));
+    /* it is revoked, once, by its owner and nobody else's name; */
+    EXPECT_EQ (m_store->revoke_api_key ("bob", made->key.id, cli).error ().code,
+               "key.not-found");
+    ASSERT_TRUE (m_store->revoke_api_key ("anna", made->key.id, cli));
+    EXPECT_FALSE (m_store->api_key_holder (made->token));
+    EXPECT_EQ (m_store->revoke_api_key ("anna", made->key.id, cli).error ().code,
+               "key.not-found");
+    EXPECT_NE (m_store->api_keys ("anna")[0].revoked_at, 0);
+
+    /* and it lets nobody in who is shut out, but does one who has not
+     * chosen a password: a program has none to choose. */
+    ASSERT_TRUE (m_store->create_user ("robot", "", false, cli));
+    auto robots {*m_store->create_api_key ("robot", "Integration", "", "", 0, cli)};
+    EXPECT_TRUE (m_store->api_key_holder (robots.token));
+    ASSERT_TRUE (m_store->update_user ("robot", {{}, true, {}}, cli));
+    EXPECT_FALSE (m_store->api_key_holder (robots.token));
+    EXPECT_EQ (m_store->create_api_key ("robot", "X", "", "", 0, cli).error ().code,
+               "user.not-found");
+}
+
 TEST_F (StoreTest, two_processes_share_the_database)
 {
     /* The gateway runs, and a command on the server opens the same file. */

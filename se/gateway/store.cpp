@@ -10,6 +10,8 @@
 
 #include "secrets.hpp"
 
+#include <roles.hpp>
+
 #include <boost/json.hpp>
 
 #include <sqlite3.h>
@@ -329,6 +331,44 @@ const char* select_company {
     "       storage_name, state, clean_stop, COALESCE (last_load_ms, 0), created_at,"
     "       created_by"
     "  FROM companies"};
+
+ApiKey
+read_key (const Statement& row)
+{
+    ApiKey key;
+    key.id = row.column_text (0);
+    key.username = row.column_text (1);
+    key.name = row.column_text (2);
+    key.company = row.column_text (3);
+    key.role_cap = row.column_text (4);
+    key.created_at = row.column_integer (5);
+    key.expires_at = row.column_integer (6);
+    key.last_used_at = row.column_integer (7);
+    key.revoked_at = row.column_integer (8);
+    return key;
+}
+
+const char* select_key {
+    "SELECT key_id, username, name, COALESCE (company_id, ''),"
+    "       COALESCE (role_cap, ''), created_at, COALESCE (expires_at, 0),"
+    "       COALESCE (last_used_at, 0), COALESCE (revoked_at, 0)"
+    "  FROM api_keys"};
+
+/* The parts of a key as it is written: "gcse_ID_SECRET". */
+bool
+split_token (const std::string& token, std::string& id, std::string& secret)
+{
+    const std::string prefix {"gcse_"};
+    constexpr size_t id_length = 16, secret_length = 64;
+    if (token.size () != prefix.size () + id_length + 1 + secret_length ||
+        token.rfind (prefix, 0) != 0 || token[prefix.size () + id_length] != '_')
+        return false;
+    id = token.substr (prefix.size (), id_length);
+    secret = token.substr (prefix.size () + id_length + 1);
+    const char* digits {"0123456789abcdef"};
+    return id.find_first_not_of (digits) == std::string::npos &&
+        secret.find_first_not_of (digits) == std::string::npos;
+}
 
 /* A user with whether they are an administrator of the organisation. */
 const char* select_user {
@@ -881,6 +921,238 @@ Store::set_load_time (const std::string& id, int64_t milliseconds)
 {
     Statement {m_impl->db, "UPDATE companies SET last_load_ms = ?1 WHERE id = ?2"}
         .integer (milliseconds).text (id).run ();
+}
+
+/* --- Who may do what in a company ------------------------------------- */
+
+Result<Membership>
+Store::set_member (const std::string& company, const std::string& username,
+                   const std::string& role, const Actor& actor)
+{
+    if (!gcse::http::parse_role (role))
+        return std::unexpected (refused (
+            "member.role-unknown",
+            "The role is administrator, accountant, clerk or reader.", "role"));
+    Transaction transaction {m_impl->db};
+    if (!this->company (company))
+        return std::unexpected (
+            refused ("company.not-found", "There is no such company."));
+    auto found {m_impl->user (m_organisation, username)};
+    if (!found)
+        return std::unexpected (
+            refused ("user.not-found", "There is no such user.", "username"));
+    auto before {member_role (username, company)};
+    if (before != role)
+    {
+        Statement {m_impl->db,
+                   "INSERT INTO memberships (username, company_id, role, created_at,"
+                   " created_by) VALUES (?1, ?2, ?3, ?4, ?5)"
+                   " ON CONFLICT (username, company_id) DO UPDATE SET role ="
+                   " excluded.role"}
+            .text (username).text (company).text (role).integer (m_impl->now ())
+            .text (actor.name).run ();
+        json::object detail {{"role", role}};
+        if (before)
+            detail["was"] = *before;
+        m_impl->audit (m_organisation, actor, "member.set", "user", username,
+                       company, json::serialize (detail));
+    }
+    transaction.commit ();
+    for (auto& member : members (company))
+        if (member.username == username)
+            return member;
+    return std::unexpected (refused ("store.failed", "The member was not stored."));
+}
+
+Result<void>
+Store::remove_member (const std::string& company, const std::string& username,
+                      const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    auto before {member_role (username, company)};
+    if (!before)
+        return std::unexpected (refused (
+            "member.not-found", "The user has no role in the company."));
+    Statement {m_impl->db,
+               "DELETE FROM memberships WHERE username = ?1 AND company_id = ?2"}
+        .text (username).text (company).run ();
+    m_impl->audit (m_organisation, actor, "member.removed", "user", username,
+                   company, json::serialize (json::object {{"was", *before}}));
+    transaction.commit ();
+    return {};
+}
+
+std::vector<Membership>
+Store::members (const std::string& company) const
+{
+    std::vector<Membership> all;
+    Statement statement {
+        m_impl->db, "SELECT m.username, u.display_name, m.company_id, m.role,"
+                    "       m.created_at"
+                    "  FROM memberships m JOIN users u ON u.username = m.username"
+                    " WHERE m.company_id = ?1 ORDER BY m.username"};
+    statement.text (company);
+    while (statement.step ())
+        all.push_back ({statement.column_text (0), statement.column_text (1),
+                        statement.column_text (2), statement.column_text (3),
+                        statement.column_integer (4)});
+    return all;
+}
+
+std::optional<std::string>
+Store::member_role (const std::string& username, const std::string& company) const
+{
+    Statement statement {
+        m_impl->db,
+        "SELECT role FROM memberships WHERE username = ?1 AND company_id = ?2"};
+    statement.text (username).text (company);
+    if (!statement.step ())
+        return std::nullopt;
+    return statement.column_text (0);
+}
+
+std::vector<Reach>
+Store::companies_of (const std::string& username) const
+{
+    std::vector<Reach> all;
+    for (const auto& company : companies ())
+        if (auto role {member_role (username, company.id)})
+            all.push_back ({company, *role});
+    return all;
+}
+
+/* --- Keys to the API -------------------------------------------------- */
+
+Result<NewApiKey>
+Store::create_api_key (const std::string& username, const std::string& name,
+                       const std::string& company, const std::string& role_cap,
+                       int64_t expires_at, const Actor& actor)
+{
+    if (name.empty () || name.size () > 100)
+        return std::unexpected (refused (
+            "key.name-invalid", "The key needs a name, of at most 100 characters.",
+            "name"));
+    if (!role_cap.empty () && !gcse::http::parse_role (role_cap))
+        return std::unexpected (refused (
+            "member.role-unknown",
+            "The role is administrator, accountant, clerk or reader.", "role"));
+    if (expires_at != 0 && expires_at <= m_impl->now ())
+        return std::unexpected (refused (
+            "key.expiry-invalid", "The key would be too old already.", "expires_at"));
+    Transaction transaction {m_impl->db};
+    auto owner {m_impl->user (m_organisation, username)};
+    if (!owner || owner->state == "disabled")
+        return std::unexpected (
+            refused ("user.not-found", "There is no such user.", "username"));
+    if (!company.empty () && !this->company (company))
+        return std::unexpected (
+            refused ("company.not-found", "There is no such company.", "company"));
+    NewApiKey made;
+    made.key.id = random_hex (8);
+    auto secret {random_hex (32)};
+    made.token = "gcse_" + made.key.id + "_" + secret;
+    Statement insert {m_impl->db,
+                      "INSERT INTO api_keys (key_id, username, name, secret_hash,"
+                      " company_id, role_cap, created_at, expires_at)"
+                      " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"};
+    insert.text (made.key.id).text (username).text (name).text (token_hash (secret))
+        .text_or_null (company).text_or_null (role_cap).integer (m_impl->now ());
+    if (expires_at)
+        insert.integer (expires_at);
+    else
+        insert.null ();
+    insert.run ();
+    json::object detail {{"name", name}};
+    if (!role_cap.empty ())
+        detail["role"] = role_cap;
+    m_impl->audit (m_organisation, actor, "key.created", "key", made.key.id, company,
+                   json::serialize (detail));
+    transaction.commit ();
+    for (const auto& key : api_keys (username))
+        if (key.id == made.key.id)
+            made.key = key;
+    return made;
+}
+
+std::vector<ApiKey>
+Store::api_keys (const std::string& username) const
+{
+    std::vector<ApiKey> all;
+    Statement statement {
+        m_impl->db, (std::string {select_key} +
+                     " WHERE username = ?1 ORDER BY rowid").c_str ()};
+    statement.text (username);
+    while (statement.step ())
+        all.push_back (read_key (statement));
+    return all;
+}
+
+Result<void>
+Store::revoke_api_key (const std::string& username, const std::string& key_id,
+                       const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    Statement found {m_impl->db,
+                     "SELECT 1 FROM api_keys WHERE key_id = ?1 AND username = ?2"
+                     " AND revoked_at IS NULL"};
+    found.text (key_id).text (username);
+    if (!found.step ())
+        return std::unexpected (refused ("key.not-found", "There is no such key."));
+    Statement {m_impl->db, "UPDATE api_keys SET revoked_at = ?1 WHERE key_id = ?2"}
+        .integer (m_impl->now ()).text (key_id).run ();
+    m_impl->audit (m_organisation, actor, "key.revoked", "key", key_id, "", "{}");
+    transaction.commit ();
+    return {};
+}
+
+std::optional<KeyHolder>
+Store::api_key_holder (const std::string& token)
+{
+    std::string id, secret;
+    if (!split_token (token, id, secret))
+        return std::nullopt;
+    std::string stored;
+    KeyHolder holder;
+    {
+        Statement statement {
+            m_impl->db,
+            "SELECT key_id, username, name, COALESCE (company_id, ''),"
+            "       COALESCE (role_cap, ''), created_at, COALESCE (expires_at, 0),"
+            "       COALESCE (last_used_at, 0), COALESCE (revoked_at, 0), secret_hash"
+            "  FROM api_keys WHERE key_id = ?1"};
+        statement.text (id);
+        if (!statement.step ())
+        {
+            /* The same work for a key that does not exist as for one that
+             * does. */
+            same_secret (token_hash (secret), token_hash (id));
+            return std::nullopt;
+        }
+        holder.key = read_key (statement);
+        stored = statement.column_text (9);
+    }
+    if (!same_secret (token_hash (secret), stored))
+        return std::nullopt;
+    auto now {m_impl->now ()};
+    if (holder.key.revoked_at != 0 ||
+        (holder.key.expires_at != 0 && holder.key.expires_at <= now))
+        return std::nullopt;
+    /* A key lets its owner in whether or not they have chosen a password
+     * (a program has none to choose), but never one who is shut out. */
+    auto owner {m_impl->user (m_organisation, holder.key.username)};
+    if (!owner || owner->state == "disabled")
+        return std::nullopt;
+    holder.user = *owner;
+    /* When it was last used is for its owner to see; to the minute is
+     * enough, and saves a write for every request. */
+    if (now - holder.key.last_used_at >= 60)
+    {
+        Statement {m_impl->db,
+                   "UPDATE api_keys SET last_used_at = ?1 WHERE key_id = ?2"}
+            .integer (now).text (id).run ();
+        holder.key.last_used_at = now;
+    }
+    return holder;
 }
 
 /* --- The log ---------------------------------------------------------- */
