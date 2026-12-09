@@ -172,7 +172,7 @@ export interface paths {
         };
         /**
          * The charts of accounts that a company can start from
-         * @description The account templates that come with the program, such as the Swedish BAS chart in its variants. Titles are in the language of the server.
+         * @description The account templates that come with the program, such as the Swedish BAS chart in its variants. A book host gives the titles in the language of its company; the gateway, which has several companies, in the language that is asked for.
          */
         get: operations["listChartTemplates"];
         put?: never;
@@ -1207,6 +1207,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description The language of the titles; Swedish if it is not said. */
+        catalogLanguage: "sv" | "en";
         company: components["schemas"]["Id"];
         account: components["schemas"]["Id"];
         voucher: components["schemas"]["Id"];
@@ -1528,7 +1530,10 @@ export interface operations {
     };
     listChartTemplates: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The language of the titles; Swedish if it is not said. */
+                language?: components["parameters"]["catalogLanguage"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2470,7 +2475,10 @@ export interface operations {
     };
     listReportLayouts: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The language of the titles; Swedish if it is not said. */
+                language?: components["parameters"]["catalogLanguage"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
