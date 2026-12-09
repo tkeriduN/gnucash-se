@@ -1,0 +1,155 @@
+# GnuCash SE
+
+**Server Edition.** A bookkeeping server with a web client and an API, for Swedish companies, that you host
+yourself. Several people work in the same books at once, each with their own login and role, in one company
+or in many.
+
+> **An independent project.** GnuCash SE is not GnuCash, and it is not affiliated with or endorsed by the
+> GnuCash project. It is built on GnuCash's accounting engine, which is why the name carries it and why this
+> repository contains GnuCash's source tree. Questions and bug reports about GnuCash SE belong in this
+> repository, not with GnuCash.
+
+## What it is for
+
+Swedish bookkeeping law asks things of a bookkeeping program that a general-purpose ledger does not do by
+itself. GnuCash SE is built to do them, and to be used by a firm rather than by one person at one desk:
+
+- **What is posted stays posted.** A posted voucher cannot be changed or removed. It is corrected with a
+  correction voucher, with references both ways and a reason (the Swedish Bookkeeping Act, BFL, ch. 5 § 5,
+  and the general advice BFNAR 2013:2).
+- **Unbroken voucher series.** Numbers are given when a period is posted, without gaps, and the program can
+  verify afterwards that they are unbroken and that nothing posted has been altered.
+- **Processing history.** What has been done to the books, by whom and when, kept by the program itself
+  (BFL ch. 5 § 11).
+- **Fiscal years** that are set up, closed and carried forward.
+- **Several users and several companies.** Roles per company (administrator, accountant, clerk, reader),
+  API keys for programs, and a log of who changed what.
+- **Keyboard first.** Vouchers are registered without touching the mouse, a whole voucher on one line if you
+  like.
+- **API first.** Everything the web client does goes through a documented HTTP API
+  ([`se/api/openapi.yaml`](se/api/openapi.yaml)), which a command-line client (`gcse`) and your own programs
+  use as well.
+- **Free software only**, in the program and in everything it depends on.
+
+## Where it stands
+
+GnuCash SE is under development and has made no release. What is built works and is tested, but the
+interfaces still change, and it is not ready to keep a company's real books.
+
+| Built | Next, in this order |
+|---|---|
+| Fixed locks, voucher numbering, corrections, processing history and fiscal years in the engine | Supporting documents attached to vouchers |
+| A book host per company with API v1 (63 operations) and the command-line client `gcse` | VAT: codes per account, VAT report, file for the Swedish Tax Agency (eSKD) |
+| The web client: registration, voucher list and search, general ledger, trial balance, journal, balance and result reports, posting, corrections, history, fiscal years, settings | SIE import, then PDF and e-mail |
+| The gateway: sign-in, sessions, API keys, roles per company, several companies, administration in the web client | Customer and supplier invoices |
+| Charts of accounts from BAS 2026 (limited companies, sole traders) and report layouts that follow the chart | SIE export, single sign-on, installers, bank import, tax forms (SRU), annual reports (iXBRL) |
+
+The plan in full is in [`docs/fardplan.md`](docs/fardplan.md).
+
+## What it looks like
+
+The pictures show the web client in English; it is in Swedish too. They are taken by a script
+([`se/web/tests/readme/`](se/web/tests/readme/pictures.spec.ts)) against a real server with a small
+consultancy's books.
+
+**Signing in.** Users sign in with a name and a password that they have chosen themselves, through a
+one-time link from an administrator. The administrator never sees the password.
+
+![The sign-in page: user name, password and a button to show the password](docs/images/sign-in.png)
+
+**Choosing a company.** One who has a role in several companies chooses among them, and can be an
+administrator in one and a reader in another.
+
+![The list of companies with the user's role in each](docs/images/companies.png)
+
+**Registering a voucher.** A whole voucher is typed on the quick line (date, text, account and amount for
+each line) and shown as the voucher it would be before it is taken. The table below it is for those who
+prefer to tab through the fields.
+
+![A new voucher typed on the quick line, with the preview of its lines](docs/images/new-voucher.png)
+
+**The vouchers.** The latest first, with one search field for text, amount or voucher number. Vouchers that
+are not posted yet are marked.
+
+![The list of vouchers filtered by the word invoice](docs/images/vouchers.png)
+
+**The general ledger.** An account read like a page of the ledger: the opening balance, every entry with its
+voucher and the accounts on the other side, the balance after each line. Vouchers that are not posted are
+left out unless asked for.
+
+![The general ledger of the bank account for four months](docs/images/ledger.png)
+
+**The balance report.** The headings come from a layout that belongs to the chart of accounts, not from the
+program. The result report is built the same way.
+
+![The balance report for the first quarter](docs/images/balance-report.png)
+
+**Posting.** Before anything is posted the program shows what will happen: which vouchers get which numbers.
+Posting locks the period.
+
+![The plan before posting: the vouchers that will be numbered](docs/images/posting.png)
+
+**The processing history.** Every posting, correction, change of the chart and change of a setting, with who
+did it. A check goes through the voucher numbers and the history itself and says what it finds.
+
+![The processing history of the company](docs/images/history.png)
+
+**Users.** An administrator adds users, hands each a link to choose a password with, and disables those who
+are to have no access. A user is never removed, since the user name is the signature in the books.
+
+![The users of the organisation](docs/images/users.png)
+
+**Members of a company, and the log.** Who has which role in a company, and what has been changed.
+
+![The members of a company with their roles, and the latest changes](docs/images/members.png)
+
+## How it fits together
+
+```
+browser / gcse ── HTTPS (reverse proxy) ── gcse-gateway ── one gcse-server per company ── the engine
+                                               │
+                                   control database + data directory
+```
+
+- **`gcse-gateway`** knows who the users are and which companies they reach, and passes their requests on.
+  It has none of the accounting engine in it.
+- **`gcse-server`**, the book host, holds one company's books in memory and answers the API for it. The
+  books are stored in SQLite or PostgreSQL.
+- **The engine** is GnuCash's, with a module of this project's (`libgnucash/se`) for locks, numbering,
+  corrections, history and fiscal years.
+- **The web client** is static files (SvelteKit) served by the gateway.
+
+A single book host can also be run on its own on one machine, for one user, without the gateway.
+
+## Getting started
+
+- Building and testing: [`docs/byggmiljo.md`](docs/byggmiljo.md).
+- Trying a book host from the command line, and what is in `se/`: [`se/README.md`](se/README.md).
+- Running the gateway on a server, backups and upgrades: [`docs/drift.md`](docs/drift.md).
+- The designs, one per part of the program: [`docs/design/`](docs/design/).
+
+## What is in this repository
+
+| Path | Contents |
+|---|---|
+| `se/` | The gateway, the book host, the command layer, the API description, the command-line client and the web client |
+| `libgnucash/se/` | The module in the engine for locks, numbering, corrections, history and fiscal years |
+| `docs/` | The roadmap, the designs, the build environment and operations |
+| `util/se/` | Scripts for the build environment, measurements and the preview |
+| everything else | GnuCash's source tree, which the engine is built from. Its own description is in [`README.gnucash`](README.gnucash); what this project has changed in it is listed in [`docs/avvikelser-mot-upstream.md`](docs/avvikelser-mot-upstream.md) |
+
+GnuCash's desktop program is in the tree but is not built or changed here.
+
+## Origin and licence
+
+GnuCash SE started from [GnuCash](https://www.gnucash.org) and follows its development: changes to the
+engine are merged in from there. Nothing is sent back, and the two projects are separate.
+
+- Everything under `se/` is licensed under the **GNU Affero General Public License, version 3 or later**
+  (see [`se/README.md`](se/README.md) and `se/LICENSES/`). Whoever lets others use a modified version over a
+  network has to offer them its source.
+- GnuCash's code and the module in `libgnucash/se` keep GnuCash's licence, the **GNU General Public License,
+  version 2 or later** for most files (see [`LICENSE`](LICENSE)).
+
+The account templates for the BAS 2026 chart of accounts (`data/accounts/sv_SE/`) are written for this
+project. BAS's own delivery of the chart as data is licensed and is not used.

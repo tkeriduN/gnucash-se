@@ -937,7 +937,8 @@ set(toplvl_DIST_local ${gnucash_DOCS}
     doxygen.cfg.in
     doxygen_main_page.c
     CMakeLists.txt
-    README)
+    README.gnucash
+    README.md)
 
 
 set_local_dist(toplvl_DIST ${toplvl_DIST_local})
