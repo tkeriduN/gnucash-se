@@ -82,6 +82,11 @@ test('a voucher is typed on one line, looked at, and saved', async ({ signedIn: 
 	await page.keyboard.press('Control+Enter');
 	await expect(page.getByText('Verifikationen sparades.').last()).toBeVisible();
 
+	// The notice of the voucher before may still be showing: what is waited
+	// for is the voucher itself.
+	await expect
+		.poll(async () => (await vouchersOf(host)).map((voucher) => voucher.text))
+		.toContain('Bankavgift');
 	const saved = await vouchersOf(host);
 	const lines = (text: string) =>
 		saved
