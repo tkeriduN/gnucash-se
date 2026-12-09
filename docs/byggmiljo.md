@@ -102,8 +102,10 @@ det.) Kör raden före varje push.
   Den lokala byggkatalogen behöver konfigureras om en gång efter att imagen har fått biblioteken
   (`../../util/se/future-env cmake -DGCSE_REQUIRE_GATEWAY=ON .`). Dess tester heter `test-gcse-gateway-*`;
   `test-gcse-gateway-links` läser det byggda programmet och faller om något av motorn är länkat i det,
-  `test-gcse-gateway-store` (gtest) provar kontrolldatabasen och `test-gcse-gateway-commands` (Python)
-  programmets kommandon. Gatewayen vägrar köra som root; testerna sätter `GCSE_GATEWAY_ALLOW_ROOT=yes` när de
+  `test-gcse-gateway-store` (gtest) provar kontrolldatabasen, `test-gcse-gateway-commands` (Python)
+  programmets kommandon och `test-gcse-gateway-supervisor` (Python) start, omstart och stopp av bokvärdar,
+  mot låtsasprogrammet `se/gateway/test/fake-book-host.py` och mot `gcse-server` (och mot PostgreSQL när
+  det körs genom `pg-env`). Gatewayen vägrar köra som root; testerna sätter `GCSE_GATEWAY_ALLOW_ROOT=yes` när de
   själva körs som root, vilket de gör i byggcontainern.
 - Testhjälpen `se/server/test/bookhost.py` startar och stoppar bokvärden. Ett skalskript som startar en
   bokvärd i bakgrunden i containern måste själv stoppa den (`kill $!`; `kill %1` fungerar inte i `sh`), annars

@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+/** @file supervisor.hpp
+ *  @brief The book hosts: one process for each company, started with
+ *  the gateway and kept running. A host that ends is started again; one
+ *  that cannot be is said to have failed, and why.
+ *
+ *  Everything here happens on the network thread. Design:
+ *  docs/design/11-gateway.md, section 6.
+ */
+
+#ifndef GCSE_GATEWAY_SUPERVISOR_HPP
+#define GCSE_GATEWAY_SUPERVISOR_HPP
+
+#include "process.hpp"
+
+#include <boost/asio/io_context.hpp>
+
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace gcse::gateway
+{
+
+/** What the supervisor needs to know of a company to run its book host. */
+struct HostSpec
+{
+    std::string id;        ///< The company's id, as the book host will say it.
+    std::string slug;      ///< Its name on disk: directory, socket.
+    std::string language;  ///< The book host runs in the company's language.
+    std::string timezone;
+    /** Where the books are, with the password if there is one. Given to
+     *  the book host in its environment and to nothing else. */
+    std::string storage_uri;
+    /** Whether the book host of this company was stopped in good order
+     *  the last time it ran. If not, the lock that the engine keeps in
+     *  the storage may still be there, and is ours to break. */
+    bool clean_stop = true;
+};
+
+enum class HostState
+{
+    Waiting,  ///< Its turn to be started has not come.
+    Starting, ///< The process runs and is reading the books.
+    Ready,
+    Backoff,  ///< It ended; it is started again in a while.
+    Stopping,
+    Stopped,
+    Failed,   ///< It could not be run; someone has to look at why.
+    Locked,   ///< Something else has the company's books open.
+};
+
+const char* host_state_name (HostState state);
+
+struct HostStatus
+{
+    HostState state = HostState::Waiting;
+    std::string socket;    ///< Where the book host listens.
+    std::string reason;    ///< For Failed and Locked: a code, e.g. "storage.locked".
+    int64_t load_ms = 0;   ///< How long the last start took, once ready.
+    int restarts = 0;      ///< Times it has been started again since the gateway started.
+};
+
+struct SupervisorSettings
+{
+    std::string server_binary = "gcse-server";
+    std::string companies_dir; ///< DATA/companies: a directory for each slug.
+    std::string run_dir;       ///< DATA/run: the sockets.
+    size_t loading_at_once = 2;
+    std::chrono::milliseconds start_timeout {120000};
+    std::chrono::milliseconds stop_timeout {20000};
+    std::chrono::milliseconds first_backoff {1000};
+    std::chrono::milliseconds longest_backoff {60000};
+    /** A host that has been ready this long has its failures forgotten. */
+    std::chrono::milliseconds steady {300000};
+    int most_failures = 5;     ///< In a row, without getting ready.
+    /** "Start me again" more often than this in ten minutes is a failure. */
+    int most_reloads = 5;
+    bool log = true;
+};
+
+/** What the supervisor tells whoever keeps the register of companies.
+ *  Called on the network thread. */
+struct SupervisorEvents
+{
+    /** The book host of the company is started (false) or was stopped
+     *  in good order (true): what to remember until the next start. */
+    std::function<void (const std::string& id, bool clean)> clean_stop;
+    /** The company got ready, in so many milliseconds. */
+    std::function<void (const std::string& id, int64_t milliseconds)> loaded;
+    /** The state of a company's book host changed. */
+    std::function<void (const std::string& id, const HostStatus& status)> changed;
+};
+
+class Supervisor
+{
+public:
+    Supervisor (boost::asio::io_context& net, SupervisorSettings settings,
+                SupervisorEvents events = {});
+    ~Supervisor ();
+    Supervisor (const Supervisor&) = delete;
+    Supervisor& operator= (const Supervisor&) = delete;
+
+    /** Run a book host for this company from now on. */
+    void add (HostSpec company);
+
+    /** How the company's book host is doing; nothing for a company that
+     *  was never added. */
+    std::optional<HostStatus> status (const std::string& id) const;
+    std::vector<std::string> companies () const;
+
+    /** Try again with a company that failed or was locked. */
+    void retry (const std::string& id);
+
+    /** Stop every book host, in good order where that can be had within
+     *  the time to stop. @a done is called when none is left. */
+    void stop (std::function<void ()> done);
+
+    /** Where the book host of a company with this slug listens. */
+    std::string socket_path (const std::string& slug) const;
+
+    struct Impl; ///< Known to supervisor.cpp alone.
+
+private:
+    std::shared_ptr<Impl> m_impl;
+};
+
+} // namespace gcse::gateway
+
+#endif /* GCSE_GATEWAY_SUPERVISOR_HPP */

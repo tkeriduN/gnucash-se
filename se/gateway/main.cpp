@@ -38,6 +38,15 @@ const char* usage_text {
     "  gcse-gateway user set NAME [--display-name TEXT] [--administrator yes|no]\n"
     "                             [--disabled yes|no]\n"
     "  gcse-gateway user list\n"
+    "  gcse-gateway company add --name NAME [--organisation-number NUMBER]\n"
+    "                           [--chart ID] [--currency SEK] [--fiscal-year-start MM-DD]\n"
+    "                           [--language sv] [--timezone Europe/Stockholm]\n"
+    "                           [--administrator USER]\n"
+    "  gcse-gateway company adopt --file FILE | --database NAME\n"
+    "                           [--language sv] [--timezone Europe/Stockholm]\n"
+    "                           [--administrator USER]\n"
+    "  gcse-gateway company list\n"
+    "  gcse-gateway serve [--quiet]\n"
     "  gcse-gateway --version [--json]\n"
     "\n"
     "Every command but --version takes --config FILE (or the environment\n"
@@ -56,7 +65,14 @@ const char* usage_text {
     "write out an address where the user chooses a password; it is good once,\n"
     "for 72 hours. The first administrator is made with \"user add NAME --admin\".\n"
     "\n"
-    "It ends with 0, or: 1 failure, 2 wrong use.\n"};
+    "\"serve\" runs the gateway: a book host is started for every company and\n"
+    "kept running. A company's books are in SQLite in the data directory, or,\n"
+    "with [postgres] in the settings, in a database of its own on that server.\n"
+    "\"company adopt\" takes in books that exist: a file is copied, a database\n"
+    "is used where it is.\n"
+    "\n"
+    "It ends with 0, or: 1 failure, 2 wrong use, 4 another gateway runs on the\n"
+    "same data directory.\n"};
 
 int
 wrong_use (const std::string& what)
@@ -143,7 +159,8 @@ main (int argc, char** argv)
     }
     if (command == "--version")
         return version (more);
-    if (command != "init" && command != "user")
+    if (command != "init" && command != "user" && command != "company" &&
+        command != "serve")
         return wrong_use (command.empty () ? "No command is given."
                                            : "There is no command " + command + ".");
     /* The gateway is what the network reaches. It has no use for the
@@ -167,7 +184,11 @@ main (int argc, char** argv)
     {
         if (command == "init")
             return command_init (argc - 1, argv + 1);
-        return command_user (argc - 1, argv + 1);
+        if (command == "user")
+            return command_user (argc - 1, argv + 1);
+        if (command == "company")
+            return command_company (argc - 1, argv + 1);
+        return command_serve (argc - 1, argv + 1);
     }
     catch (const std::exception& error)
     {

@@ -495,6 +495,69 @@ TEST_F (StoreTest, what_is_done_is_in_the_log_and_no_secret_is)
     EXPECT_NE (stored.find ("$argon2id$"), std::string::npos);
 }
 
+TEST_F (StoreTest, a_company_is_entered_once_with_where_its_books_are)
+{
+    active_user ("anna", true);
+    CompanyRecord wanted;
+    wanted.id = std::string (32, 'a');
+    wanted.slug = "0123456789ab";
+    wanted.name = "Provbolaget AB";
+    wanted.organisation_number = "556000-0000";
+    wanted.language = "sv";
+    wanted.timezone = "Europe/Stockholm";
+    wanted.storage_kind = "sqlite";
+    wanted.storage_name = "book.gnucash";
+
+    auto made {m_store->add_company (wanted, "key-1", "anna", cli)};
+    ASSERT_TRUE (made) << made.error ().detail;
+    EXPECT_EQ (made->name, "Provbolaget AB");
+    EXPECT_EQ (made->state, "active");
+    EXPECT_EQ (made->created_at, m_now);
+    EXPECT_EQ (made->created_by, "cli:test");
+    /* It has not run yet: there is nothing left over from a run. */
+    EXPECT_TRUE (made->clean_stop);
+    EXPECT_EQ (made->last_load_ms, 0);
+
+    /* Found by its id and by the key it was made with, and by no other. */
+    EXPECT_EQ (m_store->company (wanted.id)->slug, "0123456789ab");
+    EXPECT_EQ (m_store->company_by_key ("key-1")->id, wanted.id);
+    EXPECT_FALSE (m_store->company_by_key ("key-2"));
+    EXPECT_FALSE (m_store->company_by_key (""));
+    EXPECT_FALSE (m_store->company (std::string (32, 'b')));
+
+    /* The same books are not entered twice, nor a directory used twice,
+     * nor is someone who does not exist made an administrator. */
+    EXPECT_EQ (m_store->add_company (wanted, "", "", cli).error ().code,
+               "company.exists");
+    auto other {wanted};
+    other.id = std::string (32, 'b');
+    other.slug = "ba9876543210";
+    auto nobody {m_store->add_company (other, "", "nobody", cli)};
+    ASSERT_FALSE (nobody);
+    EXPECT_EQ (nobody.error ().code, "user.not-found");
+    EXPECT_FALSE (m_store->company (other.id));
+    ASSERT_TRUE (m_store->add_company (other, "", "", cli));
+    EXPECT_EQ (m_store->companies ().size (), 2u);
+
+    /* What the book host's last run is remembered by. */
+    m_store->set_clean_stop (wanted.id, false);
+    m_store->set_load_time (wanted.id, 1234);
+    reopen ();
+    auto again {*m_store->company (wanted.id)};
+    EXPECT_FALSE (again.clean_stop);
+    EXPECT_EQ (again.last_load_ms, 1234);
+    EXPECT_TRUE (m_store->company (other.id)->clean_stop);
+
+    /* Making it is in the log, with who became its administrator. */
+    std::vector<std::string> about;
+    for (const auto& entry : m_store->audit_log ({wanted.id, 100, 0}))
+        about.push_back (entry.action + " " + entry.target);
+    EXPECT_EQ (about, (std::vector<std::string> {
+                          "member.set anna", "company.created " + wanted.id}));
+    /* Where the books are is a kind and a name: no address, no password. */
+    EXPECT_EQ (everything_stored ().find ("://"), std::string::npos);
+}
+
 TEST_F (StoreTest, two_processes_share_the_database)
 {
     /* The gateway runs, and a command on the server opens the same file. */

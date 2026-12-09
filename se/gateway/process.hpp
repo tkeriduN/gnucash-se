@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+/** @file process.hpp
+ *  @brief Starting another program: a book host, or gcse-server for a
+ *  single task. The child gets an environment that is written out, the
+ *  descriptors it is meant to have and no others, and it does not
+ *  outlive the gateway. Design: docs/design/11-gateway.md, section 6.4.
+ */
+
+#ifndef GCSE_GATEWAY_PROCESS_HPP
+#define GCSE_GATEWAY_PROCESS_HPP
+
+#include <sys/types.h>
+
+#include <chrono>
+#include <expected>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace gcse::gateway
+{
+
+using Environment = std::vector<std::pair<std::string, std::string>>;
+
+struct Spawn
+{
+    std::string program;                ///< A path, or a name to find in PATH.
+    std::vector<std::string> arguments; ///< Without the program itself.
+    /** The whole environment of the child: nothing is inherited that is
+     *  not here. */
+    Environment environment;
+    /** A descriptor that the child is to have, as number 3: the lock of
+     *  the company. -1 for none. */
+    int keep = -1;
+    /** The child gets SIGTERM when the thread that started it ends,
+     *  which for the gateway is when the gateway does. */
+    bool die_with_parent = true;
+};
+
+/** A child that runs. The descriptors are the reading ends of its
+ *  standard output and standard error, and a descriptor of the process
+ *  itself that becomes readable when it has ended. All three are closed
+ *  on exec and do not block; whoever gets a Child closes them. */
+struct Child
+{
+    pid_t pid = -1;
+    int pidfd = -1;
+    int out = -1;
+    int err = -1;
+};
+
+/** Start the program. An error text if it could not be started, which
+ *  includes that the program could not be found or run. */
+std::expected<Child, std::string> spawn (const Spawn& what);
+
+/** How a child ended: the code it exited with, or the signal that ended
+ *  it. */
+struct Ended
+{
+    int code = -1;   ///< -1 if it was a signal.
+    int signal = 0;  ///< 0 if it exited by itself.
+};
+
+/** Collect the child that @a pidfd is of, which has ended. */
+Ended collect (int pidfd);
+
+/** Send @a signal to the process that @a pidfd is of; never to another
+ *  process that has got its number since. */
+void signal_child (int pidfd, int signal);
+
+/** What a program that was run to its end said. */
+struct Finished
+{
+    Ended ended;
+    std::string out;
+    std::string err;
+};
+
+/** Run the program to its end and take what it writes: for tasks that
+ *  take a moment (make a company, read the catalog). It is stopped if it
+ *  takes longer than @a longest. Blocks; not for the network thread
+ *  where others wait. */
+std::expected<Finished, std::string> run (const Spawn& what,
+                                          std::chrono::milliseconds longest);
+
+/** What a child gets of this process's environment, and @a more on top:
+ *  what a program needs to find its libraries, its data and its language
+ *  files. Everything else stays here: a child has no use for it, and
+ *  some of it is not for a child to know. */
+Environment child_environment (const Environment& more = {});
+
+} // namespace gcse::gateway
+
+#endif /* GCSE_GATEWAY_PROCESS_HPP */

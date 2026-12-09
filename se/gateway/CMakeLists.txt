@@ -40,18 +40,26 @@ find_package (Threads REQUIRED)
 # tested by calling it.
 add_library (gcse-gateway-core STATIC
   commands.cpp
+  companies.cpp
   config.cpp
+  process.cpp
   secrets.cpp
+  serve.cpp
   store.cpp
+  supervisor.cpp
   commands.hpp
+  companies.hpp
   config.hpp
+  process.hpp
   secrets.hpp
   store.hpp
+  supervisor.hpp
 )
 set_target_properties (gcse-gateway-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories (gcse-gateway-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions (gcse-gateway-core PRIVATE
   BOOST_JSON_NO_LIB # Boost.JSON is compiled in gcse-json, from its headers.
+  BOOST_ASIO_NO_DEPRECATED
 )
 target_link_libraries (gcse-gateway-core PUBLIC
   gcse-common gcse-json

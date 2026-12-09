@@ -1,0 +1,463 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+#include "companies.hpp"
+
+#include "process.hpp"
+#include "secrets.hpp"
+
+#include <boost/json.hpp>
+
+#include <libpq-fe.h>
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <cstring>
+#include <fstream>
+#include <sstream>
+
+namespace json = boost::json;
+
+namespace gcse::gateway
+{
+
+namespace
+{
+
+const char* book_file {"book.gnucash"};
+
+/* How long gcse-server may take to make a company with a full chart of
+ * accounts, or to open one to say what it is. */
+const std::chrono::milliseconds longest_task {300000};
+
+std::string
+company_directory (const Config& config, const std::string& slug)
+{
+    return config.data_dir + "/companies/" + slug;
+}
+
+/* The last line that a program wrote to its standard error that is the
+ * JSON of an error, as a Failure; or @a otherwise. */
+Failure
+failure_of (const Finished& finished, const Failure& otherwise)
+{
+    std::istringstream lines {finished.err};
+    std::string line;
+    Failure found {otherwise};
+    while (std::getline (lines, line))
+    {
+        boost::system::error_code unreadable;
+        auto value {json::parse (line, unreadable)};
+        if (unreadable || !value.is_object ())
+            continue;
+        const auto& object {value.as_object ()};
+        auto code {object.if_contains ("code")};
+        auto event {object.if_contains ("event")};
+        if (!code || !code->is_string () || !event || !event->is_string () ||
+            event->as_string () != "error")
+            continue;
+        found.code = std::string {code->as_string ()};
+        auto detail {object.if_contains ("detail")};
+        found.detail = detail && detail->is_string ()
+            ? std::string {detail->as_string ()}
+            : std::string {};
+    }
+    return found;
+}
+
+/* A connection to the database server of the settings, to its
+ * maintenance database: for making and removing the companies' own. */
+class Maintenance
+{
+public:
+    explicit Maintenance (const Config::Postgres& server)
+    {
+        auto port {std::to_string (server.port)};
+        const char* keywords[] {"host", "port", "user", "password", "dbname",
+                                "connect_timeout", "application_name", nullptr};
+        const char* values[] {server.host.c_str (), port.c_str (),
+                              server.user.c_str (), server.password.c_str (),
+                              "postgres", "10", "gcse-gateway", nullptr};
+        m_connection = PQconnectdbParams (keywords, values, 0);
+    }
+    ~Maintenance ()
+    {
+        if (m_connection)
+            PQfinish (m_connection);
+    }
+    Maintenance (const Maintenance&) = delete;
+    Maintenance& operator= (const Maintenance&) = delete;
+
+    bool connected () const
+    {
+        return m_connection && PQstatus (m_connection) == CONNECTION_OK;
+    }
+
+    /* Why the last thing failed, in the server's words: they name the
+     * database and the role, never the password. */
+    std::string why () const
+    {
+        std::string text {m_connection ? PQerrorMessage (m_connection)
+                                       : "out of memory"};
+        while (!text.empty () && (text.back () == '\n' || text.back () == ' '))
+            text.pop_back ();
+        return text;
+    }
+
+    bool execute (const std::string& statement)
+    {
+        auto result {PQexec (m_connection, statement.c_str ())};
+        bool ok {result && PQresultStatus (result) == PGRES_COMMAND_OK};
+        PQclear (result);
+        return ok;
+    }
+
+    /* The name as an identifier of SQL, quoted by the server's own rules. */
+    std::string identifier (const std::string& name) const
+    {
+        auto quoted {PQescapeIdentifier (m_connection, name.data (), name.size ())};
+        std::string text {quoted ? quoted : ""};
+        PQfreemem (quoted);
+        return text;
+    }
+
+private:
+    PGconn* m_connection = nullptr;
+};
+
+/* The name of a database that is one: what the gateway makes itself is
+ * "gcse_" and hexadecimal digits; one that is taken in was named by
+ * whoever runs the server, and is held to the same plain letters. */
+bool
+plain_database_name (const std::string& name)
+{
+    return !name.empty () && name.size () <= 63 &&
+        std::all_of (name.begin (), name.end (), [] (char c)
+                     {
+                         return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+                                c == '_';
+                     });
+}
+
+Result<void>
+create_database (const Config& config, const std::string& name)
+{
+    Maintenance server {*config.postgres};
+    if (!server.connected ())
+        return std::unexpected (
+            Failure {"storage.unreachable",
+                     "The database server cannot be reached: " + server.why (), ""});
+    if (!server.execute ("CREATE DATABASE " + server.identifier (name) +
+                         " ENCODING 'UTF8' TEMPLATE template0"))
+        return std::unexpected (Failure {
+            "storage.failed", "The database could not be made: " + server.why (),
+            ""});
+    return {};
+}
+
+void
+drop_database (const Config& config, const std::string& name)
+{
+    Maintenance server {*config.postgres};
+    if (server.connected ())
+        server.execute ("DROP DATABASE IF EXISTS " + server.identifier (name));
+}
+
+/* Take away what was put in place for a company that could not be made. */
+void
+undo (const Config& config, const CompanyRecord& company)
+{
+    auto directory {company_directory (config, company.slug)};
+    if (company.storage_kind == "postgres")
+        drop_database (config, company.storage_name);
+    else
+        for (const char* suffix : {"", "-journal", "-wal", "-shm", ".LCK"})
+            ::unlink ((directory + "/" + company.storage_name + suffix).c_str ());
+    ::unlink ((directory + "/lock").c_str ());
+    ::rmdir (directory.c_str ());
+}
+
+/* Run gcse-server for a task on a company's books, and read the company
+ * that it says it made or found. */
+Result<CompanyRecord>
+ask_book_host (const Config& config, CompanyRecord company,
+               std::vector<std::string> arguments)
+{
+    Spawn what;
+    what.program = config.server_binary;
+    what.arguments = std::move (arguments);
+    what.arguments.insert (what.arguments.end (),
+                           {"--language", company.language, "--timezone",
+                            company.timezone});
+    what.environment =
+        child_environment ({{"GCSE_STORAGE_URI", storage_uri (config, company)}});
+    auto done {run (what, longest_task)};
+    if (!done)
+        return std::unexpected (Failure {"host.not-started", done.error (), ""});
+    if (done->ended.code != 0)
+        return std::unexpected (failure_of (
+            *done, {"host.failed",
+                    "gcse-server ended with " +
+                        (done->ended.signal
+                             ? "signal " + std::to_string (done->ended.signal)
+                             : "code " + std::to_string (done->ended.code)) +
+                        ".",
+                    ""}));
+    boost::system::error_code unreadable;
+    auto value {json::parse (done->out, unreadable)};
+    auto text {[&] (const char* key) -> std::string
+               {
+                   if (unreadable || !value.is_object ())
+                       return "";
+                   auto found {value.as_object ().if_contains (key)};
+                   return found && found->is_string ()
+                       ? std::string {found->as_string ()}
+                       : std::string {};
+               }};
+    company.id = text ("id");
+    company.name = text ("name");
+    company.organisation_number = text ("organisation_number");
+    /* The id becomes a part of addresses and is looked up by: only what
+     * the book host is known to make is taken. */
+    if (company.id.size () != 32 ||
+        company.id.find_first_not_of ("0123456789abcdef") != std::string::npos ||
+        company.name.empty ())
+        return std::unexpected (Failure {
+            "host.failed", "gcse-server did not say which company it is.", ""});
+    return company;
+}
+
+Result<void>
+private_directory (const std::string& path)
+{
+    if (::mkdir (path.c_str (), 0700) != 0)
+        return std::unexpected (Failure {
+            "data-dir.failed", path + " cannot be made: " + std::strerror (errno),
+            ""});
+    return {};
+}
+
+bool
+known_language (const std::string& language)
+{
+    return language == "sv" || language == "en";
+}
+
+/* A time zone by its name in the system's own list, e.g.
+ * "Europe/Stockholm": letters, digits and a few signs, and no way out of
+ * the directory that the names are files in. */
+bool
+plain_timezone (const std::string& name)
+{
+    return !name.empty () && name.size () <= 64 && name.front () != '/' &&
+        name.find ("..") == std::string::npos &&
+        std::all_of (name.begin (), name.end (), [] (char c)
+                     {
+                         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                                (c >= '0' && c <= '9') || c == '/' || c == '_' ||
+                                c == '-' || c == '+';
+                     });
+}
+
+Result<void>
+check_where (const std::string& language, const std::string& timezone)
+{
+    if (!known_language (language))
+        return std::unexpected (Failure {
+            "company.language-unknown", "The language is sv or en.", "language"});
+    if (!plain_timezone (timezone))
+        return std::unexpected (Failure {
+            "company.timezone-unknown",
+            "The time zone is a name such as Europe/Stockholm.", "timezone"});
+    return {};
+}
+
+} // namespace
+
+std::string
+storage_uri (const Config& config, const CompanyRecord& company)
+{
+    if (company.storage_kind == "postgres" && config.postgres)
+        return "postgres://" + config.postgres->user + ":" +
+            config.postgres->password + "@" + config.postgres->host + ":" +
+            std::to_string (config.postgres->port) + "/" + company.storage_name;
+    return "sqlite3://" + company_directory (config, company.slug) + "/" +
+        company.storage_name;
+}
+
+Result<CompanyRecord>
+create_company (const Config& config, Store& store, const NewCompany& wanted,
+                const Actor& actor)
+{
+    if (!wanted.key.empty ())
+        if (auto made {store.company_by_key (wanted.key)})
+            return *made;
+    if (wanted.name.empty () || wanted.name.size () > 200)
+        return std::unexpected (
+            Failure {"company.name-missing", "The company needs a name.", "name"});
+    if (auto where {check_where (wanted.language, wanted.timezone)}; !where)
+        return std::unexpected (where.error ());
+    if (!wanted.administrator.empty () && !store.user (wanted.administrator))
+        return std::unexpected (
+            Failure {"user.not-found", "There is no such user.", "administrator"});
+
+    CompanyRecord company;
+    company.slug = random_hex (6);
+    company.language = wanted.language;
+    company.timezone = wanted.timezone;
+    company.storage_kind = config.postgres ? "postgres" : "sqlite";
+    company.storage_name =
+        config.postgres ? "gcse_" + company.slug : std::string {book_file};
+    if (auto made {private_directory (company_directory (config, company.slug))};
+        !made)
+        return std::unexpected (made.error ());
+    if (config.postgres)
+        if (auto made {create_database (config, company.storage_name)}; !made)
+        {
+            ::rmdir (company_directory (config, company.slug).c_str ());
+            return std::unexpected (made.error ());
+        }
+
+    std::vector<std::string> arguments {
+        "create",     "--name",     wanted.name,
+        "--currency", wanted.currency, "--fiscal-year-start",
+        wanted.fiscal_year_start};
+    if (!wanted.organisation_number.empty ())
+        arguments.insert (arguments.end (),
+                          {"--organisation-number", wanted.organisation_number});
+    if (!wanted.chart.empty ())
+        arguments.insert (arguments.end (), {"--chart", wanted.chart});
+    auto created {ask_book_host (config, company, std::move (arguments))};
+    if (!created)
+    {
+        undo (config, company);
+        return std::unexpected (created.error ());
+    }
+    auto added {store.add_company (*created, wanted.key, wanted.administrator, actor)};
+    if (!added)
+        undo (config, company);
+    return added;
+}
+
+Result<CompanyRecord>
+adopt_company (const Config& config, Store& store, const ExistingCompany& existing,
+               const Actor& actor)
+{
+    if (existing.file.empty () == existing.database.empty ())
+        return std::unexpected (Failure {
+            "company.storage-unknown",
+            "Either a file or the name of a database says where the books are.",
+            ""});
+    if (auto where {check_where (existing.language, existing.timezone)}; !where)
+        return std::unexpected (where.error ());
+    if (!existing.administrator.empty () && !store.user (existing.administrator))
+        return std::unexpected (
+            Failure {"user.not-found", "There is no such user.", "administrator"});
+
+    CompanyRecord company;
+    company.slug = random_hex (6);
+    company.language = existing.language;
+    company.timezone = existing.timezone;
+    auto directory {company_directory (config, company.slug)};
+    if (!existing.database.empty ())
+    {
+        if (!config.postgres)
+            return std::unexpected (Failure {
+                "company.storage-unknown",
+                "The settings name no database server ([postgres]).", "database"});
+        if (!plain_database_name (existing.database))
+            return std::unexpected (Failure {
+                "company.storage-unknown",
+                "The name of a database is of a-z, 0-9 and '_'.", "database"});
+        company.storage_kind = "postgres";
+        company.storage_name = existing.database;
+        if (auto made {private_directory (directory)}; !made)
+            return std::unexpected (made.error ());
+    }
+    else
+    {
+        /* The book is copied: the gateway keeps its companies in its own
+         * directory, and what it was given stays as it was. */
+        std::ifstream from {existing.file, std::ios::binary};
+        if (!from)
+            return std::unexpected (Failure {
+                "storage.missing", existing.file + " cannot be read.", "file"});
+        company.storage_kind = "sqlite";
+        company.storage_name = book_file;
+        if (auto made {private_directory (directory)}; !made)
+            return std::unexpected (made.error ());
+        auto target {directory + "/" + book_file};
+        auto descriptor {::open (target.c_str (),
+                                 O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600)};
+        bool copied {descriptor >= 0};
+        char buffer[65536];
+        while (copied && from)
+        {
+            from.read (buffer, sizeof buffer);
+            auto count {from.gcount ()};
+            copied = count == 0 || ::write (descriptor, buffer,
+                                            static_cast<size_t> (count)) == count;
+        }
+        copied = copied && !from.bad ();
+        if (descriptor >= 0)
+        {
+            copied = (::fsync (descriptor) == 0) && copied;
+            ::close (descriptor);
+        }
+        if (!copied)
+        {
+            ::unlink (target.c_str ());
+            ::rmdir (directory.c_str ());
+            return std::unexpected (Failure {
+                "storage.failed", "The book could not be copied.", "file"});
+        }
+    }
+
+    /* Only what is taken away on failure is what was put here: a
+     * database that was there before is not the gateway's to remove. */
+    auto forget {[&]
+                 {
+                     if (company.storage_kind == "sqlite")
+                         undo (config, company);
+                     else
+                         ::rmdir (directory.c_str ());
+                 }};
+    auto found {ask_book_host (config, company, {"info"})};
+    if (!found)
+    {
+        forget ();
+        return std::unexpected (found.error ());
+    }
+    if (store.company (found->id))
+    {
+        forget ();
+        return std::unexpected (Failure {
+            "company.exists", "The company is in the register already.", ""});
+    }
+    auto added {store.add_company (*found, "", existing.administrator, actor)};
+    if (!added)
+        forget ();
+    return added;
+}
+
+Result<std::string>
+read_catalog (const Config& config)
+{
+    Spawn what;
+    what.program = config.server_binary;
+    what.arguments = {"catalog", "--json"};
+    what.environment = child_environment ();
+    auto done {run (what, std::chrono::seconds {60})};
+    if (!done)
+        return std::unexpected (Failure {"host.not-started", done.error (), ""});
+    if (done->ended.code != 0)
+        return std::unexpected (failure_of (
+            *done, {"catalog.invalid", "gcse-server could not tell its catalog.", ""}));
+    return done->out;
+}
+
+} // namespace gcse::gateway

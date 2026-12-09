@@ -304,6 +304,32 @@ read_user (const Statement& row)
     return user;
 }
 
+CompanyRecord
+read_company (const Statement& row)
+{
+    CompanyRecord company;
+    company.id = row.column_text (0);
+    company.slug = row.column_text (1);
+    company.name = row.column_text (2);
+    company.organisation_number = row.column_text (3);
+    company.language = row.column_text (4);
+    company.timezone = row.column_text (5);
+    company.storage_kind = row.column_text (6);
+    company.storage_name = row.column_text (7);
+    company.state = row.column_text (8);
+    company.clean_stop = row.column_integer (9) != 0;
+    company.last_load_ms = row.column_integer (10);
+    company.created_at = row.column_integer (11);
+    company.created_by = row.column_text (12);
+    return company;
+}
+
+const char* select_company {
+    "SELECT id, slug, name, organisation_number, language, timezone, storage_kind,"
+    "       storage_name, state, clean_stop, COALESCE (last_load_ms, 0), created_at,"
+    "       created_by"
+    "  FROM companies"};
+
 /* A user with whether they are an administrator of the organisation. */
 const char* select_user {
     "SELECT u.username, u.display_name, u.state, u.auth_version, u.created_at,"
@@ -759,6 +785,102 @@ Store::use_password_link (const std::string& token, const std::string& hash,
                    "{}");
     transaction.commit ();
     return *username;
+}
+
+/* --- Companies -------------------------------------------------------- */
+
+Result<CompanyRecord>
+Store::add_company (const CompanyRecord& company, const std::string& key,
+                    const std::string& administrator, const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    if (this->company (company.id))
+        return std::unexpected (refused (
+            "company.exists", "The company is in the register already."));
+    if (!administrator.empty () && !m_impl->user (m_organisation, administrator))
+        return std::unexpected (
+            refused ("user.not-found", "There is no such user.", "administrator"));
+    Statement {m_impl->db,
+               "INSERT INTO companies (id, organisation_id, slug, name,"
+               " organisation_number, language, timezone, storage_kind, storage_name,"
+               " state, clean_stop, create_key, created_at, created_by)"
+               " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'active', 1, ?10, ?11,"
+               " ?12)"}
+        .text (company.id).text (m_organisation).text (company.slug)
+        .text (company.name).text (company.organisation_number)
+        .text (company.language).text (company.timezone).text (company.storage_kind)
+        .text (company.storage_name).text_or_null (key).integer (m_impl->now ())
+        .text (actor.name).run ();
+    m_impl->audit (m_organisation, actor, "company.created", "company", company.id,
+                   company.id,
+                   json::serialize (json::object {{"name", company.name},
+                                                  {"storage", company.storage_kind}}));
+    if (!administrator.empty ())
+    {
+        Statement {m_impl->db, "INSERT INTO memberships (username, company_id, role,"
+                               " created_at, created_by) VALUES (?1, ?2,"
+                               " 'administrator', ?3, ?4)"}
+            .text (administrator).text (company.id).integer (m_impl->now ())
+            .text (actor.name).run ();
+        m_impl->audit (m_organisation, actor, "member.set", "user", administrator,
+                       company.id,
+                       json::serialize (json::object {{"role", "administrator"}}));
+    }
+    transaction.commit ();
+    return *this->company (company.id);
+}
+
+std::vector<CompanyRecord>
+Store::companies () const
+{
+    std::vector<CompanyRecord> all;
+    Statement statement {
+        m_impl->db, (std::string {select_company} +
+                     " WHERE organisation_id = ?1 ORDER BY name, id").c_str ()};
+    statement.text (m_organisation);
+    while (statement.step ())
+        all.push_back (read_company (statement));
+    return all;
+}
+
+std::optional<CompanyRecord>
+Store::company (const std::string& id) const
+{
+    Statement statement {
+        m_impl->db, (std::string {select_company} +
+                     " WHERE organisation_id = ?1 AND id = ?2").c_str ()};
+    statement.text (m_organisation).text (id);
+    if (!statement.step ())
+        return std::nullopt;
+    return read_company (statement);
+}
+
+std::optional<CompanyRecord>
+Store::company_by_key (const std::string& key) const
+{
+    if (key.empty ())
+        return std::nullopt;
+    Statement statement {
+        m_impl->db, (std::string {select_company} +
+                     " WHERE organisation_id = ?1 AND create_key = ?2").c_str ()};
+    statement.text (m_organisation).text (key);
+    if (!statement.step ())
+        return std::nullopt;
+    return read_company (statement);
+}
+
+void
+Store::set_clean_stop (const std::string& id, bool clean)
+{
+    Statement {m_impl->db, "UPDATE companies SET clean_stop = ?1 WHERE id = ?2"}
+        .integer (clean ? 1 : 0).text (id).run ();
+}
+
+void
+Store::set_load_time (const std::string& id, int64_t milliseconds)
+{
+    Statement {m_impl->db, "UPDATE companies SET last_load_ms = ?1 WHERE id = ?2"}
+        .integer (milliseconds).text (id).run ();
 }
 
 /* --- The log ---------------------------------------------------------- */

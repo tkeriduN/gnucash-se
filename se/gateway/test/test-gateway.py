@@ -113,6 +113,24 @@ class TheSettings(Commands):
         other.write_config()
         self.assertIn("port", other.run("init", "--organisation", "X")[2])
 
+    def test_how_the_book_hosts_are_run_can_be_said(self):
+        gateway = self.gateway
+        gateway.book_hosts = {"loading-at-once": 4, "start-timeout-ms": 60000, "stop-timeout-ms": 5000,
+                              "first-backoff-ms": 500}
+        gateway.write_config()
+        self.assertEqual(gateway.run("init", "--organisation", "X")[0], 0)
+        for name, value in (("loading-at-once", "0"), ("start-timeout-ms", "soon"), ("colour", "blue")):
+            other = Gateway(BINARY)
+            self.addCleanup(other.close)
+            other.book_hosts = {name: value}
+            other.write_config()
+            code, _, error = other.run("init", "--organisation", "X")
+            self.assertEqual(code, 1, name)
+            self.assertIn(name, error)
+        with open(gateway.config, "a") as file:
+            file.write("[colours]\n")
+        self.assertIn("there is no section [colours]", gateway.run("user", "list")[2])
+
 
 class Init(Commands):
     def test_it_makes_what_the_gateway_keeps_for_this_user_alone(self):
