@@ -172,6 +172,42 @@ struct KeyHolder
     ApiKey key;
 };
 
+/** A browser that is signed in. What is stored of it lets nobody in. */
+struct Session
+{
+    std::string handle;     ///< Names the session, to its user; opens nothing.
+    std::string username;
+    int64_t created_at = 0;
+    int64_t last_seen_at = 0; ///< To the minute.
+    int64_t expires_at = 0;
+    std::string user_agent;
+};
+
+/** A session that was just begun, with the value of its cookie: given
+ *  once, here. */
+struct NewSession
+{
+    Session session;
+    std::string token;
+};
+
+/** Who a session's cookie lets in. */
+struct SessionHolder
+{
+    User user;
+    Session session;
+};
+
+/** What a stream of events was opened with: asked about now and then, for
+ *  as long as the stream is open. */
+struct Listening
+{
+    std::string username;
+    std::string session;    ///< The handle of the session, or empty.
+    std::string key;        ///< The id of the key, or empty.
+    std::string company;
+};
+
 /** A user name that is taken: 3 to 64 of [a-z0-9._@-], beginning with a
  *  letter or a digit. It is the signature in the processing history of
  *  the books, so it is never changed and never given to someone else. */
@@ -293,6 +329,46 @@ public:
     /** Who the key lets in, if it is a key that is good and its owner can
      *  log in. That it was used is noted, at most once a minute. */
     std::optional<KeyHolder> api_key_holder (const std::string& token);
+
+    /* --- Browsers that are signed in ----------------------------------- */
+
+    /** A session ends when nothing has been asked with it for so long, */
+    static constexpr int64_t session_idle = 12 * 3600;
+    /** and however much it is used, after so long. */
+    static constexpr int64_t session_longest = 30 * 24 * 3600;
+    /** A user has at most so many at a time: the oldest give way. */
+    static constexpr int sessions_per_user = 50;
+
+    /** Begin a session for a user whose password has just been verified.
+     *  Refused if the user is not one who can log in (any more). That
+     *  they logged in is noted and logged. */
+    Result<NewSession> create_session (const std::string& username,
+                                       const std::string& user_agent,
+                                       const Actor& actor);
+    /** Who the cookie lets in, if it is a session that is good and its
+     *  user can log in. That it was used is noted, at most once a
+     *  minute. */
+    std::optional<SessionHolder> session_holder (const std::string& token);
+    /** End the session of this cookie; false if it is none. */
+    bool end_session (const std::string& token, const Actor& actor);
+    std::vector<Session> sessions (const std::string& username) const;
+    /** Whether what the stream was opened with would open it now: the
+     *  session or the key is good, the user can log in and has a role in
+     *  the company. */
+    bool still_listens (const Listening& listener) const;
+    /** An entry of the log for a login that failed. @a username is empty
+     *  if the name that was tried is no user's: it is not written down,
+     *  since it may be a password typed in the wrong field. */
+    void login_failed (const std::string& username, int64_t shut_out_for,
+                       const Actor& actor);
+    /** Whether there is such a user, and the stored form of their
+     *  password if they are one who can log in with it. */
+    struct Credentials
+    {
+        bool exists = false;
+        std::optional<std::string> hash;
+    };
+    Credentials credentials (const std::string& username) const;
 
     /* --- The log ------------------------------------------------------- */
 

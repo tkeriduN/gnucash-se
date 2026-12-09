@@ -21,6 +21,29 @@ Request::header (const std::string& name) const
     return found == headers.end () ? nullptr : &found->second;
 }
 
+std::optional<std::string>
+cookie_value (const Request& request, const std::string& name)
+{
+    auto header {request.header ("cookie")};
+    if (!header)
+        return std::nullopt;
+    size_t at {0};
+    while (at < header->size ())
+    {
+        auto end {header->find (';', at)};
+        if (end == std::string::npos)
+            end = header->size ();
+        auto start {header->find_first_not_of (' ', at)};
+        auto equals {header->find ('=', at)};
+        if (start != std::string::npos && equals != std::string::npos &&
+            start < equals && equals < end &&
+            header->compare (start, equals - start, name) == 0)
+            return header->substr (equals + 1, end - equals - 1);
+        at = end + 1;
+    }
+    return std::nullopt;
+}
+
 namespace
 {
 

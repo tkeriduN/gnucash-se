@@ -78,7 +78,9 @@ function serverCodes(): string[] {
 		'date',
 		'amount',
 		'currency',
-		'upstream'
+		'upstream',
+		'link',
+		'password'
 	];
 	const pattern = new RegExp(`"((?:${families.join('|')})\\.[a-z]+(?:-[a-z]+)*)"`, 'g');
 	const codes = new Set<string>(['not-found', 'conflict', 'reload-required']);

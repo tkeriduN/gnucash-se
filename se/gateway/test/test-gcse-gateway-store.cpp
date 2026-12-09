@@ -3,11 +3,13 @@
 
 /** @file test-gcse-gateway-store.cpp
  *  @brief The control database and the secrets: users, passwords, links
- *  to choose a password with, the last administrator and the log.
+ *  to choose a password with, the last administrator, sessions and the
+ *  log; and what keeps a login from being guessed.
  */
 
 #include <gtest/gtest.h>
 
+#include <logins.hpp>
 #include <secrets.hpp>
 #include <store.hpp>
 
@@ -18,6 +20,8 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -726,4 +730,396 @@ TEST_F (StoreTest, two_processes_share_the_database)
     /* What one of them sees as the last administrator the other does too. */
     EXPECT_EQ ((*other)->update_user ("anna", {{}, true, {}}, cli).error ().code,
                "user.last-administrator");
+}
+
+/* --- Browsers that are signed in ---------------------------------------- */
+
+TEST_F (StoreTest, a_session_is_a_cookie_that_is_stored_as_nothing_that_lets_in)
+{
+    active_user ("anna", true);
+    const Actor browser {"anna", "browser", "req-1", ""};
+    auto made {m_store->create_session ("anna", "Firefox", browser)};
+    ASSERT_TRUE (made) << made.error ().code;
+    EXPECT_EQ (made->token.size (), 64u);
+    EXPECT_EQ (made->session.handle.size (), 16u);
+    EXPECT_EQ (made->session.expires_at, m_now + Store::session_idle);
+    EXPECT_EQ (m_store->user ("anna")->last_login_at, m_now);
+
+    auto holder {m_store->session_holder (made->token)};
+    ASSERT_TRUE (holder);
+    EXPECT_EQ (holder->user.username, "anna");
+    EXPECT_TRUE (holder->user.administrator);
+    EXPECT_EQ (holder->session.handle, made->session.handle);
+    EXPECT_EQ (holder->session.user_agent, "Firefox");
+
+    /* Neither the cookie nor a part of it is in the database, and the
+     * name of the session opens nothing. */
+    auto stored {everything_stored ()};
+    EXPECT_EQ (stored.find (made->token), std::string::npos);
+    EXPECT_NE (stored.find (made->session.handle), std::string::npos);
+    EXPECT_FALSE (m_store->session_holder (made->session.handle));
+    EXPECT_FALSE (m_store->session_holder (token_hash (made->token)));
+    for (const std::string& wrong :
+         {std::string {}, std::string (64, '0'), made->token.substr (1),
+          made->token + "0", std::string {"' OR 1=1 --"}})
+        EXPECT_FALSE (m_store->session_holder (wrong)) << wrong;
+
+    /* Two sessions of one user have nothing in common. */
+    auto other {*m_store->create_session ("anna", std::string (500, 'x'), browser)};
+    EXPECT_NE (other.token, made->token);
+    EXPECT_NE (other.session.handle, made->session.handle);
+    EXPECT_EQ (other.session.user_agent.size (), 200u);
+    EXPECT_EQ (m_store->sessions ("anna").size (), 2u);
+
+    /* Ended, it is good no more; the other one goes on. */
+    EXPECT_TRUE (m_store->end_session (made->token, browser));
+    EXPECT_FALSE (m_store->session_holder (made->token));
+    EXPECT_FALSE (m_store->end_session (made->token, browser));
+    EXPECT_FALSE (m_store->end_session ("nonsense", browser));
+    EXPECT_TRUE (m_store->session_holder (other.token));
+
+    auto log {m_store->audit_log ()};
+    std::vector<std::string> actions;
+    for (const auto& entry : log)
+        if (entry.login == "browser")
+            actions.push_back (entry.action);
+    EXPECT_EQ (actions, (std::vector<std::string> {"logout", "login.succeeded",
+                                                   "login.succeeded"}));
+}
+
+TEST_F (StoreTest, a_session_ends_by_itself_and_with_what_it_was_begun_with)
+{
+    active_user ("anna");
+    const Actor browser {"anna", "browser", "", ""};
+    auto began {m_now};
+    auto made {*m_store->create_session ("anna", "", browser)};
+
+    /* It lives for as long as it is used: twelve hours from when it was
+     * last, noted to the minute. */
+    m_now += 30;
+    EXPECT_EQ (m_store->session_holder (made.token)->session.last_seen_at, began);
+    m_now = began + Store::session_idle - 1;
+    auto seen {m_store->session_holder (made.token)};
+    ASSERT_TRUE (seen);
+    EXPECT_EQ (seen->session.last_seen_at, m_now);
+    EXPECT_EQ (seen->session.expires_at, m_now + Store::session_idle);
+    m_now += Store::session_idle - 1;
+    EXPECT_TRUE (m_store->session_holder (made.token));
+    m_now += Store::session_idle;
+    EXPECT_FALSE (m_store->session_holder (made.token));
+    EXPECT_TRUE (m_store->sessions ("anna").empty ());
+
+    /* However much it is used, it ends after thirty days. */
+    began = m_now;
+    auto long_lived {*m_store->create_session ("anna", "", browser)};
+    while (m_now + 3600 < began + Store::session_longest)
+    {
+        m_now += 3600;
+        ASSERT_TRUE (m_store->session_holder (long_lived.token));
+    }
+    EXPECT_EQ (m_store->session_holder (long_lived.token)->session.expires_at,
+               began + Store::session_longest);
+    m_now = began + Store::session_longest;
+    EXPECT_FALSE (m_store->session_holder (long_lived.token));
+
+    /* A new password ends the sessions of the old one, */
+    auto first {*m_store->create_session ("anna", "", browser)};
+    ASSERT_TRUE (m_store->set_password ("anna", *hash_password ("ett nytt långt lösenord"),
+                                        browser));
+    EXPECT_FALSE (m_store->session_holder (first.token));
+    /* and so does a link that is used, */
+    auto second {*m_store->create_session ("anna", "", browser)};
+    auto link {*m_store->create_password_link ("anna", cli)};
+    EXPECT_TRUE (m_store->session_holder (second.token));
+    ASSERT_TRUE (m_store->use_password_link (link.token,
+                                             *hash_password ("ännu ett långt lösenord"),
+                                             {"", "link", "", ""}));
+    EXPECT_FALSE (m_store->session_holder (second.token));
+    /* and being shut out, also if let in again afterwards. */
+    active_user ("chef", true);
+    auto third {*m_store->create_session ("anna", "", browser)};
+    ASSERT_TRUE (m_store->update_user ("anna", {{}, true, {}}, cli));
+    EXPECT_FALSE (m_store->session_holder (third.token));
+    EXPECT_EQ (m_store->create_session ("anna", "", browser).error ().code,
+               "auth.credentials-invalid");
+    ASSERT_TRUE (m_store->update_user ("anna", {{}, false, {}}, cli));
+    EXPECT_FALSE (m_store->session_holder (third.token));
+
+    /* One who has not chosen a password has nothing to begin one with. */
+    ASSERT_TRUE (m_store->create_user ("dan", "", false, cli));
+    EXPECT_EQ (m_store->create_session ("dan", "", browser).error ().code,
+               "auth.credentials-invalid");
+    EXPECT_EQ (m_store->create_session ("nobody", "", browser).error ().code,
+               "auth.credentials-invalid");
+}
+
+TEST_F (StoreTest, a_user_has_so_many_sessions_and_the_oldest_give_way)
+{
+    active_user ("anna");
+    active_user ("bob");
+    const Actor browser {"anna", "browser", "", ""};
+    auto bobs {*m_store->create_session ("bob", "", {"bob", "browser", "", ""})};
+    std::vector<std::string> tokens;
+    for (int number {0}; number < Store::sessions_per_user + 3; ++number)
+    {
+        ++m_now;
+        tokens.push_back (m_store->create_session ("anna", "", browser)->token);
+    }
+    EXPECT_EQ (m_store->sessions ("anna").size (),
+               static_cast<size_t> (Store::sessions_per_user));
+    for (int number {0}; number < 3; ++number)
+        EXPECT_FALSE (m_store->session_holder (tokens[number])) << number;
+    EXPECT_TRUE (m_store->session_holder (tokens[3]));
+    EXPECT_TRUE (m_store->session_holder (tokens.back ()));
+    EXPECT_TRUE (m_store->session_holder (bobs.token));
+}
+
+TEST_F (StoreTest, what_is_needed_to_judge_a_login_and_what_is_logged_of_one)
+{
+    active_user ("anna", false, "annas långa lösenord");
+    ASSERT_TRUE (m_store->create_user ("dan", "", false, cli));
+    active_user ("eve");
+    active_user ("chef", true);
+    ASSERT_TRUE (m_store->update_user ("eve", {{}, true, {}}, cli));
+
+    auto annas {m_store->credentials ("anna")};
+    EXPECT_TRUE (annas.exists);
+    ASSERT_TRUE (annas.hash);
+    EXPECT_TRUE (verify_password (*annas.hash, "annas långa lösenord"));
+    /* One who has not chosen a password and one who is shut out are
+     * users, with nothing to verify a password against. */
+    for (const char* name : {"dan", "eve"})
+    {
+        auto found {m_store->credentials (name)};
+        EXPECT_TRUE (found.exists) << name;
+        EXPECT_FALSE (found.hash) << name;
+    }
+    EXPECT_FALSE (m_store->credentials ("nobody").exists);
+    EXPECT_FALSE (m_store->credentials ("").exists);
+
+    const Actor browser {"", "browser", "req-7", ""};
+    m_store->login_failed ("anna", 0, browser);
+    m_store->login_failed ("anna", 30, browser);
+    /* The name that was tried is not written down if it is no user's. */
+    m_store->login_failed ("", 0, browser);
+    auto log {m_store->audit_log ({"", 3, 0})};
+    ASSERT_EQ (log.size (), 3u);
+    EXPECT_EQ (log[0].action, "login.failed");
+    EXPECT_EQ (log[0].actor, "");
+    EXPECT_EQ (log[0].target, "");
+    EXPECT_EQ (log[0].target_type, "");
+    EXPECT_EQ (log[1].target, "anna");
+    EXPECT_EQ (log[1].actor, "anna");
+    EXPECT_EQ (log[1].detail, R"({"shut_out_for":30})");
+    EXPECT_EQ (log[2].detail, "{}");
+    EXPECT_EQ (log[2].request_id, "req-7");
+}
+
+TEST_F (StoreTest, a_stream_is_listened_to_for_as_long_as_it_would_be_opened)
+{
+    active_user ("anna", true);
+    active_user ("bob");
+    CompanyRecord company;
+    company.id = std::string (32, 'a');
+    company.slug = "0123456789ab";
+    company.name = "Alfa AB";
+    company.language = "sv";
+    company.timezone = "Europe/Stockholm";
+    company.storage_kind = "sqlite";
+    company.storage_name = "book.gnucash";
+    ASSERT_TRUE (m_store->add_company (company, "", "anna", cli));
+    ASSERT_TRUE (m_store->set_member (company.id, "bob", "reader", cli));
+    const Actor browser {"bob", "browser", "", ""};
+    auto session {*m_store->create_session ("bob", "", browser)};
+    auto key {*m_store->create_api_key ("bob", "Nyckel", "", "", m_now + 1000, cli)};
+    Listening by_session {"bob", session.session.handle, "", company.id};
+    Listening by_key {"bob", "", key.key.id, company.id};
+    EXPECT_TRUE (m_store->still_listens (by_session));
+    EXPECT_TRUE (m_store->still_listens (by_key));
+
+    /* Not with what is another's, or nobody's, or for another company. */
+    EXPECT_FALSE (m_store->still_listens ({"anna", session.session.handle, "",
+                                           company.id}));
+    EXPECT_FALSE (m_store->still_listens ({"anna", "", key.key.id, company.id}));
+    EXPECT_FALSE (m_store->still_listens ({"bob", "", "", company.id}));
+    EXPECT_FALSE (m_store->still_listens ({"bob", "0000000000000000", "", company.id}));
+    EXPECT_FALSE (m_store->still_listens ({"bob", session.session.handle, "",
+                                           std::string (32, 'b')}));
+
+    /* The key runs out; the session is ended. */
+    m_now += 1000;
+    EXPECT_FALSE (m_store->still_listens (by_key));
+    EXPECT_TRUE (m_store->still_listens (by_session));
+    ASSERT_TRUE (m_store->end_session (session.token, browser));
+    EXPECT_FALSE (m_store->still_listens (by_session));
+
+    /* A key that is revoked; a role that is taken away; a user who is
+     * shut out. */
+    auto other {*m_store->create_api_key ("bob", "Annan", "", "", 0, cli)};
+    Listening by_other {"bob", "", other.key.id, company.id};
+    auto again {*m_store->create_session ("bob", "", browser)};
+    Listening by_again {"bob", again.session.handle, "", company.id};
+    EXPECT_TRUE (m_store->still_listens (by_other));
+    ASSERT_TRUE (m_store->remove_member (company.id, "bob", cli));
+    EXPECT_FALSE (m_store->still_listens (by_other));
+    EXPECT_FALSE (m_store->still_listens (by_again));
+    ASSERT_TRUE (m_store->set_member (company.id, "bob", "clerk", cli));
+    EXPECT_TRUE (m_store->still_listens (by_other));
+    EXPECT_TRUE (m_store->still_listens (by_again));
+    ASSERT_TRUE (m_store->revoke_api_key ("bob", other.key.id, cli));
+    EXPECT_FALSE (m_store->still_listens (by_other));
+    ASSERT_TRUE (m_store->update_user ("bob", {{}, true, {}}, cli));
+    EXPECT_FALSE (m_store->still_listens (by_again));
+}
+
+/* --- Guessing ------------------------------------------------------------ */
+
+TEST (Throttle, ten_tries_are_free_and_then_the_name_waits_longer_each_time)
+{
+    int64_t now {1796601600};
+    Throttle throttle {[&now] { return now; }};
+    int64_t wait {-1};
+    for (int number {0}; number < Throttle::free_tries - 1; ++number)
+    {
+        ASSERT_TRUE (throttle.admit ("anna", wait)) << number;
+        EXPECT_EQ (throttle.failed ("anna"), 0) << number;
+    }
+    ASSERT_TRUE (throttle.admit ("anna", wait));
+    EXPECT_EQ (throttle.failed ("anna"), 30);
+    EXPECT_FALSE (throttle.admit ("anna", wait));
+    EXPECT_EQ (wait, 30);
+    now += 29;
+    EXPECT_FALSE (throttle.admit ("anna", wait));
+    EXPECT_EQ (wait, 1);
+    /* Others are not held up by it. */
+    EXPECT_TRUE (throttle.admit ("bob", wait));
+    throttle.succeeded ("bob");
+
+    /* After the wait there is one try, and twice the wait if it fails;
+     * never more than a quarter of an hour. */
+    int64_t expected {60};
+    for (int number {0}; number < 12; ++number)
+    {
+        now += 1000;
+        ASSERT_TRUE (throttle.admit ("anna", wait)) << number;
+        EXPECT_EQ (throttle.failed ("anna"), expected) << number;
+        EXPECT_FALSE (throttle.admit ("anna", wait));
+        EXPECT_EQ (wait, expected);
+        expected = std::min<int64_t> (expected * 2, Throttle::longest_wait);
+    }
+    EXPECT_EQ (expected, Throttle::longest_wait);
+
+    /* The right password ends it, */
+    now += 1000;
+    ASSERT_TRUE (throttle.admit ("anna", wait));
+    throttle.succeeded ("anna");
+    EXPECT_EQ (throttle.names (), 0u);
+    for (int number {0}; number < Throttle::free_tries - 1; ++number)
+    {
+        ASSERT_TRUE (throttle.admit ("anna", wait));
+        EXPECT_EQ (throttle.failed ("anna"), 0);
+    }
+    /* and so does an hour without a failure. */
+    now += Throttle::forgotten_after;
+    for (int number {0}; number < Throttle::free_tries - 1; ++number)
+    {
+        ASSERT_TRUE (throttle.admit ("anna", wait)) << number;
+        EXPECT_EQ (throttle.failed ("anna"), 0) << number;
+    }
+}
+
+TEST (Throttle, many_at_once_get_no_more_guesses_than_many_in_a_row)
+{
+    int64_t now {1796601600};
+    Throttle throttle {[&now] { return now; }};
+    int64_t wait {0};
+    /* Ten are let in to be judged; the eleventh waits for how they go. */
+    for (int number {0}; number < Throttle::free_tries; ++number)
+        ASSERT_TRUE (throttle.admit ("anna", wait)) << number;
+    EXPECT_FALSE (throttle.admit ("anna", wait));
+    EXPECT_EQ (wait, 1);
+    for (int number {0}; number < Throttle::free_tries - 1; ++number)
+        EXPECT_EQ (throttle.failed ("anna"), 0);
+    EXPECT_FALSE (throttle.admit ("anna", wait));
+    EXPECT_EQ (throttle.failed ("anna"), 30);
+    EXPECT_FALSE (throttle.admit ("anna", wait));
+    EXPECT_EQ (wait, 30);
+
+    /* A try that was never judged is not held against the name. */
+    for (int number {0}; number < 100; ++number)
+    {
+        ASSERT_TRUE (throttle.admit ("bob", wait)) << number;
+        throttle.dropped ("bob");
+    }
+    EXPECT_EQ (throttle.names (), 1u);
+}
+
+TEST (Throttle, it_remembers_so_many_names_and_not_at_the_cost_of_one_shut_out)
+{
+    int64_t now {1796601600};
+    Throttle throttle {[&now] { return now; }, 5};
+    int64_t wait {0};
+    for (int number {0}; number < Throttle::free_tries; ++number)
+    {
+        ASSERT_TRUE (throttle.admit ("anna", wait));
+        throttle.failed ("anna");
+    }
+    /* A stranger comes up with name after name. */
+    for (int number {0}; number < 50; ++number)
+    {
+        auto name {"name-" + std::to_string (number)};
+        ASSERT_TRUE (throttle.admit (name, wait)) << name;
+        throttle.failed (name);
+        EXPECT_LE (throttle.names (), 5u);
+    }
+    /* Anna is still shut out for what is left of her half minute, */
+    now += 20;
+    EXPECT_FALSE (throttle.admit ("anna", wait));
+    EXPECT_EQ (wait, 10);
+    /* and when every name is being tried, another is told to wait. */
+    Throttle full {[&now] { return now; }, 2};
+    ASSERT_TRUE (full.admit ("a", wait));
+    ASSERT_TRUE (full.admit ("b", wait));
+    EXPECT_FALSE (full.admit ("c", wait));
+    EXPECT_EQ (wait, 1);
+    full.dropped ("a");
+    EXPECT_TRUE (full.admit ("c", wait));
+}
+
+TEST (Hashers, a_few_at_a_time_and_the_rest_are_turned_away)
+{
+    boost::asio::io_context net;
+    std::atomic<int> at_work {0};
+    std::atomic<int> most_at_work {0};
+    int answered {0};
+    int turned_away {0};
+    {
+        Hashers hashers {net, 2, 3};
+        for (int number {0}; number < 20; ++number)
+        {
+            bool asked {hashers.ask (
+                [&at_work, &most_at_work, number]
+                {
+                    int now {++at_work};
+                    int most {most_at_work.load ()};
+                    while (now > most && !most_at_work.compare_exchange_weak (most, now))
+                        ;
+                    std::this_thread::sleep_for (std::chrono::milliseconds {50});
+                    --at_work;
+                    return number;
+                },
+                [&answered] (int) { ++answered; })};
+            if (!asked)
+                ++turned_away;
+        }
+        /* Two at work and three waiting; nothing is answered before the
+         * network thread gets to it. */
+        EXPECT_EQ (turned_away, 15);
+        EXPECT_EQ (hashers.asked (), 5u);
+        EXPECT_EQ (answered, 0);
+        /* What was asked is done before the threads are gone. */
+    }
+    net.run ();
+    EXPECT_EQ (answered, 5);
+    EXPECT_EQ (most_at_work.load (), 2);
 }

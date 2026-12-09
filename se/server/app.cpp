@@ -1116,27 +1116,6 @@ cookie_name (const Config& config)
                                     : config.authority.substr (colon + 1));
 }
 
-/* The value of the cookie @a name in the request, if it is there. */
-std::optional<std::string>
-cookie_value (const Request& request, const std::string& name)
-{
-    auto header {request.header ("cookie")};
-    if (!header)
-        return std::nullopt;
-    std::istringstream cookies {*header};
-    std::string cookie;
-    while (std::getline (cookies, cookie, ';'))
-    {
-        auto start {cookie.find_first_not_of (' ')};
-        auto equals {cookie.find ('=')};
-        if (start == std::string::npos || equals == std::string::npos)
-            continue;
-        if (cookie.substr (start, equals - start) == name)
-            return cookie.substr (equals + 1);
-    }
-    return std::nullopt;
-}
-
 std::string
 session_cookie (const Config& config, const std::string& id)
 {
