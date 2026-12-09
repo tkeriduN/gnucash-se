@@ -187,7 +187,7 @@ Den ensamma bokvärden ger samma former, så webbklienten har en enda kodväg.
 bara det ena programmet svarar på det; utan märkning svarar båda. Bokvärdens kontraktstest hoppar över
 gatewayens anrop, och ett nytt test kör hela API:t genom gatewayen.
 
-### 5.3 Nya anrop (46 → 62)
+### 5.3 Nya anrop (46 → 62; som byggt 63, se 5.5)
 
 | Metod och sökväg | operationId | Vem |
 |---|---|---|
@@ -243,6 +243,54 @@ på dem. Antalet anrop är oförändrat (46), antalet scheman 68.
 - Tester: `test-gcse-http` (formerna, rollernas rättigheter i listan, de fyra sätten att inte logga in med
   lösenord), `test-gcse-server`, kontraktstestet, och de 56 oförändrade Playwright-testerna mot en ensam
   bokvärd, som är provet på att lokalt läge fungerar som förut.
+
+### 5.5 Som byggt (`feat/gateway-admin-api`)
+
+Beskrivningen har nu **63 anrop**: de sexton i tabellen (ett av dem, `usePasswordLink`, kom i grenen före)
+och dessutom `GET /users/{username}` (`getUser`), som webbklienten behöver för en användares sida.
+
+- **Var svaren görs.** Det som bara behöver databasen (egna sessioner och nycklar, användare, medlemmar,
+  loggen) ligger i `admin.hpp/.cpp` och körs på databastråden: `admin_request()` får veta vem som frågar
+  (`Asker`) och ger svaret tillsammans med det som fronten ska göra efteråt (`Outcome`: vilka användare,
+  sessioner och medlemskap som inte längre får lyssna på händelser, och om den egna kakan ska glömmas).
+  Lösenordsbyte och nytt företag tar mer än databasen och ligger i fronten.
+- **Lösenordsbyte** (`PUT /account/password`): bara med webbläsarsession, med nuvarande lösenord, genom samma
+  spärr och samma två trådar som inloggningen. Fel nuvarande lösenord ger 400 `password.incorrect` (inte 401,
+  som klienten läser som utloggad). Vid byte avslutas användarens alla sessioner och den som frågar får en ny
+  kaka och ett nytt `csrf_token` i svaret; det räknas inte som en ny inloggning i loggen.
+- **Egna sessioner** listas med ett kort namn (`id`) som inte öppnar något; att avsluta den egna är att logga
+  ut. **Egna nycklar:** en nyckel kan läsa listan men varken skapa eller återkalla; högst femtio giltiga per
+  användare; `company` måste vara ett företag ägaren har en roll i (annars 404, som för ett företag som inte
+  finns); `expires_at` läses bara i den form API:t självt skriver.
+- **En nyckel som är bunden till ett företag eller har ett rolltak har inga rättigheter på servernivån**,
+  vem ägaren än är: `GET /session` ger en tom lista, och användare, företag och logg nekas med 403.
+- **Användare:** `POST /users` ger användaren och länken i samma svar, en gång. `PATCH` byter namn, stänger
+  av, släpper in och ger eller tar administratörsrollen; den som stängs av tappar sina sessioner och sina
+  öppna strömmar genast.
+- **Medlemmar:** tre anrop under `/companies/{company}/members`, som gatewayen svarar på själv
+  (`gcse-server routes` har ingen rutt där, och ett test håller det så). Företagets administratör får
+  rättigheten `members.manage` i `GET /companies` (bara gatewayen ger den: 16 rättigheter i stället för 15).
+  Den som saknar roll får 404, den som har en annan roll 403. Organisationens administratör sköter varje
+  företags medlemmar utan att själv vara medlem, och kan ge sig själv en roll; det står i loggen.
+- **Nytt företag** (`POST /companies`): kräver `Idempotency-Key` (400 `idempotency.key-missing`); nyckeln är
+  anroparens egen (användarnamnet ingår). Kontoplanen kontrolleras mot katalogen innan något läggs på disk.
+  Boken görs av `gcse-server create` på en egen tråd med en egen anslutning till kontrolldatabasen, ett
+  företag i taget (fyra får vänta, sedan 503), så varken nätverkstråden eller databastråden står stilla.
+  Bokvärden startas direkt och svaret (`CompanyAccess`, 201 med `Location`) säger `loading` tills den är
+  klar. Samma nyckel igen ger samma företag med `Idempotent-Replay: true`.
+- **Loggen** (`GET /audit-log`): senaste först, `limit` och `after` som i övriga listor, `company` för det
+  som rör ett företag. Hela loggen är för organisationens administratör; ett företags del också för
+  företagets administratör. `detail` är ett objekt och utelämnas när det är tomt.
+- **`gcse`** behöver ingen ändring: med `--server http://127.0.0.1:PORT` och nyckeln i `GCSE_TOKEN` talar
+  det med gatewayen som med en bokvärd.
+- **Kontraktstestet genom gatewayen** (`test-gcse-gateway-contract`, `se/gateway/test/test-contract-gateway.py`):
+  bokvärdens scenario över ett företags bok (`books()` och `charts()` i `se/server/test/test-contract.py`,
+  utbrutna för att kunna delas) körs genom gatewayen, och gatewayens egna anrop i ett eget scenario. Alla 62
+  anrop som gatewayen svarar på eller skickar vidare utförs minst en gång och hålls mot beskrivningen, med
+  företagen i SQLite och, genom `pg-env`, i PostgreSQL.
+- Tester i övrigt: `test-gcse-gateway-admin` (Python, 18 testfall: lösenordsbyte, sessioner, nycklar,
+  användare, medlemmar, nya företag, loggen, `gcse` med nyckel, och att ingen hemlighet finns i någon logg),
+  `test-gcse-gateway-store` 26 testfall.
 
 ## 6. Bokvärdarna
 
