@@ -11,7 +11,7 @@ Här ligger allt som GnuCash SE lägger ovanpå bokföringsmotorn. Katalogen fin
 |---|---|---|
 | `cmake/` | forkens standardvärden för bygget (`SeDefaults.cmake`) | finns |
 | `core/` | kommandolagret `gcse-core`: ett företags bokföring som kommandon och frågor, det enda som anropar motorn ([design 07](../docs/design/07-kommandolager.md)) | finns |
-| `common/` | det som servern och `gcse` delar: Boost.JSON kompilerad i en fil | finns |
+| `common/` | det som programmen delar och som inte känner motorn: Boost.JSON kompilerad i en fil, och `gcse-common` med HTTP-transporten, begäran och svar, rollerna, hemligheter, loggen och webbklientens filer | finns |
 | `server/` | bokvärden `gcse-server`: ett företags bokföring över HTTP ([design 08](../docs/design/08-bokvard-och-api.md)). | bokvärden finns |
 | `gateway/` | gatewayen `gcse-gateway`: konton, inloggning, flera företag och start av bokvärdar ([design 11](../docs/design/11-gateway.md)); länkar ingenting av motorn och byggs där libsodium, SQLite och libpq finns | påbörjad (steg 6) |
 | `cli/` | kommandoradsklienten `gcse`, som talar med en bokvärd genom API:t | finns |

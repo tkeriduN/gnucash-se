@@ -95,6 +95,8 @@ det.) Kör raden före varje push.
   127.0.0.1 (containern har inget nätverk utåt, men loopback finns). `test-gcse-server` och `test-gcse-cli`
   klarar sig med Pythons standardbibliotek; `test-gcse-contract` hoppas över utan PyYAML och jsonschema, om
   inte `GCSE_REQUIRE_CONTRACT` är satt.
+- `test-gcse-common` (gtest) provar det som bokvärden och gatewayen delar (`se/common`) genom att anropa
+  det. Transporten provas där den används, mot en server över dess socketar.
 - **Gatewayen** (`bin/gcse-gateway`, [design 11](design/11-gateway.md)) byggs bara där libsodium, SQLite och
   libpq finns; `-DGCSE_REQUIRE_GATEWAY=ON` gör ett saknat bibliotek till ett fel (så konfigurerar `se-ci.yml`).
   Den lokala byggkatalogen behöver konfigureras om en gång efter att imagen har fått biblioteken
@@ -194,6 +196,8 @@ utvecklingsservern, bygge från tom katalog:
   **98 av 98** (uppmätt 2026-12-06 på `feat/voucher-search`; testerna tar ca 55 s, varav `test-gcse-server` är
   det längsta). `test-gnc-se` har 77 testfall, `test-gcse-core` 44 (66 när det körs genom `pg-env`, då också mot
   PostgreSQL), `test-gcse-http` 31, `test-gcse-server` 34 och `test-gcse-cli` 9 (från `feat/chart-templates`, steg 5b).
+  Från steg 6 tillkommer `test-gcse-common` (9 testfall) och, där gatewayen byggs, `test-gcse-gateway-links`:
+  **100 av 100**; `test-gcse-server` har då 37 testfall.
 - `test-gcse-core` och servertesterna körs som en bokvärd, på svenska och svensk tid. Saknar systemet svenska
   språkfiler körs de på engelska, om inte `GCSE_REQUIRE_SV` är satt. `GCSE_TEST_LANGUAGE=en` kör dem på
   engelska även där svenska finns. Kör också testerna med en tom `LOCPATH` före en push (se "Bokvärden och

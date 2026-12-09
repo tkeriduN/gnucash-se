@@ -357,6 +357,32 @@ Före frågan om merge körs också en säkerhetsgranskning över gatewaykoden.
   och det nya jobbet "GnuCash SE under ASAN".
 - K1-tabellen i `docs/fardplan.md` är rättad efter design 05 avsnitt 7.
 
+### 11.2 Som byggt (`chore/shared-http`)
+
+- **`se/common/` har fått biblioteket `gcse-common`**, utan något av motorn: `http-message` (begäran, svar,
+  problemsvaret, huvudena som alla svar bär, adressens tolkning, tid), `roles` (de fyra rollerna och
+  rättighetstabellen, med `permission_names()` och `lower_role()` som nya), `secret` (`secret_hex`,
+  `same_secret`, `write_private`), `log`, `static` (webbklientens filer och CSP) och `transport`.
+- **Transporten är en:** `Listener` läser en begäran i taget och lämnar över den som en `Exchange`, som
+  besvaras genast, senare (från valfri tråd) eller tas över som ström (`stream`, `send`, `close`). Allt som
+  nekas på transportnivå (två längder, extra byte efter begäran, dubbla huvuden, gränser) nekas därmed lika
+  för bokvärden och gatewayen. `se/server/server.cpp` är kvar som bokvärdens del: kön till motortråden,
+  händelseströmmen ur journalen, pulsen och stoppet (865 rader blev ca 300 där och ca 600 i transporten).
+  Begäran bär nu också adressen som den kom (`target`), som proxyn skickar vidare oförändrad.
+- En ström som har skickat klart har ingen tidsgräns tills det finns mer att skicka (förut hölls den vid liv
+  av att pulsen kom oftare än skrivgränsen).
+- **`gcse-server catalog [--json]`** skriver ut kontoplansmallar och rapportuppställningar med titlar på båda
+  språken. `Catalog` kan inte flyttas ur bokvärden, eftersom den kontrollerar uppställningarna med
+  kommandolagret; gatewayen frågar i stället bokvärden en gång vid start.
+- **Bokvärden tömmer `GCSE_STORAGE_URI`** när den har läst den: värdet skrivs över där processen fick det
+  (det som `/proc/PID/environ` visar) och tas ur miljön, så att inget den startar ärver det.
+- **Fel från `gcse-server create`** skrivs som en JSON-rad på stderr (`event: error`, `code`, `detail`), som
+  `serve` redan gjorde.
+- Tester: nytt `test-gcse-common` (gtest, 9 testfall: rollerna, hemligheter, privata filer, problemsvaret,
+  adresser, nycklar, lyssningsadresser); `test-gcse-server` har fått tre fall (37): JSON-raden, katalogen
+  och den tömda miljön. Att transporten gör som förut bevisas av de oförändrade testerna mot bokvärdens
+  socketar.
+
 ## 12. Mätningen för K1 (gren 10)
 
 Gränserna står i design 05 avsnitt 7. Det som inte har gått att mäta tidigare är köväntan med 20 samtidiga
