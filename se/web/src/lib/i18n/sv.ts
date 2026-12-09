@@ -43,6 +43,32 @@ export const sv = {
 		toggleSidebar: 'Visa eller dölj sidofältet'
 	},
 	session: {
+		signIn: 'Logga in',
+		username: 'Användarnamn',
+		password: 'Lösenord',
+		showPassword: 'Visa lösenordet',
+		forgotten: 'Har du glömt lösenordet? Be en administratör om en länk för att välja ett nytt.',
+		passwordChosen: 'Lösenordet är sparat. Logga in med det.',
+		choosePasswordTitle: 'Välj lösenord',
+		choosePassword:
+			'Lösenordet väljer du själv, och ingen annan får se det. Låt gärna webbläsaren eller en lösenordshanterare föreslå och spara det.',
+		newPassword: 'Nytt lösenord',
+		passwordRule: 'Minst 12 tecken.',
+		savePassword: 'Spara lösenordet',
+		linkInvalidTitle: 'Länken gäller inte',
+		linkInvalid:
+			'Länken är redan använd, har ersatts av en nyare eller är för gammal. Be en administratör om en ny.',
+		toSignIn: 'Till inloggningen',
+		companies: 'Företag',
+		chooseCompany: 'Välj företag',
+		noCompanies: 'Du har ingen roll i något företag ännu. Be en administratör lägga till dig.',
+		allCompanies: 'Alla företag',
+		switchCompany: 'Byt företag',
+		companyStates: {
+			ready: 'Klart',
+			loading: 'Läses in',
+			unavailable: 'Går inte att öppna just nu'
+		},
 		signedInAs: 'Inloggad som',
 		signOut: 'Logga ut',
 		signedOut: 'Du är utloggad.',

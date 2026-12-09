@@ -18,6 +18,9 @@ class Company {
 	/** The open company as the user reaches it: their role there and what
 	 *  it lets them do. Behind the gateway it differs between companies. */
 	access = $state<Access | null>(null);
+	/** Every company that the user reaches, the open one among them: to
+	 *  go from one to another. */
+	reachable = $state<Access[]>([]);
 	server = $state<Schemas['ServerInfo'] | null>(null);
 	error = $state<ApiError | null>(null);
 	#timer: ReturnType<typeof setTimeout> | undefined;
@@ -49,6 +52,7 @@ class Company {
 				this.list()
 			]);
 			this.access = companies.find((one) => one.id === id) ?? null;
+			this.reachable = companies;
 			this.info = info;
 			this.state = 'ready';
 			this.error = null;

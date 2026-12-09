@@ -42,6 +42,32 @@ export const en: Messages = {
 		toggleSidebar: 'Show or hide the sidebar'
 	},
 	session: {
+		signIn: 'Sign in',
+		username: 'User name',
+		password: 'Password',
+		showPassword: 'Show the password',
+		forgotten: 'Forgotten your password? Ask an administrator for a link to choose a new one.',
+		passwordChosen: 'The password is saved. Sign in with it.',
+		choosePasswordTitle: 'Choose a password',
+		choosePassword:
+			'You choose the password yourself, and nobody else gets to see it. Let the browser or a password manager suggest and save it if you like.',
+		newPassword: 'New password',
+		passwordRule: 'At least 12 characters.',
+		savePassword: 'Save the password',
+		linkInvalidTitle: 'The link is no longer good',
+		linkInvalid:
+			'The link has been used, has been replaced by a newer one or is too old. Ask an administrator for a new one.',
+		toSignIn: 'To the sign-in',
+		companies: 'Companies',
+		chooseCompany: 'Choose a company',
+		noCompanies: 'You have no role in any company yet. Ask an administrator to add you.',
+		allCompanies: 'All companies',
+		switchCompany: 'Switch company',
+		companyStates: {
+			ready: 'Ready',
+			loading: 'Being read',
+			unavailable: 'Cannot be opened right now'
+		},
 		signedInAs: 'Signed in as',
 		signOut: 'Sign out',
 		signedOut: 'You are signed out.',
