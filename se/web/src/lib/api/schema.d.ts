@@ -2157,7 +2157,10 @@ export interface operations {
     };
     listCompanies: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `true` for every company there is, by name: for an administrator of the organisation. The ones that the caller has no role in come without a role; their books are not the caller's to open, their members are the caller's to see to. */
+                all?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;

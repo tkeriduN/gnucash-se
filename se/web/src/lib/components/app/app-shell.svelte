@@ -22,6 +22,7 @@ header with search, and who is logged in.
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import { session } from '#lib/session.svelte.js';
 	import CommandPalette from './command-palette.svelte';
+	import { deskPages } from './desk-nav.js';
 	import { destinations as allDestinations, groups } from './nav.js';
 	import PreferencesMenu from './preferences-menu.svelte';
 	import ShortcutsDialog from './shortcuts-dialog.svelte';
@@ -43,6 +44,16 @@ header with search, and who is logged in.
 					page.url.pathname.startsWith(destination.href + '/')
 			)
 			.sort((a, b) => b.href.length - a.href.length)[0]?.id
+	);
+
+	/* The user's own account, and what an administrator of the organisation
+	 * sees to: pages of the gateway's, outside the companies. */
+	const desk = $derived(
+		session.way === 'password'
+			? deskPages().filter(
+					(one) => one.id !== 'companies' && (!one.permission || session.can(one.permission))
+				)
+			: []
 	);
 
 	let sidebarOpen = $state(readSidebar());
@@ -126,7 +137,7 @@ header with search, and who is logged in.
 						<DropdownMenu.Separator />
 						<DropdownMenu.Item>
 							{#snippet child({ props })}
-								<a {...props} href="{resolve('/')}?list">{t.session.allCompanies}</a>
+								<a {...props} href="{resolve('/(desk)')}?list">{t.session.allCompanies}</a>
 							{/snippet}
 						</DropdownMenu.Item>
 					</DropdownMenu.Content>
@@ -244,6 +255,19 @@ header with search, and who is logged in.
 									: ''}
 							</DropdownMenu.Label>
 						</DropdownMenu.Group>
+						{#if desk.length > 0}
+							<DropdownMenu.Separator />
+							<DropdownMenu.Group>
+								{#each desk as one (one.id)}
+									<DropdownMenu.Item>
+										{#snippet child({ props })}
+											<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved in desk-nav.ts -->
+											<a {...props} href={one.href}>{one.label(t)}</a>
+										{/snippet}
+									</DropdownMenu.Item>
+								{/each}
+							</DropdownMenu.Group>
+						{/if}
 						<DropdownMenu.Separator />
 						<DropdownMenu.Item onSelect={() => session.signOut()}>
 							<LogOutIcon aria-hidden="true" />
