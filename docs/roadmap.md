@@ -1,6 +1,6 @@
 # GnuCash SE – roadmap
 
-State as of 2026-11-27. Background: [`swedish-requirements.md`](swedish-requirements.md) (the legal
+State as of 2026-12-09. Background: [`swedish-requirements.md`](swedish-requirements.md) (the legal
 requirements with sources), the designs in [`design/`](design/) (what is built) and
 [`deviations-from-upstream.md`](deviations-from-upstream.md) (the hooks in upstream's code). The plan below
 was approved by Isak 2026-11-27 and replaces the earlier order of steps.
@@ -176,7 +176,7 @@ Size: S, M, L, XL. Every step begins with a design in `docs/design/`.
 |---|---|---|---|---|
 | **0** (built 2026-11-27) | Reorganisation | GTK out of the build through a default value of our own. The hooks in GTK files are reverted; `gnc-plugin-se.*` and `util/se/gui-test` are removed. `distcheck` is replaced by `check` in CI, a workflow of our own `se-ci.yml`, a check that `gnucash/` is identical to upstream. The directory `se/` with licence files. A new baseline (91 tests). The roadmap and the list of deviations are rewritten | S–M | The build without GTK is untried on Windows and macOS |
 | **1** (measured 2026-11-27, [design 05](design/05-server-architecture.md)) | Measurement and architecture (K0) | PostgreSQL in the build environment, book generator, measurements (load time, memory, time per change to the book, libdbi against PostgreSQL). `docs/design/05-server-architecture.md` with the limits for K1 | M | libdbi against PostgreSQL |
-| **2** (built 2026-11-27, [design 06](design/06-engine-for-server.md)) | The engine for server | Command transaction in the SQL backend, actor per command, sequence number per entry (`se/seq`), fixed settings and language per book host. The history to tables of its own if K0 requires it | M | The last new hooks in the engine. Should be finished before upstream's freeze |
+| **2** (built 2026-11-27, [design 06](design/06-engine-for-server.md)) | The engine for server | Command transaction in the SQL backend, actor per command, sequence number per entry (`se-seq`), fixed settings and language per book host. The history to tables of its own if K0 requires it | M | The last new hooks in the engine. Should be finished before upstream's freeze |
 | **3** (built 2026-11-27, [design 07](design/07-command-layer.md)) | Command layer v1 | Chart of accounts, voucher with multi-currency, lock, correction, fiscal years with the closing transfer, history, queries for the reports | L | That the engine's peculiarities leak out into the API |
 | **4** (built 2026-12-03, [design 08](design/08-book-host-and-api.md)) | Book host, API v1 and CLI | HTTP server, OpenAPI, ETag, contract tests, `gcse` | L | Hand-written HTTP code |
 | **5** (built 2026-12-07, [design 09](design/09-web-client.md) and [design 10](design/10-reports-and-closing.md)) | Web client | 5a: design system, sign-in, chart of accounts, keyboard-driven entry of vouchers. 5b: reports, lock, correction, history, fiscal years, settings | XL | The scope |

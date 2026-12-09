@@ -1,7 +1,7 @@
 # Design 10 – chart templates, reports and closing of the books (step 5b)
 
-Status: approved plan 2026-12-06; built branch by branch. What has been built is under "As built" in each
-section. Preceded by [design 09](09-web-client.md) (5a) and builds on [design 07](07-command-layer.md) and
+Status: **built 2026-12-07** (step 5b in [the roadmap](../roadmap.md)); plan approved 2026-12-06. What was
+built is under "As built" in each section. Preceded by [design 09](09-web-client.md) (5a) and builds on [design 07](07-command-layer.md) and
 [design 08](08-book-host-and-api.md).
 
 ## 1. What the step builds

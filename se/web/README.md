@@ -5,8 +5,11 @@ SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 # se/web – the web client
 
-The web client of GnuCash SE: static files (SvelteKit in SPA mode) that talk to a book host through API v1
-and nothing else. Design: [`docs/design/09-web-client.md`](../../docs/design/09-web-client.md).
+The web client of GnuCash SE: static files (SvelteKit in SPA mode) that talk to the server through API v1
+and nothing else. The server is the gateway, with several users and several companies, or a single book
+host. Designs: [`docs/design/09-web-client.md`](../../docs/design/09-web-client.md),
+[`10-reports-and-closing.md`](../../docs/design/10-reports-and-closing.md) and, for signing in and the
+administration, [`11-gateway.md`](../../docs/design/11-gateway.md).
 
 | Directory                      | Contents                                                                                                                      |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -46,8 +49,9 @@ util/se/web-preview start             # show the client on 127.0.0.1:8743 (see t
 
 ## Good to know
 
-- **The book host serves the client** (`gcse-server serve --web-root se/web/build`) and signs the browser in
-  with a one-time code (`gcse open`). No Node process runs in operation.
+- **The server serves the client.** The gateway does (`web-root` in its settings), and users sign in with a
+  name and a password. A book host on its own does too (`gcse-server serve --web-root se/web/build`), and
+  signs the browser in with a one-time code (`gcse open`). No Node process runs in operation.
 - **The content security policy** lets in only the server's own files. SvelteKit's start script is embedded
   in `index.html`; `scripts/web-settings.js` writes its checksum to `build/gcse-web.json`, which the book
   host reads. Scripts that are written into the page in any other way are not run, and the tests fail on

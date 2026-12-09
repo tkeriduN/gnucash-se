@@ -13,10 +13,10 @@ fork.
 | `cmake/` | the fork's default values for the build (`SeDefaults.cmake`) | exists |
 | `core/` | the command layer `gcse-core`: a company's books as commands and queries, the only thing that calls the engine ([design 07](../docs/design/07-command-layer.md)) | exists |
 | `common/` | what the programs share and that does not know the engine: Boost.JSON compiled in one file, and `gcse-common` with the HTTP transport, request and response, the roles, secrets, the log and the web client's files | exists |
-| `server/` | the book host `gcse-server`: a company's books over HTTP ([design 08](../docs/design/08-book-host-and-api.md)). | the book host exists |
-| `gateway/` | the gateway `gcse-gateway`: accounts, sign-in, several companies and starting of book hosts ([design 11](../docs/design/11-gateway.md)); links nothing of the engine and is built where libsodium, SQLite and libpq are present | started (step 6) |
+| `server/` | the book host `gcse-server`: a company's books over HTTP ([design 08](../docs/design/08-book-host-and-api.md)). | exists |
+| `gateway/` | the gateway `gcse-gateway`: accounts, sign-in, several companies and starting of book hosts ([design 11](../docs/design/11-gateway.md)); links nothing of the engine and is built where libsodium, SQLite and libpq are present | exists |
 | `cli/` | the command-line client `gcse`, which talks to a book host through the API | exists |
-| `web/` | the web client (SvelteKit), see [design 09](../docs/design/09-web-client.md) and [`web/README.md`](web/README.md) | skeleton, design system and sign-in exist; the views are being built |
+| `web/` | the web client (SvelteKit), see [design 09](../docs/design/09-web-client.md) and [`web/README.md`](web/README.md) | exists |
 | `api/` | `openapi.yaml`, the source of the API, and the check of it ([design 08](../docs/design/08-book-host-and-api.md)) | exists |
 | `test/` | tests for the whole chain | planned |
 | `tools/` | development tools: `gcse-bench` generates a book and measures the engine with it | exists |
@@ -44,7 +44,11 @@ bin/gcse report trial-balance 2026-01-01 2026-12-31
 With `--web-root DIRECTORY` the book host also serves the web client from that directory, and
 `bin/gcse open` gives an address with a one-time code that signs a browser in
 ([design 09](../docs/design/09-web-client.md)).
-`util/se/web-preview start` does both for review.
+`util/se/web-preview book-host` does both for review.
+
+Several users and several companies go through the gateway, which starts a book host for each company:
+[`../docs/operations.md`](../docs/operations.md) says how it is set up on a server, and
+`util/se/web-preview start` shows the web client through it, with two users and two companies.
 
 `gcse --help` and `gcse-server --help` show the rest. The book host listens only on the local machine;
 whoever calls presents the token that is in the connection file.

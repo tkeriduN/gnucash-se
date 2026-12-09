@@ -39,7 +39,7 @@ behaviour.
 | `libgnucash/backend/sql/gnc-se-sql.cpp`, `gnc-se-sql.h` | the processing history in tables of its own (`se_events`, `se_watched`) when the book is stored in SQL: an object backend like the others in the directory (design 06) | small: follows `GncSqlObjectBackend`. If that interface or `GncSqlBackend` is changed the file must follow |
 | `se/` | the fork's default values for the build (`cmake/SeDefaults.cmake`), the licence text of the AGPL and the place for the command layer, server, CLI and web client | none |
 | `.github/workflows/se-ci.yml` | the fork's own CI jobs: the check that `gnucash/` is untouched, the SE tests against PostgreSQL and under ASAN (with the gateway, which the inherited workflows do not build), the web client on its own and in a browser, and a full build with GTK on branches named `chore/sync-upstream-…` | none |
-| `util/se/` | build container for `future` (`future-env`, `containers/`). Is outside `util_DIST` in `util/CMakeLists.txt` and is therefore not included in the source tarball | none |
+| `util/se/` | the build environment and what is run in it: the build container (`future-env`, `containers/`), PostgreSQL (`pg-env`), the web environment (`web-env`), the measurements (`bench-all`, `k1-measure`), the preview (`web-preview`) and the check of the documents' links (`check-doc-links`). Is outside `util_DIST` in `util/CMakeLists.txt` and is therefore not included in the source tarball | none |
 
 ## Changes in upstream's files
 
@@ -99,5 +99,5 @@ key).
 |---|---|---|
 | Tables of our own in the book's database | `se_events` and `se_watched` are created beside GnuCash's tables and entered in the table `versions`. Ordinary GnuCash does not read them and does not touch them, but a "Save As" from there to a new database does not take them along | built (design 06) |
 | KVP `trans-read-only` on transactions | Is set when SE locks a transaction, so that the inherited code (register, deletion, voiding) handles locked entries. Decision 2026-11-26, design 01 sections 4–5 | built (`gnc_se_lock_through()`) |
-| QOF events (`qof_event_register_handler()`) | SE listens for changes of accounts and tax tables and enters them in the processing history in the book's KVP. Only in books that are kept in SE | built (`history_event_handler()` in `gnc-se.cpp`) |
-| The transaction's `num` | Is overwritten with the voucher number (`A 12`) at locking; the old text is saved in `se/former-num` | built |
+| QOF events (`qof_event_register_handler()`) | SE listens for changes of accounts and tax tables and enters them in the processing history. Only in books that are kept in SE | built (`history_event_handler()` in `gnc-se.cpp`) |
+| The transaction's `num` | Is overwritten with the voucher number (`A 12`) at locking; the old text is saved in `se-former-num` | built |

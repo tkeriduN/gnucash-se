@@ -1,10 +1,10 @@
 # Design 09 – the web client
 
-Status: **draft 2026-12-03** (step 5 in [the roadmap](../roadmap.md)). Built so far: the book host's part
-(`feat/web-session`, section 3.3) and the skeleton with design system, sign-in and shell
-(`feat/web-foundation`, section 5.3). Here Isak reviews the appearance and the design; after that the rest is
-built according to section 9. Builds on [design 05](05-server-architecture.md), section 4, and
-[design 08](08-book-host-and-api.md).
+Status: **built 2026-12-05** (step 5a in [the roadmap](../roadmap.md)); written as a plan 2026-12-03. What
+was built is under "as built" in sections 3.3, 5.3 and 6. The rest of the web client (step 5b: reports,
+posting, corrections, history, fiscal years, settings) is in [design 10](10-reports-and-closing.md), and
+signing in with a password and the administration in [design 11](11-gateway.md). Builds on
+[design 05](05-server-architecture.md), section 4, and [design 08](08-book-host-and-api.md).
 
 ## 1. What the step builds
 

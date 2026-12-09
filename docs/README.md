@@ -12,8 +12,8 @@ locally on one computer. What Swedish law requires but does not fit into GnuCash
   BFL is bokföringslagen, the Swedish Bookkeeping Act),
 - processing history (BFL ch. 5 § 11, BFNAR 9.16),
 - fiscal years per book (BFL ch. 3),
-- on the way: API, web client, supporting documents, VAT (eSKD), invoices; later SRU, iXBRL and switching
-  between yearly editions of BAS (the standard Swedish chart of accounts).
+- on the way: supporting documents, VAT (eSKD), SIE and invoices; later SRU, iXBRL and switching between
+  yearly editions of BAS (the standard Swedish chart of accounts).
 
 What is built today is the engine (`libgnucash/se`), the book host with its API (`gcse-server`), the command
 `gcse`, the web client (`se/web`) and the gateway for several users and several companies (`gcse-gateway`).
@@ -41,8 +41,9 @@ Branches:
 | `feat/…`, `fix/…`, `docs/…`, `chore/…` | `future` | our own work, one branch per change |
 
 The fork is based on `future` because 6.0 (feature freeze 2027-02-07, release 2027-03-28) changes the engine
-(KVP only through accessors, less GLib). Code of our own on 5.x would have to be moved in March. When 6.0 has
-been released, `future` (or whatever upstream then calls its stable branch) becomes the fork's default branch.
+(KVP only through accessors, less GLib). Code of our own on 5.x would have to be moved in March. `future` is
+the default branch of the repository; when 6.0 has been released, the fork follows whatever upstream then
+calls its stable branch.
 
 ### Syncing with upstream
 
@@ -78,7 +79,7 @@ outside SE are detected and reported as errors; see
 | [`deviations-from-upstream.md`](deviations-from-upstream.md) | everything the fork changes in upstream's files |
 | [`build-environment.md`](build-environment.md) | building and testing the fork |
 | [`operations.md`](operations.md) | running the gateway on a server: set-up, backup, upgrading, troubleshooting |
-| [`design/`](design/) | designs, one per feature: 01 locks and numbering, 02 correction voucher, 03 processing history, 04 fiscal years, 05 server architecture and measurement, 06 the engine for a server, 07 the command layer, 08 the book host, API v1 and `gcse`, 09 the web client, 10 reports and closing of the books, 11 the gateway and the measurement for K1 |
+| [`design/`](design/) | designs, one per feature: 01 locks and numbering, 02 correction voucher, 03 processing history, 04 fiscal years, 05 server architecture and measurement, 06 the engine for a server, 07 the command layer, 08 the book host, API v1 and `gcse`, 09 the web client, 10 reports and closing of the books, 11 the gateway and the measurement for checkpoint K1 |
 | [`../se/README.md`](../se/README.md) | the directory for server, API and web client, and its licence |
 
 The BAS chart of accounts is used (decision 2026-12-06, see `roadmap.md`): the account templates for BAS 2026

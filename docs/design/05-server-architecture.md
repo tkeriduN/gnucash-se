@@ -1,8 +1,10 @@
 # Design 05 – server architecture and measurement
 
-Status: **draft 2026-11-27** (step 1 of the [roadmap](../roadmap.md)), supplemented the same day with the
-measurement after step 2 (section 2.6). The architecture is not built. The limits in section 7 are proposals
-that Isak decides on.
+Status: **written 2026-11-27** (step 1 of the [roadmap](../roadmap.md)), supplemented the same day with the
+measurement after step 2 (section 2.6) and 2026-12-09 with the measurement at checkpoint K1 (section 7.1).
+The architecture has since been built, in steps 2 to 6 (designs 06 to 11); where it was built otherwise than
+is said here, those designs say so. The limits in section 7 were proposals; what was decided is in sections
+7 and 7.1.
 
 ## 1. What the step is to settle
 
@@ -314,7 +316,7 @@ counter needs to be stored.
 
 The order of the vouchers within the series is today based on the time of entry with a resolution of one
 second and the GUID as tie-breaker. With several users that becomes arbitrary, so every entry gets a running
-number (`se/seq`) that decides the order.
+number (`se-seq`) that decides the order.
 
 ### 4.4 Change feed
 

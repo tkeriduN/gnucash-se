@@ -1,7 +1,8 @@
 # Design 11 – the gateway: accounts, sign-in and several companies (step 6), and the measurements for K1
 
-Status: plan approved 2026-12-09; built branch by branch. What has been built is under "As built" in each
-section. Builds on [design 05](05-server-architecture.md) (the architecture and the limits for K1),
+Status: **built 2026-12-09** (step 6 in [the roadmap](../roadmap.md)); plan approved the same day. What was
+built is under "As built" in each section, and where that differs from the plan above it, "As built" is what
+holds. Builds on [design 05](05-server-architecture.md) (the architecture and the limits for K1),
 [design 08](08-book-host-and-api.md) (the book host and the API) and [design 09](09-web-client.md) (the
 session in the web client).
 

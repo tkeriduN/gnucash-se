@@ -82,8 +82,8 @@ more with the book in PostgreSQL.
 
 ### The book host and `gcse`
 
-The programs end up in `bin/gcse-server` and `bin/gcse` (only on Linux, `WITH_SE_SERVER`). Four tests belong
-to them ([design 08](design/08-book-host-and-api.md), section 9):
+The programs end up in `bin/gcse-server` and `bin/gcse` (only on Linux, `WITH_SE_SERVER`). These tests
+belong to them ([design 08](design/08-book-host-and-api.md), section 9):
 
 ```sh
 ../../util/se/future-env ctest -R "test-gcse-(http|server|contract|cli)" --output-on-failure
@@ -277,4 +277,6 @@ in 5 min 23 s, `ninja -j4 check` 140 of 140 green in 3 min 22 s. With the fork's
 - The tests create empty directories under `~/.local/share/gnucash/` and `~/.config/gnucash/`.
 - `ninja distcheck` does not work without the GTK program (`common/cmake_modules/MakeDist.cmake`), and has
   therefore been replaced by `ninja check` in CI. No source tarball is made from the fork today.
-- An ASAN build is run in CI, not locally.
+- An ASAN build is run in CI (the job "GnuCash SE under ASAN" in `se-ci.yml`, which fails on a finding; the
+  inherited ASAN job does not). Locally it is a build directory of its own, about six minutes:
+  `cd .build/asan && FUTURE_BUILD=asan ../../util/se/future-env sh -c 'ninja -j4 && ctest -R "test-gnc-se|test-gcse-"'`.
