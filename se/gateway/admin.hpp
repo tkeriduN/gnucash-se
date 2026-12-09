@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+/** @file admin.hpp
+ *  @brief What the gateway answers out of its own database for one who
+ *  is signed in: their sessions and keys, the users, the members of a
+ *  company and the log.
+ *
+ *  Everything here is done with the database and nothing else, on its
+ *  thread: the front has found out who asks, and does afterwards what
+ *  only it can (closes streams, forgets the cookie). What takes more than
+ *  the database (a new password, a new company) is the front's own.
+ *  Design: docs/design/11-gateway.md, sections 4 and 5.3.
+ */
+
+#ifndef GCSE_GATEWAY_ADMIN_HPP
+#define GCSE_GATEWAY_ADMIN_HPP
+
+#include "config.hpp"
+#include "store.hpp"
+
+#include <http-message.hpp>
+
+#include <boost/json.hpp>
+
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace gcse::gateway
+{
+
+/** Who asks, as the front knows them. */
+struct Asker
+{
+    User user;
+    /** Signed in with a browser's cookie; else with a key. */
+    bool browser = false;
+    std::string session; ///< The handle of that session.
+    /** The key reaches everything its owner does. One that is for one
+     *  company, or may do no more than a role, has nothing to do with
+     *  what belongs to no company. */
+    bool whole_key = false;
+    /** What the asker may do in the company that the request is for: the
+     *  role of the membership, no more than the key's; empty if none. */
+    std::string role;
+    std::string request_id;
+
+    /** Asks as an administrator of the organisation. */
+    bool administrator () const
+    {
+        return user.administrator && (browser || whole_key);
+    }
+    Actor actor () const
+    {
+        return {user.username, browser ? "browser" : "key", request_id, ""};
+    }
+};
+
+/** The answer, and what the front has to do now that it is given. */
+struct Outcome
+{
+    gcse::http::Response response;
+    /** These users listen to nothing any more. */
+    std::vector<std::string> shut_out;
+    /** This user listens to this company no more. */
+    struct Left
+    {
+        std::string username;
+        std::string company;
+    };
+    std::vector<Left> left;
+    /** These sessions listen to nothing any more, */
+    std::vector<std::string> ended_sessions;
+    /** and one of them is the asker's own. */
+    bool own_session_ended = false;
+};
+
+/** Whether the address (below /api/v1) is one of those answered here. */
+bool admin_address (const std::string& rest);
+
+/** Answer the request. @a rest is its address below /api/v1. */
+Outcome admin_request (Store& store, const Config& config, const Asker& asker,
+                       const gcse::http::Request& request, const std::string& rest);
+
+/* The forms of the API that others answer with too. */
+boost::json::object user_json (const User& user);
+boost::json::object api_key_json (const ApiKey& key);
+boost::json::object link_json (const Config& config, const PasswordLink& link);
+/** The address that a user opens to choose a password. The token is in
+ *  the fragment, which a browser sends to no server and no server logs. */
+std::string link_address (const Config& config, const PasswordLink& link);
+
+} // namespace gcse::gateway
+
+#endif /* GCSE_GATEWAY_ADMIN_HPP */

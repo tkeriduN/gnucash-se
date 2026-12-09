@@ -4,14 +4,94 @@
 commands of gcse-gateway run against them. Only Python's standard library.
 """
 
+import http.client
 import json
 import os
+import re
 import shutil
 import signal
+import sqlite3
 import subprocess
+import sys
 import tempfile
 import threading
 import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "server", "test"))
+from bookhost import Answer, EventStream  # noqa: E402
+
+
+def token_of(link):
+    """The token of a link to choose a password with."""
+    return re.fullmatch(r".*/#set-password=([0-9a-f]{64})", link).group(1)
+
+
+def audit_rows(gateway, action=None):
+    """The entries of the gateway's own log of who did what, oldest first:
+    (action, actor, target, detail, login, request id, company)."""
+    database = sqlite3.connect(f"file:{gateway.data}/control.sqlite?mode=ro", uri=True)
+    try:
+        rows = database.execute(
+            "SELECT action, actor, target, detail, login, request_id, COALESCE(company_id, '')"
+            " FROM audit_log ORDER BY id").fetchall()
+    finally:
+        database.close()
+    return [row for row in rows if action is None or row[0] == action]
+
+
+class Browser:
+    """What a browser keeps and sends: the cookie, the page's origin and
+    the value against requests from other sites. Every secret that it
+    comes by is put in @a secrets, for a test to look for in the logs."""
+
+    def __init__(self, port, secrets=None, origin=None, host=None):
+        self.port = port
+        self.secrets = secrets if secrets is not None else set()
+        self.origin = origin or f"http://127.0.0.1:{port}"
+        self.host = host
+        self.cookie = None
+        self.csrf = None
+
+    def call(self, method, path, body=None, headers=None, cookie=True, origin=True, csrf=True, raw=None):
+        sent = {}
+        if self.host:
+            sent["Host"] = self.host
+        if origin:
+            sent["Origin"] = self.origin if origin is True else origin
+        if cookie is True:
+            cookie = self.cookie
+        if cookie:
+            sent["Cookie"] = cookie
+        if csrf and self.csrf and method not in ("GET", "HEAD"):
+            sent["X-GCSE-CSRF"] = self.csrf if csrf is True else csrf
+        data = raw
+        if body is not None:
+            data = json.dumps(body).encode()
+        if data is not None:
+            sent["Content-Type"] = "application/json"
+        sent.update(headers or {})
+        sent = {name: value for name, value in sent.items() if value is not None}
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=120)
+        try:
+            connection.request(method, "/api/v1" + path, body=data, headers=sent)
+            response = connection.getresponse()
+            return Answer(response.status, response.getheaders(), response.read())
+        finally:
+            connection.close()
+
+    def sign_in(self, username, password, **how):
+        answer = self.call("POST", "/session", {"username": username, "password": password}, **how)
+        if answer.status == 201:
+            self.cookie = answer.headers["set-cookie"].split(";")[0]
+            self.csrf = answer.json["csrf_token"]
+            self.secrets.update((self.cookie.split("=", 1)[1], self.csrf))
+        return answer
+
+    def events(self, company):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        connection.request("GET", f"/api/v1/companies/{company['id']}/events",
+                           headers={"Cookie": self.cookie, "Accept": "text/event-stream"})
+        return EventStream(connection, connection.getresponse())
 
 
 class Gateway:

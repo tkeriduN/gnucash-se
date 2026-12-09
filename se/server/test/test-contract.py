@@ -292,10 +292,21 @@ def scenario(host, client):
     post("/api/v1/session", {"username": "anna", "password": "ett-langt-losenord"}, expect=404,
          headers={"Origin": host.url}, login=False)
 
+    books(host, client)
+
+
+def books(host, client):
+    """Every operation on a company's books, carried out at least once.
+    The same through the gateway as on a book host that is run on its own:
+    @a host is whichever of them is asked."""
+    get, post, call = client.get, client.post, client.call
+
     # The company and its series.
     companies = get("/api/v1/companies")
-    assert [company["id"] for company in companies.json["items"]] == [host.company]
-    assert companies.json["items"][0]["role"] == "administrator"
+    # A book host has the one; behind the gateway there may be others.
+    mine = {company["id"]: company for company in companies.json["items"]}
+    assert host.company in mine, mine
+    assert mine[host.company]["role"] == "administrator"
     company = get("")
     call("PATCH", "", {"name": "Kontraktsbolaget AB", "organisation_number": "556111-1111",
                        "deferral": "quarter"},

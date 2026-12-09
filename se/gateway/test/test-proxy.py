@@ -30,7 +30,7 @@ from bookhost import LANGUAGE, Answer, EventStream  # noqa: E402
 BINARY = ""
 BOOK_HOST = ""
 
-ALL = 15  # The permissions of an administrator in a company.
+ALL = 16  # The permissions of an administrator in a company: the books, and its members.
 
 
 class Served(unittest.TestCase):
@@ -198,7 +198,9 @@ class WhoTheCallerIs(Served):
         # A key that is for one company, and to read, reaches that and no more.
         narrow = self.call("GET", "/companies", key="narrow").json["items"]
         self.assertEqual([(one["id"], one["role"]) for one in narrow], [(self.a["id"], "reader")])
-        self.assertEqual(self.call("POST", "/companies", {}, key="bob").status, 405)
+        # Companies are made by an administrator of the organisation.
+        self.assertEqual(self.call("POST", "/companies", {}, key="bob").status, 403)
+        self.assertEqual(self.call("PUT", "/companies", {}, key="bob").status, 405)
 
     def test_what_comes_with_the_program_is_told_in_the_language_asked_for(self):
         charts = self.call("GET", "/chart-templates", key="bob").json["items"]

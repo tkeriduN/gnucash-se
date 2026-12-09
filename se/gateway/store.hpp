@@ -341,16 +341,21 @@ public:
 
     /** Begin a session for a user whose password has just been verified.
      *  Refused if the user is not one who can log in (any more). That
-     *  they logged in is noted and logged. */
+     *  they logged in is noted and logged, unless @a logged_in is false:
+     *  then the session goes on from one that ended with a password. */
     Result<NewSession> create_session (const std::string& username,
                                        const std::string& user_agent,
-                                       const Actor& actor);
+                                       const Actor& actor, bool logged_in = true);
     /** Who the cookie lets in, if it is a session that is good and its
      *  user can log in. That it was used is noted, at most once a
      *  minute. */
     std::optional<SessionHolder> session_holder (const std::string& token);
     /** End the session of this cookie; false if it is none. */
     bool end_session (const std::string& token, const Actor& actor);
+    /** End the user's session of this name. */
+    Result<void> end_session_by_handle (const std::string& username,
+                                        const std::string& handle,
+                                        const Actor& actor);
     std::vector<Session> sessions (const std::string& username) const;
     /** Whether what the stream was opened with would open it now: the
      *  session or the key is good, the user can log in and has a role in

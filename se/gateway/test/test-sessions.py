@@ -14,7 +14,6 @@ import http.client
 import json
 import os
 import re
-import sqlite3
 import statistics
 import sys
 import threading
@@ -24,8 +23,9 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "..", "server", "test"))
-from gateway import Gateway  # noqa: E402
-from bookhost import LANGUAGE, Answer, EventStream  # noqa: E402
+import gateway  # noqa: E402
+from gateway import Gateway, token_of  # noqa: E402
+from bookhost import LANGUAGE, EventStream  # noqa: E402
 
 BINARY = ""
 BOOK_HOST = ""
@@ -47,61 +47,11 @@ COMPANY = None
 LINKS = {}
 
 
-def token_of(link):
-    return re.fullmatch(r".*/#set-password=([0-9a-f]{64})", link).group(1)
-
-
-class Browser:
-    """What a browser keeps and sends: the cookie, the page's origin and
-    the value against requests from other sites."""
+class Browser(gateway.Browser):
+    """A browser at the gateway of this test."""
 
     def __init__(self, port=None, origin=None, host=None):
-        self.port = port or PORT
-        self.origin = origin or f"http://127.0.0.1:{self.port}"
-        self.host = host
-        self.cookie = None
-        self.csrf = None
-
-    def call(self, method, path, body=None, headers=None, cookie=True, origin=True, csrf=True, raw=None):
-        sent = {}
-        if self.host:
-            sent["Host"] = self.host
-        if origin:
-            sent["Origin"] = self.origin if origin is True else origin
-        if cookie is True:
-            cookie = self.cookie
-        if cookie:
-            sent["Cookie"] = cookie
-        if csrf and self.csrf and method not in ("GET", "HEAD"):
-            sent["X-GCSE-CSRF"] = self.csrf if csrf is True else csrf
-        data = raw
-        if body is not None:
-            data = json.dumps(body).encode()
-        if data is not None:
-            sent["Content-Type"] = "application/json"
-        sent.update(headers or {})
-        sent = {name: value for name, value in sent.items() if value is not None}
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=120)
-        try:
-            connection.request(method, "/api/v1" + path, body=data, headers=sent)
-            response = connection.getresponse()
-            return Answer(response.status, response.getheaders(), response.read())
-        finally:
-            connection.close()
-
-    def sign_in(self, username, password, **how):
-        answer = self.call("POST", "/session", {"username": username, "password": password}, **how)
-        if answer.status == 201:
-            self.cookie = answer.headers["set-cookie"].split(";")[0]
-            self.csrf = answer.json["csrf_token"]
-            SECRETS.update((self.cookie.split("=", 1)[1], self.csrf))
-        return answer
-
-    def events(self, company):
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
-        connection.request("GET", f"/api/v1/companies/{company['id']}/events",
-                           headers={"Cookie": self.cookie, "Accept": "text/event-stream"})
-        return EventStream(connection, connection.getresponse())
+        super().__init__(port or PORT, SECRETS, origin, host)
 
 
 def signed_in(username):
@@ -119,37 +69,30 @@ def choose_password(username, password, link=None):
 
 
 def log_rows(action=None):
-    """The entries of the gateway's own log of who did what."""
-    database = sqlite3.connect(f"file:{GATEWAY.data}/control.sqlite?mode=ro", uri=True)
-    try:
-        rows = database.execute(
-            "SELECT action, actor, target, detail, login, request_id FROM audit_log ORDER BY id").fetchall()
-    finally:
-        database.close()
-    return [row for row in rows if action is None or row[0] == action]
+    return gateway.audit_rows(GATEWAY, action)
 
 
 def setUpModule():
     global GATEWAY, PORT, COMPANY
-    gateway = GATEWAY = Gateway(BINARY)
-    gateway.settings.update({"server-binary": BOOK_HOST, "listen": "127.0.0.1:0"})
-    gateway.book_hosts = {"first-backoff-ms": 100}
-    gateway.write_config()
-    gateway.init()
-    LINKS["anna"] = gateway.json("user", "add", "anna", "--display-name", "Anna Berg", "--admin")["link"]
+    served = GATEWAY = Gateway(BINARY)
+    served.settings.update({"server-binary": BOOK_HOST, "listen": "127.0.0.1:0"})
+    served.book_hosts = {"first-backoff-ms": 100}
+    served.write_config()
+    served.init()
+    LINKS["anna"] = served.json("user", "add", "anna", "--display-name", "Anna Berg", "--admin")["link"]
     for name in ("bob", "dan", "eve", "frank", "gun"):
-        LINKS[name] = gateway.json("user", "add", name)["link"]
-    COMPANY = gateway.json("company", "add", "--name", "Alfa AB", "--administrator", "anna", "--language", LANGUAGE)
+        LINKS[name] = served.json("user", "add", name)["link"]
+    COMPANY = served.json("company", "add", "--name", "Alfa AB", "--administrator", "anna", "--language", LANGUAGE)
     for name in ("bob", "frank", "gun"):
-        gateway.json("member", "set", COMPANY["id"], name, "reader")
-    ready = gateway.start()
+        served.json("member", "set", COMPANY["id"], name, "reader")
+    ready = served.start()
     PORT = int(ready["url"].rsplit(":", 1)[1])
-    gateway.wait_state(COMPANY["id"], "ready", timeout=120)
+    served.wait_state(COMPANY["id"], "ready", timeout=120)
     # Dan never chooses a password; Eve chooses one and is then shut out.
     for name in ("anna", "bob", "eve", "frank", "gun"):
         chosen = choose_password(name, PASSWORDS[name])
         assert chosen.status == 204, chosen
-    gateway.json("user", "set", "eve", "--disabled", "yes")
+    served.json("user", "set", "eve", "--disabled", "yes")
 
 
 def tearDownModule():

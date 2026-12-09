@@ -49,6 +49,8 @@ tags:
   - name: history
   - name: reports
   - name: events
+  - name: account
+  - name: administration
 
 paths:
   /health:
@@ -191,6 +193,259 @@ paths:
         "204": { description: The password is stored. }
         default: { $ref: "#/components/responses/Problem" }
 
+  /account/password:
+    put:
+      tags: [account]
+      operationId: changePassword
+      summary: Change one's own password
+      x-gcse-served-by: [gateway]
+      description: >
+        Only in a browser session, and with the password of now. Whatever
+        the old password had let in is signed out, the caller's other
+        sessions among it. The session that asks goes on under a new cookie,
+        which the answer sets, and with a new `csrf_token`.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordChange" }
+      responses:
+        "200":
+          description: The session as it goes on.
+          headers:
+            Set-Cookie:
+              description: The session's new cookie.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /account/sessions:
+    get:
+      tags: [account]
+      operationId: listOwnSessions
+      summary: The browsers that the caller is signed in with
+      x-gcse-served-by: [gateway]
+      description: Only in a browser session.
+      responses:
+        "200":
+          description: The sessions, the oldest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrowserSessionList" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /account/sessions/{session}:
+    parameters:
+      - name: session
+        in: path
+        required: true
+        schema: { type: string, minLength: 1, maxLength: 64 }
+    delete:
+      tags: [account]
+      operationId: endOwnSession
+      summary: Sign one of the caller's browsers out
+      x-gcse-served-by: [gateway]
+      description: >
+        Only in a browser session. Ending the session that asks is signing
+        out.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      responses:
+        "204": { description: The session is ended. }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /account/api-keys:
+    get:
+      tags: [account]
+      operationId: listOwnApiKeys
+      summary: The caller's keys to the API
+      x-gcse-served-by: [gateway]
+      description: Also the ones that are revoked. The keys themselves are not kept.
+      responses:
+        "200":
+          description: The keys, the oldest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiKeyList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [account]
+      operationId: createOwnApiKey
+      summary: Make a key to the API
+      x-gcse-served-by: [gateway]
+      description: >
+        Only in a browser session: a key makes no keys. A program that sends
+        the key in `Authorization: Bearer` is the user who made it, in the
+        companies that the user has a role in; with `company` in that one
+        alone, with `role` with no more than that role. The key is in the
+        answer and is never shown again.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewApiKey" }
+      responses:
+        "201":
+          description: The key, with the text that is the key itself.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedApiKey" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /account/api-keys/{key}:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        schema: { type: string, minLength: 1, maxLength: 64 }
+    delete:
+      tags: [account]
+      operationId: revokeOwnApiKey
+      summary: Revoke a key to the API
+      x-gcse-served-by: [gateway]
+      description: Only in a browser session. The key lets nobody in from now on.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      responses:
+        "204": { description: The key is revoked. }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /users:
+    get:
+      tags: [administration]
+      operationId: listUsers
+      summary: The users
+      x-gcse-served-by: [gateway]
+      description: For an administrator of the organisation.
+      responses:
+        "200":
+          description: The users, by user name.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [administration]
+      operationId: createUser
+      summary: Add a user
+      x-gcse-served-by: [gateway]
+      description: >
+        For an administrator of the organisation. The user has no password:
+        the answer carries a link, once, to hand over to them, and they
+        choose one themselves. A user name is 3 to 64 of a-z, 0-9 and
+        `. _ @ -`; it is the signature in the books, so it is never changed
+        and never given to anyone else.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewUser" }
+      responses:
+        "201":
+          description: The user, and the link to choose a password with.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedUser" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /users/{username}:
+    parameters:
+      - $ref: "#/components/parameters/username"
+    get:
+      tags: [administration]
+      operationId: getUser
+      summary: A user
+      x-gcse-served-by: [gateway]
+      description: For an administrator of the organisation.
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      tags: [administration]
+      operationId: updateUser
+      summary: Change a user
+      x-gcse-served-by: [gateway]
+      description: >
+        For an administrator of the organisation. A user is never removed,
+        only disabled: what they signed in the books stays theirs. One who
+        is disabled is signed out at once and none of their keys is good.
+        The last administrator that is not disabled stays one.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserChange" }
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /users/{username}/password-link:
+    parameters:
+      - $ref: "#/components/parameters/username"
+    post:
+      tags: [administration]
+      operationId: createPasswordLink
+      summary: A new link for a user to choose a password with
+      x-gcse-served-by: [gateway]
+      description: >
+        For an administrator of the organisation, for a user who has
+        forgotten their password or lost the first link. The links that the
+        user had are good no more; the password they have holds until the
+        new link is used.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      responses:
+        "201":
+          description: The link.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasswordLink" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /audit-log:
+    get:
+      tags: [administration]
+      operationId: listAuditLog
+      summary: Who did what to users, keys, members and companies
+      x-gcse-served-by: [gateway]
+      description: >
+        The gateway's own log, the latest first: sign-ins, and every change
+        to users, links, keys, members and companies. All of it is for an
+        administrator of the organisation; with `company`, what is about
+        that company is also for the company's administrator. What is done
+        in a company's books is in the company's history instead.
+      parameters:
+        - name: company
+          in: query
+          schema: { $ref: "#/components/schemas/Id" }
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/after"
+      responses:
+        "200":
+          description: A page of the log.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditPage" }
+        default: { $ref: "#/components/responses/Problem" }
+
   /companies:
     get:
       tags: [company]
@@ -206,6 +461,94 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/CompanyList" }
+        default: { $ref: "#/components/responses/Problem" }
+
+    post:
+      tags: [administration]
+      operationId: createCompany
+      summary: Make a company
+      x-gcse-served-by: [gateway]
+      description: >
+        For an administrator of the organisation, who becomes the company's
+        administrator. The books are made, with the chart of accounts that
+        is asked for, and the company is read in at once: the answer says
+        `loading` until it can be worked with. `Idempotency-Key` is needed;
+        asked again with the same key, the answer is the company that was
+        made the first time, with `Idempotent-Replay: true`.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewCompany" }
+      responses:
+        "201":
+          description: The company, as its maker reaches it.
+          headers:
+            Location: { $ref: "#/components/headers/Location" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CompanyAccess" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/members:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [administration]
+      operationId: listMembers
+      summary: Who has a role in the company
+      x-gcse-served-by: [gateway]
+      description: For the company's administrator and for an administrator of the organisation.
+      responses:
+        "200":
+          description: The members, by user name.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MemberList" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/members/{username}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/username"
+    put:
+      tags: [administration]
+      operationId: setMember
+      summary: Give a user a role in the company, or another one
+      x-gcse-served-by: [gateway]
+      description: >
+        For the company's administrator and for an administrator of the
+        organisation. The user is named exactly: the company's administrator
+        has no list of users to pick from.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MemberRole" }
+      responses:
+        "200":
+          description: The member.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Member" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [administration]
+      operationId: removeMember
+      summary: Take a user's role in the company away
+      x-gcse-served-by: [gateway]
+      description: >
+        For the company's administrator and for an administrator of the
+        organisation. The user reaches the company no more, from now.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      responses:
+        "204": { description: The user has no role in the company. }
         default: { $ref: "#/components/responses/Problem" }
 
   /companies/{company}:
@@ -1085,6 +1428,11 @@ components:
       name: If-None-Match
       in: header
       schema: { type: string }
+    username:
+      name: username
+      in: path
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 64 }
     idempotencyKey:
       name: Idempotency-Key
       in: header
@@ -1200,6 +1548,218 @@ components:
         password:
           type: string
           description: At least 12 characters and at most 1024 bytes.
+
+    PasswordChange:
+      type: object
+      required: [current_password, new_password]
+      additionalProperties: false
+      properties:
+        current_password: { type: string, minLength: 1, maxLength: 1024 }
+        new_password:
+          type: string
+          description: At least 12 characters and at most 1024 bytes.
+
+    BrowserSession:
+      type: object
+      required: [id, created_at, last_seen_at, expires_at, current]
+      additionalProperties: false
+      properties:
+        id: { type: string, description: Names the session; it is not what the cookie holds. }
+        created_at: { $ref: "#/components/schemas/Time" }
+        last_seen_at: { $ref: "#/components/schemas/Time", description: To the minute. }
+        expires_at: { $ref: "#/components/schemas/Time" }
+        user_agent: { type: string, description: What the browser called itself when it signed in. }
+        current: { type: boolean, description: The session that asks. }
+
+    BrowserSessionList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/BrowserSession" }
+
+    ApiKey:
+      type: object
+      required: [id, name, created_at, revoked]
+      additionalProperties: false
+      properties:
+        id: { type: string, description: The first part of the key, which names it. }
+        name: { type: string }
+        company: { $ref: "#/components/schemas/Id", description: The only company that the key reaches. }
+        role:
+          enum: [administrator, accountant, clerk, reader]
+          description: The most that the key may do, whatever its owner may.
+        created_at: { $ref: "#/components/schemas/Time" }
+        expires_at: { $ref: "#/components/schemas/Time" }
+        last_used_at: { $ref: "#/components/schemas/Time", description: To the minute. }
+        revoked: { type: boolean }
+
+    ApiKeyList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ApiKey" }
+
+    NewApiKey:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        company: { $ref: "#/components/schemas/Id" }
+        role: { enum: [administrator, accountant, clerk, reader] }
+        expires_at: { $ref: "#/components/schemas/Time" }
+
+    CreatedApiKey:
+      type: object
+      required: [id, name, created_at, revoked, token]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        name: { type: string }
+        company: { $ref: "#/components/schemas/Id" }
+        role: { enum: [administrator, accountant, clerk, reader] }
+        created_at: { $ref: "#/components/schemas/Time" }
+        expires_at: { $ref: "#/components/schemas/Time" }
+        revoked: { type: boolean }
+        token:
+          type: string
+          description: "The key itself, for `Authorization: Bearer`. Shown here and never again."
+
+    User:
+      type: object
+      required: [username, display_name, state, administrator, created_at]
+      additionalProperties: false
+      properties:
+        username: { type: string, description: The name that the user signs in with and signs what they do with. }
+        display_name: { type: string }
+        state:
+          enum: [invited, active, disabled]
+          description: "`invited`: has not chosen a password yet."
+        administrator: { type: boolean, description: Of the organisation. }
+        created_at: { $ref: "#/components/schemas/Time" }
+        last_login_at: { $ref: "#/components/schemas/Time" }
+
+    UserList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/User" }
+
+    NewUser:
+      type: object
+      required: [username]
+      additionalProperties: false
+      properties:
+        username: { type: string, minLength: 1, maxLength: 200 }
+        display_name: { type: string, maxLength: 200 }
+        administrator: { type: boolean }
+
+    UserChange:
+      type: object
+      additionalProperties: false
+      properties:
+        display_name: { type: string, maxLength: 200 }
+        disabled: { type: boolean }
+        administrator: { type: boolean }
+
+    PasswordLink:
+      type: object
+      required: [url, expires_at]
+      additionalProperties: false
+      properties:
+        url:
+          type: string
+          description: >
+            The address that the user opens to choose a password. Whoever
+            has it can choose the password: it is handed over so that only
+            the user sees it.
+        expires_at: { $ref: "#/components/schemas/Time" }
+
+    CreatedUser:
+      type: object
+      required: [user, link]
+      additionalProperties: false
+      properties:
+        user: { $ref: "#/components/schemas/User" }
+        link: { $ref: "#/components/schemas/PasswordLink" }
+
+    Member:
+      type: object
+      required: [username, display_name, role, created_at]
+      additionalProperties: false
+      properties:
+        username: { type: string }
+        display_name: { type: string }
+        role: { enum: [administrator, accountant, clerk, reader] }
+        created_at: { $ref: "#/components/schemas/Time" }
+
+    MemberList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Member" }
+
+    MemberRole:
+      type: object
+      required: [role]
+      additionalProperties: false
+      properties:
+        role: { enum: [administrator, accountant, clerk, reader] }
+
+    NewCompany:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        organisation_number: { type: string, maxLength: 200 }
+        currency: { type: string, description: "ISO 4217; SEK if it is not said." }
+        fiscal_year_start: { type: string, description: "MM-DD; 01-01 if it is not said." }
+        chart: { type: string, description: The id of a chart template; none if it is not said. }
+        language: { enum: [sv, en], description: The language of the company's books; Swedish if it is not said. }
+        timezone: { type: string, description: "E.g. Europe/Stockholm, which it is if it is not said." }
+
+    AuditEntry:
+      type: object
+      required: [id, at, actor, action]
+      additionalProperties: false
+      properties:
+        id: { type: integer, minimum: 1 }
+        at: { $ref: "#/components/schemas/Time" }
+        actor:
+          type: string
+          description: >
+            The user who did it; `cli:NAME` for a command run on the server.
+            Empty for a sign-in that failed with a name that is no user's.
+        action: { type: string, description: "E.g. `login.succeeded`, `user.created`, `member.set`, `key.revoked`." }
+        target_type: { type: string, description: "`user`, `key` or `company`." }
+        target: { type: string }
+        company: { $ref: "#/components/schemas/Id", description: The company that it is about. }
+        detail: { type: object, description: What more there is to say; never a secret. }
+        request_id: { type: string }
+        login: { enum: [browser, key, cli, link], description: How whoever did it had shown who they are. }
+
+    AuditPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/AuditEntry" }
+        next: { type: string }
 
     Session:
       type: object

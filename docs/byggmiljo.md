@@ -105,7 +105,9 @@ det.) Kör raden före varje push.
   `test-gcse-gateway-store` (gtest) provar kontrolldatabasen, `test-gcse-gateway-commands` (Python)
   programmets kommandon, `test-gcse-gateway-proxy` (Python) gatewayen som anropare möter den,
   `test-gcse-gateway-sessions` (Python) inloggning, kaka, utloggning och det som håller andra webbplatser
-  och lösenordsgissare ute, och
+  och lösenordsgissare ute, `test-gcse-gateway-admin` (Python) kontot, användarna, medlemmarna, nya företag
+  och loggen, `test-gcse-gateway-contract` (Python, PyYAML och jsonschema) alla anrop genom gatewayen mot
+  `openapi.yaml`, och
   `test-gcse-gateway-supervisor` (Python) start, omstart och stopp av bokvärdar,
   mot låtsasprogrammet `se/gateway/test/fake-book-host.py` och mot `gcse-server` (och mot PostgreSQL när
   det körs genom `pg-env`). Gatewayen vägrar köra som root; testerna sätter `GCSE_GATEWAY_ALLOW_ROOT=yes` när de

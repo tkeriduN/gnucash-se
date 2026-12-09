@@ -3,6 +3,8 @@
 
 #include "commands.hpp"
 
+#include "admin.hpp"
+
 #include "companies.hpp"
 #include "config.hpp"
 #include "secrets.hpp"
@@ -104,27 +106,6 @@ operator_of_the_server ()
     if (auto entry {::getpwuid (::geteuid ())}; entry && entry->pw_name)
         name = entry->pw_name;
     return {"cli:" + name, "cli", "", ""};
-}
-
-json::object
-user_json (const User& user)
-{
-    json::object out {{"username", user.username},
-                      {"display_name", user.display_name},
-                      {"state", user.state},
-                      {"administrator", user.administrator},
-                      {"created_at", gcse::http::rfc3339 (user.created_at)}};
-    if (user.last_login_at)
-        out["last_login_at"] = gcse::http::rfc3339 (user.last_login_at);
-    return out;
-}
-
-/* The address that the user opens to choose a password. The token is in
- * the fragment, which a browser sends to no server and no server logs. */
-std::string
-link_address (const Config& config, const PasswordLink& link)
-{
-    return config.public_url + "/#set-password=" + link.token;
 }
 
 int

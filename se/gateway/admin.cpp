@@ -1,0 +1,643 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+/** @file admin.cpp
+ *  @brief The gateway's own answers out of its database.
+ */
+
+#include "admin.hpp"
+
+#include <roles.hpp>
+
+#include <algorithm>
+#include <charconv>
+#include <ctime>
+#include <map>
+
+namespace json = boost::json;
+using gcse::http::Request;
+using gcse::http::Response;
+using gcse::http::problem;
+using gcse::http::rfc3339;
+
+namespace gcse::gateway
+{
+
+namespace
+{
+
+/* The status that a failure of the database's is answered with. */
+int
+status_of (const std::string& code)
+{
+    static const std::map<std::string, int> statuses {
+        {"user.not-found", 404},
+        {"user.exists", 409},
+        {"user.last-administrator", 409},
+        {"user.disabled", 409},
+        {"company.not-found", 404},
+        {"member.not-found", 404},
+        {"key.not-found", 404},
+        {"key.limit", 409},
+        {"session.not-found", 404},
+        {"store.failed", 503},
+    };
+    auto found {statuses.find (code)};
+    return found == statuses.end () ? 400 : found->second;
+}
+
+std::string
+lower (std::string text)
+{
+    for (auto& letter : text)
+        if (letter >= 'A' && letter <= 'Z')
+            letter = static_cast<char> (letter - 'A' + 'a');
+    return text;
+}
+
+/* The parts of an address between its slashes. */
+std::vector<std::string>
+parts_of (const std::string& rest)
+{
+    std::vector<std::string> parts;
+    size_t at {1};
+    while (at <= rest.size ())
+    {
+        auto end {rest.find ('/', at)};
+        if (end == std::string::npos)
+            end = rest.size ();
+        parts.push_back (rest.substr (at, end - at));
+        at = end + 1;
+    }
+    return parts;
+}
+
+bool
+is_json (const std::string* type)
+{
+    if (!type)
+        return false;
+    auto kind {lower (type->substr (0, type->find (';')))};
+    while (!kind.empty () && kind.back () == ' ')
+        kind.pop_back ();
+    return kind == "application/json";
+}
+
+/* One request being answered: what was asked, and the answers that are
+ * given the same way everywhere. */
+struct Asked
+{
+    Store& store;
+    const Config& config;
+    const Asker& asker;
+    const Request& request;
+    Outcome outcome;
+
+    Outcome&& refuse (int status, const std::string& code, const std::string& detail,
+                      const std::string& field = "")
+    {
+        outcome.response = problem (status, code, detail, field, asker.request_id);
+        return std::move (outcome);
+    }
+    Outcome&& refuse (const Failure& failure)
+    {
+        return refuse (status_of (failure.code), failure.code, failure.detail,
+                       failure.field);
+    }
+    Outcome&& forbidden ()
+    {
+        return refuse (403, "auth.forbidden", "The caller may not do this.");
+    }
+    Outcome&& not_allowed ()
+    {
+        return refuse (405, "method.not-allowed",
+                       "The address does not take this method.");
+    }
+    Outcome&& nothing ()
+    {
+        return refuse (404, "not-found", "There is nothing at this address.");
+    }
+    Outcome&& give (int status, const json::value& value)
+    {
+        outcome.response.status = status;
+        outcome.response.headers.emplace_back ("Content-Type", "application/json");
+        outcome.response.body = json::serialize (value);
+        return std::move (outcome);
+    }
+    Outcome&& done ()
+    {
+        outcome.response.status = 204;
+        return std::move (outcome);
+    }
+
+    /* The body as an object with no other members than these; nothing,
+     * and the request is to be refused, if it is anything else. */
+    std::optional<json::object> body (std::initializer_list<const char*> members)
+    {
+        if (!is_json (request.header ("content-type")))
+            return std::nullopt;
+        boost::system::error_code unreadable;
+        auto parsed {json::parse (request.body, unreadable)};
+        if (unreadable || !parsed.is_object ())
+            return std::nullopt;
+        for (const auto& member : parsed.as_object ())
+            if (std::none_of (members.begin (), members.end (),
+                              [&member] (const char* name)
+                              { return member.key () == name; }))
+                return std::nullopt;
+        return parsed.as_object ();
+    }
+    Outcome&& unreadable ()
+    {
+        if (!is_json (request.header ("content-type")))
+            return refuse (415, "request.media-type",
+                           "Content-Type: application/json is needed.");
+        return refuse (400, "request.invalid",
+                       "The body is not what this address takes.");
+    }
+};
+
+/* A member of the body that is a text, if it is there. False if it is
+ * there and something else, or longer than it may be. */
+bool
+text_member (const json::object& body, const char* name, std::optional<std::string>& into,
+             size_t longest = 200)
+{
+    auto found {body.if_contains (name)};
+    if (!found)
+        return true;
+    if (!found->is_string () || found->as_string ().size () > longest)
+        return false;
+    into = std::string {found->as_string ()};
+    return true;
+}
+
+bool
+bool_member (const json::object& body, const char* name, std::optional<bool>& into)
+{
+    auto found {body.if_contains (name)};
+    if (!found)
+        return true;
+    if (!found->is_bool ())
+        return false;
+    into = found->as_bool ();
+    return true;
+}
+
+/* "2027-01-31T00:00:00Z" as seconds since 1970; nothing if it is not
+ * that. Only the form that the API itself writes is read. */
+std::optional<int64_t>
+read_moment (const std::string& text)
+{
+    if (text.size () != 20 || text[4] != '-' || text[7] != '-' || text[10] != 'T' ||
+        text[13] != ':' || text[16] != ':' || text[19] != 'Z')
+        return std::nullopt;
+    auto number {[&text] (size_t at, size_t count) -> std::optional<int>
+                 {
+                     int value {0};
+                     auto first {text.data () + at};
+                     auto [end, failure] {std::from_chars (first, first + count, value)};
+                     if (failure != std::errc {} || end != first + count)
+                         return std::nullopt;
+                     return value;
+                 }};
+    auto year {number (0, 4)}, month {number (5, 2)}, day {number (8, 2)};
+    auto hour {number (11, 2)}, minute {number (14, 2)}, second {number (17, 2)};
+    if (!year || !month || !day || !hour || !minute || !second)
+        return std::nullopt;
+    std::tm when {};
+    when.tm_year = *year - 1900;
+    when.tm_mon = *month - 1;
+    when.tm_mday = *day;
+    when.tm_hour = *hour;
+    when.tm_min = *minute;
+    when.tm_sec = *second;
+    auto seconds {::timegm (&when)};
+    /* What timegm made of it is what was written: no 31st of February. */
+    if (seconds < 0 || rfc3339 (seconds) != text)
+        return std::nullopt;
+    return static_cast<int64_t> (seconds);
+}
+
+json::object
+session_json (const Session& session, const std::string& current)
+{
+    json::object out {{"id", session.handle},
+                      {"created_at", rfc3339 (session.created_at)},
+                      {"last_seen_at", rfc3339 (session.last_seen_at)},
+                      {"expires_at", rfc3339 (session.expires_at)},
+                      {"current", session.handle == current}};
+    if (!session.user_agent.empty ())
+        out["user_agent"] = session.user_agent;
+    return out;
+}
+
+json::object
+member_json (const Membership& member)
+{
+    return {{"username", member.username},
+            {"display_name", member.display_name},
+            {"role", member.role},
+            {"created_at", rfc3339 (member.created_at)}};
+}
+
+json::object
+audit_json (const AuditEntry& entry)
+{
+    json::object out {{"id", entry.id},
+                      {"at", rfc3339 (entry.at)},
+                      {"actor", entry.actor},
+                      {"action", entry.action}};
+    if (!entry.target_type.empty ())
+        out["target_type"] = entry.target_type;
+    if (!entry.target.empty ())
+        out["target"] = entry.target;
+    if (!entry.company.empty ())
+        out["company"] = entry.company;
+    boost::system::error_code unreadable;
+    auto detail {json::parse (entry.detail, unreadable)};
+    if (!unreadable && detail.is_object () && !detail.as_object ().empty ())
+        out["detail"] = detail;
+    if (!entry.request_id.empty ())
+        out["request_id"] = entry.request_id;
+    if (!entry.login.empty ())
+        out["login"] = entry.login;
+    return out;
+}
+
+/* --- The asker's own account -------------------------------------------- */
+
+Outcome
+own_sessions (Asked& asked, const std::vector<std::string>& parts)
+{
+    const auto& asker {asked.asker};
+    const auto& method {asked.request.method};
+    /* A key is no session and has nothing to do with them. */
+    if (!asker.browser)
+        return asked.forbidden ();
+    if (parts.size () == 2)
+    {
+        if (method != "GET" && method != "HEAD")
+            return asked.not_allowed ();
+        json::array items;
+        for (const auto& session : asked.store.sessions (asker.user.username))
+            items.push_back (session_json (session, asker.session));
+        return asked.give (200, json::object {{"items", items}});
+    }
+    if (method != "DELETE")
+        return asked.not_allowed ();
+    auto ended {asked.store.end_session_by_handle (asker.user.username, parts[2],
+                                                   asker.actor ())};
+    if (!ended)
+        return asked.refuse (ended.error ());
+    asked.outcome.ended_sessions.push_back (parts[2]);
+    asked.outcome.own_session_ended = parts[2] == asker.session;
+    return asked.done ();
+}
+
+Outcome
+own_keys (Asked& asked, const std::vector<std::string>& parts)
+{
+    const auto& asker {asked.asker};
+    const auto& method {asked.request.method};
+    auto& store {asked.store};
+    if (parts.size () == 2 && (method == "GET" || method == "HEAD"))
+    {
+        json::array items;
+        for (const auto& key : store.api_keys (asker.user.username))
+            items.push_back (api_key_json (key));
+        return asked.give (200, json::object {{"items", items}});
+    }
+    /* A key makes no keys and takes none away: whoever came by one would
+     * otherwise make themselves another that its owner does not know of. */
+    if (!asker.browser)
+        return asked.forbidden ();
+    if (parts.size () == 3)
+    {
+        if (method != "DELETE")
+            return asked.not_allowed ();
+        auto revoked {store.revoke_api_key (asker.user.username, parts[2],
+                                            asker.actor ())};
+        if (!revoked)
+            return asked.refuse (revoked.error ());
+        return asked.done ();
+    }
+    if (method != "POST")
+        return asked.not_allowed ();
+    auto body {asked.body ({"name", "company", "role", "expires_at"})};
+    std::optional<std::string> name, company, role, expires;
+    if (!body || !text_member (*body, "name", name, 100) ||
+        !text_member (*body, "company", company, 32) ||
+        !text_member (*body, "role", role, 32) ||
+        !text_member (*body, "expires_at", expires, 32) || !name)
+        return asked.unreadable ();
+    int64_t expires_at {0};
+    if (expires)
+    {
+        auto moment {read_moment (*expires)};
+        if (!moment)
+            return asked.refuse (400, "key.expiry-invalid",
+                                 "The time is written as 2027-01-31T00:00:00Z.",
+                                 "expires_at");
+        expires_at = *moment;
+    }
+    /* A key is for a company that its owner has a role in; that there is
+     * another company is not theirs to find out this way either. */
+    if (company && !store.member_role (asker.user.username, *company))
+        return asked.refuse (404, "company.not-found", "There is no such company.",
+                             "company");
+    size_t good {0};
+    for (const auto& key : store.api_keys (asker.user.username))
+        if (key.revoked_at == 0)
+            ++good;
+    if (good >= 50)
+        return asked.refuse (409, "key.limit",
+                             "There are fifty keys already. Revoke one first.");
+    auto made {store.create_api_key (asker.user.username, *name,
+                                     company.value_or (""), role.value_or (""),
+                                     expires_at, asker.actor ())};
+    if (!made)
+        return asked.refuse (made.error ());
+    auto out {api_key_json (made->key)};
+    /* The key itself: given here and never again. */
+    out["token"] = made->token;
+    return asked.give (201, out);
+}
+
+/* --- The users ---------------------------------------------------------- */
+
+Outcome
+users (Asked& asked, const std::vector<std::string>& parts)
+{
+    const auto& asker {asked.asker};
+    const auto& method {asked.request.method};
+    auto& store {asked.store};
+    if (!asker.administrator ())
+        return asked.forbidden ();
+    if (parts.size () == 1)
+    {
+        if (method == "GET" || method == "HEAD")
+        {
+            json::array items;
+            for (const auto& user : store.users ())
+                items.push_back (user_json (user));
+            return asked.give (200, json::object {{"items", items}});
+        }
+        if (method != "POST")
+            return asked.not_allowed ();
+        auto body {asked.body ({"username", "display_name", "administrator"})};
+        std::optional<std::string> username, display_name;
+        std::optional<bool> administrator;
+        if (!body || !text_member (*body, "username", username) ||
+            !text_member (*body, "display_name", display_name) ||
+            !bool_member (*body, "administrator", administrator) || !username)
+            return asked.unreadable ();
+        auto made {store.create_user (*username, display_name.value_or (""),
+                                      administrator.value_or (false), asker.actor ())};
+        if (!made)
+            return asked.refuse (made.error ());
+        /* The link is given with the answer, once: whoever adds a user
+         * hands it over, and never sees the password that is chosen. */
+        auto link {store.create_password_link (made->username, asker.actor ())};
+        if (!link)
+            return asked.refuse (link.error ());
+        return asked.give (201, json::object {{"user", user_json (*made)},
+                                              {"link", link_json (asked.config, *link)}});
+    }
+    const auto& username {parts[1]};
+    if (!valid_username (username))
+        return asked.refuse (404, "user.not-found", "There is no such user.");
+    if (parts.size () == 3)
+    {
+        if (parts[2] != "password-link")
+            return asked.nothing ();
+        if (method != "POST")
+            return asked.not_allowed ();
+        auto link {store.create_password_link (username, asker.actor ())};
+        if (!link)
+            return asked.refuse (link.error ());
+        return asked.give (201, link_json (asked.config, *link));
+    }
+    if (method == "GET" || method == "HEAD")
+    {
+        auto user {store.user (username)};
+        if (!user)
+            return asked.refuse (404, "user.not-found", "There is no such user.");
+        return asked.give (200, user_json (*user));
+    }
+    if (method != "PATCH")
+        return asked.not_allowed ();
+    auto body {asked.body ({"display_name", "disabled", "administrator"})};
+    UserChange change;
+    if (!body || !text_member (*body, "display_name", change.display_name) ||
+        !bool_member (*body, "disabled", change.disabled) ||
+        !bool_member (*body, "administrator", change.administrator))
+        return asked.unreadable ();
+    auto changed {store.update_user (username, change, asker.actor ())};
+    if (!changed)
+        return asked.refuse (changed.error ());
+    if (change.disabled && *change.disabled)
+        asked.outcome.shut_out.push_back (username);
+    return asked.give (200, user_json (*changed));
+}
+
+/* --- The members of a company ------------------------------------------- */
+
+Outcome
+members (Asked& asked, const std::vector<std::string>& parts)
+{
+    const auto& asker {asked.asker};
+    const auto& method {asked.request.method};
+    auto& store {asked.store};
+    const auto& company {parts[1]};
+    /* An administrator of the organisation sees to the members of every
+     * company; anyone else has to have a role in it to be told that it
+     * exists, and to be its administrator to see to its members. */
+    auto found {store.company (company)};
+    if (!found || found->state != "active" ||
+        (!asker.administrator () && asker.role.empty ()))
+        return asked.refuse (404, "company.not-found", "There is no such company.");
+    if (!asker.administrator () && asker.role != "administrator")
+        return asked.forbidden ();
+    if (parts.size () == 3)
+    {
+        if (method != "GET" && method != "HEAD")
+            return asked.not_allowed ();
+        json::array items;
+        for (const auto& member : store.members (company))
+            items.push_back (member_json (member));
+        return asked.give (200, json::object {{"items", items}});
+    }
+    const auto& username {parts[3]};
+    if (!valid_username (username))
+        return asked.refuse (404, "user.not-found", "There is no such user.");
+    if (method == "DELETE")
+    {
+        auto removed {store.remove_member (company, username, asker.actor ())};
+        if (!removed)
+            return asked.refuse (removed.error ());
+        asked.outcome.left.push_back ({username, company});
+        return asked.done ();
+    }
+    if (method != "PUT")
+        return asked.not_allowed ();
+    auto body {asked.body ({"role"})};
+    std::optional<std::string> role;
+    if (!body || !text_member (*body, "role", role, 32) || !role)
+        return asked.unreadable ();
+    auto set {store.set_member (company, username, *role, asker.actor ())};
+    if (!set)
+        return asked.refuse (set.error ());
+    return asked.give (200, member_json (*set));
+}
+
+/* --- The log ------------------------------------------------------------ */
+
+Outcome
+audit_log (Asked& asked)
+{
+    const auto& asker {asked.asker};
+    const auto& query {asked.request.query};
+    if (asked.request.method != "GET" && asked.request.method != "HEAD")
+        return asked.not_allowed ();
+    AuditQuery wanted;
+    if (auto company {query.find ("company")}; company != query.end ())
+        wanted.company = company->second;
+    /* All of it is for an administrator of the organisation. What is
+     * about one company is also for that company's administrator. */
+    if (!asker.administrator ())
+    {
+        /* A key that is for one company or one role reads no log. */
+        if (wanted.company.empty () || (!asker.browser && !asker.whole_key))
+            return asked.forbidden ();
+        auto role {asked.store.member_role (asker.user.username, wanted.company)};
+        if (!role)
+            return asked.refuse (404, "company.not-found",
+                                 "There is no such company.", "company");
+        if (*role != "administrator")
+            return asked.forbidden ();
+    }
+    auto number {[&query] (const char* name, int64_t lowest, int64_t highest)
+                     -> std::optional<int64_t>
+                 {
+                     auto found {query.find (name)};
+                     if (found == query.end ())
+                         return 0;
+                     int64_t value {0};
+                     auto first {found->second.data ()};
+                     auto last {first + found->second.size ()};
+                     auto [end, failure] {std::from_chars (first, last, value)};
+                     if (failure != std::errc {} || end != last || value < lowest ||
+                         value > highest)
+                         return std::nullopt;
+                     return value;
+                 }};
+    auto limit {number ("limit", 1, 1000)};
+    auto before {number ("after", 1, INT64_MAX)};
+    if (!limit)
+        return asked.refuse (400, "request.invalid", "The limit is 1 to 1000.", "limit");
+    if (!before)
+        return asked.refuse (400, "cursor.invalid",
+                             "The cursor is not one that this list gave.", "after");
+    wanted.limit = *limit ? static_cast<int> (*limit) : 100;
+    wanted.before = *before;
+    /* One more than is given, to know whether there is more. */
+    ++wanted.limit;
+    auto entries {asked.store.audit_log (wanted)};
+    bool more {entries.size () == static_cast<size_t> (wanted.limit)};
+    if (more)
+        entries.pop_back ();
+    json::array items;
+    for (const auto& entry : entries)
+        items.push_back (audit_json (entry));
+    json::object page {{"items", items}};
+    if (more)
+        page["next"] = std::to_string (entries.back ().id);
+    return asked.give (200, page);
+}
+
+} // namespace
+
+json::object
+user_json (const User& user)
+{
+    json::object out {{"username", user.username},
+                      {"display_name", user.display_name},
+                      {"state", user.state},
+                      {"administrator", user.administrator},
+                      {"created_at", rfc3339 (user.created_at)}};
+    if (user.last_login_at)
+        out["last_login_at"] = rfc3339 (user.last_login_at);
+    return out;
+}
+
+json::object
+api_key_json (const ApiKey& key)
+{
+    json::object out {{"id", key.id},
+                      {"name", key.name},
+                      {"created_at", rfc3339 (key.created_at)},
+                      {"revoked", key.revoked_at != 0}};
+    if (!key.company.empty ())
+        out["company"] = key.company;
+    if (!key.role_cap.empty ())
+        out["role"] = key.role_cap;
+    if (key.expires_at)
+        out["expires_at"] = rfc3339 (key.expires_at);
+    if (key.last_used_at)
+        out["last_used_at"] = rfc3339 (key.last_used_at);
+    return out;
+}
+
+std::string
+link_address (const Config& config, const PasswordLink& link)
+{
+    return config.public_url + "/#set-password=" + link.token;
+}
+
+json::object
+link_json (const Config& config, const PasswordLink& link)
+{
+    return {{"url", link_address (config, link)},
+            {"expires_at", rfc3339 (link.expires_at)}};
+}
+
+bool
+admin_address (const std::string& rest)
+{
+    auto parts {parts_of (rest)};
+    if (parts.empty ())
+        return false;
+    if (parts[0] == "account")
+        return parts.size () >= 2 && parts.size () <= 3 &&
+            (parts[1] == "sessions" || parts[1] == "api-keys");
+    if (parts[0] == "users")
+        return parts.size () <= 3;
+    if (parts[0] == "audit-log")
+        return parts.size () == 1;
+    return parts[0] == "companies" && parts.size () >= 3 && parts.size () <= 4 &&
+        parts[2] == "members";
+}
+
+Outcome
+admin_request (Store& store, const Config& config, const Asker& asker,
+               const Request& request, const std::string& rest)
+{
+    Asked asked {store, config, asker, request, {}};
+    auto parts {parts_of (rest)};
+    if (!admin_address (rest))
+        return asked.nothing ();
+    for (const auto& part : parts)
+        if (part.empty ())
+            return asked.nothing ();
+    if (parts[0] == "account")
+        return parts[1] == "sessions" ? own_sessions (asked, parts)
+                                      : own_keys (asked, parts);
+    if (parts[0] == "users")
+        return users (asked, parts);
+    if (parts[0] == "audit-log")
+        return audit_log (asked);
+    return members (asked, parts);
+}
+
+} // namespace gcse::gateway
