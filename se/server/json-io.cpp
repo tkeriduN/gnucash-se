@@ -3,6 +3,8 @@
 
 #include "json-io.hpp"
 
+#include <http-message.hpp>
+
 #include <cstdio>
 #include <ctime>
 #include <set>
@@ -208,17 +210,6 @@ read (const std::string& body, Fill&& fill)
 }
 
 } // namespace
-
-std::string
-rfc3339 (int64_t seconds)
-{
-    auto time {static_cast<std::time_t> (seconds)};
-    std::tm parts {};
-    gmtime_r (&time, &parts);
-    char buffer[32];
-    std::strftime (buffer, sizeof buffer, "%Y-%m-%dT%H:%M:%SZ", &parts);
-    return buffer;
-}
 
 /* --- Out -------------------------------------------------------------- */
 

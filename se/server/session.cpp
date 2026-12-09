@@ -3,40 +3,11 @@
 
 #include "session.hpp"
 
-#include <sys/random.h>
-
 #include <algorithm>
 #include <cstdio>
 
 namespace gcse::http
 {
-
-std::string
-secret_hex (size_t bytes)
-{
-    std::vector<unsigned char> buffer (bytes);
-    if (::getrandom (buffer.data (), buffer.size (), 0) !=
-        static_cast<ssize_t> (buffer.size ()))
-        return "";
-    std::string text;
-    char pair[3];
-    for (auto byte : buffer)
-    {
-        std::snprintf (pair, sizeof pair, "%02x", byte);
-        text += pair;
-    }
-    return text;
-}
-
-bool
-same_secret (const std::string& given, const std::string& expected)
-{
-    unsigned char difference = given.size () == expected.size () ? 0 : 1;
-    for (size_t i = 0; i < expected.size (); ++i)
-        difference |= static_cast<unsigned char> (
-            (i < given.size () ? given[i] : 0) ^ expected[i]);
-    return difference == 0 && !expected.empty ();
-}
 
 Sessions::Sessions (Clock clock)
     : m_clock {clock ? std::move (clock)

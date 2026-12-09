@@ -89,7 +89,7 @@ jobs:
         run: |
           cd build
           ninja
-          ninja test-backend-dbi test-gnc-se test-gcse-core test-gcse-http
+          ninja test-backend-dbi test-gnc-se test-gcse-common test-gcse-core test-gcse-http
       - name: Test with PostgreSQL
         run: |
           cd build
@@ -128,7 +128,7 @@ jobs:
         run: |
           cd build
           ninja
-          ninja test-gnc-se test-gcse-core test-gcse-http
+          ninja test-gnc-se test-gcse-common test-gcse-core test-gcse-http
       - name: Test
         run: |
           cd build

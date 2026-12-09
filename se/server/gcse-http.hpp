@@ -7,13 +7,17 @@
  *  status code for each error, preconditions and repeated requests.
  *
  *  Nothing here knows about Boost.Beast or a network, so all of it is
- *  tested by calling it. Design: docs/design/08-bokvard-och-api.md.
+ *  tested by calling it. What a request and an answer are, and the roles,
+ *  are shared with the gateway and come from se/common. Design: docs/design/08-bokvard-och-api.md.
  */
 
 #ifndef GCSE_HTTP_HPP
 #define GCSE_HTTP_HPP
 
 #include <gcse-core.hpp>
+
+#include <http-message.hpp>
+#include <roles.hpp>
 
 #include "session.hpp"
 
@@ -32,73 +36,10 @@
 namespace gcse::http
 {
 
-/** A request as the transport hands it over. */
-struct Request
-{
-    std::string method;                        ///< "GET", "POST", ...
-    std::string path;                          ///< Without the query.
-    std::map<std::string, std::string> query;  ///< Decoded.
-    std::map<std::string, std::string> headers; ///< Names in lower case.
-    std::string body;
-    bool local_socket = false; ///< It came over the Unix socket.
-
-    /** The header, or nullptr. @a name is in lower case. */
-    const std::string* header (const std::string& name) const;
-};
-
 class StaticFiles;
 class Catalog;
 
-struct Response
-{
-    int status = 200;
-    std::vector<std::pair<std::string, std::string>> headers;
-    std::string body;
-    /** The resources that the request changed, relative to the company:
-     *  "vouchers/ID", "lock". For the stream of events; not sent. */
-    std::vector<std::string> changed;
-    /** The request asks for the stream of events; the transport takes
-     *  over from here. */
-    bool event_stream = false;
-    /** The answer to HEAD: the length that the body would have had. */
-    std::optional<size_t> content_length;
-};
-
 /* --- Who the caller is and what they may do --------------------------- */
-
-enum class Role
-{
-    Administrator,
-    Accountant, ///< "Redovisare".
-    Clerk,      ///< "Registrerare".
-    Reader,     ///< "Läsare".
-};
-
-enum class Permission
-{
-    None, ///< Needs no login: the server's own information.
-    CompanyRead,
-    CompanyWrite,
-    AccountsRead,
-    AccountsWrite,
-    VouchersRead,
-    VouchersWrite,
-    TemplatesWrite, ///< Voucher templates; they are read with VouchersRead.
-    PostingLock,
-    PostingCorrect,
-    FiscalYearsRead,
-    FiscalYearsWrite,
-    HistoryRead,
-    BooksVerify,
-    ReportsRead,
-    EventsRead,
-    Session, ///< Asking who one is; every role, once logged in.
-};
-
-std::optional<Role> parse_role (const std::string& name);
-const char* role_name (Role role);
-const char* permission_name (Permission permission);
-bool role_has (Role role, Permission permission);
 
 /** How the caller showed who they are. The three are never mixed in
  *  one request. */
@@ -268,20 +209,7 @@ private:
 
 /** A problem answer (RFC 9457) with the status that the code maps to. */
 Response problem (const gcse::Error& error, const std::string& request_id = "");
-Response problem (int status, const std::string& code, const std::string& detail,
-                  const std::string& field = "",
-                  const std::string& request_id = "");
 int status_for (const gcse::Error& error);
-
-/** For the transport, which makes some answers of its own: what every
- *  answer carries, and the answer to HEAD made of the answer to GET. */
-void finish_response (Response& response, const std::string& request_id);
-void drop_body (Response& response);
-
-/** Percent-decoding and the splitting of a query; for the transport. */
-std::optional<std::string> url_decode (const std::string& text);
-std::optional<std::map<std::string, std::string>>
-parse_query (const std::string& query);
 
 } // namespace gcse::http
 
