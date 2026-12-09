@@ -182,6 +182,9 @@ export async function signIn(page: Page, gateway: Gateway, username: string) {
 	await page.getByLabel('Användarnamn').fill(username);
 	await page.getByLabel('Lösenord', { exact: true }).fill(gateway.passwords.get(username)!);
 	await page.getByRole('button', { name: 'Logga in' }).click();
+	// Signed in when the form is gone: what a test does next (another
+	// address, say) must not get ahead of the answer.
+	await expect(page.getByRole('button', { name: 'Logga in' })).toHaveCount(0);
 }
 
 /**

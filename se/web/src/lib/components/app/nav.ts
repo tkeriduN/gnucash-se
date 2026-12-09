@@ -15,6 +15,7 @@ import LockIcon from '@lucide/svelte/icons/lock';
 import ScaleIcon from '@lucide/svelte/icons/scale';
 import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 import SettingsIcon from '@lucide/svelte/icons/settings';
+import UsersIcon from '@lucide/svelte/icons/users';
 import type { Component } from 'svelte';
 import { resolve } from '$app/paths';
 import type { Messages } from '#lib/i18n/index.svelte.js';
@@ -147,6 +148,15 @@ export function destinations(company: string): Destination[] {
 			href: resolve('/c/[company]/settings', { company }),
 			icon: SettingsIcon,
 			permission: 'company.read'
+		},
+		{
+			// Only behind the gateway is there a permission of this name.
+			id: 'members',
+			group: 'system',
+			label: (t) => t.desk.members,
+			href: resolve('/c/[company]/members', { company }),
+			icon: UsersIcon,
+			permission: 'members.manage'
 		}
 	];
 }

@@ -622,6 +622,35 @@ Före frågan om merge körs också en säkerhetsgranskning över gatewaykoden.
   andra gång), och en session som avslutas av ett nytt lösenord. Kakans egenskaper läses i webbläsaren.
   Alla sidor går genom axe. De 56 äldre testerna kör oförändrade mot en ensam bokvärd; tillsammans 61.
 
+### 10.2 Som byggt (`feat/web-admin`)
+
+- **Sidorna utanför företagen** ligger i ruttgruppen `routes/(desk)` med en gemensam ram (`+layout.svelte`):
+  en rad med Företag, Mitt konto och, för organisationens administratör, Användare, Alla företag och Logg
+  (`desk-nav.ts`, filtrerad på servernivåns rättigheter). Företagsväljaren (`/`) ligger i samma ram. Inne i
+  ett företag nås samma sidor från användarmenyn. Mot en ensam bokvärd visas inga av länkarna.
+- **Mitt konto** (`/account`): lösenordsbyte (svaret ger den nya sessionen, `session.renew()`; ett dolt
+  användarnamnsfält hjälper lösenordshanteraren), inloggade webbläsare med "Den här" och utloggning av de
+  andra, och API-nycklar: en ny nyckel (namn, företag, högsta roll, sista dag) visas en gång i dialogen med
+  en kopieringsknapp (`secret-once.svelte`) och finns sedan inte kvar på sidan.
+- **Användare** (`/admin/users`): lägg till (länken visas en gång), byt namn, ny länk, stäng av och släpp in,
+  ge och ta administratörsrollen. Serverns nej (sista administratören) visas som besked.
+- **Alla företag** (`/admin/companies`): nytt anropsvillkor `GET /companies?all=true` (bara gatewayen, bara
+  organisationens administratör) ger alla företag; de som administratören saknar roll i kommer utan `role`
+  och med enbart `members.manage`. Nytt företag skapas med kontoplansmall och språk, med en
+  `Idempotency-Key` per öppnad dialog; listan läser om sig tills företaget är inläst. Medlemmar i vilket
+  företag som helst nås härifrån (`/admin/companies/[company]`).
+- **Medlemmar** (`members-panel.svelte`, också på `/c/[company]/members` för företagets administratör, med
+  menyraden Medlemmar under System): roll byts direkt i listan, användare läggs till på exakt användarnamn
+  och tas bort; under listan visas det loggen har om företaget.
+- **Logg** (`/admin/log`): senaste först, filter per företag, "Visa fler" med `after`. Åtgärderna har text på
+  båda språken (`desk.logActions`); ett användarnamn som inte finns visas som okänt.
+- **Tester:** `tests/e2e/admin.spec.ts` (fem scenarier mot en riktig gateway): nyckel som skapas, används
+  och återkallas, utloggning av en annan webbläsare, lösenordsbyte med fel och rätt lösenord och fortsatt
+  session; ny användare som väljer lösenord med länken, stängs av och släpps in, och sista administratören;
+  nytt företag med BAS 2026 (1 280 konton) och medlemmar i ett företag utan egen roll; företagets
+  administratör som sköter sina medlemmar men inte andras; loggen för organisationen och per företag.
+  Alla sidor går genom axe. Tillsammans 66 Playwright-tester.
+
 ## 11. Bygge och CI
 
 - Gatewayen byggs bara där libsodium, SQLite och libpq finns. De ärvda arbetsflödena från GnuCash installerar
