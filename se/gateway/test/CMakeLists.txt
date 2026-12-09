@@ -42,6 +42,15 @@ if (Python3_Interpreter_FOUND)
     set_tests_properties (test-gcse-gateway-proxy PROPERTIES
       ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
       TIMEOUT 600)
+
+    # The gateway as a browser meets it: choosing a password, signing in
+    # and out, and what keeps other sites and guessers out.
+    add_test (NAME test-gcse-gateway-sessions
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-sessions.py
+              $<TARGET_FILE:gcse-gateway> $<TARGET_FILE:gcse-server>)
+    set_tests_properties (test-gcse-gateway-sessions PROPERTIES
+      ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
+      TIMEOUT 900)
   endif()
 endif()
 

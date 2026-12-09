@@ -168,6 +168,29 @@ paths:
         "204": { description: The session is ended. }
         default: { $ref: "#/components/responses/Problem" }
 
+  /password-link:
+    post:
+      tags: [session]
+      operationId: usePasswordLink
+      summary: Choose a password with a link
+      x-gcse-served-by: [gateway]
+      description: >
+        A new user, and one who has forgotten their password, is given a
+        link by an administrator. It is good once, for three days, and only
+        until a newer one is made. The token is the part of the link after
+        `#set-password=`, which a browser sends to no server by itself.
+        Whatever the user was signed in with before is signed out; the new
+        password is then signed in with as usual.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordChoice" }
+      responses:
+        "204": { description: The password is stored. }
+        default: { $ref: "#/components/responses/Problem" }
+
   /companies:
     get:
       tags: [company]
@@ -1167,6 +1190,16 @@ components:
       properties:
         username: { type: string, minLength: 1, maxLength: 64 }
         password: { type: string, minLength: 1, maxLength: 1024 }
+
+    PasswordChoice:
+      type: object
+      required: [token, password]
+      additionalProperties: false
+      properties:
+        token: { type: string, minLength: 1, maxLength: 4096 }
+        password:
+          type: string
+          description: At least 12 characters and at most 1024 bytes.
 
     Session:
       type: object

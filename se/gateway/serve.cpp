@@ -156,6 +156,7 @@ command_serve (int argc, char** argv)
     if (!address)
         return stopped_by ({"listen.failed", address.error (), ""}, exit_listen);
     front_settings.listen_authority = *address;
+    front_settings.csrf_key = store.secret ("csrf");
     /* The control database has a thread of its own: the network thread
      * never waits for the disk. */
     StoreThread store_thread {store, net};

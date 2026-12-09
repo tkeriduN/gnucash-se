@@ -7,12 +7,14 @@
 
 #include "front.hpp"
 
+#include "logins.hpp"
 #include "secrets.hpp"
 
 #include <http-message.hpp>
 #include <log.hpp>
 #include <roles.hpp>
 
+#include <boost/asio/steady_timer.hpp>
 #include <boost/json.hpp>
 
 #include <algorithm>
@@ -45,13 +47,17 @@ const std::string api_root {"/api/v1"};
 struct Caller
 {
     User user;
-    std::optional<ApiKey> key; ///< Set if a key let them in.
+    std::optional<ApiKey> key;       ///< Set if a key let them in.
+    std::optional<Session> session;  ///< Set if a browser's cookie did.
+    std::string cookie;              ///< The value of that cookie.
 };
 
 /* What the control database is asked about a request, in one go. */
 struct Known
 {
     std::optional<Caller> caller;
+    /** The request came with a cookie that is no session (any more). */
+    bool session_ended = false;
     /** The company that the request is for, as the caller reaches it;
      *  nothing if they do not. */
     std::optional<Reach> company;
@@ -151,6 +157,56 @@ const std::vector<std::pair<const char*, const char*>> request_headers {
     {"idempotency-key", "Idempotency-Key"},
     {"last-event-id", "Last-Event-ID"}};
 
+bool
+is_json (const std::string* type)
+{
+    if (!type)
+        return false;
+    auto kind {lower (type->substr (0, type->find (';')))};
+    while (!kind.empty () && kind.back () == ' ')
+        kind.pop_back ();
+    return kind == "application/json";
+}
+
+/* The body of a request as an object with exactly these texts in it, each
+ * of 1 to its longest in bytes; nothing if it is anything else. */
+std::optional<std::map<std::string, std::string>>
+read_texts (const std::string& body,
+            const std::vector<std::pair<const char*, size_t>>& wanted)
+{
+    boost::system::error_code unreadable;
+    auto parsed {json::parse (body, unreadable)};
+    if (unreadable || !parsed.is_object () ||
+        parsed.as_object ().size () != wanted.size ())
+        return std::nullopt;
+    std::map<std::string, std::string> texts;
+    for (const auto& [name, longest] : wanted)
+    {
+        auto value {parsed.as_object ().if_contains (name)};
+        if (!value || !value->is_string () || value->as_string ().empty () ||
+            value->as_string ().size () > longest)
+            return std::nullopt;
+        texts[name] = std::string {value->as_string ()};
+    }
+    return texts;
+}
+
+/* A session that was just begun, and whose it is. */
+struct LetIn
+{
+    NewSession made;
+    User user;
+};
+
+/* How the password of a login was judged, off the network thread. */
+struct Judged
+{
+    bool right = false;
+    /** The same password stored with the cost of today, if the stored
+     *  form is of an older one. */
+    std::optional<std::string> stored_anew;
+};
+
 } // namespace
 
 struct Front::Impl : std::enable_shared_from_this<Front::Impl>
@@ -160,6 +216,15 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
     {
         public_authority = settings.config.public_url.substr (
             settings.config.public_url.find ("://") + 3);
+        /* A cookie whose name begins with __Host- is taken by a browser
+         * only over TLS, for this host alone and for all of its paths: no
+         * other site on a neighbouring name can plant one. Without TLS
+         * (this machine itself) the port is in the name, since cookies do
+         * not tell ports apart. */
+        port = settings.listen_authority.substr (settings.listen_authority.rfind (':'));
+        cookie_name = settings.config.secure ()
+            ? std::string {"__Host-gcse_session"}
+            : "gcse_session_" + port.substr (1);
         boost::system::error_code unreadable;
         auto parsed {json::parse (settings.catalog, unreadable)};
         if (!unreadable && parsed.is_object ())
@@ -171,13 +236,27 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
     StoreThread& store;
     Supervisor& supervisor;
     std::string public_authority;
+    std::string port; ///< ":PORT", as it is listened on.
+    std::string cookie_name;
     json::object catalog;
     bool stopping = false;
+
+    /* A stream of events that is open, and what it was opened with. */
+    struct Open
+    {
+        Listening listening;
+        std::shared_ptr<Exchange> exchange;
+    };
 
     /* Touched on the network thread only. */
     std::map<std::string, size_t> in_flight; ///< Requests, by company.
     std::map<std::string, size_t> streaming; ///< Streams, by company.
-    std::set<std::shared_ptr<UpstreamStream>> streams;
+    std::map<std::string, size_t> listening; ///< Streams, by session.
+    std::map<std::shared_ptr<UpstreamStream>, Open> streams;
+    Throttle throttle;
+    Hashers hashers {net};
+    asio::steady_timer sweep_timer {net};
+    bool sweeping = false;
 
     /* One request, from when it is read until it is answered. */
     struct Turn
@@ -204,10 +283,64 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
     {
         auto response {problem (status, code, detail, "", turn->note.request_id)};
         if (retry_after)
-            for (auto& [name, value] : response.headers)
-                if (name == "Retry-After")
-                    value = std::to_string (retry_after);
+        {
+            std::erase_if (response.headers, [] (const auto& header)
+                           { return header.first == "Retry-After"; });
+            response.headers.emplace_back ("Retry-After", std::to_string (retry_after));
+        }
         answer (turn, std::move (response));
+    }
+
+    void refuse (const TurnPtr& turn, const Failure& failure, int status)
+    {
+        answer (turn, problem (status, failure.code, failure.detail, failure.field,
+                               turn->note.request_id));
+    }
+
+    /* --- The cookie ---------------------------------------------------- */
+
+    /* Not for scripts to read, not sent along from other sites. Without
+     * Max-Age it ends with the browser; the session itself ends on the
+     * server. An empty value asks the browser to forget it. */
+    std::string session_cookie (const std::string& value) const
+    {
+        return cookie_name + "=" + value + "; Path=/" +
+            (settings.config.secure () ? "; Secure" : "") +
+            "; HttpOnly; SameSite=Strict" + (value.empty () ? "; Max-Age=0" : "");
+    }
+
+    /* The value that a page of the server's own sends with every change:
+     * derived from the cookie with a key that only the gateway has, so
+     * that nothing is stored and no other site can come by it. */
+    std::string csrf_of (const std::string& cookie) const
+    {
+        return keyed_hash (settings.csrf_key, cookie);
+    }
+
+    /* A browser sends a cookie with whatever a page asks of this address,
+     * also a page of another site. What changes something, or signs in,
+     * has to come from the server's own page: a browser says where a
+     * request comes from, and another origin was refused already. */
+    bool from_own_page (const Request& request) const
+    {
+        auto site {request.header ("sec-fetch-site")};
+        return request.header ("origin") && (!site || *site == "same-origin");
+    }
+
+    json::object session_json (const Caller& caller) const
+    {
+        json::object session {{"user", caller.user.username},
+                              {"display_name", caller.user.display_name},
+                              {"login", caller.session ? "browser" : "token"},
+                              {"permissions", server_permissions (caller)}};
+        if (caller.session)
+            session["csrf_token"] = csrf_of (caller.cookie);
+        return session;
+    }
+
+    Actor actor (const TurnPtr& turn, const std::string& name, const char* login) const
+    {
+        return Actor {name, login, turn->note.request_id, ""};
     }
 
     /* --- A request ----------------------------------------------------- */
@@ -240,8 +373,6 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         /* Addressed to this server, by one of its two names: the one that
          * users open and the one it listens on. */
         auto host {request.header ("host")};
-        auto port {settings.listen_authority.substr (
-            settings.listen_authority.rfind (':'))};
         if (!host || (*host != public_authority && *host != settings.listen_authority &&
                       *host != "localhost" + port))
             return refuse (turn, 400, "request.host",
@@ -324,38 +455,79 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                                "There is no such company.");
         }
 
-        std::string token;
-        if (auto authorization {request.header ("authorization")})
+        /* Signing in and choosing a password: for one who is nobody yet.
+         * A cookie that comes along is not looked at. */
+        if (rest == "/session" && request.method == "POST")
+            return sign_in (turn);
+        if (rest == "/session" && !reads && request.method != "DELETE")
+            return refuse (turn, 405, "method.not-allowed",
+                           "A session is begun, read and ended.");
+        if (rest == "/password-link")
         {
+            if (request.method != "POST")
+                return refuse (turn, 405, "method.not-allowed",
+                               "A link is used, and nothing else.");
+            return choose_password (turn);
+        }
+
+        /* Who is it? One way of saying so in each request. */
+        std::string token;
+        auto authorization {request.header ("authorization")};
+        auto cookie {gcse::http::cookie_value (request, cookie_name)};
+        if (authorization)
+        {
+            if (cookie)
+                return refuse (turn, 400, "request.invalid",
+                               "A key and a session cookie in one request are not "
+                               "taken.");
             const std::string scheme {"Bearer "};
             if (authorization->rfind (scheme, 0) == 0)
                 token = authorization->substr (scheme.size ());
+            if (token.empty ())
+                return refuse (turn, 401, "auth.required",
+                               "The request does not say who it is from.");
         }
-        if (token.empty ())
+        else if (!cookie)
             return refuse (turn, 401, "auth.required",
                            "The request does not say who it is from.");
 
         bool list {rest == "/companies"};
         store.ask (
-            [token, company, list] (Store& database)
+            [token, cookie, company, list] (Store& database)
             {
                 Known known;
-                auto holder {database.api_key_holder (token)};
-                if (!holder)
-                    return known;
-                known.caller = Caller {holder->user, holder->key};
-                const auto& key {holder->key};
+                std::optional<ApiKey> key;
+                if (cookie)
+                {
+                    auto holder {database.session_holder (*cookie)};
+                    if (!holder)
+                    {
+                        known.session_ended = true;
+                        return known;
+                    }
+                    known.caller = Caller {holder->user, std::nullopt,
+                                           holder->session, *cookie};
+                }
+                else
+                {
+                    auto holder {database.api_key_holder (token)};
+                    if (!holder)
+                        return known;
+                    known.caller = Caller {holder->user, holder->key, std::nullopt, ""};
+                    key = holder->key;
+                }
+                const auto& username {known.caller->user.username};
                 /* A key that is for one company reaches no other. */
                 auto within {[&key] (const std::string& id)
-                             { return key.company.empty () || key.company == id; }};
+                             { return !key || key->company.empty () ||
+                                   key->company == id; }};
                 if (!company.empty () && within (company))
                     if (auto found {database.company (company)};
                         found && found->state == "active")
-                        if (auto role {database.member_role (holder->user.username,
-                                                             company)})
+                        if (auto role {database.member_role (username, company)})
                             known.company = Reach {*found, *role};
                 if (list)
-                    for (auto& reach : database.companies_of (holder->user.username))
+                    for (auto& reach : database.companies_of (username))
                         if (within (reach.company.id) &&
                             reach.company.state == "active")
                             known.companies.push_back (std::move (reach));
@@ -367,11 +539,303 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                 if (!known)
                     return self->refuse (turn, 503, "server.unavailable",
                                          "The server cannot answer right now.");
+                if (known->session_ended)
+                {
+                    /* The browser is asked to forget what is no session. */
+                    auto response {problem (401, "session.ended",
+                                            "The session has ended.", "",
+                                            turn->note.request_id)};
+                    response.headers.emplace_back ("Set-Cookie",
+                                                   self->session_cookie (""));
+                    return self->answer (turn, std::move (response));
+                }
                 if (!known->caller)
                     return self->refuse (turn, 401, "auth.required",
                                          "The request does not say who it is from.");
                 turn->note.user = known->caller->user.username;
+                if (known->caller->session && !reads)
+                {
+                    const auto& request {turn->exchange->request ()};
+                    if (!self->from_own_page (request))
+                        return self->refuse (turn, 403, "request.origin",
+                                             "A change from a browser comes from "
+                                             "the server's own page.");
+                    auto csrf {request.header ("x-gcse-csrf")};
+                    if (!csrf ||
+                        !same_secret (*csrf, self->csrf_of (known->caller->cookie)))
+                        return self->refuse (turn, 403, "session.csrf",
+                                             "X-GCSE-CSRF with the session's value "
+                                             "is needed.");
+                }
                 self->known (turn, *known, rest, company, reads);
+            });
+    }
+
+    /* --- Signing in ---------------------------------------------------- */
+
+    /* What signs in or chooses a password is JSON from the server's own
+     * page. False if it is not, and then it has been answered. */
+    bool from_a_form (const TurnPtr& turn)
+    {
+        const auto& request {turn->exchange->request ()};
+        if (!from_own_page (request))
+        {
+            refuse (turn, 403, "request.origin",
+                    "A browser says where its request comes from, and this one "
+                    "is not from the server's own page.");
+            return false;
+        }
+        if (!is_json (request.header ("content-type")))
+        {
+            refuse (turn, 415, "request.media-type",
+                    "Content-Type: application/json is needed.");
+            return false;
+        }
+        return true;
+    }
+
+    void sign_in (const TurnPtr& turn)
+    {
+        if (!from_a_form (turn))
+            return;
+        const auto& request {turn->exchange->request ()};
+        /* A one-time code is how a book host that is run on its own signs
+         * a browser in. */
+        if (read_texts (request.body, {{"code", 128}}))
+            return refuse (turn, 404, "session.unavailable",
+                           "Here a browser signs in with a user name and a "
+                           "password, not with a one-time code.");
+        auto texts {read_texts (request.body, {{"username", 64},
+                                               {"password", longest_password}})};
+        if (!texts)
+            return refuse (turn, 400, "request.invalid",
+                           "A user name and a password are needed, and nothing "
+                           "else.");
+        auto name {lower ((*texts)["username"])};
+        auto password {std::make_shared<std::string> (std::move ((*texts)["password"]))};
+
+        /* Before anything is looked up or computed: a name that has been
+         * guessed at too often waits, whether or not it is a user's. */
+        int64_t wait {0};
+        if (!throttle.admit (name, wait))
+            return refuse (turn, 429, "auth.throttled",
+                           "Too many tries to log in have failed. Wait a while.",
+                           static_cast<int> (wait));
+
+        auto user_agent {request.header ("user-agent")};
+        std::string agent {user_agent ? *user_agent : std::string {}};
+        store.ask (
+            [name] (Store& database) { return database.credentials (name); },
+            [self = shared_from_this (), turn, name, password,
+             agent] (std::optional<Store::Credentials> found)
+            {
+                if (!found)
+                {
+                    self->throttle.dropped (name);
+                    forget (*password);
+                    return self->refuse (turn, 503, "server.unavailable",
+                                         "The server cannot answer right now.");
+                }
+                self->judge (turn, name, password, agent, *found);
+            });
+    }
+
+    void judge (const TurnPtr& turn, const std::string& name,
+                const std::shared_ptr<std::string>& password, const std::string& agent,
+                const Store::Credentials& found)
+    {
+        /* The password is computed whoever it is said to be: a name that
+         * is no user's, a user who has not chosen a password and one who
+         * is shut out all cost what a wrong password costs, and are
+         * answered as one. */
+        bool asked {hashers.ask (
+            [stored = found.hash, password]
+            {
+                Judged judged;
+                if (stored)
+                {
+                    judged.right = verify_password (*stored, *password);
+                    if (judged.right && password_needs_rehash (*stored))
+                        judged.stored_anew = hash_password (*password);
+                }
+                else
+                    spend_a_verification (*password);
+                forget (*password);
+                return judged;
+            },
+            [self = shared_from_this (), turn, name, agent,
+             exists = found.exists] (Judged judged)
+            {
+                if (!judged.right)
+                    return self->turned_away (turn, name, exists);
+                self->let_in (turn, name, agent, std::move (judged.stored_anew));
+            })};
+        if (!asked)
+        {
+            /* Too many are being computed already. Nothing is held
+             * against the name: it was never judged. */
+            throttle.dropped (name);
+            forget (*password);
+            refuse (turn, 503, "auth.busy",
+                    "Too many are logging in right now. Try again in a moment.", 1);
+        }
+    }
+
+    void turned_away (const TurnPtr& turn, const std::string& name, bool exists)
+    {
+        auto shut_out_for {throttle.failed (name)};
+        /* Answered when it is in the log, and whether or not it got
+         * there. */
+        store.ask (
+            [name, exists, shut_out_for,
+             by = actor (turn, "", "browser")] (Store& database)
+            {
+                database.login_failed (exists ? name : "", shut_out_for, by);
+                return true;
+            },
+            [self = shared_from_this (), turn] (std::optional<bool>)
+            {
+                self->refuse (turn, 401, "auth.credentials-invalid",
+                              "The user name or the password is not right.");
+            });
+    }
+
+    void let_in (const TurnPtr& turn, const std::string& name, const std::string& agent,
+                 std::optional<std::string> stored_anew)
+    {
+        store.ask (
+            [name, agent, stored_anew = std::move (stored_anew),
+             by = actor (turn, name, "browser")] (Store& database) -> Result<LetIn>
+            {
+                if (stored_anew)
+                    database.rehash_password (name, *stored_anew);
+                auto made {database.create_session (name, agent, by)};
+                if (!made)
+                    return std::unexpected (made.error ());
+                auto user {database.user (name)};
+                if (!user)
+                    return std::unexpected (Failure {"auth.credentials-invalid", "", ""});
+                return LetIn {std::move (*made), std::move (*user)};
+            },
+            [self = shared_from_this (), turn, name] (std::optional<Result<LetIn>> in)
+            {
+                if (!in)
+                {
+                    self->throttle.dropped (name);
+                    return self->refuse (turn, 503, "server.unavailable",
+                                         "The server cannot answer right now.");
+                }
+                /* Shut out between the two questions. */
+                if (!*in)
+                    return self->turned_away (turn, name, true);
+                self->throttle.succeeded (name);
+                turn->note.user = name;
+                const auto& made {(*in)->made};
+                Caller caller {(*in)->user, std::nullopt, made.session, made.token};
+                auto response {json_response (201, self->session_json (caller))};
+                response.headers.emplace_back ("Set-Cookie",
+                                               self->session_cookie (made.token));
+                self->answer (turn, std::move (response));
+            });
+    }
+
+    /* --- Choosing a password with a link ------------------------------- */
+
+    void choose_password (const TurnPtr& turn)
+    {
+        if (!from_a_form (turn))
+            return;
+        const auto& request {turn->exchange->request ()};
+        /* The password may be anything at all here, so that what is wrong
+         * with it can be said. */
+        auto texts {read_texts (request.body, {{"token", 4096},
+                                               {"password", 1024 * 1024}})};
+        if (!texts)
+            return refuse (turn, 400, "request.invalid",
+                           "The token of the link and a password are needed, and "
+                           "nothing else.");
+        auto token {(*texts)["token"]};
+        auto password {std::make_shared<std::string> (std::move ((*texts)["password"]))};
+        if (!password_is_taken (*password))
+        {
+            forget (*password);
+            return answer (turn, problem (400, "password.unacceptable",
+                                          "A password is at least " +
+                                              std::to_string (shortest_password) +
+                                              " characters, and at most " +
+                                              std::to_string (longest_password) +
+                                              " bytes.",
+                                          "password", turn->note.request_id));
+        }
+        /* Whether the link is good is asked first: the password takes its
+         * time to compute, and only one who holds a link gets to ask for
+         * that. */
+        store.ask (
+            [token] (Store& database) { return database.password_link_user (token); },
+            [self = shared_from_this (), turn, token,
+             password] (std::optional<std::optional<std::string>> whose)
+            {
+                if (!whose)
+                {
+                    forget (*password);
+                    return self->refuse (turn, 503, "server.unavailable",
+                                         "The server cannot answer right now.");
+                }
+                if (!*whose)
+                {
+                    forget (*password);
+                    return self->refuse (turn, 404, "link.invalid",
+                                         "The link is not one that can be used "
+                                         "(any more).");
+                }
+                bool asked {self->hashers.ask (
+                    [password]
+                    {
+                        auto hash {hash_password (*password)};
+                        forget (*password);
+                        return hash;
+                    },
+                    [self, turn, token] (std::optional<std::string> hash)
+                    {
+                        if (!hash)
+                            return self->refuse (turn, 503, "server.unavailable",
+                                                 "The server cannot answer right "
+                                                 "now.");
+                        self->store_password (turn, token, *hash);
+                    })};
+                if (!asked)
+                {
+                    forget (*password);
+                    self->refuse (turn, 503, "auth.busy",
+                                  "Too many are logging in right now. Try again in "
+                                  "a moment.",
+                                  1);
+                }
+            });
+    }
+
+    void store_password (const TurnPtr& turn, const std::string& token,
+                         const std::string& hash)
+    {
+        store.ask (
+            [token, hash, by = actor (turn, "", "link")] (Store& database)
+            { return database.use_password_link (token, hash, by); },
+            [self = shared_from_this (), turn] (
+                std::optional<Result<std::string>> used)
+            {
+                if (!used)
+                    return self->refuse (turn, 503, "server.unavailable",
+                                         "The server cannot answer right now.");
+                if (!*used)
+                    return self->refuse (turn, used->error (), 404);
+                /* Whatever the old password let in is let in no more; the
+                 * new one is not signed in with here. */
+                turn->note.user = **used;
+                self->end_streams ([&] (const Open& open)
+                                   { return open.listening.username == **used; });
+                Response response;
+                response.status = 204;
+                self->answer (turn, std::move (response));
             });
     }
 
@@ -395,21 +859,34 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         if (rest == "/session")
         {
             if (reads)
-                return answer (turn, json_response (
-                                         200, json::object {
-                                                  {"user", caller.user.username},
-                                                  {"display_name", caller.user.display_name},
-                                                  {"login", "token"},
-                                                  {"permissions", server_permissions (caller)}}));
-            if (request.method == "DELETE")
+                return answer (turn, json_response (200, session_json (caller)));
+            /* Nothing happens to a caller that came with a key. */
+            if (!caller.session)
             {
-                /* Nothing happens to a caller that came with a key. */
                 Response response;
                 response.status = 204;
                 return answer (turn, std::move (response));
             }
-            return refuse (turn, 404, "session.unavailable",
-                           "A browser cannot sign in here yet.");
+            return store.ask (
+                [cookie = caller.cookie,
+                 by = actor (turn, caller.user.username, "browser")] (Store& database)
+                { return database.end_session (cookie, by); },
+                [self = shared_from_this (), turn,
+                 handle = caller.session->handle] (std::optional<bool> ended)
+                {
+                    if (!ended)
+                        return self->refuse (turn, 503, "server.unavailable",
+                                             "The server cannot answer right now.");
+                    /* What the session was listening to, it listens to no
+                     * more. */
+                    self->end_streams ([&] (const Open& open)
+                                       { return open.listening.session == handle; });
+                    Response response;
+                    response.status = 204;
+                    response.headers.emplace_back ("Set-Cookie",
+                                                   self->session_cookie (""));
+                    self->answer (turn, std::move (response));
+                });
         }
         if (!reads)
             return refuse (turn, rest == "/companies" || rest == "/chart-templates" ||
@@ -537,6 +1014,9 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         upstream.headers.emplace_back ("X-GCSE-Request-Id", turn->note.request_id);
         upstream.body = request.body;
         bool changes {request.method != "GET" && request.method != "HEAD"};
+        Listening listening {caller.user.username,
+                             caller.session ? caller.session->handle : std::string {},
+                             caller.key ? caller.key->id : std::string {}, id};
 
         ask_book_host (
             net, std::move (upstream), settings.upstream,
@@ -545,11 +1025,11 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                 self->leave (self->in_flight, id);
                 self->answered (turn, std::move (answer), changes);
             },
-            [self = shared_from_this (), turn, id] (UpstreamAnswer head,
-                                                    std::shared_ptr<UpstreamStream> stream)
+            [self = shared_from_this (), turn, listening] (
+                UpstreamAnswer head, std::shared_ptr<UpstreamStream> stream)
             {
-                self->leave (self->in_flight, id);
-                self->stream (turn, id, std::move (head), std::move (stream));
+                self->leave (self->in_flight, listening.company);
+                self->stream (turn, listening, std::move (head), std::move (stream));
             });
     }
 
@@ -634,11 +1114,15 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
     }
 
     /* The stream of events: what the book host sends is passed on as it
-     * comes, until either end closes. */
-    void stream (const TurnPtr& turn, const std::string& id, UpstreamAnswer,
+     * comes, until either end closes, or what it was opened with is good
+     * no more. */
+    void stream (const TurnPtr& turn, const Listening& who, UpstreamAnswer,
                  std::shared_ptr<UpstreamStream> upstream)
     {
-        if (stopping || streaming[id] >= settings.streams_per_company)
+        const auto& id {who.company};
+        if (stopping || streaming[id] >= settings.streams_per_company ||
+            (!who.session.empty () &&
+             listening[who.session] >= settings.streams_per_session))
         {
             upstream->close ();
             return refuse (turn, 503, "server.busy",
@@ -654,14 +1138,13 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         std::weak_ptr<UpstreamStream> weak {upstream};
         if (!turn->exchange->stream (
                 std::move (head), turn->note,
-                [self = shared_from_this (), id, weak]
+                [self = shared_from_this (), weak]
                 {
                     /* The caller has gone: the book host need not go on. */
                     if (auto gone {weak.lock ()})
                     {
                         gone->close ();
-                        if (self->streams.erase (gone))
-                            self->leave (self->streaming, id);
+                        self->forget_stream (gone);
                     }
                 }))
         {
@@ -670,28 +1153,105 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                            "Too many are listening for events.");
         }
         ++streaming[id];
-        streams.insert (upstream);
+        if (!who.session.empty ())
+            ++listening[who.session];
         auto exchange {turn->exchange};
+        streams.emplace (upstream, Open {who, exchange});
         upstream->pump (
             [exchange] (std::string bytes) { exchange->send (std::move (bytes)); },
-            [self = shared_from_this (), id, weak, exchange]
+            [self = shared_from_this (), weak, exchange]
             {
                 /* The book host has gone: the caller is told by the end of
                  * the stream, and asks again. */
-                if (auto ended {weak.lock ()}; ended && self->streams.erase (ended))
-                    self->leave (self->streaming, id);
+                if (auto ended {weak.lock ()})
+                    self->forget_stream (ended);
                 exchange->close ();
+            });
+        sweep_later ();
+    }
+
+    /* The stream is no longer one of those that are open. */
+    void forget_stream (const std::shared_ptr<UpstreamStream>& stream)
+    {
+        auto found {streams.find (stream)};
+        if (found == streams.end ())
+            return;
+        leave (streaming, found->second.listening.company);
+        if (!found->second.listening.session.empty ())
+            leave (listening, found->second.listening.session);
+        streams.erase (found);
+    }
+
+    /* Close the streams that @a which says yes to, at both ends. */
+    template <typename Which> void end_streams (Which which)
+    {
+        std::vector<std::pair<std::shared_ptr<UpstreamStream>, std::shared_ptr<Exchange>>>
+            ended;
+        for (const auto& [stream, open] : streams)
+            if (which (open))
+                ended.emplace_back (stream, open.exchange);
+        for (const auto& [stream, exchange] : ended)
+        {
+            forget_stream (stream);
+            stream->close ();
+            exchange->close ();
+        }
+    }
+
+    /* A stream is opened with what is good at the time. A session ends, a
+     * key is revoked, a user is taken out of a company: so the database is
+     * asked now and then whether each stream would still be opened, and
+     * the ones that would not are closed. Only while there are streams. */
+    void sweep_later ()
+    {
+        if (sweeping || stopping || streams.empty ())
+            return;
+        sweeping = true;
+        sweep_timer.expires_after (settings.sweep);
+        sweep_timer.async_wait (
+            [self = shared_from_this ()] (boost::system::error_code cancelled)
+            {
+                if (cancelled || self->stopping)
+                {
+                    self->sweeping = false;
+                    return;
+                }
+                std::vector<Listening> open;
+                for (const auto& entry : self->streams)
+                    open.push_back (entry.second.listening);
+                self->store.ask (
+                    [open] (Store& database)
+                    {
+                        std::vector<Listening> gone;
+                        for (const auto& one : open)
+                            if (!database.still_listens (one))
+                                gone.push_back (one);
+                        return gone;
+                    },
+                    [self] (std::optional<std::vector<Listening>> gone)
+                    {
+                        self->sweeping = false;
+                        if (gone)
+                            for (const auto& one : *gone)
+                                self->end_streams (
+                                    [&one] (const Open& open)
+                                    {
+                                        const auto& has {open.listening};
+                                        return has.username == one.username &&
+                                            has.session == one.session &&
+                                            has.key == one.key &&
+                                            has.company == one.company;
+                                    });
+                        self->sweep_later ();
+                    });
             });
     }
 
     void stop ()
     {
         stopping = true;
-        auto all {std::move (streams)};
-        streams.clear ();
-        streaming.clear ();
-        for (const auto& stream : all)
-            stream->close ();
+        sweep_timer.cancel ();
+        end_streams ([] (const Open&) { return true; });
     }
 };
 

@@ -62,6 +62,9 @@ std::string keyed_hash (const std::string& key, const std::string& text);
  *  is never the same as anything. */
 bool same_secret (const std::string& given, const std::string& expected);
 
+/** Write over a text that held a secret, and empty it. */
+void forget (std::string& secret);
+
 } // namespace gcse::gateway
 
 #endif /* GCSE_GATEWAY_SECRETS_HPP */

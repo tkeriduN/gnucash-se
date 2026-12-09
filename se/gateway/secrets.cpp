@@ -133,4 +133,12 @@ same_secret (const std::string& given, const std::string& expected)
     return sodium_memcmp (given.data (), expected.data (), expected.size ()) == 0;
 }
 
+void
+forget (std::string& secret)
+{
+    if (!secret.empty ())
+        sodium_memzero (secret.data (), secret.size ());
+    secret.clear ();
+}
+
 } // namespace gcse::gateway

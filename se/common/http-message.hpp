@@ -61,6 +61,10 @@ Response problem (int status, const std::string& code, const std::string& detail
                   const std::string& field = "",
                   const std::string& request_id = "");
 
+/** The value of the cookie @a name in the request, if it is there. */
+std::optional<std::string> cookie_value (const Request& request,
+                                         const std::string& name);
+
 /** What every answer carries, and the answer to HEAD made of the answer
  *  to GET. */
 void finish_response (Response& response, const std::string& request_id);

@@ -20,6 +20,7 @@
 #include <static.hpp>
 #include <transport.hpp>
 
+#include <chrono>
 #include <memory>
 #include <string>
 
@@ -41,6 +42,14 @@ struct FrontSettings
      *  and so many streams of events: below what the book host takes. */
     size_t requests_per_company = 128;
     size_t streams_per_company = 60;
+    /** A browser that is signed in listens to at most so many streams. */
+    size_t streams_per_session = 16;
+    /** The key that the values against requests from other sites are
+     *  derived with: Store::secret ("csrf"). */
+    std::string csrf_key;
+    /** How often the streams that are open are looked over: whether what
+     *  each was opened with is still good. */
+    std::chrono::milliseconds sweep {5000};
     UpstreamLimits upstream;
 };
 

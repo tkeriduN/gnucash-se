@@ -1155,6 +1155,218 @@ Store::api_key_holder (const std::string& token)
     return holder;
 }
 
+/* --- Browsers that are signed in --------------------------------------- */
+
+namespace
+{
+
+Session
+read_session (const Statement& row)
+{
+    Session session;
+    session.handle = row.column_text (0);
+    session.username = row.column_text (1);
+    session.created_at = row.column_integer (2);
+    session.last_seen_at = row.column_integer (3);
+    session.expires_at = row.column_integer (4);
+    session.user_agent = row.column_text (5);
+    return session;
+}
+
+const char* select_session {
+    "SELECT handle, username, created_at, last_seen_at, expires_at, user_agent"
+    "  FROM sessions"};
+
+/* A cookie of ours is 64 hexadecimal digits; nothing else is looked up. */
+bool
+session_token (const std::string& token)
+{
+    return token.size () == 64 &&
+        token.find_first_not_of ("0123456789abcdef") == std::string::npos;
+}
+
+} // namespace
+
+Store::Credentials
+Store::credentials (const std::string& username) const
+{
+    Credentials found;
+    Statement statement {m_impl->db, "SELECT state, password_hash FROM users u"
+                                     " JOIN organisation_members m"
+                                     "   ON m.username = u.username"
+                                     " WHERE u.username = ?1"
+                                     "   AND m.organisation_id = ?2"};
+    statement.text (username).text (m_organisation);
+    if (!statement.step ())
+        return found;
+    found.exists = true;
+    if (statement.column_text (0) == "active" && !statement.column_is_null (1))
+        found.hash = statement.column_text (1);
+    return found;
+}
+
+Result<NewSession>
+Store::create_session (const std::string& username, const std::string& user_agent,
+                       const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    auto user {m_impl->user (m_organisation, username)};
+    if (!user || user->state != "active")
+        return std::unexpected (refused (
+            "auth.credentials-invalid", "The user cannot log in."));
+    auto now {m_impl->now ()};
+    /* What has run out is of no use to anyone, and the user's oldest give
+     * way to the new one. */
+    Statement {m_impl->db, "DELETE FROM sessions WHERE expires_at <= ?1"}
+        .integer (now).run ();
+    Statement {m_impl->db,
+               "DELETE FROM sessions WHERE username = ?1 AND id_hash NOT IN"
+               " (SELECT id_hash FROM sessions WHERE username = ?1"
+               "   ORDER BY created_at DESC, rowid DESC LIMIT ?2)"}
+        .text (username).integer (sessions_per_user - 1).run ();
+    NewSession made;
+    /* The id is made here and nowhere else: nothing that a browser sends
+     * along when it signs in becomes a session. */
+    made.token = random_hex (32);
+    made.session.handle = random_hex (8);
+    made.session.username = username;
+    made.session.created_at = now;
+    made.session.last_seen_at = now;
+    made.session.expires_at = now + session_idle;
+    made.session.user_agent = user_agent.substr (0, 200);
+    Statement {m_impl->db,
+               "INSERT INTO sessions (id_hash, handle, username, auth_version,"
+               " created_at, last_seen_at, expires_at, user_agent, ip)"
+               " VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8)"}
+        .text (token_hash (made.token)).text (made.session.handle).text (username)
+        .integer (user->auth_version).integer (now)
+        .integer (made.session.expires_at).text (made.session.user_agent)
+        .text (actor.ip).run ();
+    Statement {m_impl->db, "UPDATE users SET last_login_at = ?1 WHERE username = ?2"}
+        .integer (now).text (username).run ();
+    m_impl->audit (m_organisation, actor, "login.succeeded", "user", username, "",
+                   "{}");
+    transaction.commit ();
+    return made;
+}
+
+std::optional<SessionHolder>
+Store::session_holder (const std::string& token)
+{
+    if (!session_token (token))
+        return std::nullopt;
+    SessionHolder holder;
+    int64_t version {0};
+    {
+        Statement statement {
+            m_impl->db,
+            "SELECT handle, username, created_at, last_seen_at, expires_at,"
+            "       user_agent, auth_version"
+            "  FROM sessions WHERE id_hash = ?1"};
+        statement.text (token_hash (token));
+        if (!statement.step ())
+            return std::nullopt;
+        holder.session = read_session (statement);
+        version = statement.column_integer (6);
+    }
+    auto now {m_impl->now ()};
+    if (holder.session.expires_at <= now)
+        return std::nullopt;
+    /* A session is of the password that it was begun with, and of a user
+     * who can still log in. */
+    auto user {m_impl->user (m_organisation, holder.session.username)};
+    if (!user || user->state != "active" || user->auth_version != version)
+        return std::nullopt;
+    holder.user = *user;
+    /* To the minute is enough, and saves a write for every request. */
+    if (now - holder.session.last_seen_at >= 60)
+    {
+        holder.session.last_seen_at = now;
+        holder.session.expires_at = std::min (
+            now + session_idle, holder.session.created_at + session_longest);
+        Statement {m_impl->db, "UPDATE sessions SET last_seen_at = ?1, expires_at = ?2"
+                               " WHERE handle = ?3"}
+            .integer (now).integer (holder.session.expires_at)
+            .text (holder.session.handle).run ();
+    }
+    return holder;
+}
+
+bool
+Store::end_session (const std::string& token, const Actor& actor)
+{
+    if (!session_token (token))
+        return false;
+    Transaction transaction {m_impl->db};
+    Statement {m_impl->db, "DELETE FROM sessions WHERE id_hash = ?1"}
+        .text (token_hash (token)).run ();
+    if (sqlite3_changes (m_impl->db) == 0)
+        return false;
+    m_impl->audit (m_organisation, actor, "logout", "user", actor.name, "", "{}");
+    transaction.commit ();
+    return true;
+}
+
+std::vector<Session>
+Store::sessions (const std::string& username) const
+{
+    std::vector<Session> found;
+    Statement statement {
+        m_impl->db, (std::string {select_session} +
+                     " WHERE username = ?1 AND expires_at > ?2"
+                     " ORDER BY created_at, rowid").c_str ()};
+    statement.text (username).integer (m_impl->now ());
+    while (statement.step ())
+        found.push_back (read_session (statement));
+    return found;
+}
+
+bool
+Store::still_listens (const Listening& listener) const
+{
+    auto user {m_impl->user (m_organisation, listener.username)};
+    if (!user || user->state == "disabled")
+        return false;
+    auto now {m_impl->now ()};
+    if (!listener.session.empty ())
+    {
+        Statement statement {m_impl->db,
+                             "SELECT 1 FROM sessions WHERE handle = ?1"
+                             " AND username = ?2 AND auth_version = ?3"
+                             " AND expires_at > ?4"};
+        statement.text (listener.session).text (listener.username)
+            .integer (user->auth_version).integer (now);
+        if (user->state != "active" || !statement.step ())
+            return false;
+    }
+    else
+    {
+        Statement statement {m_impl->db,
+                             "SELECT 1 FROM api_keys WHERE key_id = ?1"
+                             " AND username = ?2 AND revoked_at IS NULL"
+                             " AND (expires_at IS NULL OR expires_at > ?3)"};
+        statement.text (listener.key).text (listener.username).integer (now);
+        if (!statement.step ())
+            return false;
+    }
+    auto found {company (listener.company)};
+    return found && found->state == "active" &&
+        member_role (listener.username, listener.company).has_value ();
+}
+
+void
+Store::login_failed (const std::string& username, int64_t shut_out_for,
+                     const Actor& actor)
+{
+    json::object detail;
+    if (shut_out_for > 0)
+        detail["shut_out_for"] = shut_out_for;
+    Actor by {actor};
+    by.name = username;
+    m_impl->audit (m_organisation, by, "login.failed", username.empty () ? "" : "user",
+                   username, "", json::serialize (detail));
+}
+
 /* --- The log ---------------------------------------------------------- */
 
 void
