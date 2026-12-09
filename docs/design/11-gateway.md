@@ -447,6 +447,61 @@ gränser och tidsgränser) är den som bokvärden redan har i `se/server/server.
 - **Första administratören** läggs upp på servern: `gcse-gateway init`, `gcse-gateway user add --admin NAMN`
   skriver ut en länk.
 
+### 8.1 Som byggt (`feat/gateway-sessions`)
+
+- **Inloggning** (`POST /session` med `{username, password}`): begäran ska komma från serverns egen sida
+  (`Origin`, och `Sec-Fetch-Site: same-origin` om huvudet finns) och vara JSON. Användarnamnet tas emot
+  oavsett skiftläge. Ordningen är: spärren (`Throttle`), uppslag i databasen (`Store::credentials`),
+  beräkningen på en av två trådar (`Hashers`), och sist sessionen (`Store::create_session`). En engångskod
+  (bokvärdens sätt) ger 404 `session.unavailable`.
+- **Samma svar och samma kostnad** för okänd användare, inbjuden, avstängd och fel lösenord:
+  401 `auth.credentials-invalid`, alltid efter en beräkning (`spend_a_verification` när det inte finns något
+  att jämföra mot). Svaret skickas först när försöket står i loggen.
+- **Spärren** (`logins.hpp`) finns i minnet och räknar per angivet namn, känt eller inte: tio fria försök,
+  sedan 30 s, 60 s och så vidare upp till 15 minuter (429 `auth.throttled` med `Retry-After`), utan att något
+  slås upp eller beräknas. Ett försök som pågår räknas som misslyckat tills det är avgjort, så många
+  samtidiga försök ger inte fler gissningar än många i följd. Rätt lösenord eller en timme utan misslyckande
+  nollställer. Högst 10 000 namn hålls; ett namn som är spärrat trängs aldrig ut av andra namn. Spärren
+  nollställs när gatewayen startas om.
+- **Beräkningarna:** två trådar, åtta i kö, därefter 503 `auth.busy` (`Retry-After: 1`) utan att något
+  läggs namnet till last. Lösenordet skrivs över i minnet när det har använts. Är den lagrade formen av en
+  äldre kostnad räknas den om vid lyckad inloggning.
+- **Sessionen:** kakans värde är 256 slumpade bitar och lagras som SHA-256; sessionen har dessutom ett kort
+  namn (`handle`) som inte öppnar något. Den gäller tolv timmar från senaste användning (noterad per minut)
+  och högst trettio dagar. En användare har högst 50 sessioner; de äldsta får ge vika. Lösenordsbyte, använd
+  länk och avstängning avslutar användarens sessioner.
+- **Kakan:** `__Host-gcse_session=…; Path=/; Secure; HttpOnly; SameSite=Strict` när den publika adressen är
+  https, annars `gcse_session_PORT` utan `Secure` (bara den egna datorn når dit). Ingen `Max-Age`: kakan
+  slutar med webbläsaren, sessionen på servern. En kaka som inte är en session besvaras med
+  401 `session.ended` och en uppmaning att glömma den. En kaka som skickas med vid inloggning läses aldrig.
+- **CSRF:** varje ändring med kaka (också utloggningen) kräver `Origin`, `Sec-Fetch-Site: same-origin` om
+  huvudet finns, och `X-GCSE-CSRF` lika med `csrf_token` i sessionens svar. Värdet är BLAKE2b av kakan med
+  en nyckel som bara gatewayen har (`Store::secret ("csrf")`) och lagras inte. Nyckel och kaka i samma
+  begäran nekas med 400.
+- **Engångslänken** (`POST /password-link` med `{token, password}`, nytt anrop `usePasswordLink`, det 47:e):
+  länken kontrolleras innan lösenordet beräknas; ett lösenord under 12 tecken eller över 1 024 byte ger
+  400 `password.unacceptable` och förbrukar inte länken; en länk som inte gäller ger 404 `link.invalid`.
+  Användning loggar inte in, och stänger användarens öppna strömmar.
+- **Strömmar:** högst 16 per session. Utloggning stänger sessionens strömmar genast. Dessutom frågas
+  databasen var femte sekund, så länge någon ström är öppen, om det som varje ström öppnades med fortfarande
+  gäller (`Store::still_listens`): session eller nyckel, användaren och rollen i företaget. Det fångar också
+  det som ändras från serverns kommandorad.
+- **Logg:** `login.succeeded`, `login.failed` (med `shut_out_for` när försöket ledde till spärr), `logout` och
+  `password.chosen`, alla med begärans id. Ett namn som inte är någon användares skrivs inte i loggen: det
+  kan vara ett lösenord i fel fält.
+- **Kvar till gren 6:** byte av eget lösenord (då byts också sessionens id), listan över egna sessioner,
+  och att en administratör kan avsluta andras.
+- **Känt:** misslyckade försök med påhittade namn fyller loggen med en rad per beräkning (högst ett
+  tjugotal i sekunden); begränsning per avsändare hör till proxyn framför gatewayen (gren 9) och till
+  steg 14. En spärr kan användas för att hålla en känd användare ute så länge någon orkar gissa.
+- Tester: `test-gcse-gateway-sessions` (Python, 23 testfall, en gateway med en riktig bokvärd): inloggning
+  och kakan, de fyra sätten att misslyckas med samma svar och samma tidsåtgång, planterad kaka, CSRF i alla
+  delar, Host, utloggning, strömmar som stängs med sessionen och när rollen tas bort, taket per session,
+  spärren efter tio försök för känt och okänt namn, 50 samtidiga inloggningar (minnestopp under 1 GB,
+  `/health` svarar som vanligt), länkens alla nekanden, en gateway med https-adress, och sist att ingen
+  hemlighet som testerna använde finns i gatewayens logg eller i databasens logg. `test-gcse-gateway-store`
+  har 25 testfall (sessionernas livslängd, spärren, trådarna).
+
 ## 9. Säkerhetslista
 
 Varje rad får ett eget nekande test i den gren där punkten byggs.
