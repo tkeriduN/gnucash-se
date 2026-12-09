@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+#
+# Caddy in front of gcse-gateway, as an example: TLS for the name that users
+# open, and everything passed on to the gateway on this machine. The name
+# is the public-url of the gateway's settings.
+
+bok.example.se {
+	encode zstd gzip
+
+	# The gateway sets the headers of its own answers (a content security
+	# policy among them); this one is for the browser's sake only.
+	header Strict-Transport-Security "max-age=31536000"
+
+	reverse_proxy 127.0.0.1:8743 {
+		# The stream of events is passed on as it comes, not in chunks of
+		# the proxy's choosing.
+		flush_interval -1
+		# The gateway closes a connection that it has waited 75 s on.
+		transport http {
+			keepalive 60s
+		}
+	}
+}

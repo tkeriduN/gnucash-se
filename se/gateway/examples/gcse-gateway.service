@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+#
+# gcse-gateway under systemd, as an example: /etc/systemd/system/gcse-gateway.service.
+# The user gcse owns /var/lib/gcse and /etc/gcse/gateway.conf (mode 600) and
+# nothing else. How to set it up: docs/drift.md.
+
+[Unit]
+Description=GnuCash SE gateway (users, companies and their book hosts)
+Documentation=https://github.com/tkeriduN/gnucash-se
+After=network.target postgresql.service
+Wants=network.target
+
+[Service]
+Type=simple
+User=gcse
+Group=gcse
+Environment=GCSE_GATEWAY_CONFIG=/etc/gcse/gateway.conf
+ExecStart=/usr/local/bin/gcse-gateway serve
+# SIGTERM: nothing new is taken, what is under way gets to finish, the book
+# hosts save and stop, then the gateway. A company with much that is
+# unsaved takes its time.
+KillSignal=SIGTERM
+KillMode=mixed
+TimeoutStopSec=90
+# A gateway that ends by itself is started again; its book hosts died with
+# it, and their locks are the gateway's own to break.
+Restart=on-failure
+RestartSec=5
+
+# A book host uses up to some 500 MB for a company of 50 000 vouchers, and
+# a password that is being verified 64 MB, two at a time.
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+ReadWritePaths=/var/lib/gcse
+
+[Install]
+WantedBy=multi-user.target

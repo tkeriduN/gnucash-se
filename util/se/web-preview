@@ -1,21 +1,33 @@
 #!/bin/sh
-# Visa webbklienten för granskning: en bokvärd med den byggda klienten på en
-# fast port på den här maskinens 127.0.0.1, med ett provföretag som ligger
-# kvar mellan körningarna (.build/web-preview/).
+# Visa webbklienten för granskning på den här maskinens 127.0.0.1, på en fast
+# port, med provdata som ligger kvar mellan körningarna.
 #
-#   util/se/web-preview start    starta (i förgrunden; Ctrl-C stoppar)
-#   util/se/web-preview url      skriv ut en adress som loggar in en webbläsare
-#   util/se/web-preview stop     stoppa en som kör
+#   util/se/web-preview start      gatewayen med två användare och två företag
+#                                  (i förgrunden; Ctrl-C stoppar)
+#   util/se/web-preview links      nya länkar för användarna att välja lösenord med
+#   util/se/web-preview stop       stoppa det som kör
 #
-# Bokvärden lyssnar bara på 127.0.0.1. Från en annan dator nås den genom en
-# SSH-tunnel med SAMMA portnummer i båda ändar (bokvärden svarar bara på sin
+#   util/se/web-preview book-host  i stället: en ensam bokvärd med ett företag
+#   util/se/web-preview url        adress som loggar in en webbläsare hos den
+#
+# Genom gatewayen (start) loggar man in med användarnamn och lösenord. Första
+# gången skrivs en länk ut för var och en av användarna anna (administratör
+# för organisationen och för båda företagen) och bodil (läsare i det ena
+# företaget, redovisare i det andra); den som öppnar länken väljer lösenordet.
+# "links" ger nya länkar när som helst. Provdata ligger i
+# .build/gw-preview/. Finns det redan ett provföretag från den
+# ensamma bokvärden (.build/web-preview/) tas en kopia av det in som det
+# första företaget.
+#
+# Allt lyssnar bara på 127.0.0.1. Från en annan dator nås det genom en
+# SSH-tunnel med SAMMA portnummer i båda ändar (servern svarar bara på sin
 # egen adress):
 #
 #   ssh -L 8743:127.0.0.1:8743 ANVÄNDARE@SERVERN
 #
-# Öppna sedan adressen som "url" skriver ut. Den innehåller en engångskod som
-# gäller i fem minuter; provsidan http://127.0.0.1:8743/dev/components kräver
-# ingen inloggning.
+# Hos den ensamma bokvärden (book-host) öppnas i stället adressen som "url"
+# skriver ut; den innehåller en engångskod som gäller i fem minuter.
+# Provsidan http://127.0.0.1:8743/dev/components kräver ingen inloggning.
 #
 # Före start: bygg servern (docs/byggmiljo.md) och klienten
 # ((cd se/web && npm ci && npm run build)).
@@ -32,15 +44,103 @@ src=$(CDPATH= cd -- "$here/../.." && pwd)
 port=${WEB_PREVIEW_PORT:-8743}
 build="$src/.build/${FUTURE_BUILD:-future}"
 data="$src/.build/web-preview"
+# Kort namn: sökvägen till bokvärdarnas socketar under den får högst
+# hundra tecken.
+gateway="$src/.build/gw-preview"
 name=gcse-web-preview
 chart=${WEB_PREVIEW_CHART:-bas-2026-ab-k2}
+image=${WEB_IMAGE:-localhost/gnucash-future-web:ubuntu26.04}
 
-case "${1:-start}" in
-start)
+built() {
     [ -x "$build/bin/gcse-server" ] ||
         { echo "web-preview: $build/bin/gcse-server finns inte; bygg servern först" >&2; exit 1; }
     [ -f "$src/se/web/build/index.html" ] ||
         { echo "web-preview: se/web/build finns inte; kör npm run build i se/web först" >&2; exit 1; }
+}
+
+case "${1:-start}" in
+start)
+    built
+    [ -x "$build/bin/gcse-gateway" ] ||
+        { echo "web-preview: $build/bin/gcse-gateway finns inte; bygg med -DGCSE_REQUIRE_GATEWAY=ON" >&2; exit 1; }
+    mkdir -p "$gateway"
+    echo "web-preview: http://127.0.0.1:$port/ (provsidan: /dev/components)"
+    # Värdens nätverk: med rotlös podman nås annars inte en tjänst som bara
+    # lyssnar på containerns 127.0.0.1. I containern är root den enda
+    # användaren, och gatewayen får veta att det är avsett.
+    exec podman run --rm --replace --name "$name" --network=host \
+        --cpus 2 -v "$src:$src" -w "$src/se/web" \
+        -e GNC_UNINSTALLED=YES -e GNC_BUILDDIR="$build" \
+        -e GCSE_GATEWAY_ALLOW_ROOT=yes \
+        -e GCSE_GATEWAY_CONFIG="$gateway/gateway.conf" \
+        "$image" sh -c '
+            set -e
+            build=$1 gateway=$2 port=$3 chart=$4 old=$5
+            run() { "$build/bin/gcse-gateway" "$@"; }
+            if [ ! -f "$gateway/gateway.conf" ]; then
+                umask 077
+                printf "%s\n" \
+                    "data-dir = $gateway/data" \
+                    "public-url = http://127.0.0.1:$port" \
+                    "listen = 127.0.0.1:$port" \
+                    "server-binary = $build/bin/gcse-server" \
+                    "web-root = $PWD/build" > "$gateway/gateway.conf"
+                # Byggkatalogen kan ha en ärvd åtkomstlista som går före
+                # umask; gatewayen läser bara en fil som är dess egen.
+                chmod 600 "$gateway/gateway.conf"
+                run init --organisation "Provbyrån AB" > /dev/null
+                echo "web-preview: användarna väljer lösenord med var sin länk:"
+                run user add anna --display-name "Anna Andersson" --admin
+                run user add bodil --display-name "Bodil Bengtsson"
+                if [ -f "$old/book.gnucash" ]; then
+                    # En kopia av den ensamma bokvärdens provföretag. Den
+                    # bokvärden kan ha lämnat ett lås efter sig; gatewayen
+                    # bryter bara sina egna, så kopian öppnas och stängs
+                    # först av en bokvärd som får bryta det.
+                    cp "$old/book.gnucash" "$gateway/import.gnucash"
+                    GCSE_STORAGE_URI="sqlite3://$gateway/import.gnucash" \
+                        "$build/bin/gcse-server" serve --listen 127.0.0.1:0 \
+                        --connection-file "$gateway/import.json" \
+                        --break-lock --quiet > "$gateway/import.ready" &
+                    opened=$!
+                    waited=0
+                    while [ ! -s "$gateway/import.ready" ] && [ "$waited" -lt 240 ]; do
+                        sleep 0.5
+                        waited=$((waited + 1))
+                    done
+                    kill -TERM "$opened"
+                    wait "$opened" || true
+                    first=$(run company adopt --file "$gateway/import.gnucash" \
+                        --administrator anna --json)
+                    rm -f "$gateway/import.gnucash" "$gateway/import.ready" \
+                        "$gateway/import.json"
+                elif [ "$chart" = - ]; then
+                    first=$(run company add --name "Provbolaget AB" \
+                        --organisation-number 556000-0000 --administrator anna --json)
+                else
+                    first=$(run company add --name "Provbolaget AB" \
+                        --organisation-number 556000-0000 --chart "$chart" \
+                        --administrator anna --json)
+                fi
+                second=$(run company add --name "Andra Bolaget" \
+                    --organisation-number 800101-0001 --chart bas-2026-ef \
+                    --administrator anna --json)
+                id() { printf "%s" "$1" | sed "s/.*\"id\":\"\([0-9a-f]*\)\".*/\1/"; }
+                run member set "$(id "$first")" bodil reader > /dev/null
+                run member set "$(id "$second")" bodil accountant > /dev/null
+            fi
+            exec "$build/bin/gcse-gateway" serve
+        ' sh "$build" "$gateway" "$port" "$chart" "$data"
+    ;;
+links)
+    for user in anna bodil; do
+        podman exec -e GCSE_GATEWAY_ALLOW_ROOT=yes \
+            -e GCSE_GATEWAY_CONFIG="$gateway/gateway.conf" "$name" \
+            "$build/bin/gcse-gateway" user link "$user"
+    done
+    ;;
+book-host)
+    built
     mkdir -p "$data"
     echo "web-preview: http://127.0.0.1:$port/ (provsidan: /dev/components)"
     echo "web-preview: adress med inloggning: util/se/web-preview url"
@@ -50,7 +150,7 @@ start)
         --cpus 2 -v "$src:$src" -w "$src/se/web" \
         -e GNC_UNINSTALLED=YES -e GNC_BUILDDIR="$build" \
         -e GCSE_STORAGE_URI="sqlite3://$data/book.gnucash" \
-        "${WEB_IMAGE:-localhost/gnucash-future-web:ubuntu26.04}" sh -c '
+        "$image" sh -c '
             set -e
             [ "$4" = - ] || set -- "$1" "$2" "$3" --chart "$4"
             [ "$4" != - ] || set -- "$1" "$2" "$3"
@@ -72,7 +172,7 @@ stop)
     exec podman stop "$name"
     ;;
 *)
-    echo "web-preview: start, url eller stop" >&2
+    echo "web-preview: start, links, stop, book-host eller url" >&2
     exit 2
     ;;
 esac

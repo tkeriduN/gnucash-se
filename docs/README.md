@@ -12,8 +12,10 @@ byggs det som svensk lag kräver men som inte passar in i GnuCash själv:
 - räkenskapsår per bok (3 kap. BFL),
 - på väg: API, webbklient, underlag, moms (eSKD), fakturor; senare SRU, iXBRL och byte mellan BAS-årgångar.
 
-Det som är byggt i dag är motorn (`libgnucash/se`). GnuCash GTK-program byggs inte längre i forken, och
-webbklienten finns inte än; se [`fardplan.md`](fardplan.md).
+Det som är byggt i dag är motorn (`libgnucash/se`), bokvärden med sitt API (`gcse-server`), kommandot `gcse`,
+webbklienten (`se/web`) och gatewayen för flera användare och flera företag (`gcse-gateway`). GnuCash
+GTK-program byggs inte längre i forken. Vad som är klart och vad som återstår står i
+[`fardplan.md`](fardplan.md).
 
 Upstreams underhållare har bedömt att lås och verifikationsnumrering inte passar GnuCash övergripande design
 (John Ralls på gnucash-devel 2026-11-26). GnuCash SE är därför ett fristående projekt med egen inriktning.
@@ -70,6 +72,7 @@ fel; se [`design/01-las-och-numrering.md`](design/01-las-och-numrering.md).
 | [`svenska-krav.md`](svenska-krav.md) | lagkrav och tekniska gränssnitt (BFL, BFNAR, BAS, SIE, moms, deklaration, årsredovisning) |
 | [`avvikelser-mot-upstream.md`](avvikelser-mot-upstream.md) | allt forken ändrar i upstreams filer |
 | [`byggmiljo.md`](byggmiljo.md) | bygga och testa forken |
+| [`drift.md`](drift.md) | köra gatewayen på en server: uppsättning, säkerhetskopiering, uppgradering, felsökning |
 | [`design/`](design/) | designskisser, en per funktion: 01 lås och numrering, 02 rättelseverifikation, 03 behandlingshistorik, 04 räkenskapsår, 05 serverarkitektur och mätning, 06 motorn för server, 07 kommandolagret, 08 bokvärden, API v1 och `gcse`, 09 webbklienten, 10 rapporter och bokslut, 11 gatewayen och mätningen för K1 |
 | [`../se/README.md`](../se/README.md) | katalogen för server, API och webbklient, och dess licens |
 

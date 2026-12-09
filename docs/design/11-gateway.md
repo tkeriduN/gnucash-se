@@ -697,6 +697,21 @@ Före frågan om merge körs också en säkerhetsgranskning över gatewaykoden.
   och den tömda miljön. Att transporten gör som förut bevisas av de oförändrade testerna mot bokvärdens
   socketar.
 
+### 11.3 Som byggt (`chore/gateway-operations`)
+
+- **[`docs/drift.md`](../drift.md)** beskriver hur gatewayen körs på en server: första uppsättningen, var
+  bokföringen ligger, säkerhetskopiering och återställning, uppgradering, loggar, vad proxyn ska göra, och
+  felsökning.
+- **Exempel** i `se/gateway/examples/`: `gateway.conf` (ett test läser in den, också med allt bortkommenterat
+  påslaget, så att exemplet inte kan bli ogiltigt), `gcse-gateway.service` (granskad med
+  `systemd-analyze verify`; inte provkörd under systemd) och `Caddyfile` (inte provkörd: ingen Caddy i
+  byggmiljön).
+- **`util/se/web-preview`** startar nu gatewayen med två användare och två företag; den ensamma bokvärden
+  finns kvar som `book-host`. Det gamla provföretaget tas in som en kopia. Hittat på vägen: en bok som den
+  ensamma bokvärden lämnat låst vägras av `company adopt` (gatewayen bryter bara sina egna lås), så skriptet
+  låter först en bokvärd öppna och stänga kopian med `--break-lock`; och gatewayen vägrade läsa en
+  inställningsfil som byggkatalogens ärvda åtkomstlista hade gjort läsbar för andra, trots `umask 077`.
+
 ## 12. Mätningen för K1 (gren 10)
 
 Gränserna står i design 05 avsnitt 7. Det som inte har gått att mäta tidigare är köväntan med 20 samtidiga
