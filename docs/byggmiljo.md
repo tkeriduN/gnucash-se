@@ -103,7 +103,8 @@ det.) Kör raden före varje push.
   (`../../util/se/future-env cmake -DGCSE_REQUIRE_GATEWAY=ON .`). Dess tester heter `test-gcse-gateway-*`;
   `test-gcse-gateway-links` läser det byggda programmet och faller om något av motorn är länkat i det,
   `test-gcse-gateway-store` (gtest) provar kontrolldatabasen, `test-gcse-gateway-commands` (Python)
-  programmets kommandon och `test-gcse-gateway-supervisor` (Python) start, omstart och stopp av bokvärdar,
+  programmets kommandon, `test-gcse-gateway-proxy` (Python) gatewayen som anropare möter den, och
+  `test-gcse-gateway-supervisor` (Python) start, omstart och stopp av bokvärdar,
   mot låtsasprogrammet `se/gateway/test/fake-book-host.py` och mot `gcse-server` (och mot PostgreSQL när
   det körs genom `pg-env`). Gatewayen vägrar köra som root; testerna sätter `GCSE_GATEWAY_ALLOW_ROOT=yes` när de
   själva körs som root, vilket de gör i byggcontainern.
