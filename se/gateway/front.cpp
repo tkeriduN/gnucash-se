@@ -65,6 +65,9 @@ struct Known
     std::optional<Reach> company;
     /** The companies that the caller reaches; filled in when asked for. */
     std::vector<Reach> companies;
+    /** The other companies there are; filled in when an administrator of
+     *  the organisation asks for all of them. */
+    std::vector<CompanyRecord> others;
 };
 
 std::string
@@ -534,8 +537,10 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                            "The request does not say who it is from.");
 
         bool list {rest == "/companies"};
+        auto all {request.query.find ("all")};
+        bool every {list && all != request.query.end () && all->second == "true"};
         store.ask (
-            [token, cookie, company, list] (Store& database)
+            [token, cookie, company, list, every] (Store& database)
             {
                 Known known;
                 std::optional<ApiKey> key;
@@ -573,6 +578,17 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                         if (within (reach.company.id) &&
                             reach.company.state == "active")
                             known.companies.push_back (std::move (reach));
+                /* Every company there is, for an administrator of the
+                 * organisation who asks for them: the ones they have no
+                 * role in come without one. */
+                if (every)
+                    for (auto& one : database.companies ())
+                        if (one.state == "active" &&
+                            std::none_of (known.companies.begin (),
+                                          known.companies.end (),
+                                          [&one] (const Reach& reach)
+                                          { return reach.company.id == one.id; }))
+                            known.others.push_back (std::move (one));
                 return known;
             },
             [self = shared_from_this (), turn, rest, company,
@@ -1257,11 +1273,34 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                            "There is nothing to do at this address.");
         if (rest == "/companies")
         {
+            auto all {request.query.find ("all")};
+            if (all != request.query.end ())
+            {
+                if (all->second != "true" && all->second != "false")
+                    return refuse (turn, 400, "request.invalid", "all is true or false.");
+                if (all->second == "true" && !administrator (caller))
+                    return refuse (turn, 403, "auth.forbidden",
+                                   "All the companies are for an administrator of "
+                                   "the organisation.");
+            }
             json::array items;
             for (const auto& reach : known.companies)
                 items.push_back (access_json (reach.company,
                                               effective_role (reach, caller.key),
                                               state_of (reach.company.id)));
+            /* A company that the administrator has no role in: its books
+             * are not theirs to open, its members are theirs to see to. */
+            for (const auto& other : known.others)
+            {
+                auto item {access_json (other, "", state_of (other.id))};
+                item.erase ("role");
+                item["permissions"] = json::array {"members.manage"};
+                items.push_back (std::move (item));
+            }
+            if (!known.others.empty ())
+                std::sort (items.begin (), items.end (),
+                           [] (const json::value& a, const json::value& b)
+                           { return a.at ("name").as_string () < b.at ("name").as_string (); });
             return answer (turn, json_response (200, json::object {{"items", items}}));
         }
         if (rest == "/chart-templates" || rest == "/report-layouts")

@@ -455,6 +455,16 @@ paths:
         A book host that is run on its own has one company. Behind the
         gateway these are the companies that the caller is a member of; the
         list is answered also while a company is being loaded.
+      parameters:
+        - name: all
+          in: query
+          x-gcse-served-by: [gateway]
+          description: >
+            `true` for every company there is, by name: for an administrator
+            of the organisation. The ones that the caller has no role in
+            come without a role; their books are not the caller's to open,
+            their members are the caller's to see to.
+          schema: { type: boolean }
       responses:
         "200":
           description: The companies.

@@ -169,6 +169,10 @@ def own(host, client, gateway, other_company):
     assert set(listed) == {host.company, other_company, company.json["id"]}, listed
     assert len(get(f"/api/v1/companies/{company.json['id']}/accounts").json["items"]) > 100
 
+    # Every company there is, for the administrator of the organisation.
+    assert len(get("/api/v1/companies?all=true").json["items"]) == 3
+    get("/api/v1/companies?all=perhaps", expect=400)
+
     # The log, a page at a time.
     page = get("/api/v1/audit-log?limit=5")
     assert len(page.json["items"]) == 5 and "next" in page.json

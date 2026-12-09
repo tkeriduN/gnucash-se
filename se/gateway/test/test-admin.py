@@ -455,6 +455,29 @@ class Members(unittest.TestCase):
         self.assertEqual(anna.call("GET", f"/companies/{B['id']}/accounts").status, 404)
         self.assertEqual(anna.call("GET", f"/companies/{'0' * 32}/members").status, 404)
 
+    def test_an_administrator_of_the_organisation_is_told_of_every_company(self):
+        anna = signed_in("anna")
+        mine = anna.call("GET", "/companies").json["items"]
+        every = anna.call("GET", "/companies?all=true")
+        self.assertEqual(every.status, 200, every)
+        names = [one["name"] for one in every.json["items"]]
+        self.assertEqual(names, sorted(names))
+        self.assertLessEqual({"Alfa AB", "Beta AB"}, set(names))
+        by_name = {one["name"]: one for one in every.json["items"]}
+        # Her own as she reaches it; the other without a role, and with
+        # nothing but its members for her to see to.
+        self.assertEqual(by_name["Alfa AB"], next(one for one in mine if one["name"] == "Alfa AB"))
+        self.assertNotIn("role", by_name["Beta AB"])
+        self.assertEqual(by_name["Beta AB"]["permissions"], ["members.manage"])
+        self.assertEqual(anna.call("GET", "/companies?all=false").json["items"], mine)
+        self.assertEqual(anna.call("GET", "/companies?all=yes").status, 400)
+        # Nobody else is told of a company that they have no role in.
+        for who in (signed_in("cia"), signed_in("bob")):
+            refused = who.call("GET", "/companies?all=true")
+            self.assertEqual((refused.status, refused.code), (403, "auth.forbidden"))
+        self.assertEqual(with_key("GET", "/companies?all=true", "narrow").status, 403)
+        self.assertEqual(with_key("GET", "/companies?all=true", "anna").status, 200)
+
     def test_the_members_are_the_gateways_and_never_the_book_hosts(self):
         routes = subprocess.run([BOOK_HOST, "routes"], capture_output=True, text=True, timeout=60)
         self.assertEqual(routes.returncode, 0, routes.stderr)
