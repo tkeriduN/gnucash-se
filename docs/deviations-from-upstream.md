@@ -1,101 +1,103 @@
-# Avvikelser mot upstream
+# Deviations from upstream
 
-Allt som GnuCash SE lägger till i eller ändrar i förhållande till `upstream/future`. Listan är till för
-synkningarna: varje rad är en plats där en merge av `upstream/future` kan ge konflikter eller tyst ändrat
-beteende.
+Everything that GnuCash SE adds to or changes in relation to `upstream/future`. The list is there for the
+syncs: every row is a place where a merge of `upstream/future` can give conflicts or silently changed
+behaviour.
 
-## Principer
+## Principles
 
-1. **Egna filer före ändringar i upstreams filer.** Ny funktionalitet ligger i egna kataloger (`docs/`,
-   `util/se/`, och för kod en egen modul, se designskisserna). I upstreams filer görs bara små, märkta krokar.
-2. **Varje krok i en upstreamfil står i tabellen nedan**, med varför den behövs och vad som händer om upstream
-   ändrar koden runt den. En krok utan rad här är ett fel.
-3. **Egna KVP-nycklar under ett eget prefix**, så att de aldrig krockar med upstreams nycklar och så att
-   vanlig GnuCash bara ser okända slots den lämnar orörda. Sedan design 06 är det platta nycklar som börjar
-   med `se-` direkt på objektet (`se-number`, `se-series:A:periods:2025:next`), inga nästlade ramar: varje
-   nästlad ram kostar SQL-backenden en egen fråga. Upstreams befintliga nycklar återanvänds bara när det är
-   uttryckligen beslutat och antecknat här.
-4. **Ingen feature-flagga i boken** (`gnc-features`): den skulle få vanlig GnuCash att vägra öppna boken även
-   för granskning (beslut 2026-11-26).
-5. **Envägs**: ändringar från upstream tas in via synken. Forken skickar inget tillbaka och har ingen kontakt
-   med upstreamprojektet.
-6. **Upstreams stil** i upstreamfiler (kodstil, commitrubriker `[Modul] Kort rubrik`), så att synkningarna
-   blir enkla.
-7. **`gnucash/` byggs inte och ändras inte** (beslut 2026-11-27). GTK-programmet ligger kvar i trädet, exakt
-   som upstream har det, så att en merge av `upstream/future` aldrig ger konflikter där. CI-jobbet
-   "gnucash/ is identical to upstream" (`.github/workflows/se-ci.yml`) jämför katalogen mot merge-basen och
-   blir rött vid minsta skillnad. Behövs kod därifrån (t.ex. CSV-tolkarna) byggs den som källfiler i ett eget
-   mål under `se/`, utan att flyttas.
-8. **Ny kod ovanpå motorn ligger i `se/`** under AGPL-3.0-or-later (se `se/README.md`). `libgnucash/se`
-   kompileras in i motorn och har kvar GnuCash licens.
+1. **Files of our own rather than changes in upstream's files.** New functionality is in directories of its
+   own (`docs/`, `util/se/`, and for code a module of its own, see the designs). In upstream's files only
+   small, marked hooks are made.
+2. **Every hook in an upstream file is in the table below**, with why it is needed and what happens if
+   upstream changes the code around it. A hook without a row here is an error.
+3. **KVP keys of our own under a prefix of our own**, so that they never collide with upstream's keys and so
+   that ordinary GnuCash only sees unknown slots that it leaves untouched. Since design 06 they are flat keys
+   that begin with `se-` directly on the object (`se-number`, `se-series:A:periods:2025:next`), no nested
+   frames: every nested frame costs the SQL backend a query of its own. Upstream's existing keys are reused
+   only when that has been explicitly decided and noted here.
+4. **No feature flag in the book** (`gnc-features`): it would make ordinary GnuCash refuse to open the book
+   even for inspection (decision 2026-11-26).
+5. **One-way**: changes from upstream are taken in through the sync. The fork sends nothing back and has no
+   contact with the upstream project.
+6. **Upstream's style** in upstream files (code style, commit subjects `[Module] Short subject`), so that the
+   syncs are simple.
+7. **`gnucash/` is not built and not changed** (decision 2026-11-27). The GTK program is still in the tree,
+   exactly as upstream has it, so that a merge of `upstream/future` never gives conflicts there. The CI job
+   "gnucash/ is identical to upstream" (`.github/workflows/se-ci.yml`) compares the directory against the
+   merge base and turns red at the slightest difference. If code from there is needed (e.g. the CSV parsers)
+   it is built as source files in a target of its own under `se/`, without being moved.
+8. **New code on top of the engine is in `se/`** under AGPL-3.0-or-later (see `se/README.md`).
+   `libgnucash/se` is compiled into the engine and keeps GnuCash's licence.
 
-## Filer och kataloger som bara finns i forken
+## Files and directories that exist only in the fork
 
-| Sökväg | Innehåll | Synkrisk |
+| Path | Contents | Sync risk |
 |---|---|---|
-| `docs/` | forkens dokumentation (upstream har `doc/`, som lämnas orörd) | ingen |
-| `libgnucash/se/` | låsdatum, verifikationsserier, numrering vid låsning, vakten, kontrollsummekedja, kontroll, tidsgränser, rättelseverifikation, behandlingshistorik och räkenskapsår (`gnc-se.h`, `gnc-se.hpp`, `gnc-se.cpp`), med tester i `test/`. Källorna kompileras in i `gnc-engine` | ingen (använder motorns publika funktioner samt `qofinstance-p.h` och `kvp-frame.hpp` för KVP) |
-| `libgnucash/backend/sql/gnc-se-sql.cpp`, `gnc-se-sql.h` | behandlingshistoriken i egna tabeller (`se_events`, `se_watched`) när boken lagras i SQL: en objektbackend som de övriga i katalogen (design 06) | liten: följer `GncSqlObjectBackend`. Ändras det gränssnittet eller `GncSqlBackend` måste filen följa med |
-| `se/` | forkens standardvärden för bygget (`cmake/SeDefaults.cmake`), licenstexten för AGPL och platsen för kommandolager, server, CLI och webbklient | ingen |
-| `.github/workflows/se-ci.yml` | forkens egna CI-jobb: kontrollen att `gnucash/` är orörd, SE-testerna mot PostgreSQL och under ASAN (med gatewayen, som de ärvda arbetsflödena inte bygger), webbklienten för sig och i webbläsare, och ett fullständigt bygge med GTK på grenar som heter `chore/sync-upstream-…` | ingen |
-| `util/se/` | byggcontainer för `future` (`future-env`, `containers/`). Ligger utanför `util_DIST` i `util/CMakeLists.txt` och kommer därför inte med i källtarbollen | ingen |
+| `docs/` | the fork's documentation (upstream has `doc/`, which is left untouched) | none |
+| `libgnucash/se/` | lock date, voucher series, numbering at locking, the guard, checksum chain, check, time limits, correction voucher, processing history and fiscal years (`gnc-se.h`, `gnc-se.hpp`, `gnc-se.cpp`), with tests in `test/`. The sources are compiled into `gnc-engine` | none (uses the engine's public functions and also `qofinstance-p.h` and `kvp-frame.hpp` for KVP) |
+| `libgnucash/backend/sql/gnc-se-sql.cpp`, `gnc-se-sql.h` | the processing history in tables of its own (`se_events`, `se_watched`) when the book is stored in SQL: an object backend like the others in the directory (design 06) | small: follows `GncSqlObjectBackend`. If that interface or `GncSqlBackend` is changed the file must follow |
+| `se/` | the fork's default values for the build (`cmake/SeDefaults.cmake`), the licence text of the AGPL and the place for the command layer, server, CLI and web client | none |
+| `.github/workflows/se-ci.yml` | the fork's own CI jobs: the check that `gnucash/` is untouched, the SE tests against PostgreSQL and under ASAN (with the gateway, which the inherited workflows do not build), the web client on its own and in a browser, and a full build with GTK on branches named `chore/sync-upstream-…` | none |
+| `util/se/` | build container for `future` (`future-env`, `containers/`). Is outside `util_DIST` in `util/CMakeLists.txt` and is therefore not included in the source tarball | none |
 
-## Ändringar i upstreams filer
+## Changes in upstream's files
 
-| Fil | Ändring | Varför | Synkrisk | Sedan |
+| File | Change | Why | Sync risk | Since |
 |---|---|---|---|---|
-| `CMakeLists.txt` | `include (…/se/cmake/SeDefaults.cmake)` före `option()`-blocket, och `add_subdirectory (se)` efter `util` | Den första raden ger `WITH_GNUCASH` standardvärdet OFF (ett alternativ som redan är definierat behåller sitt värde), så att GTK-programmet inte byggs. Den andra bygger forkens egen kod | Liten: tre rader plus kommentarer. Byter upstream namn på alternativet eller tar bort det måste `SeDefaults.cmake` följa med | 2026-11-27 |
-| `README` → `README.gnucash`, `CMakeLists.txt` | GnuCash egen `README` heter `README.gnucash`; `README.md` i roten är projektets egen. `toplvl_DIST_local` listar de två namnen | Repot ska beskriva GnuCash SE och inte se ut att vara GnuCash (Isak 2026-12-09) | Liten: git följer namnbytet, så en ändring i upstreams `README` hamnar i `README.gnucash`. Listan i `CMakeLists.txt` kan ge en konflikt på en rad | 2026-12-09 |
-| `.github/workflows/ci-tests.yml` | `ninja distcheck` är utbytt mot `ninja check` i Ubuntu-jobbet | `distcheck` vägrar köra utan `WITH_GNUCASH` (`common/cmake_modules/MakeDist.cmake`) | Liten: en rad. Övriga arbetsflöden (ASAN, Arch, macOS, Windows, coverage) är orörda och bygger utan GTK genom standardvärdet | 2026-11-27 |
-| `libgnucash/backend/sql/CMakeLists.txt` | `gnc-se-sql.cpp` och `gnc-se-sql.h` i källistorna | Bygger filerna ovan in i `gnc-backend-sql` | Liten: två rader | 2026-11-27 |
-| `libgnucash/backend/sql/gnc-sql-backend.cpp`, `gnc-sql-backend.hpp` | (1) `GncSqlSeHistoryBackend` registreras sist i `ObjectBackendRegistry`; (2) `gnc_sql_se_before_sync()` anropas först i `sync()`; (3) tre nya publika funktioner `begin_transaction()`, `commit_transaction()` och `rollback_transaction()` som bara skickar vidare till anslutningen | (1) och (2): historikens tabeller skapas, läses och skrivs, och historiken tas ur bokens KVP innan boken sparas till en ny databas. (3): en databastransaktion per kommando, `gnc_se_command_begin()` m.fl. | Liten till medel: raderna är märkta `// GnuCash SE` och rör ingen befintlig rad, men `sync()` och registret är centrala. Gör upstream om registreringen måste raden flyttas med | 2026-11-27 |
-| `libgnucash/backend/sql/gnc-sql-connection.hpp`, `gnc-sql-backend.hpp`, `gnc-slots-sql.cpp`, `gnc-bill-term-sql.cpp`, `test/utest-gnc-backend-sql.cpp` | `GncSqlResultPtr` är `std::unique_ptr<GncSqlResult>` i stället för en vanlig pekare, de tre `delete result;` som fanns är borttagna, och testets attrapp för anslutningen lämnar ut ett nytt resultat per fråga i stället för en pekare till en medlem | Resultatet av en SELECT ägs av anroparen, och av ett trettiotal anropare frigjorde tre det. Allt som lästes vid laddning och ett eller flera resultat per sparat objekt läckte. Det är ett fel även i vanlig GnuCash | Medel: två alias-rader och tre borttagna rader, men varje ny anropare upstream som gör `delete result;` ger kompileringsfel efter en synk (lätt att se och rätta). Kan försvinna om upstream rättar samma sak | 2026-11-27 |
-| `libgnucash/backend/dbi/gnc-backend-dbi.cpp` | i `session_begin()`: `if (m_exists) dbi_conn_close(conn);` före den andra `conn_setup()` när en bok skapas | När databasen redan finns och är tom är den första anslutningen fortfarande öppen där och stängdes aldrig. Servern skapar databasen själv (design 05, avsnitt 3), så varje nytt företag lämnade en anslutning öppen. Felet finns även i vanlig GnuCash, men syns inte där eftersom databasen normalt inte finns i förväg | Liten: en rad med kommentar | 2026-11-27 |
-| `libgnucash/CMakeLists.txt` | `add_subdirectory (se)` och `${se_DIST}` | Bygger `libgnucash/se/` | Liten: två rader i en fil som sällan ändras | 2026-11-26 |
-| `po/POTFILES.in` | raden för `libgnucash/se/gnc-se.cpp` | Filen skrivs om av bygget när en källfil med översättbara texter tillkommer | Liten: genereras om vid nästa bygge efter en synk | 2026-11-26 |
-| `po/sv.po` | ett block sist i filen med svenska översättningar av motorns SE-texter (64 st sedan GTK-texterna togs bort 2026-11-27) | SE ska vara på svenska | Medel: upstream skriver om filen vid varje release. Blocket ligger sist och är märkt; efter en synk kontrolleras att det finns kvar (`msgfmt --check po/sv.po`) | 2026-11-26 |
-| `libgnucash/engine/CMakeLists.txt` | `engine_se_SOURCES` läggs till i `gnc-engine`, och `libgnucash/se` i include-sökvägen | Låsen ska gälla för alla program som använder motorn, och motorn själv behöver fråga efter låsdatum och låsta transaktioner | Liten | 2026-11-26 |
-| `libgnucash/engine/gnc-engine.cpp` | `gnc_se_init()` i `gnc_engine_init_part1()` | Sätter vakten när motorn startas | Liten: en rad | 2026-11-26 |
-| `libgnucash/engine/qofbook.cpp` | `qof_book_uses_autoreadonly()` och `qof_book_get_autoreadonly_gdate()` räknar med låsdatumet (dagen efter är första öppna dag; den senare av de två trösklarna gäller) | Registret följer redan den här tröskeln: låsta rader går inte att redigera och datum i låst period nekas, utan ny gränssnittskod | Medel: två funktioner med flera anropare. Ändrar upstream tröskelns betydelse måste kroken ses över. Anroparna är GTK-registret; kroken ses över när kommandolagret byggs | 2026-11-26 |
-| `libgnucash/engine/gncInvoice.c` | `gncInvoiceUnpost()` returnerar FALSE om fakturans transaktion eller en länktransaktion i dess lot är låst | Avregistrering tar bort transaktionerna; utan kroken stoppade vakten borttagningen men fakturan markerades ändå som ej bokförd | Liten: ett block före funktionens arbete | 2026-11-26 |
-| `libgnucash/engine/Account.cpp` | `xaccAccountDestroy()` raderar inte ett konto som har låsta transaktioner (eget eller underkontons) | Kontoradering tar bort kontots splits även ur skrivskyddade transaktioner | Liten | 2026-11-26 |
-| `libgnucash/app-utils/gnc-sx-instance-model.c` | `create_transactions_for_instance()` skapar inget om förekomstens datum är låst, och lägger ett besked i fellistan | En schemalagd transaktion ska inte hamna i låst period | Liten | 2026-11-26 |
-| `libgnucash/engine/Transaction.h`, `Transaction.cpp` | `GncTransCommitGuard`, `gnc_trans_set_commit_guard()` och ett anrop först i `xaccTransCommitEdit()`: säger vakten nej rullas redigeringen tillbaka med `xaccTransRollbackEdit()` | Enda sättet att stoppa ändring och radering av låsta transaktioner oavsett vem som anropar motorn. Utan registrerad vakt ändras ingenting | Medel: `xaccTransCommitEdit()` är central. Blocket ligger först i funktionen och rör ingen befintlig rad | 2026-11-26 |
-| `libgnucash/engine/Transaction.cpp` | `xaccTransSetDatePostedGDate()` öppnar och stänger en redigeringsomgång runt hela funktionen | Funktionen skrev datumet till KVP (`date-posted`) *före* `xaccTransBeginEdit()`. Kopian som en återställning utgår från hade då redan det nya datumet, så ett nekat datumbyte låg kvar i KVP. Det är ett fel även utan SE | Liten: två rader. Kan försvinna om upstream rättar samma sak | 2026-11-26 |
-| `libgnucash/engine/qofsession.h`, `qofsession.cpp` | `qof_session_load_in_progress()` och en räknare runt de två anropen av `m_backend->load()` | En backend som läser in en bok skapar transaktionerna genom samma `Begin/CommitEdit` som en redigering. Vakten måste kunna skilja inläsning från redigering | Liten: räknaren rör inget annat | 2026-11-26 |
+| `CMakeLists.txt` | `include (…/se/cmake/SeDefaults.cmake)` before the `option()` block, and `add_subdirectory (se)` after `util` | The first line gives `WITH_GNUCASH` the default value OFF (an option that is already defined keeps its value), so that the GTK program is not built. The second builds the fork's own code | Small: three lines plus comments. If upstream renames the option or removes it, `SeDefaults.cmake` must follow | 2026-11-27 |
+| `README` → `README.gnucash`, `CMakeLists.txt` | GnuCash's own `README` is named `README.gnucash`; `README.md` in the root is the project's own. `toplvl_DIST_local` lists the two names | The repository is to describe GnuCash SE and not appear to be GnuCash (Isak 2026-12-09) | Small: git follows the rename, so a change in upstream's `README` ends up in `README.gnucash`. The list in `CMakeLists.txt` can give a conflict on one line | 2026-12-09 |
+| `.github/workflows/ci-tests.yml` | `ninja distcheck` has been replaced by `ninja check` in the Ubuntu job | `distcheck` refuses to run without `WITH_GNUCASH` (`common/cmake_modules/MakeDist.cmake`) | Small: one line. The other workflows (ASAN, Arch, macOS, Windows, coverage) are untouched and build without GTK through the default value | 2026-11-27 |
+| `libgnucash/backend/sql/CMakeLists.txt` | `gnc-se-sql.cpp` and `gnc-se-sql.h` in the source lists | Builds the files above into `gnc-backend-sql` | Small: two lines | 2026-11-27 |
+| `libgnucash/backend/sql/gnc-sql-backend.cpp`, `gnc-sql-backend.hpp` | (1) `GncSqlSeHistoryBackend` is registered last in `ObjectBackendRegistry`; (2) `gnc_sql_se_before_sync()` is called first in `sync()`; (3) three new public functions `begin_transaction()`, `commit_transaction()` and `rollback_transaction()` that only pass on to the connection | (1) and (2): the tables of the history are created, read and written, and the history is taken out of the book's KVP before the book is saved to a new database. (3): one database transaction per command, `gnc_se_command_begin()` and others | Small to medium: the lines are marked `// GnuCash SE` and touch no existing line, but `sync()` and the registry are central. If upstream reworks the registration the line must be moved along | 2026-11-27 |
+| `libgnucash/backend/sql/gnc-sql-connection.hpp`, `gnc-sql-backend.hpp`, `gnc-slots-sql.cpp`, `gnc-bill-term-sql.cpp`, `test/utest-gnc-backend-sql.cpp` | `GncSqlResultPtr` is `std::unique_ptr<GncSqlResult>` instead of a plain pointer, the three `delete result;` that existed have been removed, and the test's mock of the connection hands out a new result per query instead of a pointer to a member | The result of a SELECT is owned by the caller, and of some thirty callers three freed it. Everything that was read at loading and one or more results per saved object leaked. It is a bug in ordinary GnuCash too | Medium: two alias lines and three removed lines, but every new caller upstream that does `delete result;` gives a compilation error after a sync (easy to see and fix). May disappear if upstream fixes the same thing | 2026-11-27 |
+| `libgnucash/backend/dbi/gnc-backend-dbi.cpp` | in `session_begin()`: `if (m_exists) dbi_conn_close(conn);` before the second `conn_setup()` when a book is created | When the database already exists and is empty, the first connection is still open there and was never closed. The server creates the database itself (design 05, section 3), so every new company left a connection open. The bug is in ordinary GnuCash too, but is not seen there since the database normally does not exist in advance | Small: one line with a comment | 2026-11-27 |
+| `libgnucash/CMakeLists.txt` | `add_subdirectory (se)` and `${se_DIST}` | Builds `libgnucash/se/` | Small: two lines in a file that is seldom changed | 2026-11-26 |
+| `po/POTFILES.in` | the line for `libgnucash/se/gnc-se.cpp` | The file is rewritten by the build when a source file with translatable texts is added | Small: regenerated at the next build after a sync | 2026-11-26 |
+| `po/sv.po` | a block last in the file with Swedish translations of the engine's SE texts (64 of them since the GTK texts were removed 2026-11-27) | SE is to be in Swedish | Medium: upstream rewrites the file at every release. The block is last and is marked; after a sync it is checked that it is still there (`msgfmt --check po/sv.po`) | 2026-11-26 |
+| `libgnucash/engine/CMakeLists.txt` | `engine_se_SOURCES` is added to `gnc-engine`, and `libgnucash/se` to the include path | The locks are to apply to all programs that use the engine, and the engine itself needs to ask for the lock date and locked transactions | Small | 2026-11-26 |
+| `libgnucash/engine/gnc-engine.cpp` | `gnc_se_init()` in `gnc_engine_init_part1()` | Sets the guard when the engine is started | Small: one line | 2026-11-26 |
+| `libgnucash/engine/qofbook.cpp` | `qof_book_uses_autoreadonly()` and `qof_book_get_autoreadonly_gdate()` take the lock date into account (the day after is the first open day; the later of the two thresholds applies) | The register already follows this threshold: locked rows cannot be edited and dates in a locked period are refused, without new interface code | Medium: two functions with several callers. If upstream changes the meaning of the threshold the hook must be reviewed. The callers are the GTK register; the hook is reviewed when the command layer is built | 2026-11-26 |
+| `libgnucash/engine/gncInvoice.c` | `gncInvoiceUnpost()` returns FALSE if the invoice's transaction or a link transaction in its lot is locked | Unposting removes the transactions; without the hook the guard stopped the removal but the invoice was still marked as not posted | Small: one block before the function's work | 2026-11-26 |
+| `libgnucash/engine/Account.cpp` | `xaccAccountDestroy()` does not delete an account that has locked transactions (its own or its sub-accounts') | Deleting an account removes the account's splits even from read-only transactions | Small | 2026-11-26 |
+| `libgnucash/app-utils/gnc-sx-instance-model.c` | `create_transactions_for_instance()` creates nothing if the date of the instance is locked, and puts a message in the error list | A scheduled transaction must not end up in a locked period | Small | 2026-11-26 |
+| `libgnucash/engine/Transaction.h`, `Transaction.cpp` | `GncTransCommitGuard`, `gnc_trans_set_commit_guard()` and a call first in `xaccTransCommitEdit()`: if the guard says no, the edit is rolled back with `xaccTransRollbackEdit()` | The only way to stop changing and deleting of locked transactions regardless of who calls the engine. Without a registered guard nothing changes | Medium: `xaccTransCommitEdit()` is central. The block is first in the function and touches no existing line | 2026-11-26 |
+| `libgnucash/engine/Transaction.cpp` | `xaccTransSetDatePostedGDate()` opens and closes an edit around the whole function | The function wrote the date to KVP (`date-posted`) *before* `xaccTransBeginEdit()`. The copy that a rollback starts from then already had the new date, so a refused change of date remained in KVP. It is a bug even without SE | Small: two lines. May disappear if upstream fixes the same thing | 2026-11-26 |
+| `libgnucash/engine/qofsession.h`, `qofsession.cpp` | `qof_session_load_in_progress()` and a counter around the two calls of `m_backend->load()` | A backend that loads a book creates the transactions through the same `Begin/CommitEdit` as an edit. The guard must be able to tell loading from editing | Small: the counter touches nothing else | 2026-11-26 |
 
-## Plockat ur upstream i förväg
+## Picked from upstream in advance
 
-Ändringar som upstream har gjort (eller Isak har gjort för upstream) men som inte har nått `upstream/future`
-än. De är inplockade commit för commit (`git cherry-pick -x`) och försvinner ur den här listan när en synk
-för in samma ändringar; är filerna då oförändrade går synken rent ihop.
+Changes that upstream has made (or Isak has made for upstream) but that have not reached `upstream/future`
+yet. They are picked in commit by commit (`git cherry-pick -x`) and disappear from this list when a sync
+brings in the same changes; if the files are then unchanged the sync merges cleanly.
 
-| Commit här | Ursprung | Innehåll | Sedan |
+| Commit here | Origin | Contents | Since |
 |---|---|---|---|
-| `9465b30375`, `356ca1e65c`, `96e1cb6104` | `upstream/stable` `4a7b4d3c86`, `92350988b0`, `f0a06d4ff3` | Rättningar i de svenska kontomallarna (`bas_2019_k1`, `acctchrt_common`) | 2026-12-06 |
-| `af918f8818`, `cafe52ad83` | `upstream/stable` `8ac38c66cf`, `9219fd3536` | Mall-laddaren (`io-example-account.cpp`): läser inte förbi buffertens slut, och hoppar över en mall som inte går att läsa i stället för att ge upp hela katalogen. Testdelen av den andra commiten (`gtest-load-example-account.cpp`) är utelämnad: filen finns inte i `future`, där testet fortfarande heter `test-load-example-account.cpp` | 2026-12-06 |
-| `7259527665` | `4c567632d8` på grenen `feat/sv-se-bas-2026-templates` i upstreamspårets klon (inte i upstream än) | Kontomallarna BAS 2026: `bas_2026.gnucash-xea` (hela kontoplanen), `bas_2026_ab_k2.gnucash-xea` (aktiebolag, K2) och `bas_2026_ef.gnucash-xea` (enskild firma), och raderna för dem i `data/accounts/sv_SE/CMakeLists.txt` | 2026-12-06 |
+| `9465b30375`, `356ca1e65c`, `96e1cb6104` | `upstream/stable` `4a7b4d3c86`, `92350988b0`, `f0a06d4ff3` | Fixes in the Swedish account templates (`bas_2019_k1`, `acctchrt_common`) | 2026-12-06 |
+| `af918f8818`, `cafe52ad83` | `upstream/stable` `8ac38c66cf`, `9219fd3536` | The template loader (`io-example-account.cpp`): does not read past the end of the buffer, and skips a template that cannot be read instead of giving up the whole directory. The test part of the second commit (`gtest-load-example-account.cpp`) is left out: the file does not exist in `future`, where the test is still named `test-load-example-account.cpp` | 2026-12-06 |
+| `7259527665` | `4c567632d8` on the branch `feat/sv-se-bas-2026-templates` in the clone of the upstream track (not in upstream yet) | The account templates for BAS 2026 (BAS is the standard Swedish chart of accounts): `bas_2026.gnucash-xea` (the whole chart of accounts), `bas_2026_ab_k2.gnucash-xea` (limited company, K2) and `bas_2026_ef.gnucash-xea` (sole trader), and the lines for them in `data/accounts/sv_SE/CMakeLists.txt` | 2026-12-06 |
 
-Inte plockad: `140aa9088e` (kontomatchningen i `gnc-account-merge.c`, #2380). Den ändrar också
-`gnucash/gnome/assistant-hierarchy.cpp`, som forken håller identisk med upstream, och forken slår inte ihop
-kontoträd: en kontoplansmall läses in i en tom kontoplan (design 10).
+Not picked: `140aa9088e` (the account matching in `gnc-account-merge.c`, #2380). It also changes
+`gnucash/gnome/assistant-hierarchy.cpp`, which the fork keeps identical to upstream, and the fork does not
+merge account trees: a chart template is loaded into an empty chart of accounts (design 10).
 
-## Borttaget 2026-11-27
+## Removed 2026-11-27
 
-När GTK-programmet togs ur bygget återställdes alla krokar under `gnucash/` till upstreams innehåll:
-`datecell-gnome.c`, `split-register.c`, `dialog-invoice.c`, `gnc-plugin-page-register.cpp`, `gnc-split-reg.c`,
-`top-level.c` och de två CMake-filerna. Insticksmodulen `gnc-plugin-se` (menyn Åtgärder → Bokföring) och
-provkörningen på virtuell skärm (`util/se/gui-test/`, `util/se/containers/future-gui/`) togs bort. Koden finns
-kvar i historiken (sista commit med den: `50fe4e5fa7`) som förlaga för webbklienten.
+When the GTK program was taken out of the build, all hooks under `gnucash/` were restored to upstream's
+content: `datecell-gnome.c`, `split-register.c`, `dialog-invoice.c`, `gnc-plugin-page-register.cpp`,
+`gnc-split-reg.c`, `top-level.c` and the two CMake files. The plug-in `gnc-plugin-se` (the menu
+"Åtgärder → Bokföring", Actions → Bookkeeping) and the trial run on a virtual screen (`util/se/gui-test/`,
+`util/se/containers/future-gui/`) were removed. The code remains in the history (last commit with it:
+`50fe4e5fa7`) as a model for the web client.
 
-## Ändrat beteende utan kodändring
+## Changed behaviour without a code change
 
-Sådant som SE gör annorlunda genom att använda upstreams mekanismer på ett nytt sätt (t.ex. att sätta en
-befintlig KVP-nyckel).
+Things that SE does differently by using upstream's mechanisms in a new way (e.g. setting an existing KVP
+key).
 
-| Mekanism | Hur SE använder den | Status |
+| Mechanism | How SE uses it | Status |
 |---|---|---|
-| Egna tabeller i bokens databas | `se_events` och `se_watched` skapas bredvid GnuCash tabeller och förs in i tabellen `versions`. Vanlig GnuCash läser dem inte och rör dem inte, men en "Spara som" därifrån till en ny databas tar dem inte med | byggd (design 06) |
-| KVP `trans-read-only` på transaktioner | Sätts när SE låser en transaktion, så att den ärvda koden (register, radering, makulering) hanterar låsta poster. Beslut 2026-11-26, design 01 avsnitt 4–5 | byggd (`gnc_se_lock_through()`) |
-| QOF-händelser (`qof_event_register_handler()`) | SE lyssnar på ändringar av konton och momstabeller och för in dem i behandlingshistoriken i bokens KVP. Bara i böcker som förs i SE | byggd (`history_event_handler()` i `gnc-se.cpp`) |
-| Transaktionens `num` | Skrivs över med verifikationsnumret (`A 12`) vid låsning; den gamla texten sparas i `se/former-num` | byggd |
+| Tables of our own in the book's database | `se_events` and `se_watched` are created beside GnuCash's tables and entered in the table `versions`. Ordinary GnuCash does not read them and does not touch them, but a "Save As" from there to a new database does not take them along | built (design 06) |
+| KVP `trans-read-only` on transactions | Is set when SE locks a transaction, so that the inherited code (register, deletion, voiding) handles locked entries. Decision 2026-11-26, design 01 sections 4–5 | built (`gnc_se_lock_through()`) |
+| QOF events (`qof_event_register_handler()`) | SE listens for changes of accounts and tax tables and enters them in the processing history in the book's KVP. Only in books that are kept in SE | built (`history_event_handler()` in `gnc-se.cpp`) |
+| The transaction's `num` | Is overwritten with the voucher number (`A 12`) at locking; the old text is saved in `se/former-num` | built |

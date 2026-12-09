@@ -3,66 +3,69 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 -->
 
-# se/ – server, API och webbklient
+# se/ – server, API and web client
 
-Här ligger allt som GnuCash SE lägger ovanpå bokföringsmotorn. Katalogen finns bara i forken.
+Everything that GnuCash SE puts on top of the accounting engine is here. The directory exists only in the
+fork.
 
-| Katalog | Innehåll | Status |
+| Directory | Contents | Status |
 |---|---|---|
-| `cmake/` | forkens standardvärden för bygget (`SeDefaults.cmake`) | finns |
-| `core/` | kommandolagret `gcse-core`: ett företags bokföring som kommandon och frågor, det enda som anropar motorn ([design 07](../docs/design/07-command-layer.md)) | finns |
-| `common/` | det som programmen delar och som inte känner motorn: Boost.JSON kompilerad i en fil, och `gcse-common` med HTTP-transporten, begäran och svar, rollerna, hemligheter, loggen och webbklientens filer | finns |
-| `server/` | bokvärden `gcse-server`: ett företags bokföring över HTTP ([design 08](../docs/design/08-book-host-and-api.md)). | bokvärden finns |
-| `gateway/` | gatewayen `gcse-gateway`: konton, inloggning, flera företag och start av bokvärdar ([design 11](../docs/design/11-gateway.md)); länkar ingenting av motorn och byggs där libsodium, SQLite och libpq finns | påbörjad (steg 6) |
-| `cli/` | kommandoradsklienten `gcse`, som talar med en bokvärd genom API:t | finns |
-| `web/` | webbklienten (SvelteKit), se [design 09](../docs/design/09-web-client.md) och [`web/README.md`](web/README.md) | stomme, designsystem och inloggning finns; vyerna byggs |
-| `api/` | `openapi.yaml`, källan för API:t, och kontrollen av den ([design 08](../docs/design/08-book-host-and-api.md)) | finns |
-| `test/` | tester för hela kedjan | planerat |
-| `tools/` | utvecklingsverktyg: `gcse-bench` genererar en bok och mäter motorn med den | finns |
+| `cmake/` | the fork's default values for the build (`SeDefaults.cmake`) | exists |
+| `core/` | the command layer `gcse-core`: a company's books as commands and queries, the only thing that calls the engine ([design 07](../docs/design/07-command-layer.md)) | exists |
+| `common/` | what the programs share and that does not know the engine: Boost.JSON compiled in one file, and `gcse-common` with the HTTP transport, request and response, the roles, secrets, the log and the web client's files | exists |
+| `server/` | the book host `gcse-server`: a company's books over HTTP ([design 08](../docs/design/08-book-host-and-api.md)). | the book host exists |
+| `gateway/` | the gateway `gcse-gateway`: accounts, sign-in, several companies and starting of book hosts ([design 11](../docs/design/11-gateway.md)); links nothing of the engine and is built where libsodium, SQLite and libpq are present | started (step 6) |
+| `cli/` | the command-line client `gcse`, which talks to a book host through the API | exists |
+| `web/` | the web client (SvelteKit), see [design 09](../docs/design/09-web-client.md) and [`web/README.md`](web/README.md) | skeleton, design system and sign-in exist; the views are being built |
+| `api/` | `openapi.yaml`, the source of the API, and the check of it ([design 08](../docs/design/08-book-host-and-api.md)) | exists |
+| `test/` | tests for the whole chain | planned |
+| `tools/` | development tools: `gcse-bench` generates a book and measures the engine with it | exists |
 
-Planen står i [`../docs/roadmap.md`](../docs/roadmap.md).
+The plan is in [`../docs/roadmap.md`](../docs/roadmap.md).
 
-## Prova
+## Trying it out
 
-Från byggkatalogen, i byggmiljön (`docs/build-environment.md`):
+From the build directory, in the build environment (`docs/build-environment.md`):
 
 ```sh
-export GNC_UNINSTALLED=YES GNC_BUILDDIR=$PWD            # motorns lagringsmoduler hittas i byggträdet
-export GCSE_STORAGE_URI=sqlite3:///tmp/prov/bok.gnucash
-bin/gcse-server create --name "Provbolaget AB" --chart bas-2026-ab-k2     # kontoplan ur en mall
-bin/gcse-server serve --listen 127.0.0.1:8080 --connection-file /tmp/prov/anslutning.json &
+export GNC_UNINSTALLED=YES GNC_BUILDDIR=$PWD        # the engine's storage modules are found in the build tree
+export GCSE_STORAGE_URI=sqlite3:///tmp/try/book.gnucash
+bin/gcse-server create --name "Provbolaget AB" --chart bas-2026-ab-k2     # chart of accounts from a template
+bin/gcse-server serve --listen 127.0.0.1:8080 --connection-file /tmp/try/connection.json &
 
-export GCSE_CONNECTION_FILE=/tmp/prov/anslutning.json
-bin/gcse account show 1930                                                   # ur BAS 2026
+export GCSE_CONNECTION_FILE=/tmp/try/connection.json
+bin/gcse account show 1930                                                   # from BAS 2026
 bin/gcse voucher add --date 2026-01-15 --text "Hyra januari" 5010:12000 1930:-12000
-bin/gcse template add Hyra --text Lokalhyra 5010:100% 1930:=        # en konteringsmall
+bin/gcse template add Hyra --text Lokalhyra 5010:100% 1930:=        # a voucher template
 bin/gcse lock run 2026-01-31
 bin/gcse report trial-balance 2026-01-01 2026-12-31
 ```
 
-Med `--web-root KATALOG` serverar bokvärden också webbklienten ur den katalogen, och `bin/gcse open` ger en
-adress med engångskod som loggar in en webbläsare ([design 09](../docs/design/09-web-client.md)).
-`util/se/web-preview start` gör båda delarna för granskning.
+With `--web-root DIRECTORY` the book host also serves the web client from that directory, and
+`bin/gcse open` gives an address with a one-time code that signs a browser in
+([design 09](../docs/design/09-web-client.md)).
+`util/se/web-preview start` does both for review.
 
-`gcse --help` och `gcse-server --help` visar resten. Bokvärden lyssnar bara på den egna maskinen; den som
-anropar visar den token som står i anslutningsfilen.
+`gcse --help` and `gcse-server --help` show the rest. The book host listens only on the local machine;
+whoever calls presents the token that is in the connection file.
 
-## Licens
+## Licence
 
-Allt i den här katalogen är fri programvara under **GNU Affero General Public License, version 3 eller
-senare** (`AGPL-3.0-or-later`). Licenstexten finns i [`LICENSES/AGPL-3.0-or-later.txt`](LICENSES/AGPL-3.0-or-later.txt).
-Undantag: komponenterna som är inkopierade ur shadcn-svelte (`web/src/lib/components/ui/`) behåller MIT.
-Licenstexterna för det webbklienten byggs av ligger också i `LICENSES/`.
-Varje fil bär ett SPDX-huvud:
+Everything in this directory is free software under the **GNU Affero General Public License, version 3 or
+later** (`AGPL-3.0-or-later`). The licence text is in
+[`LICENSES/AGPL-3.0-or-later.txt`](LICENSES/AGPL-3.0-or-later.txt).
+Exception: the components that are copied in from shadcn-svelte (`web/src/lib/components/ui/`) keep MIT.
+The licence texts for what the web client is built from are also in `LICENSES/`.
+Every file carries an SPDX header:
 
 ```
 SPDX-License-Identifier: AGPL-3.0-or-later
 ```
 
-Resten av trädet, alltså GnuCash och SE-modulen i `libgnucash/se`, har kvar GnuCash licens (GPL version 2 eller
-senare, se `LICENSE` i repots rot). GPL version 3 tillåter att ett sådant program kombineras med kod under AGPL
-version 3. Ett program som länkar både motorn och koden här distribueras därför under AGPL version 3 eller
-senare. Den som låter andra använda en ändrad version över nätverk ska erbjuda dem källkoden (avsnitt 13 i
-licensen).
+The rest of the tree, that is GnuCash and the SE module in `libgnucash/se`, keeps GnuCash's licence (GPL
+version 2 or later, see `LICENSE` in the root of the repository). GPL version 3 allows such a program to be
+combined with code under AGPL version 3. A program that links both the engine and the code here is therefore
+distributed under AGPL version 3 or later. Whoever lets others use a modified version over a network must
+offer them the source code (section 13 of the licence).
 
-Beroenden får bara ha licenser som går ihop med detta, och ska vara fri programvara.
+Dependencies may only have licences that are compatible with this, and must be free software.

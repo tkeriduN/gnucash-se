@@ -1,89 +1,95 @@
 # GnuCash SE
 
-GnuCash SE är en fristående variant av [GnuCash](https://www.gnucash.org) för svenska aktiebolag (K2) och
-enskilda firmor (K1). SE står för Server Edition: ett serverprogram med webbklient, byggt
-runt GnuCash bokföringsmotor, som körs som tjänst för flera samtidiga användare eller lokalt på en dator. Här
-byggs det som svensk lag kräver men som inte passar in i GnuCash själv:
+GnuCash SE is an independent project that started from [GnuCash](https://www.gnucash.org), for Swedish
+limited companies (K2) and sole traders (K1). SE stands for Server Edition: a server program with a web
+client, built on GnuCash's accounting engine, which is run as a service for several simultaneous users or
+locally on one computer. What Swedish law requires but does not fit into GnuCash itself is built here:
 
-- fasta lås: bokförda poster går inte att ändra eller radera (BFNAR 2.1),
-- obrutna verifikationsserier som systemet kan kontrollera (BFNAR 5.9–5.10),
-- rättelse bara genom rättelseverifikation med hänvisning åt båda håll (5 kap. 5 § BFL, BFNAR 2.17–2.18),
-- behandlingshistorik (5 kap. 11 § BFL, BFNAR 9.16),
-- räkenskapsår per bok (3 kap. BFL),
-- på väg: API, webbklient, underlag, moms (eSKD), fakturor; senare SRU, iXBRL och byte mellan BAS-årgångar.
+- fixed locks: posted entries cannot be changed or deleted (BFNAR 2.1; BFNAR is general advice from the
+  Swedish Accounting Standards Board, BFN),
+- unbroken voucher series that the system can check (BFNAR 5.9–5.10),
+- correction only through a correction voucher with references both ways (BFL ch. 5 § 5, BFNAR 2.17–2.18;
+  BFL is bokföringslagen, the Swedish Bookkeeping Act),
+- processing history (BFL ch. 5 § 11, BFNAR 9.16),
+- fiscal years per book (BFL ch. 3),
+- on the way: API, web client, supporting documents, VAT (eSKD), invoices; later SRU, iXBRL and switching
+  between yearly editions of BAS (the standard Swedish chart of accounts).
 
-Det som är byggt i dag är motorn (`libgnucash/se`), bokvärden med sitt API (`gcse-server`), kommandot `gcse`,
-webbklienten (`se/web`) och gatewayen för flera användare och flera företag (`gcse-gateway`). GnuCash
-GTK-program byggs inte längre i forken. Vad som är klart och vad som återstår står i
+What is built today is the engine (`libgnucash/se`), the book host with its API (`gcse-server`), the command
+`gcse`, the web client (`se/web`) and the gateway for several users and several companies (`gcse-gateway`).
+GnuCash's GTK program is no longer built in the fork. What is done and what remains is in
 [`roadmap.md`](roadmap.md).
 
-Upstreams underhållare har bedömt att lås och verifikationsnumrering inte passar GnuCash övergripande design
-(John Ralls på gnucash-devel 2026-11-26). GnuCash SE är därför ett fristående projekt med egen inriktning.
-GnuCash är startpunkten och källan för löpande ändringar, som tas in genom synk. Forken skickar inget tillbaka
-och har ingen kontakt med upstreamprojektet.
+Upstream's maintainers have judged that locks and voucher numbering do not fit GnuCash's overall design
+(John Ralls on gnucash-devel 2026-11-26). GnuCash SE is therefore an independent project with a direction of
+its own. GnuCash is the starting point and the source of ongoing changes, which are taken in through sync.
+The fork sends nothing back and has no contact with the upstream project.
 
-## Förhållande till upstream
+## Relation to upstream
 
-| Remote | Repo | Roll |
+| Remote | Repository | Role |
 |---|---|---|
-| `origin` | `tkeriduN/gnucash-se` | den här forken (inte en GitHub-fork, så ingen "Sync fork"-knapp) |
-| `upstream` | `Gnucash/gnucash` | källan som forken följer |
+| `origin` | `tkeriduN/gnucash-se` | this fork (not a GitHub fork, so no "Sync fork" button) |
+| `upstream` | `Gnucash/gnucash` | the source that the fork follows |
 
-Grenar:
+Branches:
 
-| Gren | Följer | Roll |
+| Branch | Follows | Role |
 |---|---|---|
-| `future` | `upstream/future` (blivande 6.0) | **arbetsgren**: alla egna funktioner byggs här |
-| `stable` | `upstream/stable` (5.x) | synkgren mot upstreams stabila release; inga egna funktioner |
-| `feat/…`, `fix/…`, `docs/…`, `chore/…` | `future` | eget arbete, en gren per ändring |
+| `future` | `upstream/future` (the coming 6.0) | **working branch**: all features of our own are built here |
+| `stable` | `upstream/stable` (5.x) | sync branch against upstream's stable release; no features of our own |
+| `feat/…`, `fix/…`, `docs/…`, `chore/…` | `future` | our own work, one branch per change |
 
-Forken bygger på `future` eftersom 6.0 (feature freeze 2027-02-07, release 2027-03-28) ändrar motorn
-(KVP bara via accessorer, mindre GLib). Egen kod på 5.x skulle behöva flyttas i mars. När 6.0 är släppt blir
-`future` (eller det som upstream då kallar sin stabila gren) forkens default-gren.
+The fork is based on `future` because 6.0 (feature freeze 2027-02-07, release 2027-03-28) changes the engine
+(KVP only through accessors, less GLib). Code of our own on 5.x would have to be moved in March. When 6.0 has
+been released, `future` (or whatever upstream then calls its stable branch) becomes the fork's default branch.
 
-### Synka med upstream
+### Syncing with upstream
 
 ```sh
 git fetch upstream --tags
-git switch -c chore/sync-upstream-ÅÅÅÅ-MM-DD future
-git merge upstream/future          # merge, inte rebase: grenen är delad
-# lös konflikter, bygg och testa (docs/build-environment.md), merge in i future
+git switch -c chore/sync-upstream-YYYY-MM-DD future
+git merge upstream/future          # merge, not rebase: the branch is shared
+# resolve conflicts, build and test (docs/build-environment.md), merge into future
 ```
 
-Forkens ändringar hålls små och avgränsade så att synkningarna blir billiga: egna filer och moduler hellre än
-ändringar mitt i upstreams kod. Varje ändring i en upstreamfil förs in i
-[`deviations-from-upstream.md`](deviations-from-upstream.md). Katalogen `gnucash/` (GTK-programmet) byggs inte och
-hålls identisk med upstream. På synkgrenarna (`chore/sync-upstream-…`) bygger CI dessutom hela GnuCash med GTK,
-som kontroll av att det som togs in fortfarande bygger och klarar upstreams egna tester.
+The fork's changes are kept small and contained so that the syncs are cheap: files and modules of our own
+rather than changes in the middle of upstream's code. Every change in an upstream file is entered in
+[`deviations-from-upstream.md`](deviations-from-upstream.md). The directory `gnucash/` (the GTK program) is
+not built and is kept identical to upstream. On the sync branches (`chore/sync-upstream-…`) CI also builds
+the whole of GnuCash with GTK, as a check that what was taken in still builds and passes upstream's own
+tests.
 
-## Bokformat
+## Book format
 
-En bok som har skapats eller öppnats i GnuCash SE är en SE-bok och används i SE. Vanlig GnuCash ska kunna
-öppna den för att granska innehållet, men att arbeta i samma bok i både GnuCash och SE stöds inte. SE lagrar
-sina uppgifter (lås, serier, historik) i bokens KVP-data och sätter ingen feature-flagga, eftersom en sådan får
-vanlig GnuCash att vägra öppna boken helt. Ändringar som ändå görs utanför SE upptäcks och rapporteras som
-fel; se [`design/01-locks-and-numbering.md`](design/01-locks-and-numbering.md).
+A book that has been created or opened in GnuCash SE is an SE book and is used in SE. Ordinary GnuCash must
+be able to open it to inspect the contents, but working in the same book in both GnuCash and SE is not
+supported. SE stores its data (locks, series, history) in the book's KVP data and sets no feature flag, since
+such a flag makes ordinary GnuCash refuse to open the book altogether. Changes that are nevertheless made
+outside SE are detected and reported as errors; see
+[`design/01-locks-and-numbering.md`](design/01-locks-and-numbering.md).
 
-## Innehåll i docs/
+## Contents of docs/
 
-| Fil | Innehåll |
+| File | Contents |
 |---|---|
-| [`roadmap.md`](roadmap.md) | forkens mål, beslut och ordning |
-| [`swedish-requirements.md`](swedish-requirements.md) | lagkrav och tekniska gränssnitt (BFL, BFNAR, BAS, SIE, moms, deklaration, årsredovisning) |
-| [`deviations-from-upstream.md`](deviations-from-upstream.md) | allt forken ändrar i upstreams filer |
-| [`build-environment.md`](build-environment.md) | bygga och testa forken |
-| [`operations.md`](operations.md) | köra gatewayen på en server: uppsättning, säkerhetskopiering, uppgradering, felsökning |
-| [`design/`](design/) | designskisser, en per funktion: 01 lås och numrering, 02 rättelseverifikation, 03 behandlingshistorik, 04 räkenskapsår, 05 serverarkitektur och mätning, 06 motorn för server, 07 kommandolagret, 08 bokvärden, API v1 och `gcse`, 09 webbklienten, 10 rapporter och bokslut, 11 gatewayen och mätningen för K1 |
-| [`../se/README.md`](../se/README.md) | katalogen för server, API och webbklient, och dess licens |
+| [`roadmap.md`](roadmap.md) | the fork's goals, decisions and order |
+| [`swedish-requirements.md`](swedish-requirements.md) | legal requirements and technical interfaces (BFL, BFNAR, BAS, SIE, VAT, tax return, annual report) |
+| [`deviations-from-upstream.md`](deviations-from-upstream.md) | everything the fork changes in upstream's files |
+| [`build-environment.md`](build-environment.md) | building and testing the fork |
+| [`operations.md`](operations.md) | running the gateway on a server: set-up, backup, upgrading, troubleshooting |
+| [`design/`](design/) | designs, one per feature: 01 locks and numbering, 02 correction voucher, 03 processing history, 04 fiscal years, 05 server architecture and measurement, 06 the engine for a server, 07 the command layer, 08 the book host, API v1 and `gcse`, 09 the web client, 10 reports and closing of the books, 11 the gateway and the measurement for K1 |
+| [`../se/README.md`](../se/README.md) | the directory for server, API and web client, and its licence |
 
-Kontoplanen BAS används (beslut 2026-12-06, se `roadmap.md`): kontomallarna för BAS 2026 ligger i
-`data/accounts/sv_SE/`. BAS egen leverans i JSON-format är licensbelagd och används inte (`swedish-requirements.md`,
-avsnitt B4).
+The BAS chart of accounts is used (decision 2026-12-06, see `roadmap.md`): the account templates for BAS 2026
+are in `data/accounts/sv_SE/`. BAS's own delivery in JSON format is licensed and is not used
+(`swedish-requirements.md`, section B4).
 
-## Licens
+## Licence
 
-GnuCash-koden och SE-modulen i motorn (`libgnucash/se`): GNU General Public License, version 2 eller version 3
-(de flesta filer "version 2 eller senare"); detaljer i `LICENSE` i repots rot.
+The GnuCash code and the SE module in the engine (`libgnucash/se`): GNU General Public License, version 2 or
+version 3 (most files "version 2 or later"); details in `LICENSE` in the root of the repository.
 
-Allt under `se/` (kommandolager, server, kommandoradsklient, webbklient): GNU Affero General Public License,
-version 3 eller senare; se [`../se/README.md`](../se/README.md). Bara fri programvara används som beroende.
+Everything under `se/` (command layer, server, command-line client, web client): GNU Affero General Public
+License, version 3 or later; see [`../se/README.md`](../se/README.md). Only free software is used as a
+dependency.

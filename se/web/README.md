@@ -3,56 +3,61 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 -->
 
-# se/web – webbklienten
+# se/web – the web client
 
-Webbklienten för GnuCash SE: statiska filer (SvelteKit i SPA-läge) som talar med en bokvärd genom API v1 och
-ingenting annat. Design: [`docs/design/09-web-client.md`](../../docs/design/09-web-client.md).
+The web client of GnuCash SE: static files (SvelteKit in SPA mode) that talk to a book host through API v1
+and nothing else. Design: [`docs/design/09-web-client.md`](../../docs/design/09-web-client.md).
 
-| Katalog                        | Innehåll                                                                                               |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| `src/routes/`                  | vyerna: `/` (start), `/c/[company]/…` (ett företag), `/dev/components` (provsidan för designsystemet)  |
-| `src/lib/api/`                 | datalagret; `schema.d.ts` genereras ur `../api/openapi.yaml` (`npm run api`)                           |
-| `src/lib/money.ts`, `dates.ts` | belopp (heltal i miljondelar, aldrig flyttal) och datum (`ÅÅÅÅ-MM-DD`)                                 |
-| `src/lib/reports/`             | rapporternas period och urval, som ligger i sidans adress                                              |
-| `src/lib/vouchers/`            | verifikationen medan den skrivs (`draft.ts`), det den skrivs mot (`books.ts`), snabbraden och mallarna |
-| `src/lib/i18n/`                | texterna: `sv.ts` är källan, `en.ts` måste ha samma form                                               |
-| `src/lib/components/ui/`       | komponenter ur shadcn-svelte (MIT, se `LICENSE` där), anpassade här                                    |
-| `src/lib/components/app/`      | klientens egna delar: skalet, kommandopaletten, inloggningssidan                                       |
-| `tests/e2e/`                   | Playwright mot en riktig `gcse-server`                                                                 |
-| `scripts/`                     | `licenses.js` (licenskontrollen), `web-settings.js` (körs efter bygget)                                |
+| Directory                      | Contents                                                                                                                      |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `src/routes/`                  | the views: `/` (start), `/c/[company]/…` (one company), `/dev/components` (the sample page of the design system)              |
+| `src/lib/api/`                 | the data layer; `schema.d.ts` is generated from `../api/openapi.yaml` (`npm run api`)                                         |
+| `src/lib/money.ts`, `dates.ts` | amounts (integers in millionths, never floating point) and dates (`YYYY-MM-DD`)                                               |
+| `src/lib/reports/`             | the period and selection of the reports, which are kept in the address of the page                                            |
+| `src/lib/vouchers/`            | the voucher while it is being written (`draft.ts`), what it is written against (`books.ts`), the quick line and the templates |
+| `src/lib/i18n/`                | the texts: `sv.ts` is the source, `en.ts` must have the same shape                                                            |
+| `src/lib/components/ui/`       | components from shadcn-svelte (MIT, see `LICENSE` there), adapted here                                                        |
+| `src/lib/components/app/`      | the client's own parts: the shell, the command palette, the sign-in page                                                      |
+| `tests/e2e/`                   | Playwright against a real `gcse-server`                                                                                       |
+| `scripts/`                     | `licenses.js` (the licence check), `web-settings.js` (run after the build)                                                    |
 
-## Kommandon
+## Commands
 
-Beroendena installeras på värden, som har nätverk; resten går lika bra där som i `util/se/web-env`.
-
-```sh
-npm ci                 # exakt det som står i package-lock.json, utan installationsskript
-npm run api            # generera om typerna efter en ändring i ../api/openapi.yaml
-npm run lint           # prettier och eslint
-npm run check          # typkontroll
-npm test               # enhetstester (Vitest)
-npm run build          # bygg till build/
-npm run licenses       # skriv om THIRD-PARTY-NOTICES; med "-- --check": kontrollera bara
-```
-
-Testerna i webbläsare behöver `gcse-server` och Chromium och körs därför i webbmiljön, från repots rot:
+The dependencies are installed on the host, which has network; the rest works just as well there as in
+`util/se/web-env`.
 
 ```sh
-util/se/web-env npm run test:e2e      # bygg klienten först; skärmbilderna hamnar i se/web/screenshots/
-util/se/web-preview start             # visa klienten på 127.0.0.1:8743 (se skriptet)
+npm ci                 # exactly what is in package-lock.json, without install scripts
+npm run api            # regenerate the types after a change in ../api/openapi.yaml
+npm run lint           # prettier and eslint
+npm run check          # type checking
+npm test               # unit tests (Vitest)
+npm run build          # build to build/
+npm run licenses       # rewrite THIRD-PARTY-NOTICES; with "-- --check": check only
 ```
 
-## Att känna till
+The browser tests need `gcse-server` and Chromium and are therefore run in the web environment, from the
+root of the repository:
 
-- **Bokvärden serverar klienten** (`gcse-server serve --web-root se/web/build`) och loggar in webbläsaren med
-  en engångskod (`gcse open`). Ingen Node-process körs i drift.
-- **Innehållspolicyn** släpper bara in serverns egna filer. SvelteKits startskript ligger inbäddat i
-  `index.html`; `scripts/web-settings.js` skriver dess kontrollsumma till `build/gcse-web.json`, som bokvärden
-  läser. Skript som skrivs in i sidan på annat sätt körs inte, och testerna faller på varje brott mot policyn.
-- **Tema och språk** väljs per webbläsare (`localStorage`); `static/theme.js` sätter dem före första
-  målningen. Temat följer systemet om inget är valt, genom `<meta name="color-scheme">` och `light-dark()` i
-  `src/routes/layout.css`; ingen klass sätts av skript.
-- **Nya komponenter** hämtas med `npx shadcn-svelte@VERSION add NAMN`. Ge filerna SPDX-huvud som de andra,
-  för in texter som står på engelska i komponenten i `src/lib/i18n/`, och kör licenskontrollen.
-- **Varje beroende är fri programvara.** `npm run licenses -- --check` går igenom hela det låsta trädet och
-  körs i CI. Ett paket utan licensuppgift kontrolleras för hand och förs in i `scripts/licenses.js`.
+```sh
+util/se/web-env npm run test:e2e      # build the client first; the screenshots end up in se/web/screenshots/
+util/se/web-preview start             # show the client on 127.0.0.1:8743 (see the script)
+```
+
+## Good to know
+
+- **The book host serves the client** (`gcse-server serve --web-root se/web/build`) and signs the browser in
+  with a one-time code (`gcse open`). No Node process runs in operation.
+- **The content security policy** lets in only the server's own files. SvelteKit's start script is embedded
+  in `index.html`; `scripts/web-settings.js` writes its checksum to `build/gcse-web.json`, which the book
+  host reads. Scripts that are written into the page in any other way are not run, and the tests fail on
+  every violation of the policy.
+- **Theme and language** are chosen per browser (`localStorage`); `static/theme.js` sets them before the
+  first paint. The theme follows the system if nothing is chosen, through `<meta name="color-scheme">` and
+  `light-dark()` in `src/routes/layout.css`; no class is set by script.
+- **New components** are fetched with `npx shadcn-svelte@VERSION add NAME`. Give the files SPDX headers like
+  the others, move texts that are in English in the component into `src/lib/i18n/`, and run the licence
+  check.
+- **Every dependency is free software.** `npm run licenses -- --check` goes through the whole locked tree and
+  is run in CI. A package without licence information is checked by hand and entered in
+  `scripts/licenses.js`.

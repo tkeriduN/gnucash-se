@@ -1,34 +1,36 @@
-# Design 08 – bokvärden, API v1 och `gcse`
+# Design 08 – the book host, API v1 and `gcse`
 
-Status: **byggt 2026-12-03** (steg 4 i [färdplanen](../roadmap.md)). API:t är beskrivet i
-[`se/api/openapi.yaml`](../../se/api/openapi.yaml) och kommandolagret är kompletterat för det (grenen
-`feat/api-design`); bokvärden och kommandoradsklienten är byggda mot beskrivningen (grenen `feat/book-host`).
-Avsnitt 9 säger var det som byggdes skiljer sig från skissen. Bygger på
-[design 05](05-server-architecture.md), avsnitt 4–5, och [design 07](07-command-layer.md).
+Status: **built 2026-12-03** (step 4 of the [roadmap](../roadmap.md)). The API is described in
+[`se/api/openapi.yaml`](../../se/api/openapi.yaml) and the command layer has been completed for it (the branch
+`feat/api-design`); the book host and the command line client are built against the description (the branch
+`feat/book-host`). Section 9 says where what was built differs from the design. Builds on
+[design 05](05-server-architecture.md), sections 4–5, and [design 07](07-command-layer.md).
 
-## 1. Vad steget bygger
+## 1. What the step builds
 
-| Del | Var | Vad |
+| Part | Where | What |
 |---|---|---|
-| API v1 | `se/api/openapi.yaml` | Beskrivningen är källan: servern testas mot den, och webbklientens typer genereras ur den (steg 5) |
-| Bokvärden | `se/server/`, programmet `gcse-server` | En process per öppet företag: HTTP runt `gcse::Company` |
-| Kommandoradsklienten | `se/cli/`, programmet `gcse` | Talar med en bokvärd (senare gatewayen) genom API:t |
+| API v1 | `se/api/openapi.yaml` | The description is the source: the server is tested against it, and the web client's types are generated from it (step 5) |
+| The book host | `se/server/`, the program `gcse-server` | One process per open company: HTTP around `gcse::Company` |
+| The command line client | `se/cli/`, the program `gcse` | Talks to a book host (later the gateway) through the API |
 
-Beslut av Isak 2026-12-02: händelseströmmens serverdel byggs i det här steget; kontraktstesterna skrivs i
-Python; serverns texter är på företagets språk, och klienterna kan översätta på felkoden.
+Decisions by Isak 2026-12-02: the server part of the event stream is built in this step; the contract tests are
+written in Python; the server's texts are in the company's language, and the clients can translate on the
+error code.
 
-## 2. API:t
+## 2. The API
 
-### 2.1 Sökvägar
+### 2.1 Paths
 
-Allt som hör till ett företag ligger under `/api/v1/companies/{company}/…`. Bokvärden serverar de sökvägarna
-själv och nekar ett annat företags id med 404; `GET /api/v1/companies` svarar med sitt enda företag. Gatewayen
-(steg 6) blir då en ren mellanhand som väljer bokvärd efter id, utan att skriva om sökvägar, `Location` eller
-händelseströmmen, och webbklienten slipper byta adresser när gatewayen kommer.
+Everything that belongs to a company is under `/api/v1/companies/{company}/…`. The book host serves those
+paths itself and refuses another company's id with 404; `GET /api/v1/companies` answers with its only company.
+The gateway (step 6) then becomes a pure intermediary that chooses the book host by id, without rewriting
+paths, `Location` or the event stream, and the web client does not have to change addresses when the gateway
+comes.
 
-| Resurs | Anrop |
+| Resource | Calls |
 |---|---|
-| `/health`, `/server`, `/openapi.yaml` | GET, utan inloggning |
+| `/health`, `/server`, `/openapi.yaml` | GET, without signing in |
 | `/companies`, `/companies/{company}` | GET; GET, PATCH |
 | `…/series` | GET, POST |
 | `…/accounts`, `…/accounts/{account}` | GET, POST; GET, PATCH, DELETE |
@@ -38,267 +40,279 @@ händelseströmmen, och webbklienten slipper byta adresser när gatewayen kommer
 | `…/fiscal-years`, `…/fiscal-years/{year}/close`, `…/result-voucher` | GET, POST; POST; POST |
 | `…/history`, `…/verify` | GET; POST |
 | `…/reports/trial-balance`, `…/reports/ledger` | GET |
-| `…/events` | GET (händelseström) |
+| `…/events` | GET (event stream) |
 
-31 anrop och 45 scheman. Namnen i API:t är engelska; ordlistan står i avsnitt 8.
+31 operations and 45 schemas. The names in the API are English; the glossary is in section 8.
 
-### 2.2 Regler
+### 2.2 Rules
 
-| Område | Regel |
+| Area | Rule |
 |---|---|
-| Fältnamn | `snake_case` |
-| Belopp | Decimaltal som text, aldrig JSON-tal. Ett tal som belopp nekas |
-| Datum och tid | `ÅÅÅÅ-MM-DD`; tidpunkter RFC 3339 i UTC (`entered_at`, `at`) |
-| Tomma värden | Ett värde som saknas utelämnas ur svaret (inget `""`, inget `null`). Därmed går `required` i beskrivningen att lita på |
-| Okända fält | En begäran med ett fält som beskrivningen inte har nekas (`request.invalid`). Alla objekt har `additionalProperties: false` |
-| Fel | `application/problem+json` (RFC 9457): `type`, `title`, `status`, `detail`, `code`, `field`, `request_id` |
-| Versioner | Varje resurs som kan ändras har `etag` i svaret och som `ETag`-huvud. Ändring kräver `If-Match`: utan den 428, med en gammal 412 |
-| Skapande | 201 med `Location`. `Idempotency-Key` är valfri; samma nyckel inom ett dygn ger det första svaret igen |
-| Listor | `{items, next}`; `limit` och `after`. Kontoplanen och räkenskapsåren lämnas hela |
-| Cache | `Cache-Control: no-store` på allt |
+| Field names | `snake_case` |
+| Amounts | Decimal numbers as text, never JSON numbers. A number as an amount is refused |
+| Date and time | `YYYY-MM-DD`; points in time RFC 3339 in UTC (`entered_at`, `at`) |
+| Empty values | A value that is missing is left out of the reply (no `""`, no `null`). That way `required` in the description can be relied on |
+| Unknown fields | A request with a field that the description does not have is refused (`request.invalid`). All objects have `additionalProperties: false` |
+| Errors | `application/problem+json` (RFC 9457): `type`, `title`, `status`, `detail`, `code`, `field`, `request_id` |
+| Versions | Every resource that can be changed has `etag` in the reply and as an `ETag` header. A change requires `If-Match`: without it 428, with an old one 412 |
+| Creation | 201 with `Location`. `Idempotency-Key` is optional; the same key within a day gives the first reply again |
+| Lists | `{items, next}`; `limit` and `after`. The chart of accounts and the fiscal years are given whole |
+| Cache | `Cache-Control: no-store` on everything |
 
-### 2.3 Statuskoder
+### 2.3 Status codes
 
-| Status | När | Koder ur kommandolagret |
+| Status | When | Codes from the command layer |
 |---|---|---|
-| 400 | begäran går inte att tolka | `request.invalid`, `cursor.invalid` |
-| 401, 403 | inte inloggad; saknar rättighet | `auth.required`, `auth.forbidden` |
-| 404 | resursen finns inte | `*.not-found` utan `field`, okänd sökväg, annat företag |
-| 409 | läget tillåter det inte | `account.number-taken`, `account.in-use`, `account.has-children`, `series.exists`, `voucher.posted`, `voucher.not-posted`, `voucher.already-corrected`, `voucher.date-locked`, `voucher.refused`, `lock.refused`, `correction.refused`, `fiscal-year.refused`, `result.nothing-to-enter` |
-| 412 | resursen har ändrats sedan den lästes | `conflict` (även en låsplan som inte längre gäller) |
-| 422 | innehållet är fel | `date.invalid`, `amount.*`, `voucher.unbalanced`, `voucher.too-few-lines`, `voucher.zero-line`, `voucher.heading-account`, `voucher.unknown-series`, `voucher.foreign-amount-*`, `account.name-missing`, `account.type-unknown`, `account.parent-*`, `currency.unknown`, `series.code-invalid`, `series.period-type-unknown`, `company.name-missing`, `company.deferral-unknown`, `result.account-invalid`, och `*.not-found` med `field` (ett id i begäran som inte finns) |
-| 428 | `If-Match` saknas | `precondition.required` |
-| 503 | servern kan inte just nu | `company.loading`, `server.busy`, `reload-required`, `storage.failed` |
+| 400 | the request cannot be interpreted | `request.invalid`, `cursor.invalid` |
+| 401, 403 | not signed in; lacks the permission | `auth.required`, `auth.forbidden` |
+| 404 | the resource does not exist | `*.not-found` without `field`, unknown path, another company |
+| 409 | the state does not allow it | `account.number-taken`, `account.in-use`, `account.has-children`, `series.exists`, `voucher.posted`, `voucher.not-posted`, `voucher.already-corrected`, `voucher.date-locked`, `voucher.refused`, `lock.refused`, `correction.refused`, `fiscal-year.refused`, `result.nothing-to-enter` |
+| 412 | the resource has been changed since it was read | `conflict` (also a lock plan that no longer holds) |
+| 422 | the content is wrong | `date.invalid`, `amount.*`, `voucher.unbalanced`, `voucher.too-few-lines`, `voucher.zero-line`, `voucher.heading-account`, `voucher.unknown-series`, `voucher.foreign-amount-*`, `account.name-missing`, `account.type-unknown`, `account.parent-*`, `currency.unknown`, `series.code-invalid`, `series.period-type-unknown`, `company.name-missing`, `company.deferral-unknown`, `result.account-invalid`, and `*.not-found` with `field` (an id in the request that does not exist) |
+| 428 | `If-Match` is missing | `precondition.required` |
+| 503 | the server cannot just now | `company.loading`, `server.busy`, `reload-required`, `storage.failed` |
 
-`*.not-found` betyder två saker i kommandolagret: resursen i adressen finns inte (404), eller ett id inne i
-begäran pekar fel (422). Bokvärden skiljer dem på om felet har ett `field`.
+`*.not-found` means two things in the command layer: the resource in the address does not exist (404), or an
+id inside the request points wrong (422). The book host tells them apart by whether the error has a `field`.
 
-### 2.4 Låsning
+### 2.4 Locking
 
-En låsning går inte att ångra. Klienten läser därför planen (`GET …/lock/plan?date=`), visar den, och skickar
-planens `etag` med låsningen (`POST …/lock` med `{date, plan_etag}`). Har något tillkommit eller ändrats i
-perioden sedan planen lästes svarar servern 412 och ingenting låses.
+A locking cannot be undone. The client therefore reads the plan (`GET …/lock/plan?date=`), shows it, and sends
+the plan's `etag` with the locking (`POST …/lock` with `{date, plan_etag}`). If something has been added or
+changed in the period since the plan was read, the server answers 412 and nothing is locked.
 
-### 2.5 Händelseströmmen
+### 2.5 The event stream
 
-`GET …/events` är en SSE-ström. Varje lyckat kommando ger en händelse `change` med de resurser det ändrade
-(`{"resources": ["vouchers/…", "lock"]}`); klienten läser själv om dem. Händelsens `id` är en epok (ny varje
-gång bokvärden startar) och ett löpnummer. En klient som kommer tillbaka med ett `Last-Event-ID` som servern
-inte längre har får `reset` och läser om allt den visar. Hjärtslag var 25:e sekund. Webbklientens användning
-(närvaro, konfliktvisning) byggs i steg 13.
+`GET …/events` is an SSE stream. Every successful command gives an event `change` with the resources it
+changed (`{"resources": ["vouchers/…", "lock"]}`); the client reads them again itself. The event's `id` is an
+epoch (new every time the book host starts) and a sequence number. A client that comes back with a
+`Last-Event-ID` that the server no longer has gets `reset` and reads again everything it shows. Heartbeat
+every 25 seconds. The web client's use (presence, showing of conflicts) is built in step 13.
 
-## 3. Kompletteringar i kommandolagret (byggda)
+## 3. Additions to the command layer (built)
 
-Granskningen inför steget hittade luckor i `gcse::Company` som är täppta på grenen `feat/api-design`:
+The review before the step found gaps in `gcse::Company` that are closed on the branch `feat/api-design`:
 
-| Tillägg | Varför |
+| Addition | Why |
 |---|---|
-| `needs_reload()`, och att alla frågor och kommandon nekas när ett kommando har gått fel halvvägs | Tidigare nekades bara kommandona; frågorna skulle ha läst ur minnet det som databasen hade rullat tillbaka |
-| `init_process({language, timezone})` | Sätter språket för motorns texter, tidszonen och datumformatet för processen. Historikens texter sparas för gott på det språket, så ett företag nekas i en process som kör ett annat språk än företagets |
-| `open(uri, {break_lock})` | Efter en krasch ligger motorns lås kvar |
-| `series()`, `add_series()` | Klienten kan inte välja serie utan dem. Serien som en bok har som standard utan att den står i listan förs in i listan först |
-| `update_company()` | Namn, organisationsnummer, standardserie och anståndsregel gick bara att sätta när företaget skapades |
-| `ledger(LedgerQuery)` i sidor | Ett år kan vara tiotusentals rader |
-| `LockPlan.etag` och `lock_through(date, plan_etag)` | Avsnitt 2.4 |
-| `result_voucher(…, text)` | Texten var hårdkodad på svenska i lagret |
-| `verify()` för in fynden i behandlingshistoriken | Motorn hade funktionen, men den anropades inte |
+| `needs_reload()`, and that all queries and commands are refused when a command has gone wrong halfway | Earlier only the commands were refused; the queries would have read from memory what the database had rolled back |
+| `init_process({language, timezone})` | Sets the language of the engine's texts, the time zone and the date format for the process. The texts of the history are saved for good in that language, so a company is refused in a process that runs another language than the company's |
+| `open(uri, {break_lock})` | After a crash the engine's lock is left behind |
+| `series()`, `add_series()` | The client cannot choose a series without them. The series that a book has as its default without it being in the list is entered in the list first |
+| `update_company()` | Name, organisation number, default series and deferral rule could only be set when the company was created |
+| `ledger(LedgerQuery)` in pages | A year can be tens of thousands of lines |
+| `LockPlan.etag` and `lock_through(date, plan_etag)` | Section 2.4 |
+| `result_voucher(…, text)` | The text was hard-coded in Swedish in the layer |
+| `verify()` enters the findings in the processing history | The engine had the function, but it was not called |
 
-Inställningar för `gnc-prefs` behöver ingen egen källa: utan registrerad källa svarar motorn med noll och
-falskt, lika på alla maskiner, och servern länkar inte den del av GnuCash som läser användarens inställningar.
+Settings for `gnc-prefs` need no source of their own: without a registered source the engine answers with zero
+and false, the same on all machines, and the server does not link the part of GnuCash that reads the user's
+settings.
 
-## 4. Bokvärden
+## 4. The book host
 
-### 4.1 Trådar
+### 4.1 Threads
 
-Huvudtråden är **motortråden**: den öppnar företaget och är den enda som anropar `gcse::Company`. En
-**nätverkstråd** kör Asio. En begäran behandlas i två led:
+The main thread is the **engine thread**: it opens the company and is the only one that calls `gcse::Company`.
+A **network thread** runs Asio. A request is handled in two stages:
 
-1. På nätverkstråden: inloggning, rättighet, tolkning och kontroll av JSON. Resultatet är ett färdigt svar
-   (vid fel) eller en funktion som tar företaget och ger ett svar.
-2. Funktionen läggs i motortrådens kö, körs där, och svaret lämnas tillbaka till nätverkstråden.
+1. On the network thread: sign-in, permission, parsing and checking of JSON. The result is a finished reply
+   (on an error) or a function that takes the company and gives a reply.
+2. The function is put in the engine thread's queue, is run there, and the reply is handed back to the network
+   thread.
 
-Ogiltiga anrop når aldrig motorn. Kön har ett tak; över det svarar bokvärden 503 med `Retry-After`. Tiden i
-kö och tiden i motorn mäts per anrop och lämnas i `Server-Timing`, vilket också ger mätvärdet "köväntan" inför
-kontrollpunkten för motorn (design 05, avsnitt 7).
+Invalid calls never reach the engine. The queue has a ceiling; above it the book host answers 503 with
+`Retry-After`. The time in the queue and the time in the engine are measured per call and given in
+`Server-Timing`, which also gives the measure "queue wait" for the checkpoint for the engine (design 05,
+section 7).
 
-Nätverkstråden startar innan företaget är inläst: under laddningen svarar `/health` med `loading` och allt
-annat med 503 `company.loading` (kravet att klienten aldrig ska stå utan svar, design 05, avsnitt 4.1).
+The network thread starts before the company is loaded: during the loading `/health` answers with `loading`
+and everything else with 503 `company.loading` (the requirement that the client is never to be left without an
+answer, design 05, section 4.1).
 
-### 4.2 Två sätt att lyssna
+### 4.2 Two ways to listen
 
-| | `unix:SÖKVÄG` | `127.0.0.1:PORT` |
+| | `unix:PATH` | `127.0.0.1:PORT` |
 |---|---|---|
-| För | gatewayen | fristående körning, utveckling, tester |
-| Vem anroparen är | betrodda huvuden (`X-GCSE-User`, `X-GCSE-Role`, `X-GCSE-Request-Id`), bara med `--trust-headers` | en hemlig token (`Authorization: Bearer`), jämförd i konstant tid; användare och roll ges när bokvärden startas |
-| Skydd | socketfilen skapas med rättigheterna 0600; anroparens användar-id kontrolleras | bara loopback-adresser godtas; `Host` måste vara bokvärdens egen adress; främmande `Origin` nekas |
+| For | the gateway | standalone running, development, tests |
+| Who the caller is | trusted headers (`X-GCSE-User`, `X-GCSE-Role`, `X-GCSE-Request-Id`), only with `--trust-headers` | a secret token (`Authorization: Bearer`), compared in constant time; user and role are given when the book host is started |
+| Protection | the socket file is created with the permissions 0600; the caller's user id is checked | only loopback addresses are accepted; `Host` must be the book host's own address; a foreign `Origin` is refused |
 
-Lägena blandas inte: betrodda huvuden över TCP ger 400, inte tyst bortseende. Inga CORS-huvuden skickas.
+The modes are not mixed: trusted headers over TCP give 400, they are not silently disregarded. No CORS headers
+are sent.
 
-### 4.3 Gränser
+### 4.3 Limits
 
-Huvud högst 16 KiB (431), kropp högst 1 MiB (413), tidsgränser för läsning och skrivning, högst 256
-anslutningar och 64 händelseströmmar, ingen pipelining. En begäran med både `Content-Length` och
-`Transfer-Encoding` nekas: det är den yta där en mellanhand och en server kan tolka samma begäran olika
-(request smuggling). En kropp utan `Content-Type: application/json` nekas med 415.
+Headers at most 16 KiB (431), body at most 1 MiB (413), time limits for reading and writing, at most 256
+connections and 64 event streams, no pipelining. A request with both `Content-Length` and
+`Transfer-Encoding` is refused: that is the surface where an intermediary and a server can interpret the same
+request differently (request smuggling). A body without `Content-Type: application/json` is refused with 415.
 
-### 4.4 Avstängning och fel
+### 4.4 Shutdown and errors
 
-- **SIGTERM och SIGINT:** inga nya anslutningar, kön körs klart, företaget stängs (låset släpps), kod 0.
-- **Företaget blir trasigt** (`needs_reload()`): allt utom `/health` svarar 503, och processen avslutas med kod
-  3, som betyder "starta om mig". Den som startade bokvärden (gatewayen, eller en tjänstehanterare) gör det.
-- **Lås efter en krasch:** `--break-lock`. Fristående används den av den som vet att ingen annan process har
-  företaget; gatewayen äger låset per företag och ger flaggan själv.
+- **SIGTERM and SIGINT:** no new connections, the queue is run to its end, the company is closed (the lock is
+  released), code 0.
+- **The company becomes broken** (`needs_reload()`): everything except `/health` answers 503, and the process
+  ends with code 3, which means "restart me". Whoever started the book host (the gateway, or a service manager)
+  does so.
+- **Lock after a crash:** `--break-lock`. Standalone it is used by someone who knows that no other process has
+  the company; the gateway owns the lock per company and gives the flag itself.
 
-### 4.5 Rättigheter
+### 4.5 Permissions
 
-| Rättighet | Administratör | Redovisare | Registrerare | Läsare |
+| Permission | Administrator | Accountant | Clerk | Reader |
 |---|---|---|---|---|
 | `company.read`, `accounts.read`, `vouchers.read`, `fiscal-years.read`, `reports.read`, `events.read` | x | x | x | x |
-| `vouchers.write` (registrera, ändra och ta bort preliminära) | x | x | x | |
+| `vouchers.write` (enter, change and remove unposted vouchers) | x | x | x | |
 | `accounts.write`, `templates.write`, `posting.lock`, `posting.correct`, `fiscal-years.write`, `books.verify` | x | x | | |
 | `history.read` | x | x | | x |
-| `company.write` (företagets uppgifter, serier) | x | | | |
+| `company.write` (the company's details, series) | x | | | |
 
-Rollerna är fasta uppsättningar av rättigheter; egna roller kan läggas till senare utan att anropen ändras.
-Varje anrop i ruttabellen har en rättighet, och ett test jämför hela matrisen mot en facittabell.
+The roles are fixed sets of permissions; roles of one's own can be added later without the calls changing.
+Every call in the route table has a permission, and a test compares the whole matrix against a table of the
+right answers.
 
-### 4.6 Uppstart
+### 4.6 Start-up
 
 ```
-gcse-server create --name NAMN [--organisation-number NR] [--currency SEK]
+gcse-server create --name NAME [--organisation-number NUMBER] [--currency SEK]
                    [--fiscal-year-start MM-DD] [--language sv] [--timezone Europe/Stockholm]
-gcse-server serve  --listen unix:SÖKVÄG | 127.0.0.1:PORT
-                   [--trust-headers] [--connection-file FIL] [--user NAMN --role ROLL]
+gcse-server serve  --listen unix:PATH | 127.0.0.1:PORT
+                   [--trust-headers] [--connection-file FILE] [--user NAME --role ROLE]
                    [--language sv] [--timezone Europe/Stockholm] [--break-lock]
-                   [--heartbeat SEKUNDER] [--openapi FIL] [--quiet]
+                   [--heartbeat SECONDS] [--openapi FILE] [--quiet]
 gcse-server routes [--json]
 ```
 
-Lagringsadressen ges i miljövariabeln `GCSE_STORAGE_URI` eller i en fil (`--storage-uri-file`); på
-kommandoraden (`--storage`) godtas bara en adress utan lösenord. När bokvärden lyssnar skriver den en rad JSON på standard ut
-(adress, företag, epok). Token skrivs aldrig ut, bara till `--connection-file` (rättigheter 0600), där `gcse`
-läser den. Loggen är rader av JSON utan kroppar, utan `Authorization` och utan lagringsadress.
+The storage address is given in the environment variable `GCSE_STORAGE_URI` or in a file
+(`--storage-uri-file`); on the command line (`--storage`) only an address without a password is accepted. When
+the book host listens it writes one line of JSON on standard output (address, company, epoch). The token is
+never printed, only written to `--connection-file` (permissions 0600), where `gcse` reads it. The log is lines
+of JSON without bodies, without `Authorization` and without the storage address.
 
-Avslutningskoder: 0, 1 övrigt fel, 2 fel användning, 3 omstart krävs, 4 företaget är låst, 5 lagringen saknas,
-finns redan eller är inte en SE-bok, 6 kan inte lyssna.
+Exit codes: 0, 1 other error, 2 wrong use, 3 restart required, 4 the company is locked, 5 the storage is
+missing, exists already or is not an SE book, 6 cannot listen.
 
-### 4.7 Kodens indelning
+### 4.7 The division of the code
 
-- **`gcse-http`**, en kärna utan Beast som går att testa utan nätverk: egna typer för begäran och svar, router
-  (en tabell: metod, mall, rättighet, om `If-Match` krävs, om `Idempotency-Key` tas), problemsvar, villkor,
-  idempotens, inloggning, rättigheter, JSON in och ut, rutterna, händelsejournalen.
-- **Transporten:** lyssnare, anslutning (en mall, för TCP och för Unix-socket), motortråden, `main`.
-- **`se/common/json.cpp`** är den enda fil som kompilerar Boost.JSON (header-only), delad med `gcse`. Inga nya
-  rader behövs i upstreams CMake.
+- **`gcse-http`**, a core without Beast that can be tested without a network: types of its own for request and
+  reply, router (one table: method, template, permission, whether `If-Match` is required, whether
+  `Idempotency-Key` is taken), problem replies, conditions, idempotency, sign-in, permissions, JSON in and out,
+  the routes, the event journal.
+- **The transport:** listener, connection (one template, for TCP and for Unix socket), the engine thread,
+  `main`.
+- **`se/common/json.cpp`** is the only file that compiles Boost.JSON (header-only), shared with `gcse`. No new
+  lines are needed in upstream's CMake.
 
 ## 5. `gcse`
 
 ```
-gcse [--server ADRESS] [--connection-file FIL] [--company ID] [--json] SUBSTANTIV VERB …
+gcse [--server ADDRESS] [--connection-file FILE] [--company ID] [--json] NOUN VERB …
 ```
 
-`gcse --help` listar alla kommandon med sina flaggor.
+`gcse --help` lists all commands with their flags.
 
-Underkommandon: `company show|set`, `account list|show|add|set|rm`,
+Subcommands: `company show|set`, `account list|show|add|set|rm`,
 `voucher list|show|add|set|rm|correct`, `series list|add`, `lock status|plan|run`,
 `year list|add|close|result`, `history`, `verify`, `report trial-balance|ledger`, `events`, `server info`.
 
-- Hittar servern genom flagga, sedan `GCSE_SERVER` och `GCSE_CONNECTION_FILE`, sedan
-  `$XDG_RUNTIME_DIR/gcse/connection.json`. Token läses ur anslutningsfilen eller `GCSE_TOKEN`. Bara en
-  server på den egna maskinen godtas (`http://127.0.0.1:PORT` eller `unix:SÖKVÄG`), eftersom token annars
-  skulle gå oskyddad över nätet. Mot en Unix-socket som litar på sina anropare anger `--user` och `--role`
-  vem som anropar.
-- `gcse voucher add --date 2026-01-15 --text Hyra 5010:12000 1930:-12000`: kontonummer slås upp mot
-  kontoplanen. Alternativt en hel verifikation som JSON på standard in.
-- `set` och `rm` hämtar resursens `etag` och skickar `If-Match` själva. `lock run` läser planen, visar den och
-  frågar innan den låser (`--yes` hoppar över frågan).
-- `--json` skriver serverns svar oförändrat, så samma scheman gäller.
-- Avslutningskoder: 0, 1 nekat, 2 fel användning, 3 ingen kontakt, 4 inte inloggad eller saknar rättighet,
-  5 konflikt, 6 serverfel.
+- Finds the server through a flag, then `GCSE_SERVER` and `GCSE_CONNECTION_FILE`, then
+  `$XDG_RUNTIME_DIR/gcse/connection.json`. The token is read from the connection file or `GCSE_TOKEN`. Only a
+  server on the own machine is accepted (`http://127.0.0.1:PORT` or `unix:PATH`), since the token would
+  otherwise go unprotected over the network. Against a Unix socket that trusts its callers, `--user` and
+  `--role` say who is calling.
+- `gcse voucher add --date 2026-01-15 --text Hyra 5010:12000 1930:-12000`: account numbers are looked up in
+  the chart of accounts. Alternatively a whole voucher as JSON on standard input.
+- `set` and `rm` fetch the resource's `etag` and send `If-Match` themselves. `lock run` reads the plan, shows
+  it and asks before it locks (`--yes` skips the question).
+- `--json` writes the server's reply unchanged, so the same schemas apply.
+- Exit codes: 0, 1 refused, 2 wrong use, 3 no contact, 4 not signed in or lacks the permission,
+  5 conflict, 6 server error.
 
-## 6. Test
+## 6. Tests
 
-| Lager | Hur |
+| Layer | How |
 |---|---|
-| Beskrivningen själv | `se/api/test/check-openapi.py` (testet `test-gcse-openapi`): varje hänvisning leder någonstans, varje schema är giltigt, objekt nekar okända fält, fältnamnen är `snake_case`, det som skapar tar `Idempotency-Key`, det som ändrar tar `If-Match` |
-| Kommandolagret | `test-gcse-core`: 13 testfall per lagring (SQLite, XML, och PostgreSQL genom `pg-env`), körda på svenska och svensk tid där systemet har språket |
-| Kärnan `gcse-http` | gtest utan nätverk, mot ett riktigt företag i SQLite: routning, JSON med fel per fält, statuskoder, villkor, idempotens, rollmatrisen, token, `Host` och `Origin`, journalen |
-| Hela bokvärden | Python (bara standardbiblioteket), kört av ctest: startar `gcse-server` och kör registrera, låsa, rätta, rapport, kontroll, omstart. SIGTERM, avbruten process och `--break-lock`. Råa anslutningar för gränserna |
-| Kontrakt | Python med PyYAML och jsonschema: varje begäran och svar kontrolleras mot `openapi.yaml`; serverns rutter jämförs åt båda håll mot beskrivningen; testet faller om ett anrop i beskrivningen aldrig har körts |
-| `gcse` | `test-gcse-cli`, samma testmiljö: ett helt räkenskapsår genom kommandona, utdata med `--json` mot scheman, avslutningskoder, hur servern hittas, Unix-socket |
+| The description itself | `se/api/test/check-openapi.py` (the test `test-gcse-openapi`): every reference leads somewhere, every schema is valid, objects refuse unknown fields, the field names are `snake_case`, what creates takes `Idempotency-Key`, what changes takes `If-Match` |
+| The command layer | `test-gcse-core`: 13 test cases per storage (SQLite, XML, and PostgreSQL through `pg-env`), run in Swedish and Swedish time where the system has the language |
+| The core `gcse-http` | gtest without a network, against a real company in SQLite: routing, JSON with errors per field, status codes, conditions, idempotency, the role matrix, token, `Host` and `Origin`, the journal |
+| The whole book host | Python (only the standard library), run by ctest: starts `gcse-server` and runs enter, lock, correct, report, check, restart. SIGTERM, aborted process and `--break-lock`. Raw connections for the limits |
+| Contract | Python with PyYAML and jsonschema: every request and reply is checked against `openapi.yaml`; the server's routes are compared in both directions against the description; the test fails if a call in the description has never been run |
+| `gcse` | `test-gcse-cli`, the same test environment: a whole fiscal year through the commands, output with `--json` against the schemas, exit codes, how the server is found, Unix socket |
 
-Python-testerna hoppas över där paketen saknas (upstreams arbetsflöden), och kommandolagrets tester körs på
-engelska där systemet saknar svenska språkfiler. Forkens eget arbetsflöde kräver båda delarna
+The Python tests are skipped where the packages are missing (upstream's workflows), and the command layer's
+tests are run in English where the system lacks Swedish language files. The fork's own workflow requires both
 (`GCSE_REQUIRE_CONTRACT`, `GCSE_REQUIRE_SV`).
 
-## 7. Det som inte ingår, och skulder
+## 7. What is not included, and debts
 
-- Webbläsarinloggning i lokalt läge (engångskod till kaka) och statiska filer: steg 5, byggt 2026-12-03
-  ([design 09](09-web-client.md), avsnitt 3). API:t hade därmed 35 anrop, och har 40 sedan
-  konteringsmallarna kom till (design 09, avsnitt 6.3).
-- Konton, sessioner, API-nycklar, lås per företag, start och stopp av bokvärdar: steg 6.
-- Närvaro och konfliktvisning i webbklienten: steg 13. Windows och macOS: steg 15.
-- **Idempotens överlever inte en omstart.** Nycklarna ligger i minnet. En krasch mellan att ett kommando har
-  sparats och att svaret har nått klienten kan ge en dubblerad preliminär verifikation, som går att ta bort.
-- **Motorns nekanden har ingen delkod.** `lock.refused`, `correction.refused`, `fiscal-year.refused` och
-  `voucher.refused` bär motorns text på företagets språk. En klient på ett annat språk kan inte översätta dem
-  förrän SE-modulen lämnar en kod per orsak.
-- **Språket kan inte bytas** för ett företag som har en historik; texterna där är skrivna för gott.
-- **En motortråd:** en kontroll (upp till 3 s i en stor bok) eller en stor låsning (2 s) stoppar allt annat i
-  företaget så länge. Mäts med `Server-Timing`.
-- **Bokvärdens och kommandolagrets egna feltexter är på engelska.** Bara motorns texter (nekanden,
-  behandlingshistoriken) är på företagets språk. Beslutet 2026-12-02 var att serverns texter är på företagets
-  språk; det som återstår är att föra kommandolagrets och bokvärdens `detail`-texter genom gettext och
-  översätta dem (`po/sv.po`). Klienterna kan redan översätta på `code`.
-- **Avslutning med kod 3** (företaget måste läsas in igen) är byggd men inte provad som process: inget test
-  kan i dag få ett företag i SQLite att gå sönder på beställning. Kärnans del (`set_broken`, 503) är testad.
-- **`--openapi` pekar som standard in i källträdet.** GnuCash SE installeras inte än; paketeringen (steg 15)
-  ger filen en plats.
+- Browser sign-in in local mode (one-time code to cookie) and static files: step 5, built 2026-12-03
+  ([design 09](09-web-client.md), section 3). The API thereby had 35 operations, and has 40 since the voucher
+  templates were added (design 09, section 6.3).
+- Accounts, sessions, API keys, locks per company, start and stop of book hosts: step 6.
+- Presence and showing of conflicts in the web client: step 13. Windows and macOS: step 15.
+- **Idempotency does not survive a restart.** The keys are in memory. A crash between a command having been
+  saved and the reply having reached the client can give a duplicated unposted voucher, which can be removed.
+- **The engine's refusals have no sub-code.** `lock.refused`, `correction.refused`, `fiscal-year.refused` and
+  `voucher.refused` carry the engine's text in the company's language. A client in another language cannot
+  translate them until the SE module gives a code per cause.
+- **The language cannot be changed** for a company that has a history; the texts there are written for good.
+- **One engine thread:** a check (up to 3 s in a large book) or a large locking (2 s) stops everything else in
+  the company for that long. Measured with `Server-Timing`.
+- **The book host's and the command layer's own error texts are in English.** Only the engine's texts
+  (refusals, the processing history) are in the company's language. The decision of 2026-12-02 was that the
+  server's texts are in the company's language; what remains is to pass the `detail` texts of the command
+  layer and the book host through gettext and translate them (`po/sv.po`). The clients can already translate
+  on `code`.
+- **Exit with code 3** (the company has to be loaded again) is built but not tried as a process: no test can
+  today make a company in SQLite break to order. The core's part (`set_broken`, 503) is tested.
+- **`--openapi` points by default into the source tree.** GnuCash SE is not installed yet; the packaging
+  (step 15) gives the file a place.
 
-## 8. Ordlista
+## 8. Glossary
 
-| API | Svenska |
+| API | Swedish |
 |---|---|
 | company | företag |
 | account, chart of accounts | konto, kontoplan |
 | voucher, line | verifikation, rad |
 | series | verifikationsserie |
-| posted, preliminary | bokförd (låst och numrerad), preliminär |
-| lock, lock plan | låsning ("bokför till och med"), plan för låsningen |
+| posted, preliminary | bokförd (locked and numbered), preliminär |
+| lock, lock plan | låsning ("bokför till och med", "Post through" in the English interface), plan för låsningen |
 | correction, replacement | rättelseverifikation, ersättande verifikation |
 | fiscal year, result voucher | räkenskapsår, verifikation för årets resultat |
 | history, event | behandlingshistorik, händelse |
 | verify, issue | kontroll, avvikelse |
 | trial balance, ledger | saldobalans, huvudbok |
-| deferral | senareläggning av bokföringen (50 dagar efter månadens eller kvartalets slut) |
+| deferral | senareläggning av bokföringen (posting later: 50 days after the end of the month or of the quarter) |
 
-## 9. Som byggt (2026-12-03)
+## 9. As built (2026-12-03)
 
-API:t är oförändrat mot gren A, med en rättelse i beskrivningen: `Problem.detail` hade en beskrivning med
-kommatecken som YAML läste som två nycklar.
+The API is unchanged from branch A, with one correction in the description: `Problem.detail` had a description
+with a comma that YAML read as two keys.
 
-| Område | Vad som byggdes, där skissen var tyst eller sade annat |
+| Area | What was built, where the design was silent or said otherwise |
 |---|---|
-| `Content-Type` | `application/json` krävs när anropet har en kropp. Anrop utan kropp i beskrivningen (`…/close`, `…/verify`) tas utan huvudet; kontraktstestet visade att skissens "varje POST" inte stämde med beskrivningen. Skyddet mot sidor på andra webbplatser är token och kontrollen av `Origin`, inte detta huvud |
-| `Idempotency-Key` | Bara lyckade svar sparas (nyckel + användare, 24 timmar, högst 10 000 svar och 32 MiB). Ett nekat anrop gjorde ingenting och får skickas igen med samma nyckel när det är rätt. Samma nyckel med en annan begäran ger 422 `idempotency.key-reused`. Svaret vid upprepning bär `Idempotent-Replay: true` |
-| `If-None-Match` | 304 på de två resurser beskrivningen anger: ett konto och en verifikation |
-| HEAD och OPTIONS | Härleds ur ruttabellen: HEAD svarar som GET utan kropp (med `Content-Length`), OPTIONS med `Allow` |
-| Huvuden som anges två gånger | `Host`, `Authorization`, `Content-Type`, `Content-Length`, `Transfer-Encoding`, `If-Match`, `If-None-Match`, `Idempotency-Key`, `Origin`, `Last-Event-ID` och alla `X-GCSE-*` nekas (400) om de förekommer mer än en gång |
-| Nekade anrop i transporten | Efter ett svar som transporten själv ger (431, 413, 400) stängs anslutningen, men först sedan klienten har fått svaret: bokvärden slutar skriva, tar emot i upp till två sekunder och stänger sedan |
-| Händelseströmmen | En ny lyssnare får först en rad med bara `id:` (läget att fortsätta från). `change` bär `{"resources": […]}`, `reset` bär `{}`. Hjärtslaget är en kommentarsrad. Journalen håller de 1 024 senaste ändringarna; en lyssnare som inte läser stängs när 1 MiB väntar på den. Svaret avslutas med att anslutningen stängs (`Connection: close`) |
-| Logg | En rad JSON per anrop på standard fel: `event`, `time`, `method`, `path` (utan frågedel), `status`, `request_id`, `user`, `us` (mikrosekunder), `queue_us`, `engine_us`. Dessutom `listening`, `stopping`, `stopped` och `error` |
-| Klart-raden | `{"event":"ready","url":…,"company":…,"epoch":…}` på standard ut när företaget är inläst. Anslutningsfilen (`{"url", "token"}`) skrivs redan när bokvärden lyssnar, och tas bort när den avslutas |
-| Filrättigheter | Processen sätter `umask 077`: boken (SQLite), anslutningsfilen och socketfilen kan bara läsas av användaren som kör bokvärden |
-| Unix-socket utan `--trust-headers` | Tillåtet: då gäller token, och huvudena nekas som över TCP |
-| `gcse` | Ett anrop som bara läser, eller som bär en nyckel, görs om en gång om svaret går förlorat på vägen. `verify` avslutar med kod 5 när kontrollen hittar något. `lock run` och `year close` visar planen och frågar; utan terminal krävs `--yes` |
-| CI | Inget eget jobb för servern. Testerna heter `test-gcse-*` och körs av `check` i de ärvda arbetsflödena (Ubuntu, ASAN, Arch, täckning) och av jobbet "GnuCash SE with PostgreSQL", som också kräver svenska och kontraktspaketen och kör kontraktstestet mot både SQLite och PostgreSQL |
+| `Content-Type` | `application/json` is required when the call has a body. Calls without a body in the description (`…/close`, `…/verify`) are taken without the header; the contract test showed that the design's "every POST" did not agree with the description. The protection against pages on other websites is the token and the check of `Origin`, not this header |
+| `Idempotency-Key` | Only successful replies are saved (key + user, 24 hours, at most 10,000 replies and 32 MiB). A refused call did nothing and may be sent again with the same key when it is right. The same key with another request gives 422 `idempotency.key-reused`. The reply on a repeat carries `Idempotent-Replay: true` |
+| `If-None-Match` | 304 on the two resources the description names: an account and a voucher |
+| HEAD and OPTIONS | Derived from the route table: HEAD answers as GET without a body (with `Content-Length`), OPTIONS with `Allow` |
+| Headers given twice | `Host`, `Authorization`, `Content-Type`, `Content-Length`, `Transfer-Encoding`, `If-Match`, `If-None-Match`, `Idempotency-Key`, `Origin`, `Last-Event-ID` and all `X-GCSE-*` are refused (400) if they occur more than once |
+| Refused calls in the transport | After a reply that the transport itself gives (431, 413, 400) the connection is closed, but only after the client has received the reply: the book host stops writing, receives for up to two seconds and then closes |
+| The event stream | A new listener first gets a line with only `id:` (the position to continue from). `change` carries `{"resources": […]}`, `reset` carries `{}`. The heartbeat is a comment line. The journal holds the 1,024 latest changes; a listener that does not read is closed when 1 MiB is waiting for it. The reply ends with the connection being closed (`Connection: close`) |
+| Log | One line of JSON per call on standard error: `event`, `time`, `method`, `path` (without the query part), `status`, `request_id`, `user`, `us` (microseconds), `queue_us`, `engine_us`. In addition `listening`, `stopping`, `stopped` and `error` |
+| The ready line | `{"event":"ready","url":…,"company":…,"epoch":…}` on standard output when the company is loaded. The connection file (`{"url", "token"}`) is written already when the book host listens, and is removed when it ends |
+| File permissions | The process sets `umask 077`: the book (SQLite), the connection file and the socket file can only be read by the user that runs the book host |
+| Unix socket without `--trust-headers` | Allowed: then the token applies, and the headers are refused as over TCP |
+| `gcse` | A call that only reads, or that carries a key, is made once more if the reply is lost on the way. `verify` ends with code 5 when the check finds something. `lock run` and `year close` show the plan and ask; without a terminal `--yes` is required |
+| CI | No job of its own for the server. The tests are named `test-gcse-*` and are run by `check` in the inherited workflows (Ubuntu, ASAN, Arch, coverage) and by the job "GnuCash SE with PostgreSQL", which also requires Swedish and the contract packages and runs the contract test against both SQLite and PostgreSQL |
 
-Tester (alla körs av `ninja check`):
+Tests (all are run by `ninja check`):
 
-| Test | Innehåll |
+| Test | Content |
 |---|---|
-| `test-gcse-http` | 20 testfall utan nätverk, mot ett företag i SQLite |
-| `test-gcse-server` | 26 testfall mot processen: kedjan med omstart, 80 samtidiga registreringar, token, `Host`/`Origin`, gränser och råa anslutningar, Unix-socket, händelseström, start och avslut (koderna 0, 1, 2, 4, 5, 6), lås efter avbruten process |
-| `test-gcse-contract` | Alla 31 anrop i beskrivningen utförda och jämförda med den, nekanden med nio statuskoder, rutter jämförda åt båda håll, varje frågeparameter använd |
-| `test-gcse-cli` | 6 testfall mot en bokvärd |
+| `test-gcse-http` | 20 test cases without a network, against a company in SQLite |
+| `test-gcse-server` | 26 test cases against the process: the chain with restart, 80 simultaneous entries, token, `Host`/`Origin`, limits and raw connections, Unix socket, event stream, start and exit (the codes 0, 1, 2, 4, 5, 6), lock after an aborted process |
+| `test-gcse-contract` | All 31 operations in the description performed and compared with it, refusals with nine status codes, routes compared in both directions, every query parameter used |
+| `test-gcse-cli` | 6 test cases against a book host |
 

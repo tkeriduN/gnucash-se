@@ -1,360 +1,386 @@
-# Design 10 – kontoplansmallar, rapporter och bokslut (steg 5b)
+# Design 10 – chart templates, reports and closing of the books (step 5b)
 
-Status: godkänd plan 2026-12-06; byggs gren för gren. Det som är byggt står under "Som byggt" i varje
-avsnitt. Föregås av [design 09](09-web-client.md) (5a) och bygger på [design 07](07-command-layer.md) och
+Status: approved plan 2026-12-06; built branch by branch. What has been built is under "As built" in each
+section. Preceded by [design 09](09-web-client.md) (5a) and builds on [design 07](07-command-layer.md) and
 [design 08](08-book-host-and-api.md).
 
-## 1. Vad steget bygger
+## 1. What the step builds
 
-Webbklienten får det som behövs för att föra en bok hela året: kontoplan ur en mall, huvudbok, saldobalans,
-grundbok, balansrapport, resultatrapport, sökning, bokföring (lås), rättelse, behandlingshistorik med
-kontroll, räkenskapsår med bokslutsomföring, och inställningar.
+The web client gets what is needed to keep a book the whole year: a chart of accounts from a template,
+general ledger, trial balance, journal, balance report, result report, search, posting (locks), correction,
+processing history with the check, fiscal years with the closing transfer, and settings.
 
-Beslut av Isak 2026-12-06:
+Decisions by Isak 2026-12-06:
 
-- **Huvudboken** visas ett konto i taget och som hela boken i följd, konto för konto.
-- Rapporterna heter **balansrapport** och **resultatrapport**. Orden balansräkning och resultaträkning
-  används inte i programmet; de hör till årsredovisningen, som blir en egen modul.
-- **BAS 2026 är grunden.** Kontomallarna för BAS 2026 är förval när ett företag läggs upp.
-  Rapportuppställningarna för BAS är **data som hör till kontoplanen**, inte kod; ett företag med en annan
-  kontoplan väljer en annan uppställning.
-- Rapporterna visar som standard **bara bokförda** verifikationer; en växel tar med de preliminära.
-- Med i steget: grundbok, sökning i verifikationer, utskriftsvänliga rapporter, jämförelse med föregående år.
+- **The general ledger** is shown one account at a time and as the whole ledger in sequence, account by
+  account.
+- The reports are called **balance report** and **result report** (balansrapport, resultatrapport). The
+  words balance sheet and income statement (balansräkning, resultaträkning) are not used in the program;
+  they belong to the annual report, which becomes a module of its own.
+- **BAS 2026 is the foundation** (BAS: the standard Swedish chart of accounts). The account templates for
+  BAS 2026 are the default when a company is set up. The report layouts for BAS are **data that belongs to
+  the chart of accounts**, not code; a company with another chart of accounts chooses another layout.
+- By default the reports show **only posted** vouchers; a switch includes the unposted ones.
+- Included in the step: journal, search in vouchers, print-friendly reports, comparison with the previous
+  year.
 
-Grenar, ovanpå varandra: `chore/bas-2026-from-upstream`, `feat/chart-templates`, `feat/report-ledger`,
+Branches, on top of one another: `chore/bas-2026-from-upstream`, `feat/chart-templates`, `feat/report-ledger`,
 `feat/report-statements`, `feat/voucher-search`, `feat/web-posting`, `feat/web-history`,
 `feat/web-fiscal-years`, `feat/web-settings`.
 
-## 2. Kontoplansmallar
+## 2. Chart templates
 
-### 2.1 Mallarna
+### 2.1 The templates
 
-Kontomallarna är GnuCash egna filer (`data/accounts/sv_SE/*.gnucash-xea`). BAS 2026 finns i tre utföranden:
+The account templates are GnuCash's own files (`data/accounts/sv_SE/*.gnucash-xea`). BAS 2026 comes in three
+versions:
 
-| Id | Fil | Innehåll |
+| Id | File | Content |
 |---|---|---|
-| `bas-2026-ab-k2` | `bas_2026_ab_k2.gnucash-xea` | aktiebolag som tillämpar K2 (1 280 konton) |
-| `bas-2026-ef` | `bas_2026_ef.gnucash-xea` | enskild firma (1 164 konton) |
-| `bas-2026` | `bas_2026.gnucash-xea` | hela kontoplanen (1 354 konton) |
+| `bas-2026-ab-k2` | `bas_2026_ab_k2.gnucash-xea` | limited companies that apply K2 (1,280 accounts) |
+| `bas-2026-ef` | `bas_2026_ef.gnucash-xea` | sole traders (1,164 accounts) |
+| `bas-2026` | `bas_2026.gnucash-xea` | the whole chart of accounts (1,354 accounts) |
 
-I filerna är BAS tvåsiffriga kontogrupper rubrikkonton med nummer `10`, `19`, `20` … direkt under roten, och
-de vanliga kontona ligger under dem. Kontoklasserna 1–8 finns inte som konton.
+In the files BAS's two-digit account groups are heading accounts with the numbers `10`, `19`, `20` …
+directly under the root, and the ordinary accounts lie under them. The account classes 1–8 do not exist as
+accounts.
 
-Vilka mallar som erbjuds står i **`se/data/charts.json`** (id, fil under kontomallskatalogen, titel på
-svenska och engelska, förvald rapportuppställning). Filen installeras i `share/gnucash/se/` och läses av
-bokvärden när den startar (`se/server/catalog.cpp`). En ny mall är en ny rad där, ingen ny kod.
+Which templates are offered is stated in **`se/data/charts.json`** (id, file under the directory of account
+templates, title in Swedish and English, default report layout). The file is installed in
+`share/gnucash/se/` and is read by the book host when it starts (`se/server/catalog.cpp`). A new template is
+a new entry there, no new code.
 
-### 2.2 Inläsning
+### 2.2 Loading
 
-`Company::load_chart(ChartSource)` läser en mall in i ett företag vars kontoplan är tom:
+`Company::load_chart(ChartSource)` reads a template into a company whose chart of accounts is empty:
 
-1. Mallen tolkas med motorns egen läsare, `gnc_read_example_account()` (biblioteket
-   `gnc-backend-xml-utils`), före allt annat. En mall som inte går att läsa ändrar ingenting.
-2. Inom ett kommando (en transaktion i lagringen) klonas varje konto, överordnat före underordnat, med
-   `xaccCloneAccount()` och får företagets valuta.
-3. Kontonummer är unika i kommandolagret. Har mallen samma nummer två gånger (2087 i hela BAS 2026) läses
-   det första in och de övriga hoppas över och redovisas.
-4. Inställningarna `chart-template` (mallens id) och `report-layout` (dess förvalda uppställning) sätts.
+1. The template is parsed with the engine's own reader, `gnc_read_example_account()` (the library
+   `gnc-backend-xml-utils`), before anything else. A template that cannot be read changes nothing.
+2. Within one command (one transaction in the storage) every account is cloned, parent before child, with
+   `xaccCloneAccount()` and gets the company's currency.
+3. Account numbers are unique in the command layer. If the template has the same number twice (2087 in the
+   whole of BAS 2026) the first is read in and the others are skipped and reported.
+4. The settings `chart-template` (the template's id) and `report-layout` (its default layout) are set.
 
-**Behandlingshistoriken.** Ett konto som läggs till ger normalt en händelse var. En mall på 1 300 konton
-skulle ge 1 300 händelser, och lika många sparningar av boken. Motorn får därför
-`gnc_se_history_hold()` och `gnc_se_history_release(book, text)`: under tiden antecknas inga konton ett och
-ett, och när inläsningen är klar förs alla konton in som kända och **en** händelse skrivs: mallens id,
-filens kontrollsumma (SHA-256), antalet konton och vilka nummer som hoppades över. Kontrollsumman gör att
-det i efterhand går att visa exakt vilka konton som lästes in.
+**The processing history.** An account that is added normally gives one event each. A template of 1,300
+accounts would give 1,300 events, and as many saves of the book. The engine therefore gets
+`gnc_se_history_hold()` and `gnc_se_history_release(book, text)`: in the meantime no accounts are noted one
+by one, and when the loading is done all accounts are entered as known and **one** event is written: the
+template's id, the file's checksum (SHA-256), the number of accounts and which numbers were skipped. The
+checksum makes it possible to show afterwards exactly which accounts were read in.
 
-`Company::create()` med `NewCompany.chart` tolkar mallen innan lagringen skapas (en trasig mall skapar
-inget företag), och läser sedan in den i det nyöppnade företaget på samma väg.
+`Company::create()` with `NewCompany.chart` parses the template before the storage is created (a broken
+template creates no company), and then reads it into the newly opened company the same way.
 
-### 2.3 API, `gcse` och klienten
+### 2.3 API, `gcse` and the client
 
-| Anrop | Rättighet | |
+| Call | Permission | |
 |---|---|---|
-| `GET /chart-templates` | `accounts.read` | mallarna ur `charts.json`, titlar på serverns språk |
-| `POST /companies/{company}/chart` | `accounts.write` | `{template}`; 409 `chart.not-empty` om kontoplanen har konton |
+| `GET /chart-templates` | `accounts.read` | the templates from `charts.json`, titles in the server's language |
+| `POST /companies/{company}/chart` | `accounts.write` | `{template}`; 409 `chart.not-empty` if the chart of accounts has accounts |
 
-`gcse-server create --chart ID` lägger upp företaget med mallen; utan flaggan är kontoplanen tom.
-`gcse chart list` och `gcse chart load ID`.
+`gcse-server create --chart ID` sets the company up with the template; without the flag the chart of accounts
+is empty. `gcse chart list` and `gcse chart load ID`.
 
-I klienten erbjuder sidan Kontoplan valet av mall när kontoplanen är tom, för den som får ändra den.
+In the client the page Chart of accounts offers the choice of template when the chart of accounts is empty,
+for whoever may change it.
 
-### 2.4 Som byggt (grenarna `chore/bas-2026-from-upstream` och `feat/chart-templates`)
+### 2.4 As built (the branches `chore/bas-2026-from-upstream` and `feat/chart-templates`)
 
-- **BAS 2026** kom in som inplockade commits (rättningarna i de svenska mallarna och mall-laddaren ur
-  `upstream/stable`, mallarna ur upstreamspårets gren), se
-  [avvikelser](../deviations-from-upstream.md), "Plockat ur upstream i förväg". #2380 (kontomatchning) är inte
-  plockad: den rör `gnucash/` och behövs inte, eftersom en mall läses in i en tom kontoplan.
-- **Motorn:** `gnc_se_history_hold()` och `gnc_se_history_release(book, text)` (`gnc-se.cpp`). Händelsen
-  har typen `account`.
-- **Kommandolagret:** `ChartSource`, `ChartLoaded`, `Company::load_chart()`, `NewCompany.chart`,
-  `data_directory()`. Mallens innehåll kontrolleras när filen läses (`read_template()`), alltså innan något
-  företag skapas: en kontotyp som inte förs här eller ett konto utan namn ger `chart.template-invalid`, en
-  fil som inte går att läsa eller ligger utanför mallkatalogen `chart.template-unreadable`. `gcse-core`
-  länkar `gnc-backend-xml-utils`.
-- **Bokvärden:** `se/data/charts.json` installeras i `share/gnucash/se/`; `se/server/catalog.hpp/.cpp` läser
-  den vid start (`--data-dir` pekar ut en annan katalog; saknas filen finns inga mallar att erbjuda, är den
-  trasig startar inte servern). `Config.catalog` och `Config.language`. `listChartTemplates` och `loadChart`
-  (201 med `{template, accounts, skipped}`; okänd mall ger 422 `chart.template-unknown`). API:t har 42 anrop.
+- **BAS 2026** came in as cherry-picked commits (the fixes in the Swedish templates and the template loader
+  from `upstream/stable`, the templates from the branch of the upstream track), see
+  [deviations](../deviations-from-upstream.md), "Picked from upstream in advance". #2380 (account matching) is
+  not picked: it touches `gnucash/` and is not needed, since a template is read into an empty chart of
+  accounts.
+- **The engine:** `gnc_se_history_hold()` and `gnc_se_history_release(book, text)` (`gnc-se.cpp`). The event
+  has the type `account`.
+- **The command layer:** `ChartSource`, `ChartLoaded`, `Company::load_chart()`, `NewCompany.chart`,
+  `data_directory()`. The template's content is checked when the file is read (`read_template()`), that is,
+  before any company is created: an account type that is not kept here or an account without a name gives
+  `chart.template-invalid`, a file that cannot be read or lies outside the template directory
+  `chart.template-unreadable`. `gcse-core` links `gnc-backend-xml-utils`.
+- **The book host:** `se/data/charts.json` is installed in `share/gnucash/se/`; `se/server/catalog.hpp/.cpp`
+  reads it at start (`--data-dir` points out another directory; if the file is missing there are no templates
+  to offer, if it is broken the server does not start). `Config.catalog` and `Config.language`.
+  `listChartTemplates` and `loadChart` (201 with `{template, accounts, skipped}`; an unknown template gives
+  422 `chart.template-unknown`). The API has 42 operations.
 - **`gcse-server create --chart ID`**, `gcse chart list`, `gcse chart load ID`.
-- **Klienten:** valet visas på sidan Kontoplan när kontoplanen är tom och användaren har `accounts.write`:
-  radioknappar (tre val), förvalt det första, och knappen Läs in kontoplanen.
-- **Mätt** (ooptimerat bygge, skapa företag och läsa in mallen): BAS 2026 för aktiebolag, 1 280 konton, tar
-  ca 1 s i SQLite och 1,7 s i PostgreSQL; genom API:t in i ett befintligt företag 0,4 respektive 1,2 s.
-- **Tester:** `test-gnc-se` (ett testfall till, 77), `test-gcse-core` (en liten testmall och en trasig i
-  `se/core/test/data/`, kopierade till byggträdets mallkatalog under `se-test/`; de tre BAS-filerna läses in
-  mot varje lagring; 34 testfall, 51 genom `pg-env`), `test-gcse-http`, `test-gcse-server`,
-  `test-gcse-contract` (ett eget företag för mallen, även i PostgreSQL), `test-gcse-cli`, och
-  `tests/e2e/chart.spec.ts`.
-- **Hela BAS 2026** har kontonumret 2087 två gånger; det första läses in ("Bunden överkursfond"), och det
-  andra redovisas som överhoppat i svaret och i behandlingshistoriken.
+- **The client:** the choice is shown on the page Chart of accounts when the chart of accounts is empty and
+  the user has `accounts.write`: radio buttons (three choices), the first preselected, and the button Read the
+  chart of accounts.
+- **Measured** (unoptimised build, create a company and read in the template): BAS 2026 for limited companies,
+  1,280 accounts, takes about 1 s in SQLite and 1.7 s in PostgreSQL; through the API into an existing company
+  0.4 and 1.2 s respectively.
+- **Tests:** `test-gnc-se` (one more test case, 77), `test-gcse-core` (a small test template and a broken one
+  in `se/core/test/data/`, copied to the build tree's template directory under `se-test/`; the three BAS
+  files are read in against every storage; 34 test cases, 51 through `pg-env`), `test-gcse-http`,
+  `test-gcse-server`, `test-gcse-contract` (a company of its own for the template, also in PostgreSQL),
+  `test-gcse-cli`, and `tests/e2e/chart.spec.ts`.
+- **The whole of BAS 2026** has the account number 2087 twice; the first is read in ("Bunden överkursfond"),
+  and the second is reported as skipped in the answer and in the processing history.
 
-## 3. Huvudbok, saldobalans och grundbok
+## 3. General ledger, trial balance and journal
 
-- **Filtret på bokförda:** rapportanropen får `posted`. Klienten skickar `posted=true` som förval och
-  utelämnar det när växeln "Ta med preliminära" är på.
-- **Huvudbokens rader** (`LedgerLine`) får det som BFNAR 2.2–2.3 kräver per post: serie, nummer,
-  registreringsordning (`sequence`), registreringstid, om posten är bokförd, och motkonton. På ett konto i
-  annan valuta också beloppet i kontots valuta.
-- **Hela huvudboken:** `GET …/reports/general-ledger` ger alla konton med rörelse eller saldo i perioden, i
-  kontoordning, vart och ett med ingående saldo, rader och utgående saldo. Sidindelat över raderna.
-- **Grundboken:** `sort=entered` på verifikationslistan ger registreringsordning.
-- I kommandolagret görs summeringen av en gemensam genomgång, `Impl::sum_splits(intervall, posted_only)`,
-  som saldobalansen byggs om på och som balans- och resultatrapporten använder.
-- **Vyerna** ligger under `…/reports/`: `ledger` (konto, period, ingående saldo, datum, ver.nr, text,
-  motkonto, debet, kredit, saldo; varje rad länkar till verifikationen; föregående och nästa konto från
-  tangentbordet; läget Alla konton), `trial-balance` och `journal`.
-- **Utskrift:** en utskriftsstilmall gömmer skalet och reglagen, sätter rubrik (företag, rapport, period),
-  upprepar tabellhuvudet och bryter sida mellan konton. PDF på servern kommer i steg 10.
-- **Menyn** grupperas: Bokföring, Rapporter, Register, System.
+- **The filter on posted:** the report calls get `posted`. The client sends `posted=true` by default and
+  leaves it out when the switch "Include vouchers not posted" is on.
+- **The lines of the general ledger** (`LedgerLine`) get what BFNAR (general advice from the Swedish
+  Accounting Standards Board, BFN) 2.2–2.3 requires per entry: series, number, order of entry (`sequence`),
+  time of entry, whether the entry is posted, and counter accounts. On an account in another currency also
+  the amount in the account's currency.
+- **The whole general ledger:** `GET …/reports/general-ledger` gives all accounts with entries or a balance
+  in the period, in account order, each with opening balance, lines and closing balance. Paged over the
+  lines.
+- **The journal:** `sort=entered` on the list of vouchers gives the order of entry.
+- In the command layer the summing is done by one common pass, `Impl::sum_splits(intervals, posted_only)`,
+  on which the trial balance is rebuilt and which the balance report and the result report use.
+- **The views** are under `…/reports/`: `ledger` (account, period, opening balance, date, voucher number,
+  text, counter account, debit, credit, balance; every line links to the voucher; previous and next account
+  from the keyboard; the mode All accounts), `trial-balance` and `journal`.
+- **Printing:** a print style sheet hides the shell and the controls, sets a heading (company, report,
+  period), repeats the table head and breaks the page between accounts. PDF on the server comes in step 10.
+- **The menu** is grouped: Bookkeeping, Reports, Registers, System.
 
-### 3.1 Som byggt (gren `feat/report-ledger`)
+### 3.1 As built (branch `feat/report-ledger`)
 
-- **Kommandolagret:** `Impl::account_ledger()` (ingående saldo, periodens debet och kredit, och raderna i
-  datum- och registreringsordning; med filtret på bokförda) är den gemensamma genomgången för
-  `trial_balance(from, to, posted_only)`, `ledger()` och nya `general_ledger()`. `LedgerLine` har `series`,
-  `number`, `sequence`, `entered`, `posted`, `counter_accounts` (motkontonas nummer, sorterade) och
-  `foreign_amount`; `Ledger` har periodens `debit` och `credit`. `VoucherQuery.by_entry` ger
-  registreringsordning. (`sum_splits` över godtyckliga intervall kommer med balans- och resultatrapporten.)
-- **Hela huvudboken:** markören är kontots plats i kontoplanen och hur många av dess rader som är givna
-  (`12.500`). `limit` räknar rader över sidans konton; ett konto utan rörelser i perioden tar en rads plats.
-  Ett konto vars rader inte ryms har `more`, och fortsätter på nästa sida med `continued`. Summorna gäller
-  alltid hela perioden.
-- **API:** `getGeneralLedger`, `posted` på de tre rapportanropen (`true` = bara bokförda; utelämnat eller
-  `false` = allt), `sort=entered` på `listVouchers`. API:t har 43 anrop.
-- **Klienten:** `src/lib/reports/period.ts` (perioden och växeln ligger i sidans adress, så att en rapport
-  går att länka till och ladda om), `report-controls.svelte` (räkenskapsåren ur API:t, den här och förra
-  månaden, eget intervall med datumfältens kortformer, växeln Ta med preliminära, Skriv ut),
-  `ledger-table.svelte`, och vyerna under `src/routes/c/[company]/reports/`. I huvudboken byter
-  Alt+PageUp och Alt+PageDown konto. Raderna hämtas 500 åt gången; "Läs in alla rader" hämtar resten inför
-  en utskrift.
-- **Utskrift:** `@media print` i `layout.css` och Tailwinds `print:`-klasser; sidofältet, sidhuvudet och
-  reglagen göms, och rapporten får en rad som säger period och om preliminära är med.
-- **Kontoplanens saldon** (sidan Kontoplan) räknar fortfarande allt som är registrerat, också preliminärt.
-- **Fel som hittades:** layouten för ett företag öppnade företaget i en effekt som också läste företagets
-  uppgifter, så att varje sida frågade servern efter företaget i en ändlös slinga (drygt 500 anrop per
-  sekund) ända sedan 5a. Rättat (`untrack`), med ett test som lämnar fem vyer ifred och räknar anropen.
+- **The command layer:** `Impl::account_ledger()` (opening balance, the period's debit and credit, and the
+  lines in order of date and entry; with the filter on posted) is the common pass for
+  `trial_balance(from, to, posted_only)`, `ledger()` and the new `general_ledger()`. `LedgerLine` has
+  `series`, `number`, `sequence`, `entered`, `posted`, `counter_accounts` (the counter accounts' numbers,
+  sorted) and `foreign_amount`; `Ledger` has the period's `debit` and `credit`. `VoucherQuery.by_entry` gives
+  the order of entry. (`sum_splits` over arbitrary intervals comes with the balance report and the result
+  report.)
+- **The whole general ledger:** the cursor is the account's place in the chart of accounts and how many of its
+  lines have been given (`12.500`). `limit` counts lines across the page's accounts; an account without
+  entries in the period takes the place of one line. An account whose lines do not fit has `more`, and
+  continues on the next page with `continued`. The sums always apply to the whole period.
+- **API:** `getGeneralLedger`, `posted` on the three report calls (`true` = only posted; left out or
+  `false` = everything), `sort=entered` on `listVouchers`. The API has 43 operations.
+- **The client:** `src/lib/reports/period.ts` (the period and the switch are in the page's address, so that a
+  report can be linked to and reloaded), `report-controls.svelte` (the fiscal years from the API, this month
+  and last month, another period with the date fields' short forms, the switch Include vouchers not posted,
+  Print), `ledger-table.svelte`, and the views under `src/routes/c/[company]/reports/`. In the general ledger
+  Alt+PageUp and Alt+PageDown change account. The lines are fetched 500 at a time; "Read all the lines"
+  fetches the rest ahead of a printout.
+- **Printing:** `@media print` in `layout.css` and Tailwind's `print:` classes; the sidebar, the page header
+  and the controls are hidden, and the report gets a line that says the period and whether unposted vouchers
+  are included.
+- **The balances of the chart of accounts** (the page Chart of accounts) still count everything that is
+  entered, unposted too.
+- **Fault that was found:** the layout for a company opened the company in an effect that also read the
+  company's details, so that every page asked the server for the company in an endless loop (just over 500
+  calls per second) ever since 5a. Fixed (`untrack`), with a test that leaves five views alone and counts the
+  calls.
 
-## 4. Balansrapport och resultatrapport
+## 4. Balance report and result report
 
-### 4.1 Uppställningar som data
+### 4.1 Layouts as data
 
-En **rapportuppställning** är en fil, `se/data/report-layouts/<id>.json`, installerad bredvid `charts.json`.
-Den beskriver för var och en av de två rapporterna ett träd av rubriker:
+A **report layout** is a file, `se/data/report-layouts/<id>.json`, installed next to `charts.json`.
+For each of the two reports it describes a tree of headings:
 
-- Ett **löv** pekar ut konton, antingen med nummerintervall (`"accounts": ["10-13"]`: alla konton vars
-  nummer börjar med 10, 11, 12 eller 13) eller med kontotyp (`"types": ["asset", "bank"]`).
-- `"sign": "credit"` visar ett avsnitt med omvänt tecken (skulder, eget kapital, intäkter).
-- `"headings": "chart"` lägger kontona under kontoplanens egna rubrikkonton (BAS tvåsiffriga grupper).
-- En **summa** utan lista summerar allt ovanför sig (rörelseresultat, resultat efter finansiella poster,
-  beräknat resultat).
-- `"computed": "result"` i balansrapporten är periodens resultat, så att rapporten går jämnt upp.
-- `"rest": true` är avsnittet **Övriga konton**: allt som inget löv pekar ut hamnar där. Saknar filen ett
-  sådant avsnitt lägger kommandolagret till det. Inget konto med saldo faller någonsin utanför rapporten.
+- A **leaf** points out accounts, either by number range (`"accounts": ["10-13"]`: all accounts whose
+  number begins with 10, 11, 12 or 13) or by account type (`"types": ["asset", "bank"]`).
+- `"sign": "credit"` shows a section with reversed sign (liabilities, equity, income).
+- `"headings": "chart"` puts the accounts under the chart of accounts' own heading accounts (BAS's two-digit
+  groups).
+- A **total** without a list sums everything above it (operating result, result after financial items,
+  calculated result).
+- `"computed": "result"` in the balance report is the period's result, so that the report balances.
+- `"rest": true` is the section **Other accounts**: everything that no leaf points out ends up there. If the
+  file lacks such a section the command layer adds it. No account with a balance ever falls outside the
+  report.
 
-Två uppställningar följer med: `bas-2026` (BAS kontogrupper: 10–13, 14–19, 20, 21, 22, 23, 24–29; 30–39,
-40–79 med undernivåer, 80–84, 88, 89) och `by-type` (efter kontotyp och kontoplanens egna rubriker, för
-vilken kontoplan som helst). Om ett konto hör till balans- eller resultatrapporten avgörs alltid av
-kontotypen; uppställningen avgör bara var i rapporten det står.
+Two layouts come along: `bas-2026` (BAS's account groups: 10–13, 14–19, 20, 21, 22, 23, 24–29; 30–39,
+40–79 with sublevels, 80–84, 88, 89) and `by-type` (by account type and the chart of accounts' own
+headings, for any chart of accounts whatever). Whether an account belongs to the balance report or the result
+report is always decided by the account type; the layout only decides where in the report it stands.
 
-Företaget väljer uppställning med inställningen `report-layout`. Kontoplansmallen sätter förvalet.
+The company chooses its layout with the setting `report-layout`. The chart template sets the default.
 
-### 4.2 Rapporterna
+### 4.2 The reports
 
-`GET …/reports/balance` och `…/reports/result` med `from`, `to`, `compare=previous-year`, `posted` och
-`layout`. Svaret är kolumner och platta rader (rubrik, konto, summa, beräknad rad; med nivå).
+`GET …/reports/balance` and `…/reports/result` with `from`, `to`, `compare=previous-year`, `posted` and
+`layout`. The answer is columns and flat rows (heading, account, total, computed row; with level).
 
-| Rapport | Kolumner |
+| Report | Columns |
 |---|---|
-| Balansrapport | ingående balans, period, utgående balans; med jämförelse också utgående balans ett år tidigare |
-| Resultatrapport | period, ackumulerat under räkenskapsåret; med jämförelse också samma två för året före |
+| Balance report | opening balance, period, closing balance; with comparison also the closing balance one year earlier |
+| Result report | period, year to date in the fiscal year; with comparison also the same two for the year before |
 
-Verifikationen för årets resultat (bokslutsomföringen) märks när den skapas, så att resultatrapporten kan
-visa resultatet före omföringen också efter att den är gjord.
+The voucher for the result for the year (the closing transfer) is marked when it is created, so that the
+result report can show the result before the transfer also after it has been made.
 
-### 4.3 Som byggt (gren `feat/report-statements`)
+### 4.3 As built (branch `feat/report-statements`)
 
-- **Filformatet** (`se/data/report-layouts/bas-2026.json`, `by-type.json`): `format`, `id` (= filnamnet),
-  `title` och listorna `balance` och `result`. En del är en av fem sorter, som avgörs av vilka nycklar den
-  har: `children` (grupp), `accounts` eller `types` (konton), `rest`, `computed: "result"` och `total`.
-  `sign: "credit"` gäller delen och allt under den. En okänd nyckel nekas, så att ett stavfel inte tyst
-  ändrar en rapport.
-- **Kontroll:** `gcse::check_layout()` (unika id, giltiga intervall och kontotyper, högst en restdel,
-  resultatraden bara i balansrapporten). Bokvärden läser alla filer i `report-layouts/` vid start
-  (`Catalog`) och startar inte med en uppställning som inte går att använda.
-- **Kommandolagret:** `LayoutNode`, `ReportLayout`, `ReportQuery`, `Report` med `ReportColumn` och
-  `ReportRow`; `Impl::sum_splits()` summerar varje konto över en uppsättning tidsspann i en genomgång;
-  `Impl::report()` lägger ut rapporten. Ett konto ställs under den första del som pekar ut det. En rubrikrad
-  bär summan av det som står under den. Kontoplanens egna rubrikkonton används som mellanrubriker när
-  delen har `headings: "chart"` och kontona under delen har olika rubrikkonton (har alla samma, skulle
-  rubriken sägas två gånger). Saknar uppställningen en restdel läggs "Övriga konton" till sist.
-- **Balansrapporten** har alltid raden för resultatet som inte är omfört: summan av alla intäkts- och
-  kostnadskonton fram till kolumnens datum, med omföringsverifikationerna medräknade. `difference` är
-  summan av allt i varje kolumn och är noll när boken balanserar.
-- **Resultatrapporten** räknar inte verifikationer märkta som bokslutsomföring
-  (`gnc_se_trans_mark_result_transfer()`, nyckeln `se-result-transfer`). I BAS-uppställningen står
-  kontona 8990–8999 efter summan Beräknat resultat, för den som har fört om resultatet för hand.
-- **Jämförelsen** flyttar perioden ett år bakåt (`g_date_subtract_years`); den ackumulerade kolumnen börjar
-  då vid början av det räkenskapsår som den flyttade perioden börjar i.
-- **Företaget:** `report_layout` och `chart_template` i `Company`; `report_layout` i `CompanyChange`
-  (422 `report-layout.unknown` för en uppställning som inte finns). Utan val, eller med ett val som inte
-  längre finns, används `by-type`.
+- **The file format** (`se/data/report-layouts/bas-2026.json`, `by-type.json`): `format`, `id` (= the file
+  name), `title` and the lists `balance` and `result`. A part is one of five kinds, decided by which keys it
+  has: `children` (group), `accounts` or `types` (accounts), `rest`, `computed: "result"` and `total`.
+  `sign: "credit"` applies to the part and everything under it. An unknown key is refused, so that a
+  misspelling does not silently change a report.
+- **Check:** `gcse::check_layout()` (unique ids, valid ranges and account types, at most one rest part,
+  the result row only in the balance report). The book host reads all files in `report-layouts/` at start
+  (`Catalog`) and does not start with a layout that cannot be used.
+- **The command layer:** `LayoutNode`, `ReportLayout`, `ReportQuery`, `Report` with `ReportColumn` and
+  `ReportRow`; `Impl::sum_splits()` sums every account over a set of time spans in one pass;
+  `Impl::report()` lays out the report. An account is placed under the first part that points it out. A
+  heading row carries the sum of what stands under it. The chart of accounts' own heading accounts are used
+  as subheadings when the part has `headings: "chart"` and the accounts under the part have different
+  heading accounts (if all have the same, the heading would be said twice). If the layout lacks a rest part,
+  "Other accounts" is added last.
+- **The balance report** always has the row for the result that has not been transferred: the sum of all
+  income and expense accounts up to the column's date, with the transfer vouchers counted in. `difference` is
+  the sum of everything in each column and is zero when the book balances.
+- **The result report** does not count vouchers marked as closing transfer
+  (`gnc_se_trans_mark_result_transfer()`, the key `se-result-transfer`). In the BAS layout the accounts
+  8990–8999 stand after the total Calculated result, for whoever has transferred the result by hand.
+- **The comparison** moves the period one year back (`g_date_subtract_years`); the year-to-date column then
+  begins at the start of the fiscal year in which the moved period begins.
+- **The company:** `report_layout` and `chart_template` in `Company`; `report_layout` in `CompanyChange`
+  (422 `report-layout.unknown` for a layout that does not exist). Without a choice, or with a choice that no
+  longer exists, `by-type` is used.
 - **API:** `getBalanceReport`, `getResultReport` (`from`, `to`, `posted`, `compare=previous-year`,
-  `layout`) och `listReportLayouts`. API:t har 46 anrop.
-- **Klienten:** `statement.svelte` är båda vyerna. Växlarna Jämför med föregående år och Visa konton ligger
-  i adressen med perioden. Valet av uppställning kommer med inställningarna (avsnitt 9).
+  `layout`) and `listReportLayouts`. The API has 46 operations.
+- **The client:** `statement.svelte` is both views. The switches Compare with the year before and Show
+  accounts are in the address with the period. The choice of layout comes with the settings (section 9).
 
-## 5. Sökning
+## 5. Search
 
-`listVouchers` får `text` (verifikationens text och radernas), `voucher` ("A 12" eller "12") och `amount`.
-Ett sökfält i verifikationslistan tolkar det skrivna som verifikationsnummer, belopp eller text.
+`listVouchers` gets `text` (the voucher's text and the lines'), `voucher` ("A 12" or "12") and `amount`.
+A search field in the list of vouchers reads what is typed as a voucher number, an amount or text.
 
-**Som byggt (gren `feat/voucher-search`).** `VoucherQuery.text` (skiftlägesokänsligt, i verifikationens text
-eller en rads), `.voucher` (serie och nummer, eller bara nummer för alla serier; fel form ger
-`voucher.number-invalid`) och `.amount` (en rad med det beloppet, debet eller kredit). De verkar
-tillsammans med de övriga urvalen. I klienten tolkar `src/lib/vouchers/search.ts` fältet: `#12` är nummer
-12 i vilken serie som helst; en serie och ett nummer (`A 12`, `A12`) är ett verifikationsnummer **bara om
-serien finns i företaget**, så att "Faktura 12" och "Februari 1" söks som text; bara siffror är ett belopp;
-allt annat är text. Under fältet står hur det skrivna tolkades. Sökningen ställs när fältet lämnas eller
-med Enter. (På vägen rättades länken till en verifikation i listan: dess upplästa namn innehöll inte den
-synliga texten, WCAG 2.5.3.)
+**As built (branch `feat/voucher-search`).** `VoucherQuery.text` (case-insensitive, in the voucher's text
+or a line's), `.voucher` (series and number, or only a number for all series; the wrong form gives
+`voucher.number-invalid`) and `.amount` (a line with that amount, debit or credit). They work together with
+the other selections. In the client `src/lib/vouchers/search.ts` reads the field: `#12` is number 12 in any
+series whatever; a series and a number (`A 12`, `A12`) is a voucher number **only if the series exists in
+the company**, so that "Faktura 12" (invoice 12) and "Februari 1" (February 1) are searched as text; only
+digits is an amount; everything else is text. Below the field it says how what was typed was read. The
+search is made when the field is left or with Enter. (Along the way the link to a voucher in the list was
+fixed: its spoken name did not contain the visible text, WCAG 2.5.3.)
 
-## 6. Bokföra och rätta
+## 6. Posting and correcting
 
-- **Bokför** (`…/posting`): bokfört till och med, försenade verifikationer, datum, planen (serie, period,
-  antal, första nummer), och en bekräftelse som säger att det inte går att ångra. Har något ändrats sedan
-  planen visades (412) läses planen om.
-- **Rättelse:** knappen Rätta på en bokförd verifikation (datum, anledning, och om en kopia att rätta till
-  ska skapas). Verifikationssidan visar länkarna rättar, rättad av och ersätter, registreringstid och
-  signatur.
+- **Post** (`…/posting`): posted through, overdue vouchers, date, the plan (series, period, count, first
+  number), and a confirmation that says that it cannot be undone. If something has changed since the plan
+  was shown (412) the plan is read again.
+- **Correction:** the button Correct on a posted voucher (date, reason, and whether a copy to put right is
+  to be created). The voucher page shows the links corrects, corrected by and replaces, time of entry and
+  signature.
 
-### 6.1 Som byggt (`feat/web-posting`)
+### 6.1 As built (`feat/web-posting`)
 
-Ingen ändring i servern eller API:t: allt fanns sedan steg 4.
+No change in the server or the API: everything was there since step 4.
 
-- **Bokför** (`routes/c/[company]/posting`): läget ur `GET …/lock` (bokfört till och med, försenade med
-  antal kontanta och övriga och den äldstas datum). Den som har `posting.lock` får datumfältet (förval: sista
-  dagen i föregående månad om den inte redan är bokförd; kortformerna från registreringen), knappen "Visa vad
-  som bokförs" och planen ur `GET …/lock/plan` som tabell (serie, period, antal, första till sista nummer).
-  Bokföringen görs med planens `plan_etag` efter en bekräftelsedialog där Avbryt har fokus. Svarar servern
-  412 visas ett meddelande och den nya planen; inget bokförs förrän den är bekräftad. `lock.refused` visas med
-  motorns egen anledning. Efteråt läses företaget om (`company.open`), så att översikten och registreringen
-  ser det nya låsdatumet. Andra roller ser läget men inget att bokföra med, och menyvalet visas inte.
-- **Rättelse** (`correction-dialog.svelte`): knappen Rätta visas på en bokförd verifikation för den som har
-  `posting.correct`, och inte om verifikationen redan har en rättelse. Dialogen frågar efter datum (förval
-  dagens), anledning (obligatorisk) och om en kopia att rätta till ska skapas. Fel på datumet (t.ex.
-  `voucher.date-locked`) visas i fältet. Efteråt visas kopian om den skapades, annars rättelseverifikationen.
-- **Verifikationssidan** visar registreringstid (i läsarens tid), och länkarna Rättar, Rättad av och
-  Ersätter med den andra verifikationens nummer (eller "preliminär") och datum, samt anledning och signatur.
-  Länkarna visas också ovanför redigeringen av en preliminär rättelse eller kopia. De pekade verifikationerna
-  hämtas var för sig (högst tre anrop).
-- **Översikten** visar en notis om försenade verifikationer och genvägar (ny verifikation, bokför, huvudbok,
-  balansrapport, resultatrapport) efter vad rollen får göra.
-- Avvikelse från planen: ingen. Inte gjort: en länk från originalet till kopian ("ersatt av"); API:t har
-  bara pekaren åt andra hållet.
-- Tester: `tests/e2e/posting.spec.ts` (5 testfall: översikten, bokföring från tangentbordet, föråldrad plan,
-  rättelse med kopia, läsarrollen), med axe och skärmbilderna `overview-overdue`, `posting-plan`,
+- **Post** (`routes/c/[company]/posting`): the state from `GET …/lock` (posted through, overdue with the
+  number of cash and other and the date of the oldest). Whoever has `posting.lock` gets the date field
+  (default: the last day of the previous month if it is not already posted; the short forms from voucher
+  entry), the button "Show what is posted" and the plan from `GET …/lock/plan` as a table (series, period,
+  count, first to last number). The posting is done with the plan's `plan_etag` after a confirmation dialog in
+  which Cancel has focus. If the server answers 412 a message and the new plan are shown; nothing is posted
+  until it is confirmed. `lock.refused` is shown with the engine's own reason. Afterwards the company is read
+  again (`company.open`), so that the overview and voucher entry see the new lock date. Other roles see the
+  state but nothing to post with, and the menu item is not shown.
+- **Correction** (`correction-dialog.svelte`): the button Correct is shown on a posted voucher for whoever
+  has `posting.correct`, and not if the voucher already has a correction. The dialog asks for date (default
+  today's), reason (required) and whether a copy to put right is to be created. Errors on the date (e.g.
+  `voucher.date-locked`) are shown in the field. Afterwards the copy is shown if it was created, otherwise
+  the correction voucher.
+- **The voucher page** shows the time of entry (in the viewer's time), and the links Corrects, Corrected by
+  and Replaces with the other voucher's number (or "not posted") and date, as well as reason and signature.
+  The links are also shown above the editing of an unposted correction or copy. The vouchers pointed at are
+  fetched one by one (at most three calls).
+- **The overview** shows a notice about overdue vouchers and shortcuts (new voucher, post, general ledger,
+  balance report, result report) according to what the role may do.
+- Deviation from the plan: none. Not done: a link from the original to the copy ("replaced by"); the API has
+  only the pointer in the other direction.
+- Tests: `tests/e2e/posting.spec.ts` (5 test cases: the overview, posting from the keyboard, a stale plan,
+  correction with a copy, the reader role), with axe and the screenshots `overview-overdue`, `posting-plan`,
   `posting-confirm`, `correction-dialog`, `voucher-corrected`.
 
-## 7. Behandlingshistorik och kontroll
+## 7. Processing history and check
 
-`order=desc` på `listHistory`; vyn visar senaste först. Knappen Kontrollera bokföringen (`books.verify`)
-visar det kontrollen hittar, med länk till verifikationen.
+`order=desc` on `listHistory`; the view shows the latest first. The button Check the books (`books.verify`)
+shows what the check finds, with a link to the voucher.
 
-### 7.1 Som byggt (`feat/web-history`)
+### 7.1 As built (`feat/web-history`)
 
-- **API:** `order` (`asc`, `desc`) på `listHistory`; markören fortsätter i den ordning den gavs i.
-  `Company::history(limit, after, descending)`. Antalet anrop är oförändrat (46).
-- **Vyn** (`routes/c/[company]/history`, menygruppen System, rättigheten `history.read`): tabell med nummer,
-  tid (i läsarens tid), signatur, händelse och beskrivning, senaste först, 50 åt gången med "Visa fler"
-  (fokus flyttas till den första nya raden). Händelsetypen (`lock`, `correction`, `account`, `settings`,
-  `fiscal-year`, `template`, `tax-table`, `check`, `start`, `program`) visas med klientens ord; en okänd typ
-  visas som den är. Beskrivningen är motorns text, på företagets språk, som den skrevs.
-- **Kontrollen:** knappen Kontrollera bokföringen (`books.verify`) anropar `POST …/verify`. Resultatet visas
-  ovanför tabellen och får fokus: antingen att inget hittades, eller en lista där varje fel har klientens text
-  för koden, serie, period och nummer när de finns, och en länk till verifikationen när felet gäller en.
-  Historiken läses om efteråt, eftersom det som hittas förs in där.
-- Registreraren har inte `history.read` och ser inte menyvalet; läsaren ser historiken men inte kontrollen.
-- Inte gjort: filter på händelsetyp eller tid, och `gcse history` har ingen flagga för omvänd ordning.
-- Tester: `the_history_is_read_in_pages` (båda riktningarna), `test-gcse-http`, kontraktstestet;
-  `tests/e2e/history.spec.ts` (3 testfall) med skärmbilderna `history` och `history-check`. Felen i
-  kontrollens lista är inte provade i webbläsare (det går inte att åstadkomma dem genom API:t).
+- **API:** `order` (`asc`, `desc`) on `listHistory`; the cursor continues in the order it was given in.
+  `Company::history(limit, after, descending)`. The number of calls is unchanged (46).
+- **The view** (`routes/c/[company]/history`, the menu group System, the permission `history.read`): a table
+  with number, time (in the viewer's time), signature, event and description, the latest first, 50 at a time
+  with "Show more" (focus is moved to the first new row). The event type (`lock`, `correction`, `account`,
+  `settings`, `fiscal-year`, `template`, `tax-table`, `check`, `start`, `program`) is shown with the client's
+  words; an unknown type is shown as it is. The description is the engine's text, in the company's language,
+  as it was written.
+- **The check:** the button Check the books (`books.verify`) calls `POST …/verify`. The result is shown
+  above the table and gets focus: either that nothing was found, or a list in which every fault has the
+  client's text for the code, series, period and number when they are there, and a link to the voucher when
+  the fault concerns one. The history is read again afterwards, since what is found is entered there.
+- The clerk does not have `history.read` and does not see the menu item; the reader sees the history but not
+  the check.
+- Not done: filters on event type or time, and `gcse history` has no flag for reverse order.
+- Tests: `the_history_is_read_in_pages` (both directions), `test-gcse-http`, the contract test;
+  `tests/e2e/history.spec.ts` (3 test cases) with the screenshots `history` and `history-check`. The faults in
+  the check's list are not tried in a browser (they cannot be brought about through the API).
 
-## 8. Räkenskapsår
+## 8. Fiscal years
 
-Lista (nyckel, första och sista dag, upplagt eller beräknat, avslutat av vem), lägg upp eller förläng,
-verifikation för årets resultat, avsluta året med bekräftelse.
+A list (key, first and last day, laid up or worked out, closed by whom), lay up or extend, voucher for the
+result for the year, close the year with confirmation.
 
-### 8.1 Som byggt (`feat/web-fiscal-years`)
+### 8.1 As built (`feat/web-fiscal-years`)
 
-Ingen ändring i servern eller API:t.
+No change in the server or the API.
 
-- **Vyn** (`routes/c/[company]/fiscal-years`, menygruppen Register, rättigheten `fiscal-years.read`): tabell
-  med år (nyckel), första och sista dag och läge (upplagt, avslutat och av vem). `GET …/fiscal-years` ger
-  bara upplagda år; innan något år är upplagt säger sidan att åren räknas från dagen då räkenskapsåret
-  börjar. (Ett år med `stored: false` skulle visas som "Beräknat" med knappen Lägg upp.)
-- **Lägg upp** (`fiscal-years.write`): dialog med första och sista dag. Förslaget är året efter det senaste,
-  eller, när inget år finns, det räkenskapsår som dagens datum ligger i. **Ändra sista dag** finns på det
-  senast upplagda året så länge det inte är avslutat (första dagen är då låst i dialogen); det är samma anrop
-  (`POST …/fiscal-years`). Motorns skäl visas vid nej (`fiscal-year.refused`), t.ex. längre än 18 månader.
-- **Årets resultat:** på ett år som har tagit slut och inte är avslutat. Dialogen frågar efter resultatkonto
-  (bara intäkts- och kostnadskonton erbjuds), konto för eget kapital (bara sådana) och text (förval "Årets
-  resultat <år>"). Inga kontonummer är förvalda: det vore att hårdkoda en kontoplan. Efteråt visas en notis
-  med länk till verifikationen, som är preliminär tills året avslutas.
-- **Avsluta året:** bara på det äldsta år som inte är avslutat, och först när det har tagit slut (motorn
-  kräver den ordningen). Bekräftelsedialog med Avbryt i fokus; efteråt sägs hur många verifikationer som
-  bokfördes, och företaget läses om så att låsdatumet stämmer i resten av klienten.
-- Tester: `tests/e2e/fiscal-years.spec.ts` (3 testfall: lägg upp och flytta sista dag, årets resultat och
-  avslut, läsarrollen), skärmbilderna `fiscal-years` och `fiscal-year-result`.
+- **The view** (`routes/c/[company]/fiscal-years`, the menu group Registers, the permission
+  `fiscal-years.read`): a table with year (key), first and last day and state (laid up, closed and by whom).
+  `GET …/fiscal-years` gives only years that are laid up; before any year is laid up the page says that the
+  years are counted from the day the fiscal year begins. (A year with `stored: false` would be shown as
+  "Worked out" with the button Lay up.)
+- **Lay up** (`fiscal-years.write`): a dialog with first and last day. The suggestion is the year after the
+  latest, or, when there is no year, the fiscal year that today's date lies in. **Change the last day** is
+  there on the year most recently laid up as long as it is not closed (the first day is then locked in the
+  dialog); it is the same call (`POST …/fiscal-years`). The engine's reason is shown on a refusal
+  (`fiscal-year.refused`), e.g. longer than 18 months.
+- **The year's result:** on a year that has ended and is not closed. The dialog asks for result account (only
+  income and expense accounts are offered), equity account (only such) and text (default "Result of the year
+  <year>"). No account numbers are preselected: that would be to hard-code a chart of accounts. Afterwards a
+  notice is shown with a link to the voucher, which is unposted until the year is closed.
+- **Close the year:** only on the oldest year that is not closed, and only when it has ended (the engine
+  requires that order). A confirmation dialog with Cancel in focus; afterwards it is said how many vouchers
+  were posted, and the company is read again so that the lock date is right in the rest of the client.
+- Tests: `tests/e2e/fiscal-years.spec.ts` (3 test cases: lay up and move the last day, the result for the
+  year and closing, the reader role), the screenshots `fiscal-years` and `fiscal-year-result`.
 
-## 9. Inställningar
+## 9. Settings
 
-Företagets uppgifter (namn, organisationsnummer, standardserie, anståndsregel), serier, rapportuppställning.
-Valuta, språk och räkenskapsårets början visas men ändras inte.
+The company's details (name, organisation number, default series, deferral rule), series, report layout.
+Currency, language and the start of the fiscal year are shown but not changed.
 
-### 9.1 Som byggt (`feat/web-settings`)
+### 9.1 As built (`feat/web-settings`)
 
-Ingen ändring i servern eller API:t.
+No change in the server or the API.
 
-- **Vyn** (`routes/c/[company]/settings`, menygruppen System, rättigheten `company.read`).
-- **Företagets uppgifter** (`company.write`, alltså administratören): namn, organisationsnummer, serien som
-  föreslås, anståndsregel (per månad eller kvartal) och rapportuppställning (ur `GET /report-layouts`).
-  `PATCH /companies/{company}` skickas med `If-Match` och innehåller bara det som har ändrats. Svarar servern
-  412 visas det som gäller nu och ett meddelande om att någon annan har ändrat under tiden; inget skrivs
-  över. Efter sparning läses företaget om, så att namnet och låsreglerna stämmer i resten av klienten.
-  Formuläret säger när det finns osparade ändringar och kan återställas. Andra roller ser uppgifterna som
-  text.
-- **Bestämt när bokföringen lades upp:** valuta, språk, räkenskapsårets början och kontoplansmallen visas
-  utan att kunna ändras.
-- **Verifikationsserier:** tabell (kod, beskrivning, numrering, vilken som föreslås) och dialogen Lägg till
-  serie (kod, beskrivning, numrering per räkenskapsår eller löpande). Koden skrivs om till versaler.
-  `series.exists` och `series.code-invalid` visas i fältet.
-- Inte gjort: ändra eller ta bort en serie (API:t har inte det), och inställningar för användare och roller
-  (gatewayens sak, steg 6).
-- Tester: `tests/e2e/settings.spec.ts` (4 testfall: ny serie, ändrade uppgifter, ändring av någon annan under
-  tiden, läsarrollen), skärmbilden `settings`.
+- **The view** (`routes/c/[company]/settings`, the menu group System, the permission `company.read`).
+- **The company** (`company.write`, that is, the administrator): name, organisation number, the series that
+  is suggested, deferral rule (by month or quarter) and report layout (from `GET /report-layouts`).
+  `PATCH /companies/{company}` is sent with `If-Match` and contains only what has changed. If the server
+  answers 412, what applies now is shown and a message that someone else has made a change in the meantime;
+  nothing is overwritten. After saving the company is read again, so that the name and the lock rules are
+  right in the rest of the client. The form says when there are unsaved changes and can be reset. Other roles
+  see the details as text.
+- **Settled when the books were set up:** currency, language, the start of the fiscal year and the chart
+  template are shown without being changeable.
+- **Voucher series:** a table (code, description, numbering, which one is suggested) and the dialog Add a
+  series (code, description, numbering per fiscal year or running). The code is rewritten in capitals.
+  `series.exists` and `series.code-invalid` are shown in the field.
+- Not done: changing or removing a series (the API does not have it), and settings for users and roles (the
+  gateway's business, step 6).
+- Tests: `tests/e2e/settings.spec.ts` (4 test cases: new series, changed details, a change by someone else in
+  the meantime, the reader role), the screenshot `settings`.
 
-## 10. Det som inte ingår
+## 10. What is not included
 
-K2-uppställning, årsredovisning, SRU och moms (stegen 8, 19, 21); PDF på servern (10); SIE (9, 12);
-ändringsström i klienten (13); redigering av rapportuppställningar i gränssnittet; byte mellan BAS-årgångar
-(20); full synk mot upstream.
+K2 layout, annual report, SRU and VAT (steps 8, 19, 21); PDF on the server (10); SIE (9, 12);
+change stream in the client (13); editing of report layouts in the interface; switching between yearly
+editions of BAS (20); a full sync with upstream.

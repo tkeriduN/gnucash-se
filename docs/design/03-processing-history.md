@@ -1,90 +1,94 @@
-# Design 03 – behandlingshistorik
+# Design 03 – processing history
 
-Status: **byggt 2026-11-26** på grenen `feat/history`. Bygger på design 01 och 02.
+Status: **built 2026-11-26** on the branch `feat/history`. Builds on designs 01 and 02.
 
-> **2026-11-27:** GTK-gränssnittet som beskrivs här är borttaget (steg 0 i [färdplanen](../roadmap.md)); motorn gäller oförändrat.
-> Avsnitten om gränssnitt och provkörning beskriver det som fanns till och med `50fe4e5fa7` och är förlaga för webbklienten.
+> **2026-11-27:** The GTK interface described here has been removed (step 0 in the [roadmap](../roadmap.md));
+> the engine applies unchanged. The sections on the interface and on test runs describe what existed up to
+> and including `50fe4e5fa7` and are the model for the web client.
 >
-> **Lagringen är ändrad i [design 06](06-engine-for-server.md):** sökvägarna `se/a/b` nedan är nu platta nycklar `se-a:b`,
-> och med SQL ligger behandlingshistoriken i egna tabeller.
+> **The storage is changed in [design 06](06-engine-for-server.md):** the paths `se/a/b` below are now flat
+> keys `se-a:b`, and with SQL the processing history is in tables of its own.
 
-Systemdokumentationen (BFNAR 9.2) ingår **inte**: Isak strök den 2026-11-26, eftersom programmet ska byggas
-om kraftigt (serverläge) och dokumentationen då skulle göras två gånger. Den står kvar som ett ouppfyllt krav
-i `../roadmap.md`.
+The system documentation (BFNAR 9.2; BFNAR is general advice from the Swedish Accounting Standards Board,
+BFN) is **not** included: Isak struck it 2026-11-26, since the program is to be rebuilt heavily (server mode)
+and the documentation would then be done twice. It remains as an unmet requirement in `../roadmap.md`.
 
-## 1. Vad lagen kräver och vad funktionen gör
+## 1. What the law requires and what the feature does
 
-| Krav | Källa (se `../swedish-requirements.md`, avsnitt A3) | Funktion i SE |
+| Requirement | Source (see `../swedish-requirements.md`, section A3) | Feature in SE |
 |---|---|---|
-| Behandlingshistorik så att varje bokföringspost kan följas | 5 kap. 11 § BFL | Varje bokförd transaktion bär verifikationsnummer, registreringstidpunkt och bokföringstidpunkt, och rättelser hänvisar åt båda håll (design 01, 02). `gnc_se_history_text()` ställer upp dem |
-| Historiken ska visa de bokföringsposter som har tillförts systemet samt registreringsdatum | BFNAR 9.16 | Samma uppställning: verifikation, datum, registrerad, bokförd, beskrivning, rättelse |
-| Historiken ska beskriva förändringar i systemet som påverkar bokföringsposternas behandling, och när de infördes. Exempel: nya programversioner, ändrad momssats för automatkontering, nya konton | BFNAR 9.16 med kommentar | Händelseloggen i boken (avsnitt 2) |
+| Processing history so that each bookkeeping entry can be followed | bokföringslagen (BFL, the Swedish Bookkeeping Act) ch. 5 § 11 | Each posted transaction carries voucher number, time of registration and time of posting, and corrections refer both ways (design 01, 02). `gnc_se_history_text()` sets them out |
+| The history shall show the bookkeeping entries that have been added to the system, and the date of registration | BFNAR 9.16 | The same listing: voucher, date, entered, posted, description, correction |
+| The history shall describe changes in the system that affect how the bookkeeping entries are processed, and when they were introduced. Examples: new program versions, a changed VAT rate for automatic account coding, new accounts | BFNAR 9.16 with commentary | The event log in the book (section 2) |
 
-## 2. Händelseloggen
+## 2. The event log
 
-Loggen ligger i boken och följer med den. Varje händelse har nummer, tidpunkt, slag, signatur (där den har
-efterfrågats) och en text.
+The log is in the book and goes with it. Each event has a number, a time, a kind, a signature (where one has
+been asked for) and a text.
 
-| Slag | Händelse | Signatur |
+| Kind | Event | Signature |
 |---|---|---|
-| `start` | Historiken börjar: programversion och antal konton och momstabeller just då | – |
-| `lock` | En period bokfördes: datum, och per serie och period vilka nummer som delades ut samt början av sista verifikationens kontrollsumma | ja |
-| `correction` | En rättelseverifikation skapades: för vilken verifikation, datum, anledning | ja |
-| `settings` | Räkenskapsårets första dag, senareläggning eller standardserie ändrades, eller en serie lades till | – |
-| `fiscal-year` | Ett räkenskapsår lades upp, fick sin sista dag flyttad eller avslutades (design 04) | vid avslut |
-| `account` | Ett konto lades till, togs bort, eller fick nytt nummer, namn, typ eller överordnat konto | – |
-| `tax-table` | En momstabell lades till, togs bort eller ändrades (namn, konto, sats) | – |
-| `program` | Boken öppnades skrivbart med en annan programversion än senast | – |
-| `check` | Kontrollen av verifikationsserierna hittade avvikelser (eller hittar inga längre) | – |
+| `start` | The history begins: program version and the number of accounts and tax tables at that moment | – |
+| `lock` | A period was posted: date, and per series and period which numbers were handed out and the beginning of the last voucher's checksum | yes |
+| `correction` | A correction voucher was created: for which voucher, date, reason | yes |
+| `settings` | The first day of the fiscal year, the postponement or the default series was changed, or a series was added | – |
+| `fiscal-year` | A fiscal year was set up, had its last day moved or was closed (design 04) | at closing |
+| `account` | An account was added, removed, or got a new number, name, type or parent account | – |
+| `tax-table` | A tax table was added, removed or changed (name, account, rate) | – |
+| `program` | The book was opened for writing with a different program version than the last time | – |
+| `check` | The check of the voucher series found discrepancies (or no longer finds any) | – |
 
-Historiken börjar första gången något ska loggas, alltså när boken börjar föras i SE. Då sparas kontoplanen
-och momstabellerna som utgångsläge utan att loggas konto för konto.
+The history begins the first time something is to be logged, that is when the book starts being kept in SE.
+The chart of accounts and the tax tables are then saved as the starting point without being logged account
+by account.
 
-**Konton och momstabeller** jämförs mot det läge historiken senast kände till, som sparas i boken per konto
-och tabell. Jämförelsen görs
-- direkt när motorn meddelar en ändring (`qof_event_register_handler()`), och
-- för hela boken när den öppnas, före varje låsning och när historiken visas (`gnc_se_history_sync()`).
+**Accounts and tax tables** are compared with the state that the history last knew of, which is saved in the
+book per account and table. The comparison is made
+- directly when the engine reports a change (`qof_event_register_handler()`), and
+- for the whole book when it is opened, before each locking and when the history is shown
+  (`gnc_se_history_sync()`).
 
-Den andra vägen fångar ändringar som gjorts medan händelser var avstängda (t.ex. när en hel kontoplan läses
-in) eller i ett annat program. Sådana ändringar får tidpunkten då de upptäcktes, inte då de gjordes.
+The second path catches changes that were made while events were switched off (e.g. when a whole chart of
+accounts is read in) or in another program. Such changes get the time when they were discovered, not when
+they were made.
 
-**Signaturen** frågas varje gång i gränssnittet (dialogerna "Bokför till och med" och rättelse) och skickas
-som parameter till motorn. Händelser som följer av vanlig redigering (konton, momstabeller, inställningar)
-har ingen signatur.
+**The signature** is asked for every time in the interface (the dialogs "Post through" and correction) and
+is passed as a parameter to the engine. Events that follow from ordinary editing (accounts, tax tables,
+settings) have no signature.
 
-## 3. Lagring och skydd
+## 3. Storage and protection
 
 ```
-se/history/next                      nästa händelsenummer
-se/history/head                      kontrollsumma för senaste händelsen
+se/history/next                      next event number
+se/history/head                      checksum of the latest event
 se/history/events/<n>/time|type|signature|text|hash
-se/history/account/<guid>/state|text      senast kända läge per konto
-se/history/tax-table/<guid>/state|text    senast kända läge per momstabell
-se/history/program                   senast använda programversion
-se/history/last-check                kontrollsumma för senast loggade avvikelser
+se/history/account/<guid>/state|text      last known state per account
+se/history/tax-table/<guid>/state|text    last known state per tax table
+se/history/program                   program version last used
+se/history/last-check                checksum of the discrepancies last logged
 ```
 
-Händelserna är kedjade som verifikationsserierna:
-`h(n) = SHA-256(h(n−1) ‖ nummer ‖ tid ‖ slag ‖ signatur ‖ text)`, med `h(0)` härledd ur bokens GUID.
-`gnc_se_verify()` rapporterar en händelse som saknas eller har ändrats. Varje låsning skriver in början av
-seriens senaste kontrollsumma i sin händelse, så historiken och serierna binder varandra.
+The events are chained like the voucher series:
+`h(n) = SHA-256(h(n−1) ‖ number ‖ time ‖ kind ‖ signature ‖ text)`, with `h(0)` derived from the book's GUID.
+`gnc_se_verify()` reports an event that is missing or has been changed. Each locking writes the beginning of
+the series' latest checksum into its event, so the history and the series bind each other.
 
-Som för serierna gäller att kedjan skyddar mot misstag och mot ändringar utanför SE, inte mot den som
-skriver om filen och räknar om kedjan.
+As for the series, the chain protects against mistakes and against changes outside SE, not against someone
+who rewrites the file and recalculates the chain.
 
 ## 4. Presentation
 
-Åtgärder → Bokföring → Behandlingshistorik… visar historiken som text och kan spara den som fil:
-händelserna i ordning, och därefter per serie och period varje bokförd transaktion med verifikationsnummer,
-bokföringsdatum, registreringstidpunkt, bokföringstidpunkt, beskrivning och rättelsehänvisning.
+Actions → Bookkeeping → Processing history… shows the history as text and can save it as a file:
+the events in order, and after that, per series and period, each posted transaction with voucher number,
+bookkeeping date, time of registration, time of posting, description and reference to a correction.
 
-## 5. Kända begränsningar
+## 5. Known limitations
 
-- **Systemdokumentation saknas** (se överst).
-- En momstabell som byggs upp i flera steg i gränssnittet kan ge flera händelser efter varandra, en per
-  mellanläge.
-- Händelsetexterna skrivs på det språk programmet kör med när de skapas.
-- Ändringar som upptäcks i efterhand (avsnitt 2) har upptäcktens tidpunkt.
-- Loggen växer med boken. En händelse är fem små värden; tusentals händelser är inget problem, men det finns
-  ingen arkivering av gamla händelser.
-- Historiken visas som text. Det finns ingen sökning eller filtrering.
+- **There is no system documentation** (see the top).
+- A tax table that is built up in several steps in the interface can give several events one after another,
+  one per intermediate state.
+- The event texts are written in the language the program is running in when they are created.
+- Changes that are discovered afterwards (section 2) have the time of the discovery.
+- The log grows with the book. An event is five small values; thousands of events are no problem, but there
+  is no archiving of old events.
+- The history is shown as text. There is no search or filtering.

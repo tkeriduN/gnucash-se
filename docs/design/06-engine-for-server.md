@@ -1,197 +1,204 @@
-# Design 06 – motorn för server
+# Design 06 – the engine for server
 
-Status: **byggt 2026-11-27** på grenen `feat/server-engine` (steg 2 i [färdplanen](../roadmap.md)). Bygger på
-mätningen i [design 05](05-server-architecture.md); resultatet står i dess avsnitt 2.6 och sammanfattas i
-avsnitt 12 här.
+Status: **built 2026-11-27** on the branch `feat/server-engine` (step 2 of the [roadmap](../roadmap.md)).
+Builds on the measurement in [design 05](05-server-architecture.md); the result is in its section 2.6 and is
+summarised in section 12 here.
 
-## 1. Vad steget ska åstadkomma
+## 1. What the step is to achieve
 
-Mätningen visade fyra saker som måste ändras i motorn och SE-modulen innan kommandolagret byggs ovanpå:
+The measurement showed four things that have to be changed in the engine and the SE module before the command
+layer is built on top:
 
-| Problem (design 05) | Uppmätt i ooptimerat bygge | Mål efter steget |
+| Problem (design 05) | Measured in an unoptimised build | Goal after the step |
 |---|---|---|
-| Varje ändring av boken själv skriver om alla bokens KVP-ramar | 1,8–2,1 s per fakturanummer eller historikhändelse (PostgreSQL, 1 300 konton) | under 50 ms |
-| Låsning går igenom alla transaktioner i boken | 8,3 s för ca 790 verifikationer i en bok med 50 000 | i proportion till det som låses |
-| SE:s uppgifter på varje verifikation fördyrar laddningen | +19 s och +120 MB vid 50 000 verifikationer | nära motorns egna 12 s och 320 MB |
-| Minnet växer vid varje bokändring i SQL | 2–3,5 MB per ändring | ingen tillväxt |
+| Every change to the book itself rewrites all the KVP frames of the book | 1.8–2.1 s per invoice number or history event (PostgreSQL, 1,300 accounts) | under 50 ms |
+| Locking goes through all transactions in the book | 8.3 s for about 790 vouchers in a book with 50,000 | in proportion to what is locked |
+| SE's data on every voucher makes the loading more expensive | +19 s and +120 MB at 50,000 vouchers | close to the engine's own 12 s and 320 MB |
+| Memory grows with every change to the book in SQL | 2–3.5 MB per change | no growth |
 
-Dessutom: en databastransaktion per kommando, en aktör på varje historikhändelse och en entydig
-registreringsordning med flera användare.
+In addition: one database transaction per command, an actor on every history event and an unambiguous order
+of entry with several users.
 
-## 2. Orsaken: nästlade KVP-ramar kostar en SQL-fråga var
+## 2. The cause: nested KVP frames cost one SQL query each
 
-SQL-backenden lagrar KVP i tabellen `slots`. Varje nästlad ram är en egen grupp rader med egen identitet:
+The SQL backend stores KVP in the table `slots`. Every nested frame is a group of rows of its own with an
+identity of its own:
 
-- **vid laddning** görs en SELECT per ram (`gnc-slots-sql.cpp`, `load_slot()` → `slots_load_info()`);
-- **vid sparning** av ett objekt raderas alla dess ramar rekursivt, med en SELECT och en DELETE per ram
-  (`gnc_sql_slots_delete()`), och skrivs sedan om.
+- **on loading**, one SELECT is made per frame (`gnc-slots-sql.cpp`, `load_slot()` → `slots_load_info()`);
+- **on saving** an object, all its frames are deleted recursively, with one SELECT and one DELETE per frame
+  (`gnc_sql_slots_delete()`), and are then rewritten.
 
-SE lägger i dag allt under en ram `se` på boken och på varje transaktion. Det ger en extra SELECT per
-transaktion vid laddning (50 000 frågor), och på boken en ram per konto, per momstabell, per händelse, per
-serie, per period och per räkenskapsår.
+SE today puts everything under one frame `se` on the book and on every transaction. That gives one extra
+SELECT per transaction on loading (50,000 queries), and on the book one frame per account, per tax table, per
+event, per series, per period and per fiscal year.
 
-**Regel från och med det här steget: SE använder inga nästlade KVP-ramar.** Alla SE-värden är platta nycklar
-direkt på objektet, och det som växer utan gräns (händelseloggen) ligger inte i KVP alls när boken lagras i SQL.
+**Rule from this step onwards: SE uses no nested KVP frames.** All SE values are flat keys directly on the
+object, and what grows without limit (the event log) is not in KVP at all when the book is stored in SQL.
 
-## 3. Ny lagring
+## 3. New storage
 
-### 3.1 Platta nycklar
+### 3.1 Flat keys
 
-Dagens sökväg `se/a/b/c` blir en enda nyckel `se-a:b:c` på objektets översta nivå. Exempel:
+Today's path `se/a/b/c` becomes a single key `se-a:b:c` on the top level of the object. Examples:
 
-| I dag | Efter |
+| Today | After |
 |---|---|
-| transaktion: `se/number`, `se/series`, `se/hash` | `se-number`, `se-series`, `se-hash` |
-| bok: `se/lock-date`, `se/version` | `se-lock-date`, `se-version` |
-| bok: `se/series/A/periods/2025/next` | `se-series:A:periods:2025:next` |
-| bok: `se/fiscal-years/2025/end` | `se-fiscal-years:2025:end` |
+| transaction: `se/number`, `se/series`, `se/hash` | `se-number`, `se-series`, `se-hash` |
+| book: `se/lock-date`, `se/version` | `se-lock-date`, `se-version` |
+| book: `se/series/A/periods/2025/next` | `se-series:A:periods:2025:next` |
+| book: `se/fiscal-years/2025/end` | `se-fiscal-years:2025:end` |
 
-Koden i `gnc-se.cpp` fortsätter att arbeta med sökvägar; en enda funktion gör om sökvägen till nyckeln, och
-uppräkningen av "barn" (serier, perioder, år) letar bland bokens nycklar efter prefixet. Seriekoder och
-periodnamn innehåller bara bokstäver, siffror och bindestreck, så kolon är entydigt som skiljetecken.
+The code in `gnc-se.cpp` continues to work with paths; a single function turns the path into the key, and the
+enumeration of "children" (series, periods, years) searches among the keys of the book for the prefix. Series
+codes and period names contain only letters, digits and hyphens, so the colon is unambiguous as a separator.
 
-Vanlig GnuCash som öppnar boken för granskning ser nycklarna som okända värden och lämnar dem orörda, precis
-som förut.
+Ordinary GnuCash that opens the book for review sees the keys as unknown values and leaves them untouched,
+just as before.
 
-### 3.2 Behandlingshistoriken
+### 3.2 The processing history
 
-Händelseloggen och historikens läge per konto och momstabell hålls i minnet i ett **historiklager** som hör
-till boken, och sparas genom en av två vägar:
+The event log and the history's state per account and tax table are kept in memory in a **history store**
+that belongs to the book, and are saved by one of two routes:
 
-| Bokens lagring | Var historiken sparas |
+| The book's storage | Where the history is saved |
 |---|---|
-| XML, eller en bok som bara finns i minnet | bokens KVP (platta nycklar `se-history:…`). Där kostar mängden ingenting extra, eftersom hela filen ändå skrivs |
-| SQL (SQLite, PostgreSQL) | två egna tabeller i företagets databas: `se_events` (en rad per händelse) och `se_watched` (en rad per konto eller momstabell) |
+| XML, or a book that exists only in memory | the book's KVP (flat keys `se-history:…`). There the quantity costs nothing extra, since the whole file is written anyway |
+| SQL (SQLite, PostgreSQL) | two tables of their own in the company's database: `se_events` (one row per event) and `se_watched` (one row per account or tax table) |
 
-I bokens KVP ligger alltid, oavsett väg, kedjans läge: nästa händelsenummer (`se-history:next`) och senaste
-kontrollsumma (`se-history:head`). En databas där loggen har ändrats, kortats eller tagits bort stämmer då
-inte med boken, och `gnc_se_verify()` rapporterar det som förut.
+In the book's KVP there is always, whatever the route, the position in the chain: the next event number
+(`se-history:next`) and the latest hash (`se-history:head`). A database where the log has been changed, cut
+short or removed then does not match the book, and `gnc_se_verify()` reports it as before.
 
-Tabellerna hanteras av en ny objektbackend i `libgnucash/backend/sql/` (`gnc-se-sql.cpp`), registrerad bland
-de andra. Den skapar tabellerna, läser in dem när boken laddas, skriver varje ny händelse som en rad, och
-skriver hela historiken när en bok sparas till en ny databas (till exempel en bok som byggts i minnet eller
-lästs från XML). Före en sådan sparning tas historiken bort ur bokens KVP, så att den inte hamnar på två
-ställen.
+The tables are handled by a new object backend in `libgnucash/backend/sql/` (`gnc-se-sql.cpp`), registered
+among the others. It creates the tables, reads them in when the book is loaded, writes every new event as a
+row, and writes the whole history when a book is saved to a new database (for example a book that has been
+built in memory or read from XML). Before such a save the history is removed from the book's KVP, so that it
+does not end up in two places.
 
-Vägen tillbaka, från SQL till en XML-fil för export eller granskning, går genom
-`gnc_se_history_to_book()`, som lägger historiken i bokens KVP igen. Kommandolagret anropar den före en
-export.
+The way back, from SQL to an XML file for export or review, goes through
+`gnc_se_history_to_book()`, which puts the history in the book's KVP again. The command layer calls it before
+an export.
 
-Vanlig GnuCash som öppnar databasen ser bokföringen men inte tabellerna, alltså inte loggen (beslut
-2026-11-27).
+Ordinary GnuCash that opens the database sees the bookkeeping but not the tables, that is, not the log
+(decision 2026-11-27).
 
-### 3.3 Följder för redan byggda funktioner
+### 3.3 Consequences for functions already built
 
-Nycklarna byter namn, så böcker som skapats före det här steget läses inte som SE-böcker efteråt. Det finns
-bara testböcker, så ingen omvandling byggs (design 05, avsnitt 6). Kontrollsummorna räknas på innehållet,
-inte på nycklarnas namn, så referenshashen i testerna ändras inte.
+The keys change names, so books created before this step are not read as SE books afterwards. There are only
+test books, so no conversion is built (design 05, section 6). The hashes are calculated on the content, not
+on the names of the keys, so the reference hash in the tests does not change.
 
-## 4. Låsning utan att gå igenom boken
+## 4. Locking without going through the book
 
-Låsningen behöver veta vilka transaktioner som inte är låsta. I dag frågar den varje transaktion i boken.
+The locking needs to know which transactions are not locked. Today it asks every transaction in the book.
 
-SE-modulen håller i stället ett **register över olåsta verifikationer** per bok, i minnet:
+The SE module instead keeps a **register of unlocked vouchers** per book, in memory:
 
-- det byggs en gång, första gången det behövs, genom att gå igenom boken (vid serverstart);
-- därefter hålls det aktuellt av vakten, som redan ser varje transaktion som sparas eller tas bort;
-- låsningen läser registret, och en låst transaktion tas ur det.
+- it is built once, the first time it is needed, by going through the book (at server start);
+- after that it is kept up to date by the guard, which already sees every transaction that is saved or
+  removed;
+- the locking reads the register, and a locked transaction is taken out of it.
 
-Registret innehåller identiteter (GUID), inte pekare, och hör till boken så att det försvinner med den.
-`gnc_se_verify()` går fortfarande igenom hela boken: den är en uttrycklig kontroll, inte något som görs vid
-varje kommando. Dess tid per verifikation (0,28 ms) undersöks med profilering i det här steget.
+The register contains identities (GUID), not pointers, and belongs to the book so that it disappears with it.
+`gnc_se_verify()` still goes through the whole book: it is an explicit check, not something that is done at
+every command. Its time per voucher (0.28 ms) is examined with profiling in this step.
 
-## 5. Registreringsordning
+## 5. Order of entry
 
-Verifikationsnummer delas ut i den ordning verifikationerna registrerades. I dag avgörs det av
-registreringstiden med sekundupplösning och, vid lika tid, av GUID. Med flera användare i samma sekund blir
-ordningen då godtycklig.
+Voucher numbers are handed out in the order in which the vouchers were entered. Today that is decided by the
+time of entry with a resolution of one second and, at equal time, by the GUID. With several users in the same
+second the order then becomes arbitrary.
 
-Varje ny transaktion får därför ett löpnummer `se-seq` när den sparas första gången. Numret tas ur en räknare
-i minnet (högsta numret i boken plus ett; räknaren byggs tillsammans med registret i avsnitt 4), så att det
-inte krävs en bokändring per verifikation. Låsningen ordnar efter `se-seq`, och faller tillbaka på tid och
-GUID för transaktioner som saknar nummer.
+Every new transaction therefore gets a running number `se-seq` when it is saved the first time. The number is
+taken from a counter in memory (the highest number in the book plus one; the counter is built together with
+the register in section 4), so that a change to the book per voucher is not required. The locking orders by
+`se-seq`, and falls back on time and GUID for transactions that lack a number.
 
-## 6. Aktör
+## 6. Actor
 
-`gnc_se_set_actor()` anger vem som utför det som händer härnäst (kommandolagret sätter den före varje
-kommando; det finns en bok och en motortråd per process). Historikhändelser som inte får en uttrycklig
-signatur får aktören: ändrade konton, momstabeller, inställningar och räkenskapsår. Utan aktör blir
-signaturen tom, som i dag.
+`gnc_se_set_actor()` states who carries out what happens next (the command layer sets it before every
+command; there is one book and one engine thread per process). History events that do not get an explicit
+signature get the actor: changed accounts, tax tables, settings and fiscal years. Without an actor the
+signature is empty, as today.
 
-## 7. En databastransaktion per kommando
+## 7. One database transaction per command
 
-SQL-anslutningen nästlar redan transaktioner: den första `BEGIN` är en riktig transaktion, de inre blir
-`SAVEPOINT`. Historiklagrets SQL-väg känner anslutningen, så SE-modulen får tre funktioner som går genom den:
-`gnc_se_command_begin()`, `gnc_se_command_commit()` och `gnc_se_command_rollback()`. Mellan `begin` och
-`commit` sparas allt som en enhet och synkas till disk en gång. För XML gör de ingenting.
+The SQL connection already nests transactions: the first `BEGIN` is a real transaction, the inner ones become
+`SAVEPOINT`. The SQL route of the history store knows the connection, so the SE module gets three functions
+that go through it: `gnc_se_command_begin()`, `gnc_se_command_commit()` and `gnc_se_command_rollback()`.
+Between `begin` and `commit` everything is saved as one unit and synced to disk once. For XML they do
+nothing.
 
-Det kräver ingen ändring i `QofBackend`; kroken ligger i den nya filen i SQL-backenden.
+That requires no change in `QofBackend`; the hook is in the new file in the SQL backend.
 
-## 8. Minnesläckan i SQL-backenden
+## 8. The memory leak in the SQL backend
 
-`GncSqlResultPtr`, resultatet av en SELECT, var en vanlig pekare som anroparen äger. Av ett trettiotal
-anropare frigjorde tre det. Allt som lästes när en bok laddades läckte, liksom ett eller flera resultat för
-varje objekt som sparades: uppmätt till 5–6 kB per sparad ändring.
+`GncSqlResultPtr`, the result of a SELECT, was an ordinary pointer that the caller owns. Of some thirty
+callers, three freed it. Everything that was read when a book was loaded leaked, as did one or more results
+for every object that was saved: measured at 5–6 kB per saved change.
 
-Rättningen är att göra `GncSqlResultPtr` till en `std::unique_ptr`. Anroparna använder resultatet genom
-`auto`, `->`, `*` och jämförelse med `nullptr`, så bara de tre som frigjorde för hand ändras, plus testets
-attrapp för anslutningen. Felet finns även i vanlig GnuCash.
+The correction is to make `GncSqlResultPtr` a `std::unique_ptr`. The callers use the result through
+`auto`, `->`, `*` and comparison with `nullptr`, so only the three that freed by hand are changed, plus the
+test's mock for the connection. The error is in ordinary GnuCash too.
 
-ASAN-jobbet visar också mindre läckor av kopierade värden (GUID, tal, texter) när ett objekt skrivs
-(`add_to_query` i `gnc-sql-column-table-entry.cpp`). De är kvar: efter rättningen ovan syns ingen tillväxt i
-mätningen (45 MB före och efter 2 000 skrivningar av varje slag).
+The ASAN job also shows smaller leaks of copied values (GUID, numbers, texts) when an object is written
+(`add_to_query` in `gnc-sql-column-table-entry.cpp`). They remain: after the correction above no growth shows
+in the measurement (45 MB before and after 2,000 writes of each kind).
 
-## 9. Det som inte görs här
+## 9. What is not done here
 
-- Fasta inställningar (`gnc-prefs`) och fast språk per bokvärd hör till bokvärden och byggs med den (steg 4).
-- Felhanteraren för PostgreSQL (design 05, avsnitt 3) lämnas; servern skapar databasen själv.
-- `gnc_se_verify()` går fortfarande igenom hela boken. I optimerat bygge tar den 0,6 s för 10 000
-  verifikationer och 3,0 s för 50 000, vilket räcker för en uttrycklig kontroll. Tiden går till att räkna om
-  varje verifikations kontrollsumma.
-- Transaktionsloggen (`TransLog`) skrivs fortfarande av motorn om den inte stängs av; bokvärden stänger av den.
+- Fixed preferences (`gnc-prefs`) and a fixed language per book host belong to the book host and are built
+  with it (step 4).
+- The error handler for PostgreSQL (design 05, section 3) is left; the server creates the database itself.
+- `gnc_se_verify()` still goes through the whole book. In an optimised build it takes 0.6 s for 10,000
+  vouchers and 3.0 s for 50,000, which is enough for an explicit check. The time goes to recalculating the
+  hash of every voucher.
+- The transaction log (`TransLog`) is still written by the engine unless it is switched off; the book host
+  switches it off.
 
-## 10. Ordning och kontroll
+## 10. Order and checks
 
-1. Platta nycklar (ren omläggning i `gnc-se.cpp`), testerna gröna.
-2. Historiklagret med KVP-väg; därefter SQL-vägen med tabellerna.
-3. Registret över olåsta verifikationer och `se-seq`.
-4. Kommandotransaktion, aktör.
-5. Läckan.
-6. `bench-all small` och `full` körs om, och resultaten förs in i design 05.
+1. Flat keys (pure rearrangement in `gnc-se.cpp`), the tests green.
+2. The history store with the KVP route; after that the SQL route with the tables.
+3. The register of unlocked vouchers and `se-seq`.
+4. Command transaction, actor.
+5. The leak.
+6. `bench-all small` and `full` are run again, and the results are entered in design 05.
 
-Efter varje punkt: `test-gnc-se` och hela sviten, och den lilla mätningen.
+After every point: `test-gnc-se` and the whole suite, and the small measurement.
 
-## 11. Krokar i upstreams filer
+## 11. Hooks in upstream's files
 
-| Fil | Krok |
+| File | Hook |
 |---|---|
-| `libgnucash/backend/sql/CMakeLists.txt` | de nya källfilerna `gnc-se-sql.cpp` och `gnc-se-sql.h` |
-| `libgnucash/backend/sql/gnc-sql-backend.cpp`, `.hpp` | registrering av objektbackenden, ett anrop först i `sync()`, och tre funktioner som skickar transaktioner vidare till anslutningen |
-| `libgnucash/backend/sql/gnc-sql-connection.hpp`, `gnc-sql-backend.hpp`, `gnc-slots-sql.cpp`, `gnc-bill-term-sql.cpp`, `test/utest-gnc-backend-sql.cpp` | `GncSqlResultPtr` som `std::unique_ptr` (avsnitt 8) |
+| `libgnucash/backend/sql/CMakeLists.txt` | the new source files `gnc-se-sql.cpp` and `gnc-se-sql.h` |
+| `libgnucash/backend/sql/gnc-sql-backend.cpp`, `.hpp` | registration of the object backend, one call first in `sync()`, and three functions that pass transactions on to the connection |
+| `libgnucash/backend/sql/gnc-sql-connection.hpp`, `gnc-sql-backend.hpp`, `gnc-slots-sql.cpp`, `gnc-bill-term-sql.cpp`, `test/utest-gnc-backend-sql.cpp` | `GncSqlResultPtr` as a `std::unique_ptr` (section 8) |
 
-Alla står i `docs/deviations-from-upstream.md`.
+All are in `docs/deviations-from-upstream.md`.
 
-## 12. Resultat
+## 12. Result
 
-Mätt med `bench-all` i optimerat bygge mot PostgreSQL (hela tabellen i design 05, avsnitt 2.6):
+Measured with `bench-all` in an optimised build against PostgreSQL (the whole table in design 05, section
+2.6):
 
-| Mål (avsnitt 1) | Utfall |
+| Goal (section 1) | Outcome |
 |---|---|
-| Bokändring under 50 ms | 10–22 ms (fakturanummer, namnbyte på konto), oavsett bokens storlek |
-| Låsning i proportion till det som låses | 2,7–3,3 ms per verifikation, lika i en bok med 10 000 som med 50 000 |
-| SE:s del av laddningen | laddningen från PostgreSQL gick från 31 s till 19 s i ooptimerat bygge; 7,9 s i optimerat. Ingen jämförelse mot en bok utan SE-data är gjord efter steget |
-| Ingen minnestillväxt | 45 MB före och efter 2 000 skrivningar av varje slag (131 MB före rättningen) |
+| Change to the book under 50 ms | 10–22 ms (invoice number, renaming an account), whatever the size of the book |
+| Locking in proportion to what is locked | 2.7–3.3 ms per voucher, the same in a book with 10,000 as with 50,000 |
+| SE's part of the loading | the loading from PostgreSQL went from 31 s to 19 s in an unoptimised build; 7.9 s in an optimised one. No comparison with a book without SE data has been made after the step |
+| No growth of memory | 45 MB before and after 2,000 writes of each kind (131 MB before the correction) |
 
-Tester: `test-gnc-se` har 72 testfall (60 före steget), bland dem historiken i SQL och i XML, en historik som
-kortats, ett kommando som rullas tillbaka, registreringsordningen och registret över olåsta verifikationer.
-Hela sviten: 92 av 92.
+Tests: `test-gnc-se` has 72 test cases (60 before the step), among them the history in SQL and in XML, a
+history that has been cut short, a command that is rolled back, the order of entry and the register of
+unlocked vouchers. The whole suite: 92 of 92.
 
-Kända begränsningar:
+Known limitations:
 
-- Böcker från före steget läses inte som SE-böcker (avsnitt 3.3).
-- En databas som sparas om från vanlig GnuCash ("Spara som") får inte med sig historikens tabeller.
-- Efter `gnc_se_command_rollback()` stämmer minnet inte med databasen; boken måste laddas om (design 05,
-  avsnitt 4.2).
-- Registret över olåsta verifikationer bygger på att vakten ser varje sparad transaktion. Det byggs om när en
-  bok laddas eller vakten sätts upp, och `gnc_se_verify()` hittar en olåst verifikation i låst period oavsett
-  registret.
+- Books from before the step are not read as SE books (section 3.3).
+- A database that is saved again from ordinary GnuCash ("Save As") does not get the history's tables with it.
+- After `gnc_se_command_rollback()` the memory does not match the database; the book has to be reloaded
+  (design 05, section 4.2).
+- The register of unlocked vouchers relies on the guard seeing every saved transaction. It is rebuilt when a
+  book is loaded or the guard is set up, and `gnc_se_verify()` finds an unlocked voucher in a locked period
+  regardless of the register.

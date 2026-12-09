@@ -1,79 +1,84 @@
-# Design 02 – rättelseverifikation
+# Design 02 – correction voucher
 
-Status: **byggt 2026-11-26** på grenen `feat/correction`. Bygger på design 01 (lås och numrering).
+Status: **built 2026-11-26** on the branch `feat/correction`. Builds on design 01 (locks and numbering).
 
-> **2026-11-27:** GTK-gränssnittet som beskrivs här är borttaget (steg 0 i [färdplanen](../roadmap.md)); motorn gäller oförändrat.
-> Avsnitten om gränssnitt och provkörning beskriver det som fanns till och med `50fe4e5fa7` och är förlaga för webbklienten.
+> **2026-11-27:** The GTK interface described here has been removed (step 0 in the [roadmap](../roadmap.md));
+> the engine applies unchanged. The sections on the interface and on test runs describe what existed up to
+> and including `50fe4e5fa7` and are the model for the web client.
 >
-> **Lagringen är ändrad i [design 06](06-engine-for-server.md):** sökvägarna `se/a/b` nedan är nu platta nycklar `se-a:b`,
-> och med SQL ligger behandlingshistoriken i egna tabeller.
+> **The storage is changed in [design 06](06-engine-for-server.md):** the paths `se/a/b` below are now flat
+> keys `se-a:b`, and with SQL the processing history is in tables of its own.
 
-## 1. Vad lagen kräver och vad funktionen gör
+## 1. What the law requires and what the feature does
 
-| Krav | Källa (se `../swedish-requirements.md`, avsnitt A2) | Funktion i SE |
+| Requirement | Source (see `../swedish-requirements.md`, section A2) | Feature in SE |
 |---|---|---|
-| En bokförd post rättas genom en särskild rättelsepost, inte genom ändring | BFNAR 2.17 | En låst transaktion går inte att ändra (design 01). Den rättas med `gnc_se_correct()` |
-| Rättelseposten är en ny bokföringspost med egen verifikation | BFNAR 2.18 | Rättelsen är en egen transaktion som får eget verifikationsnummer när den bokförs |
-| Det ska anges när rättelsen gjordes och av vem | 5 kap. 5 och 9 §§ BFL | Rättelsen bär registreringstidpunkt, signatur (krävs) och anledning |
-| Vid granskning av den rättade posten ska det utan svårighet gå att se att den har rättats | 5 kap. 5 § BFL, kommentaren till BFNAR 2.18 | Originalet pekar på rättelsen, och när rättelsen bokförs skrivs dess verifikationsnummer in i originalets anteckning |
-| Den ursprungliga uppgiften ska klart framgå; en ersatt verifikation förblir räkenskapsinformation | BFNAR 5.15–5.16 | Originalet ligger kvar oförändrat |
-| Rättelsen bokförs i den period då felet upptäcktes | kommentaren till BFNAR 2.18 | Rättelsens datum måste ligga i öppen period |
+| A posted entry is corrected by a separate correction entry, not by being changed | BFNAR 2.17 (BFNAR: general advice from the Swedish Accounting Standards Board, BFN) | A locked transaction cannot be changed (design 01). It is corrected with `gnc_se_correct()` |
+| The correction entry is a new bookkeeping entry with a voucher of its own | BFNAR 2.18 | The correction is a transaction of its own that gets its own voucher number when it is posted |
+| It shall be stated when the correction was made and by whom | bokföringslagen (BFL, the Swedish Bookkeeping Act) ch. 5 §§ 5 and 9 | The correction carries time of registration, signature (required) and reason |
+| When the corrected entry is examined, it shall be possible to see without difficulty that it has been corrected | BFL ch. 5 § 5, the commentary to BFNAR 2.18 | The original points to the correction, and when the correction is posted its voucher number is written into the original's notes |
+| The original information shall be clearly evident; a replaced voucher remains accounting information | BFNAR 5.15–5.16 | The original remains unchanged |
+| The correction is posted in the period in which the error was discovered | the commentary to BFNAR 2.18 | The correction's date must be in an open period |
 
-## 2. Hur en rättelse går till
+## 2. How a correction is made
 
-1. Användaren står på en bokförd transaktion i registret och väljer Transaktion → Lägg till omvänd transaktion.
-   För en bokförd transaktion öppnas SE:s dialog (för en preliminär fungerar kommandot som i GnuCash).
-2. Dialogen frågar efter rättelsens datum (förval i dag), **signatur** (krävs, frågas varje gång) och anledning,
-   och om en kopia av originalet också ska skapas.
-3. SE skapar **rättelseposten**: en preliminär transaktion med originalets rader och omvända belopp, beskrivningen
-   "Rättelse av A 12: …" och samma serie som originalet. Med kopian skapas dessutom en preliminär transaktion med
-   originalets rader och belopp, som användaren ändrar till det som skulle ha bokförts.
-4. Båda är preliminära och kan ändras eller tas bort tills de bokförs med "Bokför till och med". Då får de sina
-   verifikationsnummer (rättelsen det lägre), och originalets anteckning får raden
-   "Rättad genom A 15, daterad …, signatur …".
+1. The user stands on a posted transaction in the register and chooses Transaction → Add Reversing
+   Transaction. For a posted transaction SE's dialog opens (for an unposted one the command works as in
+   GnuCash).
+2. The dialog asks for the correction's date (default today), **signature** (required, asked for every time)
+   and reason, and whether a copy of the original is to be created as well.
+3. SE creates the **correction entry**: an unposted transaction with the original's lines and reversed
+   amounts, the description "Correction of A 12: …" and the same series as the original. With the copy, an
+   unposted transaction with the original's lines and amounts is created as well, which the user changes to
+   what should have been posted.
+4. Both are unposted and can be changed or removed until they are posted with "Post through". They then get
+   their voucher numbers (the correction the lower one), and the original's notes get the line
+   "Corrected by A 15, dated …, signed …".
 
-Ett original kan ha en rättelse åt gången. Tas en preliminär rättelse bort räknas originalet inte längre som
-rättat. En bokförd rättelse som själv är fel rättas på samma sätt som vilken bokförd transaktion som helst.
+An original can have one correction at a time. If an unposted correction is removed, the original no longer
+counts as corrected. A posted correction that is itself wrong is corrected in the same way as any other
+posted transaction.
 
-## 3. Lagring
+## 3. Storage
 
-Nya nycklar under `se/`, alla på transaktioner:
+New keys under `se/`, all on transactions:
 
-| Nyckel | På | Innehåll |
+| Key | On | Content |
 |---|---|---|
-| `se/corrects` | rättelsen | GUID för transaktionen som rättas |
-| `se/signature` | rättelsen | vem som gjorde rättelsen |
-| `se/reason` | rättelsen | anledningen (kan vara tom) |
-| `se/replaces` | kopian | GUID för transaktionen som kopian ersätter |
-| `se/corrected-by` | originalet | GUID för rättelsen |
+| `se/corrects` | the correction | GUID of the transaction that is corrected |
+| `se/signature` | the correction | who made the correction |
+| `se/reason` | the correction | the reason (may be empty) |
+| `se/replaces` | the copy | GUID of the transaction that the copy replaces |
+| `se/corrected-by` | the original | GUID of the correction |
 
-Originalet får också den ärvda nyckeln `reversed-by`, som registret använder för att hoppa till den omvända
-transaktionen. Registreringstidpunkten är transaktionens vanliga `date_entered`.
+The original also gets the inherited key `reversed-by`, which the register uses to jump to the reversing
+transaction. The time of registration is the transaction's ordinary `date_entered`.
 
-Skydd:
-- På ett låst original är `se/corrected-by`, `reversed-by` och anteckningen fria fält (de ingår varken i
-  kontrollsumman eller i det vakten jämför), så länkningen går igenom vakten utan undantag.
-- När rättelsen eller kopian bokförs ingår `se/corrects`, `se/signature`, `se/reason` och `se/replaces` i det
-  vakten skyddar och i kontrollsumman. De hashas bara när de finns, så transaktioner utan dem har samma
-  kontrollsumma som i design 01 (referenshashen i testet är oförändrad).
-- Kontrollen (`gnc_se_verify()`) rapporterar en bokförd rättelse vars original saknas eller inte är bokfört.
+Protection:
+- On a locked original, `se/corrected-by`, `reversed-by` and the notes are free fields (they are part neither
+  of the checksum nor of what the guard compares), so the linking passes the guard without an exception.
+- When the correction or the copy is posted, `se/corrects`, `se/signature`, `se/reason` and `se/replaces` are
+  part of what the guard protects and of the checksum. They are hashed only when they exist, so transactions
+  without them have the same checksum as in design 01 (the reference hash in the test is unchanged).
+- The check (`gnc_se_verify()`) reports a posted correction whose original is missing or is not posted.
 
-`xaccTransReverse()` används inte: den klonar originalets KVP, där lås-nycklarna ligger, och en sådan kopia
-stoppas av vakten. Rättelsen byggs i stället från `xaccTransCloneNoKvp()`.
+`xaccTransReverse()` is not used: it clones the original's KVP, where the lock keys are, and such a copy
+is stopped by the guard. The correction is instead built from `xaccTransCloneNoKvp()`.
 
-## 4. Signaturen
+## 4. The signature
 
-Signaturen är en parameter till `gnc_se_correct()` och lagras som text. Gränssnittet frågar efter den varje
-gång och sparar den inte mellan gångerna (Isaks beslut 2026-11-26). När programmet får användare och
-inloggning är det gränssnittet eller servern som fyller i parametern; motorn och bokformatet behöver inte
-ändras.
+The signature is a parameter to `gnc_se_correct()` and is stored as text. The interface asks for it every
+time and does not save it between the times (Isak's decision 2026-11-26). When the program gets users and
+sign-in, it is the interface or the server that fills in the parameter; the engine and the book format do
+not need to change.
 
-## 5. Kända begränsningar
+## 5. Known limitations
 
-- Rättelsen tar alltid tillbaka hela originalet. En delrättelse görs genom att kopian ändras till det rätta,
-  eller genom att användaren själv bokför skillnaden.
-- Originalets anteckning är ett fritt fält och kan ändras av användaren. Den verkliga hänvisningen ligger i
-  `se/corrected-by` och `se/corrects`.
-- Beskrivningen "Rättelse av …" och anteckningsraden skrivs på det språk programmet kör med när de skapas.
-- Rättelsen och kopian ligger i samma lot som originalets rader (kund- och leverantörsreskontra), på samma
-  sätt som GnuCash egen omvända transaktion.
+- The correction always takes back the whole original. A partial correction is made by changing the copy to
+  what is right, or by the user posting the difference themselves.
+- The original's notes are a free field and can be changed by the user. The real reference is in
+  `se/corrected-by` and `se/corrects`.
+- The description "Correction of …" and the line in the notes are written in the language the program is
+  running in when they are created.
+- The correction and the copy are in the same lot as the original's lines (customer and supplier ledgers), in
+  the same way as GnuCash's own reversing transaction.

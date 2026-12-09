@@ -1,31 +1,33 @@
-# Byggmiljö
+# Build environment
 
-GnuCash SE byggs på grenen `future` (blivande GnuCash 6.0). `future` kräver nyare bibliotek än de flesta
-distributioner har i dag, så bygget körs i en podman-container med Ubuntu 26.04, samma distribution som
-upstreams CI för `future`.
+GnuCash SE is built on the branch `future` (the coming GnuCash 6.0). `future` requires newer libraries than
+most distributions have today, so the build runs in a podman container with Ubuntu 26.04, the same
+distribution as upstream's CI for `future`.
 
-Sedan 2026-11-27 byggs bara motorn, bindningarna och forkens egen kod. GnuCash GTK-program (`gnucash/`) ligger
-kvar i trädet men byggs inte: `se/cmake/SeDefaults.cmake` ger `WITH_GNUCASH` standardvärdet OFF.
+Since 2026-11-27 only the engine, the bindings and the project's own code are built. GnuCash's GTK program
+(`gnucash/`) is still in the tree but is not built: `se/cmake/SeDefaults.cmake` gives `WITH_GNUCASH` the
+default value OFF.
 
-## Containern
+## The container
 
-Filer i `util/se/`:
+Files in `util/se/`:
 
-| Fil | Innehåll |
+| File | Contents |
 |---|---|
-| `containers/future-ubuntu2604/Containerfile` | image med samma paket som upstreams CI-jobb "Ubuntu-26.04 CI Tests" |
-| `future-env` | kör ett kommando i containern med repots rot monterad på samma sökväg som på värden |
-| `pg-env` | körs inne i containern: startar en tillfällig PostgreSQL-server och kör sedan kommandot |
-| `bench-all` | körs inne i containern: mäter motorn med en genererad bok mot XML, SQLite och PostgreSQL |
+| `containers/future-ubuntu2604/Containerfile` | image with the same packages as upstream's CI job "Ubuntu-26.04 CI Tests" |
+| `future-env` | runs a command in the container with the root of the repository mounted at the same path as on the host |
+| `pg-env` | is run inside the container: starts a temporary PostgreSQL server and then runs the command |
+| `bench-all` | is run inside the container: measures the engine with a generated book against XML, SQLite and PostgreSQL |
 
-`future-env` kör utan nätverk, med 4 processorer och `nice -n 19`. Arbetskatalogen är `.build/future`
-(annan katalog under `.build/` med `FUTURE_BUILD`). Rotlös podman: root i containern motsvarar den egna
-användaren, så byggfilerna ägs av den. Miljövariabler (`GNUCASH_SRC`, `FUTURE_IMAGE`, `FUTURE_BUILD`,
-`FUTURE_NET`, `FUTURE_CPUS`, `TZ`) beskrivs i skriptets huvud.
+`future-env` runs without network, with 4 processors and `nice -n 19`. The working directory is
+`.build/future` (another directory under `.build/` with `FUTURE_BUILD`). Rootless podman: root in the
+container corresponds to your own user, so the build files are owned by it. The environment variables
+(`GNUCASH_SRC`, `FUTURE_IMAGE`, `FUTURE_BUILD`, `FUTURE_NET`, `FUTURE_CPUS`, `TZ`) are described in the head
+of the script.
 
-Versioner i imagen (2026-11-24) mot kraven i `README.dependencies` på `future`:
+Versions in the image (2026-11-24) against the requirements in `README.dependencies` on `future`:
 
-| | Imagen | Krav |
+| | The image | Requirement |
 |---|---|---|
 | cmake | 4.2.3 | 4.0 |
 | glib | 2.88.0 | 2.88.0 |
@@ -37,33 +39,36 @@ Versioner i imagen (2026-11-24) mot kraven i `README.dependencies` på `future`:
 | guile | 3.0.11 | 3.0 |
 | gcc | 15.2.0 | C++23 |
 
-Flera ligger exakt på minimikravet. Höjer upstream kraven behöver imagen byggas om, eller byta bas.
-Imagen innehåller fortfarande GTK och WebKit, eftersom den också används för det fullständiga bygget nedan.
-Utöver upstreams paket har den PostgreSQL 18, `libdbd-pgsql` och valgrind (eget lager i Containerfile,
-tillagt 2026-11-27), svenska språkfiler, PyYAML och jsonschema (2026-12-02) samt libsodium, SQLite och
-libpq med huvudfiler för gatewayen (2026-12-09; webbimagen byggs om efter den). Bygg om imagen med kommandot nedan när Containerfile ändras.
+Several are exactly at the minimum requirement. If upstream raises the requirements, the image has to be
+rebuilt, or change its base.
+The image still contains GTK and WebKit, since it is also used for the full build below.
+Besides upstream's packages it has PostgreSQL 18, `libdbd-pgsql` and valgrind (a layer of its own in the
+Containerfile, added 2026-11-27), Swedish language files, PyYAML and jsonschema (2026-12-02), and libsodium,
+SQLite and libpq with header files for the gateway (2026-12-09; the web image is rebuilt after it). Rebuild
+the image with the command below when the Containerfile is changed.
 
-## Kommandon
+## Commands
 
-Byggkatalogen `.build/` står i `.git/info/exclude`.
+The build directory `.build/` is listed in `.git/info/exclude`.
 
 ```sh
-podman build -t localhost/gnucash-future:ubuntu26.04 util/se/containers/future-ubuntu2604   # en gång
+podman build -t localhost/gnucash-future:ubuntu26.04 util/se/containers/future-ubuntu2604   # once
 mkdir -p .build/future && cd .build/future
 ../../util/se/future-env cmake -G Ninja -DWITH_PYTHON=ON \
-    -DCMAKE_INSTALL_PREFIX="$PWD/../inst-future" ../..                    # första gången
+    -DCMAKE_INSTALL_PREFIX="$PWD/../inst-future" ../..                    # the first time
 ../../util/se/future-env ninja -j4
 ../../util/se/future-env sh -c 'CTEST_PARALLEL_LEVEL=4 ninja -j4 check'
-../../util/se/future-env ctest -R <namn> --output-on-failure
-../../util/se/future-env                                                   # interaktivt skal
+../../util/se/future-env ctest -R <name> --output-on-failure
+../../util/se/future-env                                                   # interactive shell
 ```
 
-Utvecklingsservern delas med produktionssiter: högst 4 jobb och ett bygge i taget.
+The development server is shared with production sites: at most 4 jobs and one build at a time.
 
-### PostgreSQL och mätning
+### PostgreSQL and measurement
 
-`pg-env` ger kommandot en tom PostgreSQL-server som försvinner med containern, och sätter `GCSE_PG_URL` och
-`TEST_PGSQL_URL`. Med den senare kör upstreams `test-backend-dbi` också sina sex PostgreSQL-fall.
+`pg-env` gives the command an empty PostgreSQL server that disappears with the container, and sets
+`GCSE_PG_URL` and `TEST_PGSQL_URL`. With the latter, upstream's `test-backend-dbi` also runs its six
+PostgreSQL cases.
 
 ```sh
 cd .build/future
@@ -71,133 +76,138 @@ cd .build/future
     ctest -R "test-backend-dbi|test-gnc-se|test-gcse-" --output-on-failure
 ```
 
-Samma sak körs i CI-jobbet "GnuCash SE with PostgreSQL" (`se-ci.yml`). Genom `pg-env` kör `test-gcse-core`
-också sina PostgreSQL-fall, och `test-gcse-contract` utför hela API:t en gång till med boken i PostgreSQL.
+The same thing is run in the CI job "GnuCash SE with PostgreSQL" (`se-ci.yml`). Through `pg-env`,
+`test-gcse-core` also runs its PostgreSQL cases, and `test-gcse-contract` runs through the whole API once
+more with the book in PostgreSQL.
 
-### Bokvärden och `gcse`
+### The book host and `gcse`
 
-Programmen hamnar i `bin/gcse-server` och `bin/gcse` (bara på Linux, `WITH_SE_SERVER`). Fyra tester hör till
-dem ([design 08](design/08-book-host-and-api.md), avsnitt 9):
+The programs end up in `bin/gcse-server` and `bin/gcse` (only on Linux, `WITH_SE_SERVER`). Four tests belong
+to them ([design 08](design/08-book-host-and-api.md), section 9):
 
 ```sh
 ../../util/se/future-env ctest -R "test-gcse-(http|server|contract|cli)" --output-on-failure
 ../../util/se/future-env sh -c 'mkdir -p /tmp/no-locales &&
-    LOCPATH=/tmp/no-locales ctest -R test-gcse- --output-on-failure'      # som en maskin utan svenska
+    LOCPATH=/tmp/no-locales ctest -R test-gcse- --output-on-failure'      # like a machine without Swedish
 ```
 
-Den andra raden är den som motsvarar upstreams arbetsflöden, som saknar svenska språkfiler: med en tom
-`LOCPATH` hittar varken testerna eller de processer de startar någon annan locale än `C.UTF-8`.
-`GCSE_TEST_LANGUAGE=en` räcker inte som kontroll: den väljer engelska i testerna, men en `gcse-server` som
-ett test startar utan `--language` hittar ändå svenskan i byggimagen. (2026-12-03 var fyra jobb röda av just
-det.) Kör raden före varje push.
+The second line is the one that corresponds to upstream's workflows, which lack Swedish language files: with
+an empty `LOCPATH` neither the tests nor the processes they start find any other locale than `C.UTF-8`.
+`GCSE_TEST_LANGUAGE=en` is not enough as a check: it selects English in the tests, but a `gcse-server` that
+a test starts without `--language` still finds the Swedish in the build image. (On 2026-12-03 four jobs were
+red because of exactly that.) Run the line before every push.
 
-- `test-gcse-http` är gtest utan nätverk. De tre andra är Python och startar `gcse-server` som process på
-  127.0.0.1 (containern har inget nätverk utåt, men loopback finns). `test-gcse-server` och `test-gcse-cli`
-  klarar sig med Pythons standardbibliotek; `test-gcse-contract` hoppas över utan PyYAML och jsonschema, om
-  inte `GCSE_REQUIRE_CONTRACT` är satt.
-- `test-gcse-common` (gtest) provar det som bokvärden och gatewayen delar (`se/common`) genom att anropa
-  det. Transporten provas där den används, mot en server över dess socketar.
-- **Gatewayen** (`bin/gcse-gateway`, [design 11](design/11-gateway.md)) byggs bara där libsodium, SQLite och
-  libpq finns; `-DGCSE_REQUIRE_GATEWAY=ON` gör ett saknat bibliotek till ett fel (så konfigurerar `se-ci.yml`).
-  Den lokala byggkatalogen behöver konfigureras om en gång efter att imagen har fått biblioteken
-  (`../../util/se/future-env cmake -DGCSE_REQUIRE_GATEWAY=ON .`). Dess tester heter `test-gcse-gateway-*`;
-  `test-gcse-gateway-links` läser det byggda programmet och faller om något av motorn är länkat i det,
-  `test-gcse-gateway-store` (gtest) provar kontrolldatabasen, `test-gcse-gateway-commands` (Python)
-  programmets kommandon, `test-gcse-gateway-proxy` (Python) gatewayen som anropare möter den,
-  `test-gcse-gateway-sessions` (Python) inloggning, kaka, utloggning och det som håller andra webbplatser
-  och lösenordsgissare ute, `test-gcse-gateway-admin` (Python) kontot, användarna, medlemmarna, nya företag
-  och loggen, `test-gcse-gateway-contract` (Python, PyYAML och jsonschema) alla anrop genom gatewayen mot
-  `openapi.yaml`, och
-  `test-gcse-gateway-supervisor` (Python) start, omstart och stopp av bokvärdar,
-  mot låtsasprogrammet `se/gateway/test/fake-book-host.py` och mot `gcse-server` (och mot PostgreSQL när
-  det körs genom `pg-env`). Gatewayen vägrar köra som root; testerna sätter `GCSE_GATEWAY_ALLOW_ROOT=yes` när de
-  själva körs som root, vilket de gör i byggcontainern.
-- Testhjälpen `se/server/test/bookhost.py` startar och stoppar bokvärden. Ett skalskript som startar en
-  bokvärd i bakgrunden i containern måste själv stoppa den (`kill $!`; `kill %1` fungerar inte i `sh`), annars
-  blir containern stående.
-- Provkörning för hand står i [`se/README.md`](../se/README.md).
+- `test-gcse-http` is gtest without network. The other three are Python and start `gcse-server` as a process
+  on 127.0.0.1 (the container has no outward network, but loopback exists). `test-gcse-server` and
+  `test-gcse-cli` manage with Python's standard library; `test-gcse-contract` is skipped without PyYAML and
+  jsonschema, unless `GCSE_REQUIRE_CONTRACT` is set.
+- `test-gcse-common` (gtest) tests what the book host and the gateway share (`se/common`) by calling it. The
+  transport is tested where it is used, against a server over its sockets.
+- **The gateway** (`bin/gcse-gateway`, [design 11](design/11-gateway.md)) is built only where libsodium,
+  SQLite and libpq are present; `-DGCSE_REQUIRE_GATEWAY=ON` makes a missing library an error (that is how
+  `se-ci.yml` configures). The local build directory has to be reconfigured once after the image has got the
+  libraries (`../../util/se/future-env cmake -DGCSE_REQUIRE_GATEWAY=ON .`). Its tests are named
+  `test-gcse-gateway-*`; `test-gcse-gateway-links` reads the built program and fails if anything of the
+  engine is linked into it, `test-gcse-gateway-store` (gtest) tests the control database,
+  `test-gcse-gateway-commands` (Python) the program's commands, `test-gcse-gateway-proxy` (Python) the
+  gateway as callers meet it, `test-gcse-gateway-sessions` (Python) sign-in, cookie, sign-out and what keeps
+  other websites and password guessers out, `test-gcse-gateway-admin` (Python) the account, the users, the
+  members, new companies and the log, `test-gcse-gateway-contract` (Python, PyYAML and jsonschema) all
+  operations through the gateway against `openapi.yaml`, and
+  `test-gcse-gateway-supervisor` (Python) starting, restarting and stopping of book hosts,
+  against the dummy program `se/gateway/test/fake-book-host.py` and against `gcse-server` (and against
+  PostgreSQL when it is run through `pg-env`). The gateway refuses to run as root; the tests set
+  `GCSE_GATEWAY_ALLOW_ROOT=yes` when they themselves are run as root, which they are in the build container.
+- The test helper `se/server/test/bookhost.py` starts and stops the book host. A shell script that starts a
+  book host in the background in the container must stop it itself (`kill $!`; `kill %1` does not work in
+  `sh`), otherwise the container is left running.
+- Trying it out by hand is described in [`se/README.md`](../se/README.md).
 
-**Mät i ett optimerat bygge.** Standardbygget i `.build/future` har ingen byggtyp och därmed ingen
-kompilatoroptimering; det är bra för felsökning men flera gånger långsammare i allt som är beräkning.
-Mätningarna görs i ett eget bygge bredvid:
+**Measure in an optimised build.** The default build in `.build/future` has no build type and therefore no
+compiler optimisation; that is good for debugging but several times slower in everything that is
+computation. The measurements are made in a build of their own beside it:
 
 ```sh
 mkdir -p .build/release
 FUTURE_BUILD=release util/se/future-env cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo ../..
 FUTURE_BUILD=release util/se/future-env ninja -j4
-FUTURE_BUILD=release util/se/future-env ../../util/se/pg-env ../../util/se/bench-all medium   # ca 2 min
-FUTURE_BUILD=release util/se/future-env ../../util/se/pg-env ../../util/se/bench-all full     # ca 10 min
+FUTURE_BUILD=release util/se/future-env ../../util/se/pg-env ../../util/se/bench-all medium   # about 2 min
+FUTURE_BUILD=release util/se/future-env ../../util/se/pg-env ../../util/se/bench-all full     # about 10 min
 ```
 
-Storlekarna är `small` (2 000 verifikationer), `medium` (10 000) och `full` (50 000), alla med 1 300 konton.
-`bench-all` skriver ut byggtypen först.
+The sizes are `small` (2,000 vouchers), `medium` (10,000) and `full` (50,000), all with 1,300 accounts.
+`bench-all` prints the build type first.
 
-Imagen har också valgrind. Profilera en del av en körning med t.ex.
-`valgrind --tool=callgrind --toggle-collect='gnc_se_lock_through*' bin/gcse-bench measure <URI>` och läs
-resultatet med `callgrind_annotate --inclusive=yes`. SQL-satserna en körning skickar syns med
-`PG_OPTIONS="-c log_statement=all -c log_duration=on"` till `pg-env`; loggens sökväg finns i `$PG_ENV_LOG`.
+The image also has valgrind. Profile a part of a run with e.g.
+`valgrind --tool=callgrind --toggle-collect='gnc_se_lock_through*' bin/gcse-bench measure <URI>` and read
+the result with `callgrind_annotate --inclusive=yes`. The SQL statements that a run sends are shown with
+`PG_OPTIONS="-c log_statement=all -c log_duration=on"` given to `pg-env`; the path of the log is in
+`$PG_ENV_LOG`.
 
-Mätprogrammet är `bin/gcse-bench` (`se/tools/gcse-bench.cpp`); resultat och tolkning står i
-[`design/05-server-architecture.md`](design/05-server-architecture.md). Mätningen är inget bygge, men den belastar
-en kärna och disken i många minuter: kör den inte samtidigt som ett bygge.
+The measuring program is `bin/gcse-bench` (`se/tools/gcse-bench.cpp`); results and interpretation are in
+[`design/05-server-architecture.md`](design/05-server-architecture.md). The measurement is not a build, but
+it loads one core and the disk for many minutes: do not run it at the same time as a build.
 
-### Webbklienten
+### The web client
 
-Webbklienten ligger i `se/web/` ([design 09](design/09-web-client.md)); dess egna kommandon står i
+The web client is in `se/web/` ([design 09](design/09-web-client.md)); its own commands are in
 [`se/web/README.md`](../se/web/README.md).
 
-- **Värden** har Node 24 och nätverk: `(cd se/web && npm ci)` installerar beroendena, och lint, typkontroll,
-  enhetstester och bygge kan köras där.
-- **Webbimagen** `localhost/gnucash-future-web:ubuntu26.04` är byggimagen med Node 24 och Playwrights
-  Chromium. Den byggs en gång, efter byggimagen:
+- **The host** has Node 24 and network: `(cd se/web && npm ci)` installs the dependencies, and lint, type
+  checking, unit tests and build can be run there.
+- **The web image** `localhost/gnucash-future-web:ubuntu26.04` is the build image with Node 24 and
+  Playwright's Chromium. It is built once, after the build image:
   `podman build -t localhost/gnucash-future-web:ubuntu26.04 util/se/containers/future-web`.
-- **`util/se/web-env KOMMANDO`** kör i webbimagen med `se/web` som arbetskatalog och `GCSE_SERVER_BIN`,
-  `GCSE_CLI_BIN` och `GCSE_GATEWAY_BIN` satta till programmen i byggkatalogen. Testerna i webbläsare körs
-  där; de flesta mot en ensam bokvärd (`tests/e2e/bookhost.ts`), inloggningen mot en riktig gateway
-  (`tests/e2e/gateway.ts`, som utan `GCSE_GATEWAY_BIN` letar efter `gcse-gateway` bredvid `gcse-server`):
+- **`util/se/web-env COMMAND`** runs in the web image with `se/web` as working directory and
+  `GCSE_SERVER_BIN`, `GCSE_CLI_BIN` and `GCSE_GATEWAY_BIN` set to the programs in the build directory. The
+  browser tests are run there; most against a single book host (`tests/e2e/bookhost.ts`), the sign-in
+  against a real gateway (`tests/e2e/gateway.ts`, which without `GCSE_GATEWAY_BIN` looks for `gcse-gateway`
+  beside `gcse-server`):
 
 ```sh
 (cd se/web && npm ci && npm run build)
-util/se/web-env npm run test:e2e          # ca 60 tester, två minuter; skärmbilder i se/web/screenshots/
+util/se/web-env npm run test:e2e          # about 60 tests, two minutes; screenshots in se/web/screenshots/
 ```
 
-- **`util/se/web-preview start`** visar klienten på serverns 127.0.0.1:8743 genom gatewayen, med två
-  användare (`anna`, administratör, och `bodil`) och två företag som ligger kvar i `.build/gw-preview/`.
-  Första gången skrivs en länk ut för var och en av användarna, och `util/se/web-preview links` ger nya
-  länkar när som helst; den som öppnar länken väljer lösenordet. `stop` stoppar. Finns den ensamma
-  bokvärdens provföretag (`.build/web-preview/`) tas en kopia av det in som första företag.
-  `util/se/web-preview book-host` visar i stället en ensam bokvärd som förut, och `url` skriver ut dess
-  adress med engångskod. Från en annan dator: `ssh -L 8743:127.0.0.1:8743 …` med samma portnummer i båda
-  ändar. Katalognamnet är kort med avsikt: sökvägen till bokvärdarnas socketar får högst hundra tecken.
-  Byggkatalogen har en ärvd åtkomstlista som går före `umask`, så skriptet sätter rättigheterna på
-  gatewayens inställningsfil uttryckligen.
-- Miljövariabeln `GCSE_SERVER` är upptagen (där läser `gcse` serverns adress); använd den inte till annat.
-- Versionerna av Node och Playwright står på två ställen som ska bytas samtidigt: imagens `Containerfile`
-  och `se/web/package.json`.
+- **`util/se/web-preview start`** shows the client on the server's 127.0.0.1:8743 through the gateway, with
+  two users (`anna`, administrator, and `bodil`) and two companies that are kept in `.build/gw-preview/`.
+  The first time a link is printed for each of the users, and `util/se/web-preview links` gives new links
+  at any time; whoever opens the link chooses the password. `stop` stops it. If the single book host's
+  example company (`.build/web-preview/`) exists, a copy of it is taken in as the first company.
+  `util/se/web-preview book-host` instead shows a single book host as before, and `url` prints its address
+  with a one-time code. From another computer: `ssh -L 8743:127.0.0.1:8743 …` with the same port number at
+  both ends. The directory name is short on purpose: the path to the book hosts' sockets may be at most a
+  hundred characters. The build directory has an inherited access control list that takes precedence over
+  `umask`, so the script sets the permissions on the gateway's settings file explicitly.
+- The environment variable `GCSE_SERVER` is taken (that is where `gcse` reads the server's address); do not
+  use it for anything else.
+- The versions of Node and Playwright are stated in two places that are to be changed at the same time: the
+  image's `Containerfile` and `se/web/package.json`.
 
-### Mätningen för K1
+### The measurement for K1
 
-Hela mätningen genom gatewayen (design 05 avsnitt 7.1) körs i ett optimerat bygge, ungefär 35 minuter, och
-ska inte köras samtidigt som ett bygge eller webbläsartesterna:
+The whole measurement through the gateway (design 05 section 7.1) is run in an optimised build, about 35
+minutes, and must not be run at the same time as a build or the browser tests:
 
 ```sh
 cd .build/release
 FUTURE_BUILD=release ../../util/se/future-env ../../util/se/pg-env \
     ../../util/se/k1-measure --density 5,10,20 > k1-measure.log
-# därefter webbklientens start, mot boken som mätningen lämnade:
+# then the start of the web client, against the book that the measurement left:
 cd ../..
 FUTURE_BUILD=release GCSE_K1_BOOK=$PWD/.build/release/k1/book-full.gnucash \
     util/se/web-env npx playwright test -c playwright.k1.config.ts --trace off
 ```
 
-`k1-measure --sizes small --seconds 10` är en provkörning på en minut. Resultaten läggs i
-`.build/release/k1/` som JSON; `se/tools/gcse-load.py` går också att köra för sig mot en gateway som är igång.
+`k1-measure --sizes small --seconds 10` is a trial run of one minute. The results are put in
+`.build/release/k1/` as JSON; `se/tools/gcse-load.py` can also be run on its own against a gateway that is
+running.
 
-### Hela GnuCash med GTK (bara vid synk)
+### The whole of GnuCash with GTK (only at a sync)
 
-På en synkgren (`chore/sync-upstream-…`) byggs och testas dessutom hela GnuCash, som kontroll av att det som
-togs in från upstream fortfarande bygger. CI gör det i jobbet "Full GnuCash build" (`se-ci.yml`). Lokalt, i en
-egen byggkatalog:
+On a sync branch (`chore/sync-upstream-…`) the whole of GnuCash is built and tested as well, as a check that
+what was taken in from upstream still builds. CI does it in the job "Full GnuCash build" (`se-ci.yml`).
+Locally, in a build directory of its own:
 
 ```sh
 mkdir -p .build/gtk
@@ -206,61 +216,65 @@ FUTURE_BUILD=gtk util/se/future-env ninja -j4
 FUTURE_BUILD=gtk util/se/future-env sh -c 'CTEST_PARALLEL_LEVEL=4 ninja -j4 check'
 ```
 
-## Baslinje
+## Baseline
 
-### Utan GTK (gäller nu)
+### Without GTK (applies now)
 
-`chore/drop-gtk-build` ovanpå `future` `50fe4e5fa7` (upstream `515c96a83d`, 2026-11-25). Uppmätt 2026-11-27 på
-utvecklingsservern, bygge från tom katalog:
+`chore/drop-gtk-build` on top of `future` `50fe4e5fa7` (upstream `515c96a83d`, 2026-11-25). Measured
+2026-11-27 on the development server, build from an empty directory:
 
-| Steg | Resultat | Tid |
+| Step | Result | Time |
 |---|---|---|
-| `cmake` | ok, `WITH_GNUCASH=OFF` utan flagga | ca 8 s |
-| `ninja -j4` | 492 steg, ok | 2 min 59 s |
-| `ninja -j4 check` (tidszon America/Los_Angeles, som upstreams CI) | **91 av 91 gröna** | 2 min 25 s, varav testerna 6,0 s |
+| `cmake` | ok, `WITH_GNUCASH=OFF` without a flag | about 8 s |
+| `ninja -j4` | 492 steps, ok | 2 min 59 s |
+| `ninja -j4 check` (time zone America/Los_Angeles, like upstream's CI) | **91 of 91 green** | 2 min 25 s, of which the tests 6.0 s |
 
-- De 91 testerna: motorn 38, Guile-bindningarna 16, XML-backenden 13, core-utils 6, app-utils 6, gnc-module 5,
-  SQL-backenden 2, Python-bindningarna 2, DBI 1, tax 1 och `test-gnc-se` 1.
-- I testerna: 373 gtest-testfall, 135 Scheme-kontroller (`[pass]`) och 281 GLib-testfall (`ok`).
-- Kompilatorvarningar: en "non-literal format string" från Guile-kompileringen och länkvarningen om `mktemp`
-  (`gnc-xml-backend.cpp`). Inga fel; C/C++ byggs med `-Werror`.
-- De 50 tester som försvann med GTK-programmet: rapporterna 31, import-export 13, GTK-lagret 6. Rapporttesterna
-  körde hela motorn och fångade därför en del som motorns egna tester inte gör; det fullständiga bygget på
-  synkgrenarna (ovan) kör dem fortfarande.
-- Bygget utan GTK är grönt i CI på macOS och Windows (grenen `chore/drop-gtk-build`, 2026-11-27).
-- Med forkens egna tester (bara på Linux): `test-gcse-bench` (steg 1), `test-gcse-core` (steg 3) och från
-  steg 4 `test-gcse-openapi`, `test-gcse-http`, `test-gcse-server`, `test-gcse-contract` och `test-gcse-cli`:
-  **98 av 98** (uppmätt 2026-12-06 på `feat/voucher-search`; testerna tar ca 55 s, varav `test-gcse-server` är
-  det längsta). `test-gnc-se` har 77 testfall, `test-gcse-core` 44 (66 när det körs genom `pg-env`, då också mot
-  PostgreSQL), `test-gcse-http` 31, `test-gcse-server` 34 och `test-gcse-cli` 9 (från `feat/chart-templates`, steg 5b).
-  Från steg 6 tillkommer `test-gcse-common` (9 testfall) och, där gatewayen byggs, `test-gcse-gateway-links`:
-  **100 av 100**; `test-gcse-server` har då 37 testfall.
-- `test-gcse-core` och servertesterna körs som en bokvärd, på svenska och svensk tid. Saknar systemet svenska
-  språkfiler körs de på engelska, om inte `GCSE_REQUIRE_SV` är satt. `GCSE_TEST_LANGUAGE=en` kör dem på
-  engelska även där svenska finns. Kör också testerna med en tom `LOCPATH` före en push (se "Bokvärden och
-  `gcse`" ovan), eftersom upstreams arbetsflöden saknar svenska språkfiler. `test-gcse-openapi` och `test-gcse-contract` hoppas över utan PyYAML och jsonschema, om
-  inte `GCSE_REQUIRE_CONTRACT` är satt. Byggimagen har båda.
+- The 91 tests: the engine 38, the Guile bindings 16, the XML backend 13, core-utils 6, app-utils 6,
+  gnc-module 5, the SQL backend 2, the Python bindings 2, DBI 1, tax 1 and `test-gnc-se` 1.
+- In the tests: 373 gtest test cases, 135 Scheme checks (`[pass]`) and 281 GLib test cases (`ok`).
+- Compiler warnings: one "non-literal format string" from the Guile compilation and the linker warning about
+  `mktemp` (`gnc-xml-backend.cpp`). No errors; C/C++ is built with `-Werror`.
+- The 50 tests that disappeared with the GTK program: the reports 31, import-export 13, the GTK layer 6. The
+  report tests ran the whole engine and therefore caught some things that the engine's own tests do not; the
+  full build on the sync branches (above) still runs them.
+- The build without GTK is green in CI on macOS and Windows (the branch `chore/drop-gtk-build`, 2026-11-27).
+- With the project's own tests (only on Linux): `test-gcse-bench` (step 1), `test-gcse-core` (step 3) and
+  from step 4 `test-gcse-openapi`, `test-gcse-http`, `test-gcse-server`, `test-gcse-contract` and
+  `test-gcse-cli`: **98 of 98** (measured 2026-12-06 on `feat/voucher-search`; the tests take about 55 s, of
+  which `test-gcse-server` is the longest). `test-gnc-se` has 77 test cases, `test-gcse-core` 44 (66 when it
+  is run through `pg-env`, then also against PostgreSQL), `test-gcse-http` 31, `test-gcse-server` 34 and
+  `test-gcse-cli` 9 (from `feat/chart-templates`, step 5b).
+  From step 6 `test-gcse-common` (9 test cases) is added and, where the gateway is built,
+  `test-gcse-gateway-links`: **100 of 100**; `test-gcse-server` then has 37 test cases.
+- `test-gcse-core` and the server tests are run as a book host, in Swedish and on Swedish time. If the system
+  lacks Swedish language files they are run in English, unless `GCSE_REQUIRE_SV` is set.
+  `GCSE_TEST_LANGUAGE=en` runs them in English even where Swedish is present. Also run the tests with an
+  empty `LOCPATH` before a push (see "The book host and `gcse`" above), since upstream's workflows lack
+  Swedish language files. `test-gcse-openapi` and `test-gcse-contract` are skipped without PyYAML and
+  jsonschema, unless `GCSE_REQUIRE_CONTRACT` is set. The build image has both.
 
-### Med GTK (till och med 2026-11-27)
+### With GTK (up to and including 2026-11-27)
 
-`future` på `515c96a83d` (orörd upstream) plus forkens `docs/` och `util/se/`: `ninja -j4` 1121 steg på
-5 min 23 s, `ninja -j4 check` 140 av 140 gröna på 3 min 22 s. Med forkens kod 141 av 141 (`50fe4e5fa7`).
+`future` at `515c96a83d` (untouched upstream) plus the fork's `docs/` and `util/se/`: `ninja -j4` 1121 steps
+in 5 min 23 s, `ninja -j4 check` 140 of 140 green in 3 min 22 s. With the fork's code 141 of 141
+(`50fe4e5fa7`).
 
-## Att känna till
+## Good to know
 
-- Raderna `not ok … FATAL-WARNING` och `FATAL-CRITICAL` i `Testing/Temporary/LastTest.log` (36 st, i
-  `test-engine` och `test-qof`) är förväntade: testerna startar delprocesser som ska avbrytas, och
-  huvudprocessen rapporterar sedan `ok`.
-- Det fullständiga bygget med GTK kör AqBanking-testerna, som lämnar en transaktionslogg i **källträdet**
-  (`gnucash/import-export/aqb/test/file-book-hbcislot.gnucash.<tid>.log`). Ta bort den efter testkörningen;
-  committa den inte. Bygget utan GTK lämnar inget i källträdet utom `po/POTFILES.in`, som cmake skriver om.
-- **En ändrad `po/sv.po` går inte att bygga om över den gamla språkfilen.** Filerna i `.build/` ärver en
-  åtkomstlista från värden, och `msgfmt` försöker kopiera den till den nya filen, vilket nekas i containern
-  ("Operation not permitted"). Ta bort den gamla först:
-  `rm .build/future/share/locale/sv/LC_MESSAGES/gnucash.mo`, och bygg sedan.
-- `test-backend-dbi` med PostgreSQL (genom `pg-env`) lämnar på samma sätt
-  `libgnucash/backend/dbi/test/test-dbi.xml.<tid>.log` i källträdet. Ta bort dem.
-- Testerna skapar tomma kataloger under `~/.local/share/gnucash/` och `~/.config/gnucash/`.
-- `ninja distcheck` går inte utan GTK-programmet (`common/cmake_modules/MakeDist.cmake`), och är därför utbytt
-  mot `ninja check` i CI. Källtarboll görs inte från forken i dag.
-- ASAN-bygge körs i CI, inte lokalt.
+- The lines `not ok … FATAL-WARNING` and `FATAL-CRITICAL` in `Testing/Temporary/LastTest.log` (36 of them, in
+  `test-engine` and `test-qof`) are expected: the tests start subprocesses that are meant to abort, and the
+  main process then reports `ok`.
+- The full build with GTK runs the AqBanking tests, which leave a transaction log in the **source tree**
+  (`gnucash/import-export/aqb/test/file-book-hbcislot.gnucash.<time>.log`). Remove it after the test run; do
+  not commit it. The build without GTK leaves nothing in the source tree except `po/POTFILES.in`, which cmake
+  rewrites.
+- **A changed `po/sv.po` cannot be rebuilt over the old language file.** The files in `.build/` inherit an
+  access control list from the host, and `msgfmt` tries to copy it to the new file, which is denied in the
+  container ("Operation not permitted"). Remove the old one first:
+  `rm .build/future/share/locale/sv/LC_MESSAGES/gnucash.mo`, and then build.
+- `test-backend-dbi` with PostgreSQL (through `pg-env`) in the same way leaves
+  `libgnucash/backend/dbi/test/test-dbi.xml.<time>.log` in the source tree. Remove them.
+- The tests create empty directories under `~/.local/share/gnucash/` and `~/.config/gnucash/`.
+- `ninja distcheck` does not work without the GTK program (`common/cmake_modules/MakeDist.cmake`), and has
+  therefore been replaced by `ninja check` in CI. No source tarball is made from the fork today.
+- An ASAN build is run in CI, not locally.

@@ -1,481 +1,510 @@
-# Design 09 – webbklienten
+# Design 09 – the web client
 
-Status: **utkast 2026-12-03** (steg 5 i [färdplanen](../roadmap.md)). Byggt hittills: bokvärdens del
-(`feat/web-session`, avsnitt 3.3) och stommen med designsystem, inloggning och skal (`feat/web-foundation`,
-avsnitt 5.3). Här granskar Isak utseende och skiss; därefter byggs resten enligt avsnitt 9. Bygger på
-[design 05](05-server-architecture.md), avsnitt 4, och [design 08](08-book-host-and-api.md).
+Status: **draft 2026-12-03** (step 5 in [the roadmap](../roadmap.md)). Built so far: the book host's part
+(`feat/web-session`, section 3.3) and the skeleton with design system, sign-in and shell
+(`feat/web-foundation`, section 5.3). Here Isak reviews the appearance and the design; after that the rest is
+built according to section 9. Builds on [design 05](05-server-architecture.md), section 4, and
+[design 08](08-book-host-and-api.md).
 
-## 1. Vad steget bygger
+## 1. What the step builds
 
-Webbklienten är det enda gränssnitt GnuCash SE ska ha, för bokföring och för administration. Steg 5 ger den
-kärnan: 5a designsystem, inloggning, kontoplan och verifikationsregistrering utan mus; 5b rapporter, lås,
-rättelse, historik, räkenskapsår och inställningar.
+The web client is the only interface GnuCash SE is to have, for bookkeeping and for administration. Step 5
+gives it its core: 5a design system, sign-in, chart of accounts and voucher entry without a mouse; 5b reports,
+locks, correction, history, fiscal years and settings.
 
-Gatewayen (konton, lösenord, flera företag) är steg 6 och finns inte än. Webbklienten byggs därför mot en
-ensam bokvärd i lokalt läge. Adresserna (`/c/[företag]/…` i klienten, `/api/v1/companies/{company}/…` i API:t)
-är redan de som gäller bakom gatewayen, så ingenting flyttas när den kommer.
+The gateway (accounts, passwords, several companies) is step 6 and does not exist yet. The web client is
+therefore built against a book host on its own in local mode. The addresses (`/c/[company]/…` in the client,
+`/api/v1/companies/{company}/…` in the API) are already those that apply behind the gateway, so nothing
+moves when it comes.
 
-Beslut av Isak 2026-12-03:
+Decisions by Isak 2026-12-03:
 
-| Fråga | Beslut |
+| Question | Decision |
 |---|---|
-| Granskning under bygget | SSH-tunnel till en port på utvecklingsservern, och skärmbilder ur de automatiska testerna |
-| Registrering i 5a | Klassisk tabell med Debet/Kredit, snabbrad och konteringsmallar |
-| Designsystem | Tailwind CSS och shadcn-svelte, på villkor att båda är helt fria (avsnitt 5.1) |
-| Arbetsgång | Skiss, stomme, designsystem med provsida och inloggning först; granskning innan kontoplan och registrering byggs |
+| Review during the build | An SSH tunnel to a port on the development server, and screenshots from the automated tests |
+| Entry in 5a | A classic table with Debit/Credit, a quick line and voucher templates |
+| Design system | Tailwind CSS and shadcn-svelte, on condition that both are entirely free (section 5.1) |
+| Order of work | Design, skeleton, design system with a showcase page and sign-in first; review before the chart of accounts and voucher entry are built |
 
-## 2. Översikt
+## 2. Overview
 
 ```
-webbläsare                                   gcse-server (bokvärd, lokalt läge)
-  SvelteKit, statiska filer  <--- GET / ---   webbroten (--web-root), läst till minnet
-  datalager (fetch)          <-- /api/v1 -->  App::prepare: vem? får den? -> motortråden
-  sessionskaka + CSRF-huvud                    Sessions (i minnet)
+browser                                      gcse-server (book host, local mode)
+  SvelteKit, static files    <--- GET / ---   the web root (--web-root), read into memory
+  data layer (fetch)         <-- /api/v1 -->  App::prepare: who? may they? -> the engine thread
+  session cookie + CSRF header                 Sessions (in memory)
 ```
 
-- Klienten är statiska filer (SvelteKit i SPA-läge). Ingen serverrendering och ingen Node-process i drift.
-- Allt klienten gör, gör den genom API v1. Den har inga egna vägar in i boken.
-- `se/api/openapi.yaml` är källan: klientens typer genereras ur den.
+- The client is static files (SvelteKit in SPA mode). No server rendering and no Node process in operation.
+- Everything the client does, it does through API v1. It has no ways of its own into the book.
+- `se/api/openapi.yaml` is the source: the client's types are generated from it.
 
-## 3. Bokvärden: webbroten och webbläsarsessionen
+## 3. The book host: the web root and the browser session
 
-### 3.1 Statiska filer
+### 3.1 Static files
 
-`gcse-server serve --web-root KATALOG` serverar webbklienten. Flaggan godtas bara tillsammans med TCP på
-loopback och utan `--trust-headers`; den slår också på webbläsarsessionerna (3.2).
+`gcse-server serve --web-root DIRECTORY` serves the web client. The flag is accepted only together with TCP on
+loopback and without `--trust-headers`; it also turns on the browser sessions (3.2).
 
-- Hela webbroten läses till minnet när bokvärden startar (sökväg, innehåll, typ, ETag). Inget filsystem rörs
-  per anrop, så en adress kan aldrig leda ut ur katalogen, och nätverkstråden väntar aldrig på en disk.
-  Tak: 5 000 filer och 64 MiB.
-- Statiska filer besvaras efter kontrollen av `Host` (skyddet mot DNS rebinding) och utan inloggning: klienten
-  är fri programvara och innehåller inga hemligheter.
-- Allt under `/api` är och förblir API: okända adresser där ger `problem+json`, aldrig klientens sida.
-- En adress utan filändelse som inte är en fil ger `index.html` (klienten har egna adresser, t.ex.
-  `/c/…/vouchers`). En saknad fil med ändelse ger 404. Bara GET och HEAD.
-- Cache: filer under `/_app/immutable/` (namn med kontrollsumma) får `immutable`; allt annat `no-cache` med
-  ETag, så att en ny version av klienten slår igenom direkt.
-- Säkerhetshuvuden på varje statiskt svar:
+- The whole web root is read into memory when the book host starts (path, content, type, ETag). No file
+  system is touched per call, so an address can never lead out of the directory, and the network thread never
+  waits for a disk. Limits: 5,000 files and 64 MiB.
+- Static files are answered after the check of `Host` (the protection against DNS rebinding) and without
+  signing in: the client is free software and contains no secrets.
+- Everything under `/api` is and remains API: unknown addresses there give `problem+json`, never the client's
+  page.
+- An address without a file extension that is not a file gives `index.html` (the client has addresses of its
+  own, e.g. `/c/…/vouchers`). A missing file with an extension gives 404. Only GET and HEAD.
+- Cache: files under `/_app/immutable/` (names with a hash) get `immutable`; everything else `no-cache` with
+  an ETag, so that a new version of the client takes effect at once.
+- Security headers on every static answer:
 
-  | Huvud | Värde |
+  | Header | Value |
   |---|---|
   | `Content-Security-Policy` | `default-src 'self'; script-src 'self' …; style-src 'self' …; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'` |
   | `X-Content-Type-Options` | `nosniff` |
   | `Referrer-Policy` | `no-referrer` |
   | `Cross-Origin-Resource-Policy`, `Cross-Origin-Opener-Policy` | `same-origin` |
 
-  SvelteKit lägger ett litet startskript direkt i `index.html`. Bygget skriver dess kontrollsumma i filen
-  `gcse-web.json` i webbroten (`{"script-src": ["'sha256-…'"], …}`), som bokvärden läser och lägger till i
-  policyn. Filen serveras inte. Bara kontrollsummor godtas där (och `'unsafe-inline'` för `style-src-attr`,
-  om komponentbiblioteket visar sig kräva det); allt annat i filen gör att bokvärden vägrar starta.
+  SvelteKit puts a small start script directly in `index.html`. The build writes its hash in the file
+  `gcse-web.json` in the web root (`{"script-src": ["'sha256-…'"], …}`), which the book host reads and adds
+  to the policy. The file is not served. Only hashes are accepted there (and `'unsafe-inline'` for
+  `style-src-attr`, if the component library turns out to require it); anything else in the file makes the
+  book host refuse to start.
 
-### 3.2 Webbläsarsessionen i lokalt läge
+### 3.2 The browser session in local mode
 
-En webbläsare kan inte visa en token ur en fil. I lokalt läge byter den i stället en **engångskod** mot en
-**sessionskaka** (design 05, avsnitt 4.1).
+A browser cannot present a token from a file. In local mode it instead exchanges a **one-time code** for a
+**session cookie** (design 05, section 4.1).
 
-| Anrop | Vem | Vad |
+| Call | Who | What |
 |---|---|---|
-| `POST /api/v1/session/codes` | bara med token | Ger en engångskod och adressen att öppna: `http://127.0.0.1:PORT/#code=…` |
-| `POST /api/v1/session` | vem som helst, med en giltig kod | Byter koden mot en sessionskaka. Svarar med användare, roll, rättigheter och CSRF-värde |
-| `GET /api/v1/session` | inloggad | Vem jag är och vad jag får göra (alla inloggningssätt) |
-| `DELETE /api/v1/session` | inloggad | Avslutar webbläsarsessionen |
+| `POST /api/v1/session/codes` | only with the token | Gives a one-time code and the address to open: `http://127.0.0.1:PORT/#code=…` |
+| `POST /api/v1/session` | anyone, with a valid code | Exchanges the code for a session cookie. Answers with user, role, permissions and CSRF value |
+| `GET /api/v1/session` | signed in | Who I am and what I may do (all ways of signing in) |
+| `DELETE /api/v1/session` | signed in | Ends the browser session |
 
-- **Koden** är 256 slumpade bitar, gäller en gång och i 60 sekunder (högst 10 minuter om den som begär den
-  säger det). Högst åtta koder kan vara utestående. Ingen kod skapas när bokvärden startar, och ingen kod
-  skrivs i klart-raden eller loggen: den som har token begär en när den behövs.
-- **`gcse open`** begär en kod och öppnar adressen i webbläsaren, eller skriver ut den (`--print`, och alltid
-  när det inte finns någon skärm).
-- **Koden ligger i adressens fragment** (`#code=`). Fragmentet skickas aldrig till servern och följer inte med
-  i `Referer`. Klienten frågar först `GET /session`; är den redan inloggad bryr den sig inte om koden. Annars
-  byter den in koden och tar sedan bort den ur adressfältet.
-- **Kakan** heter `gcse_session_<port>` och sätts med `HttpOnly; SameSite=Strict; Path=/api`. Porten står i
-  namnet därför att kakor inte skiljer på portar: två bokvärdar på samma dator skulle annars skriva över
-  varandras. `Secure` går inte att sätta över http på loopback.
-- **Skydd mot andra webbsidor.** Kakans `SameSite` räcker inte: en sida på en annan port på samma dator
-  räknas som samma webbplats. Med kak-inloggning kräver därför varje ändrande anrop (allt utom GET och HEAD)
-  att `Origin` finns och är bokvärdens egen, och att huvudet `X-GCSE-CSRF` bär sessionens CSRF-värde, som bara
-  den egna sidan kan läsa ur svaret på `GET /session`. Finns `Sec-Fetch-Site` ska den vara `same-origin`.
-- **Lägena blandas inte.** `Authorization` och sessionskaka i samma anrop nekas (400), på samma sätt som
-  gatewayens huvuden nekas över TCP. Kakan godtas aldrig över Unix-socket, och aldrig på en bokvärd utan
-  webbrot. `Cookie` får bara anges en gång.
-- **Vem sessionen är.** Användaren och rollen som bokvärden startades med (`--user`, `--role`). Riktiga konton
-  kommer med gatewayen, som då äger sessionerna; kontraktet mot klienten (`GET /session`, CSRF-huvudet) är
-  detsamma.
-- **Sessionerna ligger i minnet**, högst 64 åt gången, och upphör efter tolv timmar utan anrop. De försvinner
-  när bokvärden startas om; klienten visar då att sessionen är slut och behåller ett påbörjat utkast (4.4).
-- Sessionsanropen besvaras utan motorn och innan företaget är inläst, så att klienten är framme direkt och
-  kan visa att boken läses in (kravet på högst 3 sekunder, design 05).
+- **The code** is 256 random bits, is good once and for 60 seconds (at most 10 minutes if the one who asks
+  for it says so). At most eight codes can be outstanding. No code is created when the book host starts, and
+  no code is written in the ready line or the log: whoever has the token asks for one when it is needed.
+- **`gcse open`** asks for a code and opens the address in the browser, or prints it (`--print`, and always
+  when there is no screen).
+- **The code is in the fragment of the address** (`#code=`). The fragment is never sent to the server and does
+  not come along in `Referer`. The client first asks `GET /session`; if it is already signed in it does not
+  care about the code. Otherwise it exchanges the code and then removes it from the address bar.
+- **The cookie** is called `gcse_session_<port>` and is set with `HttpOnly; SameSite=Strict; Path=/api`. The
+  port is in the name because cookies do not tell ports apart: two book hosts on the same computer would
+  otherwise overwrite each other's. `Secure` cannot be set over http on loopback.
+- **Protection against other web pages.** The cookie's `SameSite` is not enough: a page on another port on the
+  same computer counts as the same site. With cookie sign-in every changing call (everything except GET and
+  HEAD) therefore requires that `Origin` is there and is the book host's own, and that the header
+  `X-GCSE-CSRF` carries the session's CSRF value, which only the host's own page can read from the answer to
+  `GET /session`. If `Sec-Fetch-Site` is there it has to be `same-origin`.
+- **The modes are not mixed.** `Authorization` and a session cookie in the same call are refused (400), in the
+  same way as the gateway's headers are refused over TCP. The cookie is never accepted over the Unix socket,
+  and never on a book host without a web root. `Cookie` may be given only once.
+- **Who the session is.** The user and the role that the book host was started with (`--user`, `--role`). Real
+  accounts come with the gateway, which then owns the sessions; the contract with the client (`GET /session`,
+  the CSRF header) is the same.
+- **The sessions are kept in memory**, at most 64 at a time, and end after twelve hours without a call. They
+  disappear when the book host is restarted; the client then shows that the session has ended and keeps a
+  draft that was begun (4.4).
+- The session calls are answered without the engine and before the company is loaded, so that the client is
+  there at once and can show that the book is being loaded (the requirement of at most 3 seconds, design 05).
 
-### 3.3 Som byggt (gren A1)
+### 3.3 As built (branch A1)
 
-| Del | Var |
+| Part | Where |
 |---|---|
-| Statiska filer | `se/server/static.hpp/.cpp` (`StaticFiles`), inläst av `main.cpp` vid `--web-root`; kroken i `App::prepare` (`se/server/app.cpp`) direkt efter kontrollen av `Host` och `Origin` |
-| Sessioner | `se/server/session.hpp/.cpp` (`Sessions`, med injicerbar klocka för testerna); inloggningssätten (`Login`: gateway, token, webbläsare) avgörs på ett ställe i `App::prepare` |
-| API | Fyra anrop i `se/api/openapi.yaml` (nu 35) och scheman `Session`, `SessionCode`, `NewSessionCode`, `SessionRequest`; parametern `X-GCSE-CSRF` |
-| `gcse open` | `se/cli/gcse.cpp`: öppnar med `xdg-open` där det finns en skärm, annars (och med `--print`) skrivs adressen ut och koden gäller i fem minuter |
+| Static files | `se/server/static.hpp/.cpp` (`StaticFiles`), loaded by `main.cpp` with `--web-root`; the hook in `App::prepare` (`se/server/app.cpp`) right after the check of `Host` and `Origin` |
+| Sessions | `se/server/session.hpp/.cpp` (`Sessions`, with an injectable clock for the tests); the ways of signing in (`Login`: gateway, token, browser) are decided in one place in `App::prepare` |
+| API | Four calls in `se/api/openapi.yaml` (now 35) and the schemas `Session`, `SessionCode`, `NewSessionCode`, `SessionRequest`; the parameter `X-GCSE-CSRF` |
+| `gcse open` | `se/cli/gcse.cpp`: opens with `xdg-open` where there is a screen, otherwise (and with `--print`) the address is printed and the code is good for five minutes |
 
-- `POST /session/codes` och `POST /session` svarar 201. Reglerna "det som skapar tar `Idempotency-Key`" och
-  "det som ändrar tar `If-Match`" gäller resurser i ett företags bok (`/companies/…`), inte sessionen;
-  kontrollen av beskrivningen (`check-openapi.py`) säger nu det.
-- Nya felkoder: `session.code-invalid` (401; koden är fel, använd eller för gammal), `session.ended` (401;
-  kakan pekar på en session som inte finns längre), `session.csrf` (403; CSRF-värdet saknas eller är fel) och
-  `session.unavailable` (404; bokvärden serverar ingen webbklient). `request.origin` (403) ges också när en
-  ändring med kaka saknar `Origin` eller har `Sec-Fetch-Site` annat än `same-origin`.
-- Bara token-innehavaren får begära koder; en webbläsarsession kan inte skapa fler sessioner.
-- En adress med `..` eller `//` ger 404 också när den saknar filändelse, i stället för klientens sida.
-- Alla svar, även API:ts, bär nu `Cross-Origin-Resource-Policy: same-origin`.
-- Tester: `test-gcse-http` 27 testfall (sju nya: filer, kontroll av `gcse-web.json`, sessionslagret, och fyra
-  med en webbläsare mot kärnan), `test-gcse-server` 33 (sju nya mot processen), `test-gcse-contract` utför
-  alla 35 anrop, `test-gcse-cli` provar `gcse open`.
+- `POST /session/codes` and `POST /session` answer 201. The rules "what creates takes `Idempotency-Key`" and
+  "what changes takes `If-Match`" apply to resources in a company's book (`/companies/…`), not to the
+  session; the check of the description (`check-openapi.py`) now says so.
+- New error codes: `session.code-invalid` (401; the code is wrong, used or too old), `session.ended` (401;
+  the cookie points at a session that no longer exists), `session.csrf` (403; the CSRF value is missing or
+  wrong) and `session.unavailable` (404; the book host serves no web client). `request.origin` (403) is also
+  given when a change with a cookie lacks `Origin` or has `Sec-Fetch-Site` other than `same-origin`.
+- Only the holder of the token may ask for codes; a browser session cannot create more sessions.
+- An address with `..` or `//` gives 404 also when it lacks a file extension, instead of the client's page.
+- All answers, also the API's, now carry `Cross-Origin-Resource-Policy: same-origin`.
+- Tests: `test-gcse-http` 27 test cases (seven new: files, check of `gcse-web.json`, the session store, and
+  four with a browser against the core), `test-gcse-server` 33 (seven new against the process),
+  `test-gcse-contract` performs all 35 operations, `test-gcse-cli` tries `gcse open`.
 
-## 4. Webbprojektet (`se/web/`)
+## 4. The web project (`se/web/`)
 
-### 4.1 Uppbyggnad
+### 4.1 Structure
 
-| Del | Val |
+| Part | Choice |
 |---|---|
-| Ramverk | SvelteKit med `adapter-static` i SPA-läge (ingen serverrendering), Svelte 5, TypeScript i strikt läge, Vite |
-| Adresser | `/` (start och inloggning), `/c/[company]/accounts`, `/c/[company]/vouchers`, `/c/[company]/vouchers/new`, …; `/dev/components` (provsidan) |
-| API-typer | Genereras ur `se/api/openapi.yaml` med `openapi-typescript`; anrop med `openapi-fetch` |
-| Datalager | Ett tunt lager ovanpå: `ETag` och `If-Match`, `Idempotency-Key` på det som skapar, CSRF-huvudet, och fel som `problem+json` |
-| Licens | AGPL-3.0-or-later, SPDX-huvud i varje fil; inkopierade komponenter behåller MIT |
+| Framework | SvelteKit with `adapter-static` in SPA mode (no server rendering), Svelte 5, TypeScript in strict mode, Vite |
+| Addresses | `/` (start and sign-in), `/c/[company]/accounts`, `/c/[company]/vouchers`, `/c/[company]/vouchers/new`, …; `/dev/components` (the showcase page) |
+| API types | Generated from `se/api/openapi.yaml` with `openapi-typescript`; calls with `openapi-fetch` |
+| Data layer | A thin layer on top: `ETag` and `If-Match`, `Idempotency-Key` on what creates, the CSRF header, and errors as `problem+json` |
+| Licence | AGPL-3.0-or-later, an SPDX header in every file; components copied in keep MIT |
 
-### 4.2 Språk
+### 4.2 Languages
 
-Svenska och engelska, som egna typade kataloger: `sv.ts` är källan och `en.ts` måste uppfylla samma typ, så
-en saknad text är ett kompileringsfel. Inget bibliotek för det; två språk motiverar inte ett till
-beroendeträd.
+Swedish and English, as typed catalogues of our own: `sv.ts` is the source and `en.ts` must satisfy the same
+type, so a missing text is a compilation error. No library for it; two languages do not justify one more
+dependency tree.
 
-Fel från servern visas på användarens språk genom felkoden (`code`), inte serverns text. Ett test kräver att
-varje felkod som bokvärden kan ge har en text på båda språken. Motorns egna nekanden (`lock.refused` m.fl.,
-som bär motorns text på företagets språk) visas med serverns text under en översatt rubrik.
+Errors from the server are shown in the user's language through the error code (`code`), not the server's
+text. A test requires that every error code the book host can give has a text in both languages. The engine's
+own refusals (`lock.refused` and others, which carry the engine's text in the company's language) are shown
+with the server's text under a translated heading.
 
-### 4.3 Belopp och datum
+### 4.3 Amounts and dates
 
-- Belopp är decimaltal som text hela vägen. En egen liten modul räknar i heltal (miljondelar, API:ts
-  upplösning); flyttal används aldrig.
-- Inmatning på svenskt vis: komma som decimaltecken, mellanrum som tusentalsavgränsare, punkt godtas.
-- Datum: `ÅÅÅÅ-MM-DD` visas och sparas. Kortformer vid inmatning: `15` (den 15:e i den månad som visas),
-  `15/1` (15 januari i aktuellt år), och `+` eller `-` som stegar en dag.
+- Amounts are decimal numbers as text all the way. A small module of our own counts in integers (millionths,
+  the API's resolution); floating point is never used.
+- Input the Swedish way: a comma as the decimal separator, a space as the thousands separator, a point is
+  accepted.
+- Dates: `YYYY-MM-DD` is shown and saved. Short forms on input: `15` (the 15th of the month that is shown),
+  `15/1` (15 January of the current year), and `+` or `-` which step one day.
 
-### 4.4 Tillstånd
+### 4.4 State
 
-- Det klienten visar läser den från servern; efter en egen ändring läser den om det som ändrades. Vid 412
-  (någon annan hann före) visas ett besked och det nya innehållet. Ändringsström, närvaro och konfliktvisning
-  är steg 13.
-- **Utkast.** En påbörjad verifikation hålls i `sessionStorage`, så att den överlever omladdning och ny
-  inloggning.
-- Val som bara gäller den som tittar (tema, språk, sidofältets läge) ligger i `localStorage`.
+- What the client shows it reads from the server; after a change of its own it reads again what was changed.
+  On 412 (someone else got there first) a message and the new content are shown. Change stream, presence and
+  conflict display are step 13.
+- **Drafts.** A voucher that has been begun is kept in `sessionStorage`, so that it survives a reload and a
+  new sign-in.
+- Choices that concern only the one who is looking (theme, language, the state of the sidebar) are in
+  `localStorage`.
 
-## 5. Designsystemet
+## 5. The design system
 
-### 5.1 Grund och licenser
+### 5.1 Foundation and licences
 
-Tailwind CSS 4 och komponenter ur shadcn-svelte, incheckade under `se/web/src/lib/components/ui/`.
-shadcn-svelte är inget bibliotek som följer med i drift, utan ett verktyg som kopierar in komponenternas
-källkod; filerna blir projektets egna och anpassas här.
+Tailwind CSS 4 and components from shadcn-svelte, checked in under `se/web/src/lib/components/ui/`.
+shadcn-svelte is not a library that comes along in operation, but a tool that copies in the components'
+source code; the files become the project's own and are adapted here.
 
-Isaks villkor är att allt är fri programvara. Enligt npm-registret 2026-12-03:
+Isak's condition is that everything is free software. According to the npm registry 2026-12-03:
 
-| Paket | Licens |
+| Package | Licence |
 |---|---|
 | tailwindcss, @tailwindcss/vite | MIT |
 | shadcn-svelte, bits-ui, tailwind-merge, tailwind-variants, clsx, tw-animate-css | MIT |
 | svelte, @sveltejs/kit, vite, vitest, openapi-typescript, openapi-fetch | MIT |
 | typescript, @playwright/test | Apache-2.0 |
-| @lucide/svelte (ikoner) | ISC |
-| Inter (typsnitt) | OFL-1.1 |
-| lightningcss (byggtid), @axe-core/playwright (test) | MPL-2.0 |
+| @lucide/svelte (icons) | ISC |
+| Inter (typeface) | OFL-1.1 |
+| lightningcss (build time), @axe-core/playwright (test) | MPL-2.0 |
 
-Tailwind Labs säljer färdiga mallar under namnet Tailwind Plus; de används inte. Villkoret hålls av en
-**licenskontroll** i CI: ett eget skript går igenom hela det låsta beroendeträdet och faller på varje licens
-som inte står på listan (MIT, ISC, BSD-2/3-Clause, Apache-2.0, OFL-1.1, MPL-2.0, 0BSD, CC0-1.0, BlueOak-1.0.0,
-Unlicense). Skriptet skriver också `THIRD-PARTY-NOTICES`. Licenstexterna ligger i `se/LICENSES/`.
+Tailwind Labs sells ready-made templates under the name Tailwind Plus; they are not used. The condition is
+upheld by a **licence check** in CI: a script of our own goes through the whole locked dependency tree and
+fails on every licence that is not on the list (MIT, ISC, BSD-2/3-Clause, Apache-2.0, OFL-1.1, MPL-2.0, 0BSD,
+CC0-1.0, BlueOak-1.0.0, Unlicense). The script also writes `THIRD-PARTY-NOTICES`. The licence texts are in
+`se/LICENSES/`.
 
-### 5.2 Utseende och tillgänglighet
+### 5.2 Appearance and accessibility
 
-- Egna designtokens (CSS-variabler) för färg, typografi, avstånd och täthet. Bokföring är tabeller och
-  siffror: tätt men luftigt nog att läsa, tabellsiffror (`font-variant-numeric: tabular-nums`), belopp
-  högerställda.
-- Ljust och mörkt läge; systemets val är utgångsläget. Färgerna är par (`light-dark()`), och sidan följer
-  `color-scheme`; ett eget val ligger i `<meta name="color-scheme">` och sätts av ett litet skript i egen fil
-  före första målningen (inget inbäddat skript, för policyn i 3.1). Ingen klass sätts av skript, så sidan är
-  rätt även innan skripten har körts.
-- Inter, självhostad. Lucide-ikoner. Inga resurser hämtas från andra servrar.
-- WCAG 2.2 AA: kontrast, synligt fokus som inte skyms av klistrade rubriker, tryckytor minst 24 px,
-  `prefers-reduced-motion`, `forced-colors`. Varje vy kontrolleras med axe i testerna.
-- **Tangentbordet först.** Allt går att göra utan mus. Kommandopalett (Ctrl+K) för att gå till en vy eller
-  utföra en åtgärd, och en hjälpruta (Ctrl+/) med kortkommandona. Inga kortkommandon på en ensam tangent: en
-  sådan skulle slå till medan någon skriver eller talar till datorn.
-- **Provsidan** `/dev/components` visar varje komponent i båda teman och på båda språken. Den är underlaget
-  för Isaks granskning och för skärmbilderna.
+- Design tokens of our own (CSS variables) for colour, typography, spacing and density. Bookkeeping is tables
+  and figures: dense but airy enough to read, tabular figures (`font-variant-numeric: tabular-nums`), amounts
+  right-aligned.
+- Light and dark mode; the system's choice is the starting point. The colours are pairs (`light-dark()`), and
+  the page follows `color-scheme`; a choice of one's own is in `<meta name="color-scheme">` and is set by a
+  small script in a file of its own before the first paint (no inline script, because of the policy in 3.1).
+  No class is set by script, so the page is right even before the scripts have run.
+- Inter, self-hosted. Lucide icons. No resources are fetched from other servers.
+- WCAG 2.2 AA: contrast, visible focus that is not hidden by sticky headers, targets of at least 24 px,
+  `prefers-reduced-motion`, `forced-colors`. Every view is checked with axe in the tests.
+- **The keyboard first.** Everything can be done without a mouse. A command palette (Ctrl+K) to go to a view
+  or perform an action, and a help dialog (Ctrl+/) with the keyboard shortcuts. No shortcuts on a single key:
+  such a one would fire while someone is typing or speaking to the computer.
+- **The showcase page** `/dev/components` shows every component in both themes and in both languages. It is
+  the basis for Isak's review and for the screenshots.
 
-### 5.3 Som byggt (gren A2)
+### 5.3 As built (branch A2)
 
-| Del | Var |
+| Part | Where |
 |---|---|
-| Stomme | `se/web/`: SvelteKit 3.4, Svelte 5.60, Vite 8, Tailwind 4.3, TypeScript 6.0 (projektmallens val; `openapi-typescript` 7 anger TypeScript 5 som sitt krav men körs här med projektets), allt med exakta versioner i `package.json` |
-| Designsystem | `src/routes/layout.css` (tokens), 25 komponenter ur shadcn-svelte 1.8 (förinställningen "nova", tät) under `src/lib/components/ui/`, Inter, Lucide |
-| Språk, tema | `src/lib/i18n/` (`sv.ts`, `en.ts`), `src/lib/theme.svelte.ts`, `static/theme.js` |
-| Datalager, session | `src/lib/api/client.ts`, `src/lib/session.svelte.ts`, `src/lib/company.svelte.ts` |
-| Skal | `src/lib/components/app/`: sidofält, kommandopalett (Ctrl+K), tangentbordshjälp (Ctrl+/), meny för tema och språk, inloggningssida |
-| Vyer | `/` (vidare till företaget), `/c/[company]` (översikt), platshållare för kontoplan och verifikationer, `/dev/components` (provsidan) |
-| Byggmiljö | imagen `gnucash-future-web` (`util/se/containers/future-web/`: Node 24.21, Playwright 1.65 med Chromium), `util/se/web-env`, `util/se/web-preview` |
-| CI | jobben "GnuCash SE web client" och "GnuCash SE web client in a browser" i `se-ci.yml` |
+| Skeleton | `se/web/`: SvelteKit 3.4, Svelte 5.60, Vite 8, Tailwind 4.3, TypeScript 6.0 (the project template's choice; `openapi-typescript` 7 states TypeScript 5 as its requirement but is run here with the project's), all with exact versions in `package.json` |
+| Design system | `src/routes/layout.css` (tokens), 25 components from shadcn-svelte 1.8 (the preset "nova", dense) under `src/lib/components/ui/`, Inter, Lucide |
+| Languages, theme | `src/lib/i18n/` (`sv.ts`, `en.ts`), `src/lib/theme.svelte.ts`, `static/theme.js` |
+| Data layer, session | `src/lib/api/client.ts`, `src/lib/session.svelte.ts`, `src/lib/company.svelte.ts` |
+| Shell | `src/lib/components/app/`: sidebar, command palette (Ctrl+K), keyboard help (Ctrl+/), menu for theme and language, sign-in page |
+| Views | `/` (on to the company), `/c/[company]` (overview), placeholders for the chart of accounts and vouchers, `/dev/components` (the showcase page) |
+| Build environment | the image `gnucash-future-web` (`util/se/containers/future-web/`: Node 24.21, Playwright 1.65 with Chromium), `util/se/web-env`, `util/se/web-preview` |
+| CI | the jobs "GnuCash SE web client" and "GnuCash SE web client in a browser" in `se-ci.yml` |
 
-- **Det som kopierades in ändrades på fyra ställen:** fasta engelska texter ("Close", "Toggle Sidebar") tas ur
-  språkkatalogerna; sidofältet minns sitt läge i `localStorage` i stället för i en kaka (som annars skulle
-  skickas till servern); sidofältets innehållsyta är inte längre ett `<main>` (vyn är det); och
-  kommandopalettens namn ligger inne i dialogen. Biblioteket `mode-watcher` används inte; temat sköts enligt
-  5.2.
-- **Menyn för tema och språk stannar öppen** efter ett val, så att båda kan ställas in i ett svep.
-- **Innehållspolicyn i praktiken:** ett inbäddat skript (SvelteKits start) släpps in genom sin kontrollsumma,
-  och `style`-attribut tillåts (`style-src-attr 'unsafe-inline'`), eftersom komponenterna sätter mått och
-  lägen på elementen. Stilmallar och skript i övrigt bara från servern själv. Inga brott mot policyn i
-  testerna.
-- **Härdning i bokvärden som följde med:** API-anrop med `Sec-Fetch-Site` annat än `same-origin` eller `none`
-  nekas (403) innan någon inloggning prövas, vad de än gäller; statiska svar bär `X-Frame-Options: DENY` och
-  en `Permissions-Policy` som stänger av kamera, mikrofon, plats, betalning och USB.
-- **Licenskontrollen:** 291 paket i det låsta trädet, alla på listan (227 MIT, 24 Apache-2.0, 14 MPL-2.0,
-  10 ISC, 8 BSD-2-Clause, 3 BlueOak-1.0.0, 2 BSD-3-Clause, och ett vardera av OFL-1.1, Python-2.0, 0BSD och
-  "MIT OR CC0-1.0"). Ett paket, `svelte-toolbelt`, anger ingen licens i `package.json`; det levereras med
-  MIT-licensens text och är kontrollerat för hand. `THIRD-PARTY-NOTICES` och Inters licens följer med den
-  byggda klienten.
-- **Tester:** 83 enhetstester (bland annat att språken har samma texter och att varje felkod i serverns
-  källkod har en text på båda språken) och 11 tester i Chromium mot en riktig bokvärd: inloggning med
-  engångskod, utloggning, en session som servern inte längre känner, tangentbordet, tema och språk,
-  provsidan i fyra kombinationer. Varje test kontrolleras med axe (WCAG 2.2 AA) och faller på brott mot
-  innehållspolicyn.
-- **Inte gjort än:** utvecklingsserver med snabb omladdning (Vite) mot en bokvärd; i dag byggs klienten och
-  serveras av `gcse-server`.
+- **What was copied in was changed in four places:** fixed English texts ("Close", "Toggle Sidebar") are
+  taken from the language catalogues; the sidebar remembers its state in `localStorage` instead of in a
+  cookie (which would otherwise be sent to the server); the sidebar's content area is no longer a `<main>`
+  (the view is); and the command palette's name is inside the dialog. The library `mode-watcher` is not used;
+  the theme is handled according to 5.2.
+- **The menu for theme and language stays open** after a choice, so that both can be set in one go.
+- **The content policy in practice:** one inline script (SvelteKit's start) is let in through its hash, and
+  `style` attributes are allowed (`style-src-attr 'unsafe-inline'`), since the components set sizes and
+  positions on the elements. Style sheets and scripts otherwise only from the server itself. No violations of
+  the policy in the tests.
+- **Hardening in the book host that came along:** API calls with `Sec-Fetch-Site` other than `same-origin` or
+  `none` are refused (403) before any sign-in is tried, whatever they concern; static answers carry
+  `X-Frame-Options: DENY` and a `Permissions-Policy` that turns off camera, microphone, location, payment and
+  USB.
+- **The licence check:** 291 packages in the locked tree, all on the list (227 MIT, 24 Apache-2.0,
+  14 MPL-2.0, 10 ISC, 8 BSD-2-Clause, 3 BlueOak-1.0.0, 2 BSD-3-Clause, and one each of OFL-1.1, Python-2.0,
+  0BSD and "MIT OR CC0-1.0"). One package, `svelte-toolbelt`, states no licence in `package.json`; it is
+  delivered with the text of the MIT licence and has been checked by hand. `THIRD-PARTY-NOTICES` and Inter's
+  licence come along with the built client.
+- **Tests:** 83 unit tests (among other things that the languages have the same texts and that every error
+  code in the server's source code has a text in both languages) and 11 tests in Chromium against a real book
+  host: sign-in with a one-time code, sign-out, a session that the server no longer knows, the keyboard, theme
+  and language, the showcase page in four combinations. Every test is checked with axe (WCAG 2.2 AA) and
+  fails on violations of the content policy.
+- **Not done yet:** a development server with fast reloading (Vite) against a book host; today the client is
+  built and served by `gcse-server`.
 
-## 6. Vyer i 5a
+## 6. Views in 5a
 
-### 6.1 Skal
+### 6.1 Shell
 
-Sidofält med vyerna, företagets namn, språk och tema, vem som är inloggad, länk till källkoden (ur
-`GET /server`; AGPL, avsnitt 13). Läget "företaget läses in" (503 `company.loading`) visas med förlopp i
-stället för en tom sida, och "sessionen är slut" med hur man loggar in igen (`gcse open`).
+A sidebar with the views, the company's name, language and theme, who is signed in, a link to the source code
+(from `GET /server`; AGPL, section 13). The state "the company is being loaded" (503 `company.loading`) is
+shown with progress instead of an empty page, and "the session has ended" with how to sign in again
+(`gcse open`).
 
-### 6.2 Kontoplan
+### 6.2 Chart of accounts
 
-Lista med nummer, namn, typ, valuta och saldo; sök på nummer eller namn; lägg till, ändra, ta bort. Saldona
-hämtas ur saldobalansen (`GET …/reports/trial-balance`) och läggs ihop med kontolistan i klienten; inget nytt
-anrop behövs. Ett konto som används kan inte tas bort (409 `account.in-use`), och det sägs i klartext.
+A list with number, name, type, currency and balance; search by number or name; add, change, remove. The
+balances are fetched from the trial balance (`GET …/reports/trial-balance`) and put together with the list
+of accounts in the client; no new call is needed. An account that is in use cannot be removed (409
+`account.in-use`), and that is said in plain words.
 
-**Som byggt (gren B, `feat/web-accounts`).** Vyn `src/routes/c/[company]/accounts/+page.svelte`. Sökningen
-träffar ett nummer från dess början och ett namn var som helst. Dolda konton visas först när man ber om det.
-Formuläret ligger i en dialog med webbläsarens egna fält och listor; ett fel från servern fästs på fältet
-det gäller (`field`) och fältet får fokus. Valutan går bara att ange när kontot läggs upp. Ändring skickar
-bara det som ändrats, med `If-Match`; har någon annan hunnit före visas ett besked och det senaste läses in,
-och ingenting skrivs över. Den som saknar `accounts.write` ser kontoplanen utan knappar. Med vyn kom
-`src/lib/money.ts` (belopp som heltal i miljondelar; tolkning av svensk inmatning; formatering per språk),
-`src/lib/dates.ts` och `src/lib/api/errors.ts` (serverns fel som text på användarens språk).
+**As built (branch B, `feat/web-accounts`).** The view `src/routes/c/[company]/accounts/+page.svelte`. The
+search matches a number from its beginning and a name anywhere. Hidden accounts are shown only when asked
+for. The form is in a dialog with the browser's own fields and lists; an error from the server is attached to
+the field it concerns (`field`) and the field gets focus. The currency can be given only when the account is
+added. A change sends only what has changed, with `If-Match`; if someone else got there first a message is
+shown and the latest is loaded, and nothing is overwritten. Whoever lacks `accounts.write` sees the chart of
+accounts without buttons. With the view came `src/lib/money.ts` (amounts as integers in millionths; reading
+of Swedish input; formatting per language), `src/lib/dates.ts` and `src/lib/api/errors.ts` (the server's
+errors as text in the user's language).
 
-### 6.3 Verifikationer
+### 6.3 Vouchers
 
-En **verifikationslista** (senaste först, urval på datum, serie, bokförd eller inte, konto) och
-**registreringen**. De tre sätten att mata in delar en modell, `VoucherDraft`: tolkning, kontroll och
-omvandling till API:ts `NewVoucher` ligger där, och tabellen är en vy över den.
+A **list of vouchers** (the latest first, selection by date, series, posted or not, account) and **voucher
+entry**. The three ways of entering share one model, `VoucherDraft`: reading, checking and conversion to the
+API's `NewVoucher` are there, and the table is a view of it.
 
-**Tabellen**
+**The table**
 
-- Huvud: datum, serie, text. Rader: konto, benämning (visas, skrivs inte), debet, kredit, radtext.
-- En vanlig tabell med riktiga inmatningsfält, inte `role="grid"`: rutnätsmönstret har två lägen (flytta och
-  skriva), och här är varje cell alltid skrivbar. Varje fält namnges av kolumnrubriken och radens nummer.
-- Kontofältet är en combobox: skriv nummer eller del av namn; nummerträffar före namnträffar.
-- Tangenter:
+- Head: date, series, text. Lines: account, name (shown, not typed), debit, credit, line text.
+- An ordinary table with real input fields, not `role="grid"`: the grid pattern has two modes (moving and
+  typing), and here every cell is always editable. Every field is named by the column heading and the line's
+  number.
+- The account field is a combobox: type a number or part of a name; number matches before name matches.
+- Keys:
 
-  | Tangent | Gör |
+  | Key | Does |
   |---|---|
-  | Tab, Skift+Tab | Nästa och föregående fält, i ordning |
-  | Enter | Nästa fält; i en tom kontocell på sista raden: spara, om differensen är noll |
-  | Ctrl+Enter | Spara, varifrån som helst |
-  | Pil upp, pil ned | Samma kolumn i raden över eller under (när kontolistan är stängd) |
-  | `=` i ett beloppsfält | Fyller i det som återstår för att verifikationen ska balansera |
-  | Alt+Insert, Ctrl+Delete | Ny rad, ta bort raden |
+  | Tab, Shift+Tab | Next and previous field, in order |
+  | Enter | Next field; in an empty account cell on the last line: save, if the difference is zero |
+  | Ctrl+Enter | Save, from anywhere |
+  | Up arrow, down arrow | The same column in the line above or below (when the list of accounts is closed) |
+  | `=` in an amount field | Fills in what is left for the voucher to balance |
+  | Alt+Insert, Ctrl+Delete | New line, remove the line |
 
-- Differensen mellan debet och kredit visas hela tiden, och läses upp för skärmläsare när ett fält lämnas.
-- Klienten kontrollerar allt själv innan den skickar (servern rapporterar ett fel i taget); serverns fel
-  fästs på rätt cell genom `field` (`lines[2].amount`).
-- Ett datum i en låst period varnas för direkt, inte först vid sparning.
-- Efter sparning: ett besked, och en ny tom verifikation med samma datum och serie och markören i datumfältet.
-- Preliminära verifikationer kan ändras och tas bort (`If-Match`, 412 hanteras). Bokförda visas låsta, med
-  rättelse i 5b.
-- Belopp i annan valuta: kolumnen för kontots valuta visas när ett konto i annan valuta är valt, och
-  `foreign_amount` bevaras alltid vid redigering.
+- The difference between debit and credit is shown all the time, and is read out to screen readers when a
+  field is left.
+- The client checks everything itself before it sends (the server reports one error at a time); the server's
+  errors are attached to the right cell through `field` (`lines[2].amount`).
+- A date in a locked period is warned about at once, not only on saving.
+- After saving: a message, and a new empty voucher with the same date and series and the cursor in the date
+  field.
+- Unposted vouchers can be changed and removed (`If-Match`, 412 is handled). Posted ones are shown locked,
+  with correction in 5b.
+- Amounts in another currency: the column for the account's currency is shown when an account in another
+  currency is chosen, and `foreign_amount` is always preserved on editing.
 
-**Som byggt (gren C, `feat/web-vouchers`).**
+**As built (branch C, `feat/web-vouchers`).**
 
-| Del | Var |
+| Part | Where |
 |---|---|
-| Modellen | `src/lib/vouchers/draft.ts`: raderna håller det som skrivits, rätt eller fel; summor, differens, `=` (det som återstår), kontroll som säger allt som är fel på en gång, och omvandling till och från API:t med radnycklar, så att serverns `lines[2].amount` hamnar på rätt cell |
-| Kontofältet | `src/lib/components/app/account-combobox.svelte`: ARIA-combobox med lista. Fokus stannar i fältet; listan ritas överst (`popover`) så att tabellens ram inte skär av den |
-| Formuläret | `src/lib/components/app/voucher-editor.svelte`, använt av `…/vouchers/new` och `…/vouchers/[voucher]` |
-| Listan | `…/vouchers/+page.svelte`: senaste först (`order=desc`), 50 åt gången med "Visa fler", urval på datum, serie, status och konto |
-| Datum | `parseDateInput()` i `src/lib/dates.ts`: `15`, `15/1`, `0115`, `260115`, `+`, `-`, `+3` |
+| The model | `src/lib/vouchers/draft.ts`: the lines hold what has been typed, right or wrong; sums, difference, `=` (what is left), a check that says everything that is wrong at once, and conversion to and from the API with line keys, so that the server's `lines[2].amount` ends up on the right cell |
+| The account field | `src/lib/components/app/account-combobox.svelte`: ARIA combobox with a list. Focus stays in the field; the list is drawn on top (`popover`) so that the table's frame does not cut it off |
+| The form | `src/lib/components/app/voucher-editor.svelte`, used by `…/vouchers/new` and `…/vouchers/[voucher]` |
+| The list | `…/vouchers/+page.svelte`: the latest first (`order=desc`), 50 at a time with "Show more", selection by date, series, status and account |
+| Dates | `parseDateInput()` in `src/lib/dates.ts`: `15`, `15/1`, `0115`, `260115`, `+`, `-`, `+3` |
 
-- Kontofältet: en siffra eller en del av namnet öppnar listan; nummerträffar före namnträffar; Enter och Tab
-  tar det utpekade kontot; Alt+pil ned öppnar listan utan att något skrivits. När listan är stängd är pilarna
-  formulärets (raden över eller under). Ett exakt nummer, eller en enda träff, blir kontot när fältet lämnas.
-- Det finns alltid en tom rad sist att fortsätta i, och en verifikation har minst två rader.
-- Fel visas samlat överst (`role="alert"`) med radnummer, varje felaktigt fält är märkt (`aria-invalid`) och
-  pekar på sin text, och det första felaktiga fältet får fokus. Ett fel försvinner när fältet skrivs i.
-- Differensen syns hela tiden men läses upp först när ett beloppsfält lämnas.
-- Utkastet till en ny verifikation ligger i `sessionStorage` (`gcse-draft-<företag>`) tills det sparas eller
-  töms. Efter sparning börjar nästa med samma datum och serie, med datumet markerat.
-- En bokförd verifikation visas som den står, utan fält. En preliminär ändras (PUT med `If-Match`) eller tas
-  bort efter en fråga; har någon annan ändrat den sägs det, och ingenting skrivs över.
-- Tillägg i API:t: `order=asc|desc` på `GET …/vouchers` (`VoucherQuery.descending` i kommandolagret).
-- Två fel som testerna i webbläsare hittade under bygget: sidan läste in sig två gånger och tömde då det som
-  hunnit skrivas, och listan tappade ett urval som ändrades medan ett svar var på väg. Båda är rättade
-  (en inläsning; bara svaret på den senaste frågan visas).
+- The account field: a digit or a part of the name opens the list; number matches before name matches; Enter
+  and Tab take the account pointed at; Alt+Down arrow opens the list without anything having been typed. When
+  the list is closed the arrows are the form's (the line above or below). An exact number, or a single match,
+  becomes the account when the field is left.
+- There is always an empty line last to go on in, and a voucher has at least two lines.
+- Errors are shown together at the top (`role="alert"`) with line numbers, every faulty field is marked
+  (`aria-invalid`) and points at its text, and the first faulty field gets focus. An error disappears when
+  the field is typed in.
+- The difference is visible all the time but is read out only when an amount field is left.
+- The draft of a new voucher is in `sessionStorage` (`gcse-draft-<company>`) until it is saved or cleared.
+  After saving, the next one begins with the same date and series, with the date selected.
+- A posted voucher is shown as it stands, without fields. An unposted one is changed (PUT with `If-Match`) or
+  removed after a question; if someone else has changed it that is said, and nothing is overwritten.
+- Addition to the API: `order=asc|desc` on `GET …/vouchers` (`VoucherQuery.descending` in the command
+  layer).
+- Two faults that the tests in a browser found during the build: the page loaded itself twice and then
+  emptied what had been typed in the meantime, and the list lost a selection that was changed while an answer
+  was on its way. Both are fixed (one load; only the answer to the latest question is shown).
 
-**Snabbraden**
+**The quick line**
 
-En hel verifikation på en rad, i samma form som `gcse voucher add` med några tillägg:
+A whole voucher on one line, in the same form as `gcse voucher add` with a few additions:
 
 ```
 15 Hyra januari 5010:12000 1930:=
-[datum] [text …] KONTO:BELOPP[@UTLÄNDSKT] …
+[date] [text …] ACCOUNT:AMOUNT[@FOREIGN] …
 ```
 
-- Datumet är valfritt (annars det som står i huvudet) och tar kortformerna i 4.3.
-- Kolonet gör raderna entydiga mot texten. Positivt belopp är debet och negativt kredit; `=` är det som
-  återstår; `12000k` och `12000d` godtas som kredit och debet.
-- Raden tolkas i klienten medan man skriver och förhandsvisas i tabellen; Enter flyttar över den dit, och
-  ytterligare ett Enter sparar (eller Ctrl+Enter direkt).
+- The date is optional (otherwise the one in the head) and takes the short forms in 4.3.
+- The colon makes the lines unambiguous against the text. A positive amount is debit and a negative one
+  credit; `=` is what is left; `12000k` and `12000d` are accepted as credit and debit.
+- The line is read in the client while one types and is previewed in the table; Enter moves it over there,
+  and one more Enter saves (or Ctrl+Enter at once).
 
-**Som byggt (gren D, `feat/web-quick-line`).** Tolkningen ligger i `src/lib/vouchers/quick-line.ts` och
-fältet i `src/lib/components/app/quick-line.svelte`, överst på sidan för ny verifikation (fältet före datumet,
-Skift+Tab från start).
+**As built (branch D, `feat/web-quick-line`).** The reading is in `src/lib/vouchers/quick-line.ts` and the
+field in `src/lib/components/app/quick-line.svelte`, at the top of the page for a new voucher (the field
+before the date, Shift+Tab from the start).
 
-- En del som är ett kontonummer, ett kolon och ett belopp är en rad; allt annat är datum och text. Första
-  delen är datumet om den går att läsa som ett (annars behåller verifikationen tabellens datum).
-- Belopp: positivt är debet, negativt kredit; `k` (eller `c`) och `d` efter beloppet säger sidan och går före
-  tecknet; `=` är det som återstår, på högst en rad; efter `@` står beloppet i kontots valuta.
-- Det som inte går att tolka sägs del för del ("4711:100: kontot finns inte"), i förhandsvisningen medan man
-  skriver och högt (`role="alert"`) först när raden bes bli tagen. En rad med fel ändrar ingenting.
-- Enter lägger raden i tabellen och ställer fokus på spara-knappen, så att ett Enter till sparar. Ctrl+Enter
-  sparar direkt. Efter en sparning som kom från snabbraden börjar nästa verifikation där.
-- Nästa rad kan skrivas och skickas medan den förra verifikationen är på väg till servern: raden väntar då
-  i sitt fält tills tabellen är fri. (Rättat 2026-12-09: tidigare skrevs raden in i den förra verifikationens
-  tabell, sparningen hoppades över och raden försvann utan besked. Felet syntes först i CI, där servern är
-  långsam.) Sparades inte den förra verifikationen ligger raden kvar i fältet och inget skrivs över.
-- Anrop av mallar (`/hyra 12000`) kom med mallarna i gren E; se nedan.
+- A part that is an account number, a colon and an amount is a line; everything else is date and text. The
+  first part is the date if it can be read as one (otherwise the voucher keeps the table's date).
+- Amounts: positive is debit, negative credit; `k` (or `c`) and `d` after the amount say the side and take
+  precedence over the sign; `=` is what is left, on at most one line; after `@` comes the amount in the
+  account's currency.
+- What cannot be read is said part by part ("4711:100: there is no such account"), in the preview while one
+  types and aloud (`role="alert"`) only when the line is asked to be taken. A line with errors changes
+  nothing.
+- Enter puts the line in the table and sets focus on the save button, so that one more Enter saves.
+  Ctrl+Enter saves at once. After a save that came from the quick line the next voucher begins there.
+- The next line can be typed and sent while the previous voucher is on its way to the server: the line then
+  waits in its field until the table is free. (Fixed 2026-12-09: earlier the line was written into the
+  previous voucher's table, the save was skipped and the line disappeared without a message. The fault first
+  showed in CI, where the server is slow.) If the previous voucher was not saved the line stays in the field
+  and nothing is overwritten.
+- Invoking templates (`/hyra 12000`) came with the templates in branch E; see below.
 
-**Konteringsmallar**
+**Voucher templates**
 
-- En mall har namn, text, serie och rader. Varje rad har konto, sida (debet eller kredit), radtext och en
-  fördelning: fast belopp, procent av mallens belopp, eller "resten". Exakt en rad är "resten" och tar
-  avrundningen.
-- Används ur tabellen (välj mall, ange belopp) eller ur snabbraden: `/hyra 12000`.
-- Ny resurs `…/voucher-templates` (lista, skapa, hämta, ändra, ta bort; `ETag` och `If-Match`). Läsning för
-  alla roller, skrivning för administratör och redovisare.
-- Lagring: platta nycklar `se-template:<id>` i bokens data genom nya funktioner i SE-modulen, inom en
-  kommandotransaktion. Inställningsfunktionen (`gnc_se_book_set_setting`) duger inte: den för in hela värdet
-  i behandlingshistoriken vid varje ändring och tar högst 40 tecken i namnet. Tak: 200 mallar, 40 rader per
-  mall.
-- En malländring ger en kort händelse i behandlingshistoriken (mallens namn, inte innehållet). Ett konto som
-  en mall pekar på kan inte tas bort.
+- A template has a name, text, series and lines. Every line has an account, a side (debit or credit), a line
+  text and a share: a fixed amount, a percentage of the template's amount, or "the rest". Exactly one line is
+  "the rest" and takes the rounding.
+- Used from the table (choose a template, give an amount) or from the quick line: `/hyra 12000`.
+- New resource `…/voucher-templates` (list, create, get, change, remove; `ETag` and `If-Match`). Reading for
+  all roles, writing for administrator and accountant.
+- Storage: flat keys `se-template:<id>` in the book's data through new functions in the SE module, within a
+  command transaction. The settings function (`gnc_se_book_set_setting`) will not do: it enters the whole
+  value in the processing history on every change and takes at most 40 characters in the name. Limits: 200
+  templates, 40 lines per template.
+- A change of a template gives a short event in the processing history (the template's name, not the
+  content). An account that a template points at cannot be removed.
 
-**Som byggt (gren E, `feat/web-templates`).** Mallarna går genom alla lager.
+**As built (branch E, `feat/web-templates`).** The templates go through all layers.
 
-- **Motorn** (`libgnucash/se`): `gnc_se_book_get_templates/get_template/set_template/remove_template`. En
-  mall är en nyckel `se-template:<id>` på boken (id = 32 hexsiffror), med värdet
-  `<namnets längd>:<namn><innehåll>`, alltså en rad i SQL-backenden. Motorn tolkar inte innehållet; den
-  håller taken (200 mallar, 3 500 byte för namn och innehåll, inga styrtecken), ser till att två mallar inte
-  heter lika och för in "Konteringsmallen ”X” lades till / ändrades / togs bort" i behandlingshistoriken
-  (typ `settings`). En ändring som inte ändrar något ger ingen händelse.
-- **Kommandolagret** (`se/core`): `Company::templates()`, `voucher_template()`, `create_template()`,
-  `update_template()`, `delete_template()`. Innehållet lagras som text: `1;` (formatet), verifikationens
-  text, serien, och per rad konto, sida, fördelning, värde och radtext, med `|` emellan och `;` efter;
-  `%`, `;`, `|` och styrtecken i texterna skrivs som `%XX`. Kontroller: namn (högst 60 tecken, en rad, inga
-  blanksteg först eller sist, unikt oavsett skiftläge), serie, 2–40 rader, konton som finns och går att
-  bokföra på, precis en restrad, värde över noll (belopp med valutans decimaler, procent högst 1000).
-- **Avvikelse från planen:** ett konto som en mall använder nekas med den egna koden
-  `account.in-template` (inte `account.in-use`), så att klienten kan säga varför. Samma kod nekar att göra
-  ett sådant konto till rubrikkonto. Restraden har ingen sida: den hamnar där verifikationen går jämnt upp.
-- **API:t:** `/companies/{company}/voucher-templates` och `…/{template}` (fem anrop; API:t har därmed 40).
-  Läsning med `vouchers.read`, skrivning med den nya rättigheten `templates.write` (administratör och
-  redovisare). Listan kommer hel och i namnordning. `gcse template list|show|add|rm`, med rader skrivna
-  `KONTO:ANDEL`: `1930:-100% 2640:20% 5010:=`.
-- **Klienten:** beräkningen ligger i `src/lib/vouchers/templates.ts`. Procent räknas i heltal (miljondelar),
-  avrundas var för sig till valutans decimaler (en halv avrundas från noll, som servern gör), och restraden
-  tar det som blir över, så verifikationen balanserar alltid. Antalet decimaler tas ur webbläsarens
-  kännedom om valutan (`Intl.NumberFormat`).
-  - I registreringen: fälten Mall och Belopp att fördela under snabbraden (visas när det finns mallar).
-    Mallen läggs i tabellen först när den bes om (knappen eller Enter i beloppsfältet), aldrig bara av att
-    den väljs. Utan belopp kommer kontona utan belopp, att fylla i. Fokus hamnar på spara-knappen.
-  - På snabbraden: `[datum] [text …] /NAMN [BELOPP]`. Namnet är mallens, oavsett skiftläge, eller så mycket
-    av början som skiljer den från de andra. En text före snedstrecket ersätter mallens.
-  - Vyn Konteringsmallar (`/c/<företag>/templates`): lista med varje rads fördelning, och lägg till, ändra
-    och ta bort för den som har `templates.write`. Dialogen (`template-dialog.svelte`) säger allt som är fel
-    på en gång och ställer fokus i första felaktiga fältet; att välja "Resten" på en rad tar den från raden
-    som hade den. "Spara som mall" i registreringen öppnar samma dialog med verifikationens konton och
-    belopp, och sista raden som restrad.
-- **Fynd på vägen:** XML-lagringen namnger sin säkerhetskopia efter sekunden, så en tredje sparning inom
-  samma sekund misslyckas. Kommandolagret svalde det felet när ett företag stängdes; nu skrivs en varning i
-  loggen. (Syns bara i tester: bokvärden sparar inte så tätt, och servern använder SQL.)
+- **The engine** (`libgnucash/se`): `gnc_se_book_get_templates/get_template/set_template/remove_template`. A
+  template is one key `se-template:<id>` on the book (id = 32 hex digits), with the value
+  `<length of the name>:<name><content>`, that is, one row in the SQL backend. The engine does not interpret
+  the content; it keeps the limits (200 templates, 3,500 bytes for name and content, no control characters),
+  sees to it that two templates do not have the same name and enters "The voucher template “X” was added /
+  was changed / was removed" in the processing history (type `settings`). A change that changes nothing gives
+  no event.
+- **The command layer** (`se/core`): `Company::templates()`, `voucher_template()`, `create_template()`,
+  `update_template()`, `delete_template()`. The content is stored as text: `1;` (the format), the voucher's
+  text, the series, and per line account, side, share, value and line text, with `|` between and `;` after;
+  `%`, `;`, `|` and control characters in the texts are written as `%XX`. Checks: name (at most 60
+  characters, one line, no spaces first or last, unique regardless of case), series, 2–40 lines, accounts
+  that exist and can be posted to, exactly one rest line, value above zero (amounts with the currency's
+  decimals, percentages at most 1000).
+- **Deviation from the plan:** an account that a template uses is refused with the code of its own
+  `account.in-template` (not `account.in-use`), so that the client can say why. The same code refuses to make
+  such an account a heading account. The rest line has no side: it ends up where the voucher balances.
+- **The API:** `/companies/{company}/voucher-templates` and `…/{template}` (five calls; the API thereby has
+  40). Reading with `vouchers.read`, writing with the new permission `templates.write` (administrator and
+  accountant). The list comes whole and in order of name. `gcse template list|show|add|rm`, with lines written
+  `ACCOUNT:SHARE`: `1930:-100% 2640:20% 5010:=`.
+- **The client:** the calculation is in `src/lib/vouchers/templates.ts`. Percentages are counted in integers
+  (millionths), rounded each on its own to the currency's decimals (a half is rounded away from zero, as the
+  server does), and the rest line takes what is left over, so the voucher always balances. The number of
+  decimals is taken from the browser's knowledge of the currency (`Intl.NumberFormat`).
+  - In voucher entry: the fields Template and Amount to spread below the quick line (shown when there are
+    templates). The template is put in the table only when it is asked for (the button, or Enter in the
+    amount field), never merely by being chosen. Without an amount the accounts come without amounts, to be
+    filled in. Focus lands on the save button.
+  - On the quick line: `[date] [text …] /NAME [AMOUNT]`. The name is the template's, regardless of case, or
+    as much of its beginning as tells it apart from the others. A text before the slash replaces the
+    template's.
+  - The view Voucher templates (`/c/<company>/templates`): a list with every line's share, and add, change
+    and remove for whoever has `templates.write`. The dialog (`template-dialog.svelte`) says everything that
+    is wrong at once and sets focus in the first faulty field; choosing "The rest" on a line takes it from
+    the line that had it. "Save as template" in voucher entry opens the same dialog with the voucher's
+    accounts and amounts, and the last line as the rest line.
+- **Found along the way:** the XML storage names its backup after the second, so a third save within the same
+  second fails. The command layer swallowed that error when a company was closed; now a warning is written in
+  the log. (Shows only in tests: the book host does not save that often, and the server uses SQL.)
 
-### 6.4 Tillägg i API:t under 5a
+### 6.4 Additions to the API during 5a
 
-Bara tillägg inom v1; kontraktstestet utökas så att varje nytt anrop körs.
+Only additions within v1; the contract test is extended so that every new call is run.
 
-| Tillägg | Gren |
+| Addition | Branch |
 |---|---|
-| Sessionsanropen (3.2) | A1 |
-| `order=desc` på verifikationslistan (i dag bara stigande) | C |
-| Konteringsmallarna | E |
+| The session calls (3.2) | A1 |
+| `order=desc` on the list of vouchers (today ascending only) | C |
+| The voucher templates | E |
 
-Sökning på text, verifikationsnummer och belopp, och balans- och resultaträkning, hör till 5b.
+Search by text, voucher number and amount, and balance sheet and income statement, belong to 5b.
 
-## 7. 5b i korthet
+## 7. 5b in brief
 
-Rapporter (saldobalans, huvudbok, och nya anrop för balans- och resultaträkning), låsning med planen visad
-före, rättelse av bokförda verifikationer, behandlingshistoriken, räkenskapsår med bokslutsomföring, och
-inställningar (företagets uppgifter, serier). Planeras i en egen omgång när 5a är byggt och granskat.
+Reports (trial balance, general ledger, and new calls for balance sheet and income statement), locking with
+the plan shown beforehand, correction of posted vouchers, the processing history, fiscal years with the
+closing transfer, and settings (the company's details, series). Planned in a round of its own when 5a is
+built and reviewed.
 
-## 8. Test och byggmiljö
+## 8. Tests and build environment
 
-| Lager | Hur |
+| Layer | How |
 |---|---|
-| Bokvärdens session och statiska filer | `test-gcse-http` (utan nätverk): engångsbruk, utgången kod, fel `Origin`, saknat CSRF-huvud, kaka över Unix-socket, två inloggningssätt i ett anrop, sökvägar, cache och säkerhetshuvuden. `test-gcse-server` mot processen, och `test-gcse-contract` kör de nya anropen |
-| Klientens logik | Vitest: belopp, datum, snabbradens tolkning, `VoucherDraft`, datalagret, att språkkatalogerna är fullständiga |
-| Hela klienten | Playwright mot en riktig `gcse-server` med en färsk bok per testfil (sådd genom API:t): inloggning, kontoplan, registrering utan mus. Axe-kontroll per vy, ett test som faller på brott mot innehållspolicyn, skärmbilder i båda teman och på båda språken |
-| Licenser | Licenskontrollen (5.1) |
+| The book host's session and static files | `test-gcse-http` (without a network): single use, an expired code, the wrong `Origin`, a missing CSRF header, a cookie over the Unix socket, two ways of signing in in one call, paths, cache and security headers. `test-gcse-server` against the process, and `test-gcse-contract` runs the new calls |
+| The client's logic | Vitest: amounts, dates, the reading of the quick line, `VoucherDraft`, the data layer, that the language catalogues are complete |
+| The whole client | Playwright against a real `gcse-server` with a fresh book per test file (seeded through the API): sign-in, chart of accounts, voucher entry without a mouse. An axe check per view, a test that fails on violations of the content policy, screenshots in both themes and in both languages |
+| Licences | The licence check (5.1) |
 
-- **Byggmiljö:** imagen `gnucash-future-web` är byggimagen med Node och Playwrights Chromium; skriptet
-  `util/se/web-env` kör kommandon i den. Beroendena installeras med exakta, låsta versioner och utan
-  installationsskript (`npm ci --ignore-scripts`).
-- **CI:** jobben `web` (lint, typkontroll, Vitest, bygge, licenskontroll) och `web-e2e` (bygger bokvärden, kör
-  Playwright, sparar skärmbilderna) i `se-ci.yml`.
-- **Granskning:** `util/se/web-preview` startar en bokvärd med webbroten på en fast port på
-  utvecklingsserverns 127.0.0.1 och skriver ut adressen med engångskod. Den nås med
-  `ssh -L PORT:127.0.0.1:PORT …` med samma portnummer i båda ändar, eftersom bokvärden bara svarar på sin
-  egen adress.
+- **Build environment:** the image `gnucash-future-web` is the build image with Node and Playwright's
+  Chromium; the script `util/se/web-env` runs commands in it. The dependencies are installed with exact,
+  locked versions and without install scripts (`npm ci --ignore-scripts`).
+- **CI:** the jobs `web` (lint, type check, Vitest, build, licence check) and `web-e2e` (builds the book
+  host, runs Playwright, saves the screenshots) in `se-ci.yml`.
+- **Review:** `util/se/web-preview` starts a book host with the web root on a fixed port on the development
+  server's 127.0.0.1 and prints the address with a one-time code. It is reached with
+  `ssh -L PORT:127.0.0.1:PORT …` with the same port number at both ends, since the book host answers only on
+  its own address.
 
-## 9. Ordning
+## 9. Order
 
-| Gren | Innehåll |
+| Branch | Content |
 |---|---|
-| A1 `feat/web-session` | Den här skissen; statiska filer och webbläsarsession i bokvärden; `gcse open`; tillägg i API-beskrivningen; tester |
-| A2 `feat/web-foundation` | Webbimagen, stommen i `se/web/`, designsystemet med provsida, inloggningen, skalet, licenskontrollen, CI-jobben, `web-preview`. **Granskning av Isak** |
-| B `feat/web-accounts` | Kontoplanen |
-| C `feat/web-vouchers` | Registrering med tabell, verifikationslista, ändra och ta bort |
-| D `feat/web-quick-line` | Snabbraden |
-| E `feat/web-templates` | Konteringsmallarna genom alla lager |
-| 5b | Egen planering |
+| A1 `feat/web-session` | This design; static files and browser session in the book host; `gcse open`; additions to the API description; tests |
+| A2 `feat/web-foundation` | The web image, the skeleton in `se/web/`, the design system with the showcase page, the sign-in, the shell, the licence check, the CI jobs, `web-preview`. **Review by Isak** |
+| B `feat/web-accounts` | The chart of accounts |
+| C `feat/web-vouchers` | Entry with the table, list of vouchers, change and remove |
+| D `feat/web-quick-line` | The quick line |
+| E `feat/web-templates` | The voucher templates through all layers |
+| 5b | Planning of its own |
 
-## 10. Det som inte ingår, och risker
+## 10. What is not included, and risks
 
-- Konton, lösenord, flera företag och inloggningssida med användarnamn: gatewayen, steg 6.
-- Ändringsström, närvaro och konfliktvisning i klienten: steg 13. Paketering och eget fönster: steg 15.
-- Underlag, moms och fakturor: steg 7, 8 och 11.
-- **Verktygskedjan är ny** (SvelteKit 3, Vite 8, TypeScript 7, Tailwind 4) och oprövad här; den provas först
-  i A2, och versionerna låses.
-- **Säkerhetskod för hand** (session, CSRF, innehållspolicy): egen liten gren, negativa tester, ASAN.
-- **Omfånget:** snabbraden och mallarna gör 5a större; mallarna går genom motor, kommandolager, API och
-  klient.
-- **Utseendet** går inte att bedöma i en skiss; därför granskningen efter A2.
+- Accounts, passwords, several companies and a sign-in page with a user name: the gateway, step 6.
+- Change stream, presence and conflict display in the client: step 13. Packaging and a window of its own:
+  step 15.
+- Supporting documents, VAT and invoices: steps 7, 8 and 11.
+- **The toolchain is new** (SvelteKit 3, Vite 8, TypeScript 7, Tailwind 4) and untried here; it is tried
+  first in A2, and the versions are locked.
+- **Security code by hand** (session, CSRF, content policy): a small branch of its own, negative tests, ASAN.
+- **The scope:** the quick line and the templates make 5a larger; the templates go through engine, command
+  layer, API and client.
+- **The appearance** cannot be judged in a design document; hence the review after A2.
