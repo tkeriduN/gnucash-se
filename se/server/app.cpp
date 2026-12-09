@@ -26,13 +26,6 @@ namespace gcse::http
 
 /* --- Small things ----------------------------------------------------- */
 
-const std::string*
-Request::header (const std::string& name) const
-{
-    auto found {headers.find (name)};
-    return found == headers.end () ? nullptr : &found->second;
-}
-
 namespace
 {
 
@@ -68,32 +61,6 @@ fingerprint_of (const Request& request)
     return std::to_string (hash);
 }
 
-const char*
-reason (int status)
-{
-    switch (status)
-    {
-    case 200: return "OK";
-    case 201: return "Created";
-    case 204: return "No Content";
-    case 304: return "Not Modified";
-    case 400: return "Bad Request";
-    case 401: return "Unauthorized";
-    case 403: return "Forbidden";
-    case 404: return "Not Found";
-    case 405: return "Method Not Allowed";
-    case 409: return "Conflict";
-    case 412: return "Precondition Failed";
-    case 413: return "Content Too Large";
-    case 415: return "Unsupported Media Type";
-    case 422: return "Unprocessable Content";
-    case 428: return "Precondition Required";
-    case 431: return "Request Header Fields Too Large";
-    case 503: return "Service Unavailable";
-    default: return "Error";
-    }
-}
-
 Response
 json_response (int status, const json::value& value)
 {
@@ -124,97 +91,7 @@ etag_in (const std::string* header)
     return value;
 }
 
-struct RolePermissions
-{
-    Role role;
-    std::vector<Permission> permissions;
-};
-
-const std::vector<Permission> read_everything {
-    Permission::CompanyRead,     Permission::AccountsRead,
-    Permission::VouchersRead,    Permission::FiscalYearsRead,
-    Permission::ReportsRead,     Permission::EventsRead};
-
 } // namespace
-
-/* --- Roles and permissions -------------------------------------------- */
-
-std::optional<Role>
-parse_role (const std::string& name)
-{
-    for (auto role : {Role::Administrator, Role::Accountant, Role::Clerk,
-                      Role::Reader})
-        if (name == role_name (role))
-            return role;
-    return std::nullopt;
-}
-
-const char*
-role_name (Role role)
-{
-    switch (role)
-    {
-    case Role::Administrator: return "administrator";
-    case Role::Accountant: return "accountant";
-    case Role::Clerk: return "clerk";
-    case Role::Reader: return "reader";
-    }
-    return "reader";
-}
-
-const char*
-permission_name (Permission permission)
-{
-    switch (permission)
-    {
-    case Permission::None: return "";
-    case Permission::CompanyRead: return "company.read";
-    case Permission::CompanyWrite: return "company.write";
-    case Permission::AccountsRead: return "accounts.read";
-    case Permission::AccountsWrite: return "accounts.write";
-    case Permission::VouchersRead: return "vouchers.read";
-    case Permission::VouchersWrite: return "vouchers.write";
-    case Permission::TemplatesWrite: return "templates.write";
-    case Permission::PostingLock: return "posting.lock";
-    case Permission::PostingCorrect: return "posting.correct";
-    case Permission::FiscalYearsRead: return "fiscal-years.read";
-    case Permission::FiscalYearsWrite: return "fiscal-years.write";
-    case Permission::HistoryRead: return "history.read";
-    case Permission::BooksVerify: return "books.verify";
-    case Permission::ReportsRead: return "reports.read";
-    case Permission::EventsRead: return "events.read";
-    case Permission::Session: return "session";
-    }
-    return "";
-}
-
-bool
-role_has (Role role, Permission permission)
-{
-    if (permission == Permission::None || permission == Permission::Session)
-        return true;
-    if (std::find (read_everything.begin (), read_everything.end (),
-                   permission) != read_everything.end ())
-        return true;
-    switch (permission)
-    {
-    case Permission::VouchersWrite:
-        return role != Role::Reader;
-    case Permission::AccountsWrite:
-    case Permission::TemplatesWrite:
-    case Permission::PostingLock:
-    case Permission::PostingCorrect:
-    case Permission::FiscalYearsWrite:
-    case Permission::BooksVerify:
-        return role == Role::Administrator || role == Role::Accountant;
-    case Permission::HistoryRead:
-        return role != Role::Clerk;
-    case Permission::CompanyWrite:
-        return role == Role::Administrator;
-    default:
-        return false;
-    }
-}
 
 /* --- Problems --------------------------------------------------------- */
 
@@ -275,114 +152,10 @@ status_for (const gcse::Error& error)
 }
 
 Response
-problem (int status, const std::string& code, const std::string& detail,
-         const std::string& field, const std::string& request_id)
-{
-    json::object body {{"type", "about:blank"},
-                       {"title", reason (status)},
-                       {"status", status},
-                       {"code", code}};
-    if (!detail.empty ())
-        body["detail"] = detail;
-    if (!field.empty ())
-        body["field"] = field;
-    if (!request_id.empty ())
-        body["request_id"] = request_id;
-    Response response;
-    response.status = status;
-    response.headers.emplace_back ("Content-Type", "application/problem+json");
-    if (status == 503)
-        response.headers.emplace_back ("Retry-After", "1");
-    if (status == 401)
-        response.headers.emplace_back ("WWW-Authenticate", "Bearer");
-    response.body = json::serialize (body);
-    return response;
-}
-
-Response
 problem (const gcse::Error& error, const std::string& request_id)
 {
     return problem (status_for (error), error.code, error.message, error.field,
                     request_id);
-}
-
-void
-drop_body (Response& response)
-{
-    response.content_length = response.body.size ();
-    response.body.clear ();
-}
-
-void
-finish_response (Response& response, const std::string& request_id)
-{
-    /* Nothing of the books is kept by a browser or a go-between; the
-     * files of the web client say for themselves how long they hold. */
-    if (std::none_of (response.headers.begin (), response.headers.end (),
-                      [] (const auto& header)
-                      { return header.first == "Cache-Control"; }))
-        response.headers.emplace_back ("Cache-Control", "no-store");
-    response.headers.emplace_back ("X-Content-Type-Options", "nosniff");
-    /* No page of another site gets to read an answer, whatever it asks. */
-    response.headers.emplace_back ("Cross-Origin-Resource-Policy", "same-origin");
-    if (!request_id.empty ())
-        response.headers.emplace_back ("X-Request-Id", request_id);
-}
-
-/* --- Addresses -------------------------------------------------------- */
-
-std::optional<std::string>
-url_decode (const std::string& text)
-{
-    std::string decoded;
-    for (size_t i = 0; i < text.size (); ++i)
-    {
-        if (text[i] == '%')
-        {
-            if (i + 2 >= text.size ())
-                return std::nullopt;
-            auto digit {[] (char c) -> int
-                        {
-                            if (c >= '0' && c <= '9') return c - '0';
-                            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-                            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-                            return -1;
-                        }};
-            auto high {digit (text[i + 1])};
-            auto low {digit (text[i + 2])};
-            if (high < 0 || low < 0 || (high == 0 && low == 0))
-                return std::nullopt;
-            decoded += static_cast<char> (high * 16 + low);
-            i += 2;
-        }
-        else if (text[i] == '+')
-            decoded += ' ';
-        else
-            decoded += text[i];
-    }
-    return decoded;
-}
-
-std::optional<std::map<std::string, std::string>>
-parse_query (const std::string& query)
-{
-    std::map<std::string, std::string> result;
-    std::istringstream stream {query};
-    std::string pair;
-    while (std::getline (stream, pair, '&'))
-    {
-        if (pair.empty ())
-            continue;
-        auto equals {pair.find ('=')};
-        auto name {url_decode (pair.substr (0, equals))};
-        auto value {url_decode (equals == std::string::npos
-                                    ? ""
-                                    : pair.substr (equals + 1))};
-        if (!name || !value || name->empty ())
-            return std::nullopt;
-        result[*name] = *value;
-    }
-    return result;
 }
 
 /* --- The stream of events --------------------------------------------- */
@@ -1309,30 +1082,6 @@ is_json (const std::string* content_type)
     return content_type &&
         (*content_type == "application/json" ||
          content_type->rfind ("application/json;", 0) == 0);
-}
-
-bool
-valid_key (const std::string& key)
-{
-    return key.size () >= 8 && key.size () <= 128 &&
-        std::all_of (key.begin (), key.end (), [] (unsigned char c)
-                     {
-                         return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
-                                (c >= 'A' && c <= 'Z') || c == '.' || c == '_' ||
-                                c == '~' || c == '-';
-                     });
-}
-
-bool
-valid_request_id (const std::string& id)
-{
-    return !id.empty () && id.size () <= 64 &&
-        std::all_of (id.begin (), id.end (), [] (unsigned char c)
-                     {
-                         return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
-                                (c >= 'A' && c <= 'Z') || c == '.' || c == '_' ||
-                                c == '-';
-                     });
 }
 
 void

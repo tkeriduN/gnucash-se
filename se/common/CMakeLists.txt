@@ -1,9 +1,38 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 #
-# What the server and the command line client share.
+# What the programs of GnuCash SE share. Nothing here knows of the engine:
+# the gateway is built from it too (docs/design/11-gateway.md).
 
 add_library (gcse-json STATIC json.cpp)
 set_target_properties (gcse-json PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # Boost's own code is not held to this project's warnings.
 target_compile_options (gcse-json PRIVATE -w)
+
+# gcse-common: a request and an answer, the roles, secrets, the log, the
+# files of the web client and the transport (HTTP/1.1 with Boost.Beast over
+# TCP on the loopback and over a Unix socket).
+find_package (Threads REQUIRED)
+add_library (gcse-common STATIC
+  http-message.cpp
+  log.cpp
+  roles.cpp
+  secret.cpp
+  static.cpp
+  transport.cpp
+  http-message.hpp
+  log.hpp
+  roles.hpp
+  secret.hpp
+  static.hpp
+  transport.hpp
+)
+set_target_properties (gcse-common PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories (gcse-common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions (gcse-common PRIVATE
+  BOOST_JSON_NO_LIB # Boost.JSON is compiled in gcse-json, from its headers.
+  BOOST_ASIO_NO_DEPRECATED
+)
+target_link_libraries (gcse-common PUBLIC gcse-json Threads::Threads)
+
+add_subdirectory (test)

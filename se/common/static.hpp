@@ -9,6 +9,8 @@
 #ifndef GCSE_STATIC_HPP
 #define GCSE_STATIC_HPP
 
+#include "http-message.hpp"
+
 #include <expected>
 #include <map>
 #include <memory>
@@ -17,8 +19,6 @@
 
 namespace gcse::http
 {
-
-struct Response;
 
 class StaticFiles
 {

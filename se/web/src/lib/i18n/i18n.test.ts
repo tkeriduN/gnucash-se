@@ -48,7 +48,8 @@ function serverCodes(): string[] {
 		'../core/gcse-core.cpp',
 		'../server/app.cpp',
 		'../server/json-io.cpp',
-		'../server/server.cpp'
+		'../server/server.cpp',
+		'../common/transport.cpp'
 	];
 	const families = [
 		'request',

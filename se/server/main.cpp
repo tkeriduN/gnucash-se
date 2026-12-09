@@ -18,16 +18,18 @@
 #include "gcse-http.hpp"
 #include "json-io.hpp"
 #include "server.hpp"
-#include "static.hpp"
+
+#include <log.hpp>
+#include <secret.hpp>
+#include <static.hpp>
 
 #include <boost/json.hpp>
 #include <boost/program_options.hpp>
 
-#include <fcntl.h>
-#include <sys/random.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -65,6 +67,7 @@ const char* usage_text {
     "                     [--trust-headers] [--break-lock] [--web-root DIRECTORY]\n"
     "                     [--language sv] [--timezone Europe/Stockholm]\n"
     "  gcse-server routes [--json]\n"
+    "  gcse-server catalog [--json] [--data-dir DIRECTORY]\n"
     "\n"
     "Where the books are stored: the environment variable GCSE_STORAGE_URI,\n"
     "or --storage-uri-file FILE, or --storage URI for an address without a\n"
@@ -106,6 +109,16 @@ exit_for (const gcse::Error& error)
         error.code == "company.not-gnucash-se")
         return exit_storage;
     return exit_failed;
+}
+
+/* Why the program ends without having done what it was asked: a line
+ * of the log, for a person and for the program that started this one,
+ * and the code to end with. */
+int
+failed (const gcse::Error& error)
+{
+    log_line ({{"event", "error"}, {"code", error.code}, {"detail", error.message}});
+    return exit_for (error);
 }
 
 /* Whether the address carries a password: scheme://user:password@host. */
@@ -171,7 +184,16 @@ storage_uri (const po::variables_map& given)
         return uri;
     }
     if (auto uri {std::getenv ("GCSE_STORAGE_URI")}; uri && *uri)
-        return std::string {uri};
+    {
+        std::string address {uri};
+        /* The address may carry a password. Once it is read it is wiped
+         * from where the process was given it, which is what
+         * /proc/PID/environ shows, and is not passed on to anything
+         * this process starts. */
+        std::fill (uri, uri + address.size (), '\0');
+        ::unsetenv ("GCSE_STORAGE_URI");
+        return address;
+    }
     return std::unexpected ("Where the books are stored is not said.");
 }
 
@@ -226,6 +248,61 @@ routes (int argc, char** argv)
     return exit_ok;
 }
 
+/* --- catalog ---------------------------------------------------------- */
+
+json::object
+texts_json (const Texts& texts)
+{
+    json::object out;
+    for (const auto& [language, text] : texts)
+        out[language] = text;
+    return out;
+}
+
+/* What comes with the program as data, for a program that has none of
+ * the engine in it and so cannot read and check the files itself: the
+ * gateway asks once, when it starts. */
+int
+catalog (int argc, char** argv)
+{
+    po::options_description options;
+    options.add_options () ("json", "") ("data-dir", po::value<std::string> (), "");
+    std::string problem;
+    auto given {parse (argc, argv, options, problem)};
+    if (!given)
+        return wrong_use (problem);
+    auto loaded {load_catalog (*given)};
+    if (!loaded)
+        return failed ({"catalog.invalid", loaded.error (), ""});
+    const auto& all {**loaded};
+    if (given->count ("json"))
+    {
+        json::array charts;
+        for (const auto& chart : all.charts ())
+            charts.push_back (json::object {
+                {"id", chart.source.id},
+                {"title", texts_json (chart.title)},
+                {"description", texts_json (chart.description)},
+                {"report_layout", chart.source.report_layout}});
+        json::array layouts;
+        for (const auto& layout : all.layouts ())
+            layouts.push_back (json::object {{"id", layout.layout.id},
+                                             {"title", texts_json (layout.title)}});
+        std::cout << json::serialize (json::object {
+                         {"charts", std::move (charts)},
+                         {"layouts", std::move (layouts)}})
+                  << std::endl;
+        return exit_ok;
+    }
+    for (const auto& chart : all.charts ())
+        std::printf ("chart   %-18s %s\n", chart.source.id.c_str (),
+                     in_language (chart.title, "en").c_str ());
+    for (const auto& layout : all.layouts ())
+        std::printf ("layout  %-18s %s\n", layout.layout.id.c_str (),
+                     in_language (layout.title, "en").c_str ());
+    return exit_ok;
+}
+
 /* --- create ----------------------------------------------------------- */
 
 int
@@ -264,10 +341,7 @@ create (int argc, char** argv)
     {
         auto catalog {load_catalog (*given)};
         if (!catalog)
-        {
-            std::cerr << "gcse-server: " << catalog.error () << "\n";
-            return exit_failed;
-        }
+            return failed ({"catalog.invalid", catalog.error (), ""});
         auto wanted {(*given)["chart"].as<std::string> ()};
         auto chart {(*catalog)->chart (wanted)};
         if (!chart)
@@ -285,61 +359,18 @@ create (int argc, char** argv)
     auto ready {gcse::init_process (
         {company.language, (*given)["timezone"].as<std::string> ()})};
     if (!ready)
-    {
-        std::cerr << "gcse-server: " << ready.error ().code << ": "
-                  << ready.error ().message << "\n";
-        return exit_failed;
-    }
+        return failed (ready.error ());
     auto created {gcse::Company::create (*uri, company)};
     if (!created)
-    {
-        std::cerr << "gcse-server: " << created.error ().code << ": "
-                  << created.error ().message << "\n";
-        return exit_for (created.error ());
-    }
+        return failed (created.error ());
     auto info {(*created)->info ()};
     if (!info)
-    {
-        std::cerr << "gcse-server: " << info.error ().code << "\n";
-        return exit_failed;
-    }
+        return failed (info.error ());
     std::cout << json::serialize (to_json (*info)) << std::endl;
     return exit_ok;
 }
 
 /* --- serve ------------------------------------------------------------ */
-
-/* The token that a caller over TCP shows: 256 bits from the system. */
-std::string
-new_token ()
-{
-    unsigned char bytes[32];
-    if (::getrandom (bytes, sizeof bytes, 0) != static_cast<ssize_t> (sizeof bytes))
-        return "";
-    std::string token;
-    char pair[3];
-    for (auto byte : bytes)
-    {
-        std::snprintf (pair, sizeof pair, "%02x", byte);
-        token += pair;
-    }
-    return token;
-}
-
-/* A file that this user alone can read, from the moment it exists. */
-bool
-write_private (const std::string& path, const std::string& content)
-{
-    ::unlink (path.c_str ());
-    auto file {::open (path.c_str (),
-                       O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600)};
-    if (file < 0)
-        return false;
-    bool written {::fchmod (file, 0600) == 0 &&
-                  ::write (file, content.data (), content.size ()) ==
-                      static_cast<ssize_t> (content.size ())};
-    return (::close (file) == 0) && written;
-}
 
 struct RemoveAtExit
 {
@@ -398,10 +429,7 @@ serve (int argc, char** argv)
     config.language = option ("language");
     auto catalog {load_catalog (*given)};
     if (!catalog)
-    {
-        std::cerr << "gcse-server: " << catalog.error () << "\n";
-        return exit_failed;
-    }
+        return failed ({"catalog.invalid", catalog.error (), ""});
     config.catalog = *catalog;
     if (config.user.empty ())
         return wrong_use ("--user is empty.");
@@ -415,13 +443,7 @@ serve (int argc, char** argv)
     if (!uri)
         return wrong_use (uri.error ());
 
-    auto fail {[] (const gcse::Error& error)
-               {
-                   log_line ({{"event", "error"},
-                              {"code", error.code},
-                              {"detail", error.message}});
-                   return exit_for (error);
-               }};
+    auto fail {[] (const gcse::Error& error) { return failed (error); }};
     auto ready {gcse::init_process ({option ("language"), option ("timezone")})};
     if (!ready)
         return fail (ready.error ());
@@ -459,7 +481,8 @@ serve (int argc, char** argv)
         config.authority = *address;
     if (!config.trust_headers)
     {
-        config.token = new_token ();
+        /* 256 bits from the system. */
+        config.token = secret_hex (32);
         if (config.token.empty ())
             return fail ({"token.failed", "The system gave no random numbers.", ""});
     }
@@ -528,6 +551,8 @@ main (int argc, char** argv)
     /* The command is argv[0] of its own options. */
     if (command == "routes")
         return routes (argc - 1, argv + 1);
+    if (command == "catalog")
+        return catalog (argc - 1, argv + 1);
     if (command == "create")
         return create (argc - 1, argv + 1);
     if (command == "serve")

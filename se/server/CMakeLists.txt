@@ -5,18 +5,16 @@
 # Design: docs/design/08-bokvard-och-api.md.
 
 # gcse-http: everything but the sockets. A request in, a response out;
-# tested by calling it.
+# tested by calling it. What it shares with the gateway is in gcse-common.
 add_library (gcse-http STATIC
   app.cpp
   catalog.cpp
   json-io.cpp
   session.cpp
-  static.cpp
   catalog.hpp
   gcse-http.hpp
   json-io.hpp
   session.hpp
-  static.hpp
 )
 set_target_properties (gcse-http PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories (gcse-http PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -24,10 +22,10 @@ target_compile_definitions (gcse-http PRIVATE
   GCSE_VERSION="${PROJECT_VERSION}"
   BOOST_JSON_NO_LIB # Boost.JSON is compiled in gcse-json, from its headers.
 )
-target_link_libraries (gcse-http PUBLIC gcse-core gcse-json)
+target_link_libraries (gcse-http PUBLIC gcse-core gcse-common gcse-json)
 
-# gcse-server: the sockets, the threads and the program. Boost.Beast and
-# Boost.Asio are used from their headers.
+# gcse-server: the threads and the program. The transport is the one in
+# gcse-common.
 find_package (Threads REQUIRED)
 add_executable (gcse-server main.cpp server.cpp server.hpp)
 target_compile_definitions (gcse-server PRIVATE
@@ -39,7 +37,7 @@ target_compile_definitions (gcse-server PRIVATE
   BOOST_ASIO_NO_DEPRECATED
 )
 target_link_libraries (gcse-server PRIVATE
-  gcse-http gcse-core gcse-json gnc-engine PkgConfig::GLIB2
+  gcse-http gcse-core gcse-common gcse-json gnc-engine PkgConfig::GLIB2
   ${Boost_PROGRAM_OPTIONS_LIBRARY} Threads::Threads)
 add_dependencies (check gcse-server)
 

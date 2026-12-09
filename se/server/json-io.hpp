@@ -58,9 +58,6 @@ list_json (const std::vector<T>& items, const std::string& next = "")
     return object;
 }
 
-/** A point in time as RFC 3339 in UTC. */
-std::string rfc3339 (int64_t seconds);
-
 /* --- In --------------------------------------------------------------- */
 
 template <typename T> using Read = std::expected<T, gcse::Error>;

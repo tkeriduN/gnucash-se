@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+#include "http-message.hpp"
+
+#include <boost/json.hpp>
+
+#include <algorithm>
+#include <ctime>
+#include <sstream>
+
+namespace json = boost::json;
+
+namespace gcse::http
+{
+
+const std::string*
+Request::header (const std::string& name) const
+{
+    auto found {headers.find (name)};
+    return found == headers.end () ? nullptr : &found->second;
+}
+
+namespace
+{
+
+const char*
+reason (int status)
+{
+    switch (status)
+    {
+    case 200: return "OK";
+    case 201: return "Created";
+    case 204: return "No Content";
+    case 304: return "Not Modified";
+    case 400: return "Bad Request";
+    case 401: return "Unauthorized";
+    case 403: return "Forbidden";
+    case 404: return "Not Found";
+    case 405: return "Method Not Allowed";
+    case 409: return "Conflict";
+    case 412: return "Precondition Failed";
+    case 413: return "Content Too Large";
+    case 415: return "Unsupported Media Type";
+    case 417: return "Expectation Failed";
+    case 422: return "Unprocessable Content";
+    case 428: return "Precondition Required";
+    case 429: return "Too Many Requests";
+    case 431: return "Request Header Fields Too Large";
+    case 502: return "Bad Gateway";
+    case 503: return "Service Unavailable";
+    default: return "Error";
+    }
+}
+
+} // namespace
+
+Response
+problem (int status, const std::string& code, const std::string& detail,
+         const std::string& field, const std::string& request_id)
+{
+    json::object body {{"type", "about:blank"},
+                       {"title", reason (status)},
+                       {"status", status},
+                       {"code", code}};
+    if (!detail.empty ())
+        body["detail"] = detail;
+    if (!field.empty ())
+        body["field"] = field;
+    if (!request_id.empty ())
+        body["request_id"] = request_id;
+    Response response;
+    response.status = status;
+    response.headers.emplace_back ("Content-Type", "application/problem+json");
+    if (status == 503)
+        response.headers.emplace_back ("Retry-After", "1");
+    if (status == 401)
+        response.headers.emplace_back ("WWW-Authenticate", "Bearer");
+    response.body = json::serialize (body);
+    return response;
+}
+
+void
+drop_body (Response& response)
+{
+    response.content_length = response.body.size ();
+    response.body.clear ();
+}
+
+void
+finish_response (Response& response, const std::string& request_id)
+{
+    /* Nothing of the books is kept by a browser or a go-between; the
+     * files of the web client say for themselves how long they hold. */
+    if (std::none_of (response.headers.begin (), response.headers.end (),
+                      [] (const auto& header)
+                      { return header.first == "Cache-Control"; }))
+        response.headers.emplace_back ("Cache-Control", "no-store");
+    response.headers.emplace_back ("X-Content-Type-Options", "nosniff");
+    /* No page of another site gets to read an answer, whatever it asks. */
+    response.headers.emplace_back ("Cross-Origin-Resource-Policy", "same-origin");
+    if (!request_id.empty ())
+        response.headers.emplace_back ("X-Request-Id", request_id);
+}
+
+/* --- Addresses -------------------------------------------------------- */
+
+std::optional<std::string>
+url_decode (const std::string& text)
+{
+    std::string decoded;
+    for (size_t i = 0; i < text.size (); ++i)
+    {
+        if (text[i] == '%')
+        {
+            if (i + 2 >= text.size ())
+                return std::nullopt;
+            auto digit {[] (char c) -> int
+                        {
+                            if (c >= '0' && c <= '9') return c - '0';
+                            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+                            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+                            return -1;
+                        }};
+            auto high {digit (text[i + 1])};
+            auto low {digit (text[i + 2])};
+            if (high < 0 || low < 0 || (high == 0 && low == 0))
+                return std::nullopt;
+            decoded += static_cast<char> (high * 16 + low);
+            i += 2;
+        }
+        else if (text[i] == '+')
+            decoded += ' ';
+        else
+            decoded += text[i];
+    }
+    return decoded;
+}
+
+std::optional<std::map<std::string, std::string>>
+parse_query (const std::string& query)
+{
+    std::map<std::string, std::string> result;
+    std::istringstream stream {query};
+    std::string pair;
+    while (std::getline (stream, pair, '&'))
+    {
+        if (pair.empty ())
+            continue;
+        auto equals {pair.find ('=')};
+        auto name {url_decode (pair.substr (0, equals))};
+        auto value {url_decode (equals == std::string::npos
+                                    ? ""
+                                    : pair.substr (equals + 1))};
+        if (!name || !value || name->empty ())
+            return std::nullopt;
+        result[*name] = *value;
+    }
+    return result;
+}
+
+bool
+valid_key (const std::string& key)
+{
+    return key.size () >= 8 && key.size () <= 128 &&
+        std::all_of (key.begin (), key.end (), [] (unsigned char c)
+                     {
+                         return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+                                (c >= 'A' && c <= 'Z') || c == '.' || c == '_' ||
+                                c == '~' || c == '-';
+                     });
+}
+
+bool
+valid_request_id (const std::string& id)
+{
+    return !id.empty () && id.size () <= 64 &&
+        std::all_of (id.begin (), id.end (), [] (unsigned char c)
+                     {
+                         return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+                                (c >= 'A' && c <= 'Z') || c == '.' || c == '_' ||
+                                c == '-';
+                     });
+}
+
+std::string
+rfc3339 (int64_t seconds)
+{
+    auto time {static_cast<std::time_t> (seconds)};
+    std::tm parts {};
+    gmtime_r (&time, &parts);
+    char buffer[32];
+    std::strftime (buffer, sizeof buffer, "%Y-%m-%dT%H:%M:%SZ", &parts);
+    return buffer;
+}
+
+} // namespace gcse::http

@@ -2,8 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 /** @file server.hpp
- *  @brief The book host's sockets and threads: connections on a network
- *  thread, the company's work on the thread that calls run().
+ *  @brief The book host's threads: connections on a network thread, the
+ *  company's work on the thread that calls run(). The transport itself
+ *  is the one in se/common, shared with the gateway.
  *  Design: docs/design/08-bokvard-och-api.md, section 4.
  */
 
@@ -12,48 +13,23 @@
 
 #include "gcse-http.hpp"
 
-#include <boost/json.hpp>
+#include <log.hpp>
+#include <transport.hpp>
 
 #include <chrono>
-#include <cstdint>
 #include <expected>
 #include <memory>
-#include <optional>
 #include <string>
 
 namespace gcse::http
 {
 
-/** Where to listen: a Unix socket for the gateway, or TCP on the
- *  loopback for a book host on its own. */
-struct Listen
+/** What the transport takes, and what the book host adds to it. */
+struct Limits : TransportLimits
 {
-    bool unix_socket = false;
-    std::string path;     ///< The socket file.
-    uint16_t port = 0;    ///< On 127.0.0.1; 0 lets the system choose.
-};
-
-/** "unix:PATH" or "127.0.0.1:PORT"; nothing for anything else, among
- *  them every address that is not the loopback. */
-std::optional<Listen> parse_listen (const std::string& text);
-
-struct Limits
-{
-    size_t header = 16 * 1024;
-    size_t body = 1024 * 1024;
-    size_t connections = 256;
-    size_t streams = 64;        ///< Streams of events.
     int queue = 256;            ///< Requests waiting for the engine.
-    std::chrono::milliseconds read {30000};   ///< For a whole request.
-    std::chrono::milliseconds write {30000};
-    std::chrono::milliseconds heartbeat {25000};
-    std::chrono::milliseconds drain {10000};  ///< For what is under way at a stop.
-    bool log = true;            ///< A line of JSON per request on standard error.
+    std::chrono::milliseconds heartbeat {25000}; ///< On a stream of events.
 };
-
-/** A line of the log: the entry and the time, as JSON on standard
- *  error. Any thread. Never a body, a token or where the books are. */
-void log_event (boost::json::object entry);
 
 class Server
 {

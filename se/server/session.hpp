@@ -11,6 +11,8 @@
 #ifndef GCSE_SESSION_HPP
 #define GCSE_SESSION_HPP
 
+#include <secret.hpp>
+
 #include <chrono>
 #include <functional>
 #include <mutex>
@@ -20,15 +22,6 @@
 
 namespace gcse::http
 {
-
-/** Text of @a bytes random bytes from the system, as hexadecimal digits;
- *  empty if the system gives none. For secrets. */
-std::string secret_hex (size_t bytes);
-
-/** Compares all of both texts whatever they hold, so that how long it
- *  takes says nothing about where they differ. An empty @a expected is
- *  never the same as anything. */
-bool same_secret (const std::string& given, const std::string& expected);
 
 /** Codes and sessions, in memory. They are gone when the book host
  *  stops: a browser then shows a new code. Any thread. */

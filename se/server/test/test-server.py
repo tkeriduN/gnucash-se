@@ -699,6 +699,58 @@ class HowItStartsAndEnds(unittest.TestCase):
         host.start()
         self.assertEqual(host.get("").json["name"], "Provbolaget AB")
 
+    def test_what_goes_wrong_is_said_in_a_line_of_json(self):
+        # For the program that started this one: the gateway reads the line.
+        host = self.host
+        host.create()
+        code, out, error = host.run("create", "--name", "Ett annat")
+        self.assertEqual((code, out), (5, ""))
+        line = json.loads(error.strip().splitlines()[-1])
+        self.assertEqual(line["event"], "error")
+        self.assertRegex(line["code"], r"^storage\.")
+        self.assertTrue(line["detail"])
+        self.assertIn("time", line)
+
+    def test_the_catalog_is_told_to_a_program_that_cannot_read_it(self):
+        host = self.host
+        code, out, error = host.run("catalog", "--json", storage=False)
+        self.assertEqual(code, 0, error)
+        catalog = json.loads(out)
+        self.assertEqual(
+            [chart["id"] for chart in catalog["charts"]], ["bas-2026-ab-k2", "bas-2026-ef", "bas-2026"]
+        )
+        layouts = {layout["id"] for layout in catalog["layouts"]}
+        self.assertEqual(layouts, {"bas-2026", "by-type"})
+        for entry in catalog["charts"] + catalog["layouts"]:
+            # Every text in both languages: the reader chooses.
+            self.assertEqual(set(entry["title"]), {"sv", "en"}, entry)
+        for chart in catalog["charts"]:
+            self.assertIn(chart["report_layout"], layouts)
+            self.assertNotIn("file", chart)
+        # For people, a line each.
+        code, out, _ = host.run("catalog", storage=False)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(out.splitlines()), 5)
+        # Where there are no data files there is nothing, which is no error.
+        code, out, _ = host.run("catalog", "--json", "--data-dir", host.directory, storage=False)
+        self.assertEqual((code, json.loads(out)), (0, {"charts": [], "layouts": []}))
+        self.assertEqual(host.run("catalog", "--no-such-option", storage=False)[0], 2)
+
+    def test_where_the_books_are_is_wiped_from_the_environment(self):
+        # The address may carry the password of a database. Once read it
+        # is not to be found in what the system shows of the process.
+        host = self.host
+        host.create()
+        host.start()
+        with open(f"/proc/{host.process.pid}/environ", "rb") as file:
+            environment = file.read()
+        self.assertNotIn(host.storage.encode(), environment)
+        self.assertNotIn(b"book.gnucash", environment)
+        with open(f"/proc/{host.process.pid}/cmdline", "rb") as file:
+            self.assertNotIn(b"book.gnucash", file.read())
+        # It was read before it was wiped.
+        self.assertEqual(host.get("").status, 200)
+
     def test_create_with_a_chart_of_accounts(self):
         host = self.host
         # A chart that there is none of: said, with those that there are,
