@@ -20,6 +20,7 @@ Enter puts it in the table, Ctrl+Enter saves it at once.
 		draft = $bindable(),
 		context,
 		templates = [],
+		whenFree,
 		onapplied,
 		onsave
 	}: {
@@ -27,6 +28,10 @@ Enter puts it in the table, Ctrl+Enter saves it at once.
 		context: DraftContext;
 		/** The voucher templates that "/name amount" chooses among. */
 		templates?: readonly Template[];
+		/** Resolves when the table is free to take a line: at once, or when
+		 *  the voucher that is being saved has been. False if that voucher
+		 *  was not saved and is still in the table. */
+		whenFree?: () => Promise<boolean>;
 		/** The line is in the table: the voucher is there to look at. */
 		onapplied: () => void | Promise<void>;
 		/** The line is in the table and is to be saved as it is. */
@@ -47,18 +52,35 @@ Enter puts it in the table, Ctrl+Enter saves it at once.
 	const show = (amount: bigint) => formatAmount(amount, { language: i18n.language });
 	const problemText = (problem: QuickProblem) => q.problems[problem.code](problem.part);
 
+	/* A line that is waiting for the table to be free. */
+	let waiting = false;
+
 	async function onkeydown(event: KeyboardEvent) {
 		if (event.key !== 'Enter') return;
 		event.preventDefault();
-		if (!quick) return;
-		if (quick.problems.length > 0) {
+		if (waiting) return;
+		const saveAtOnce = event.ctrlKey || event.metaKey;
+		/* One voucher after another is typed faster than the server answers.
+		 * The voucher before this one may still be on its way: the line then
+		 * waits here, in its field, and is not written over that voucher in
+		 * the table (where it would be lost when the table is emptied). */
+		waiting = true;
+		try {
+			if (whenFree && !(await whenFree())) return;
+		} finally {
+			waiting = false;
+		}
+		// What the field holds now: it may have been typed on while waiting.
+		const line = quick;
+		if (!line) return;
+		if (line.problems.length > 0) {
 			refused = true;
 			return;
 		}
-		applyQuickLine(draft, quick);
+		applyQuickLine(draft, line);
 		text = '';
 		refused = false;
-		if (event.ctrlKey || event.metaKey) await onsave();
+		if (saveAtOnce) await onsave();
 		else await onapplied();
 	}
 </script>

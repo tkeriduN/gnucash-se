@@ -41,7 +41,9 @@ keyboard. What is being written is kept in the browser until it is saved.
 	let draft = $state<Draft>(emptyDraft(today(), ''));
 	let restored = $state(false);
 	/* What the form lets its owner do. */
-	let editor = $state<{ save: () => Promise<void>; focusSave: () => Promise<void> }>();
+	let editor = $state<{ save: () => Promise<boolean>; focusSave: () => Promise<void> }>();
+	/** The voucher that the quick line sent off and that is not answered yet. */
+	let onItsWay: Promise<boolean> | undefined;
 	let templates = $state<Template[]>([]);
 	let templateDialog = $state<{ openWith: (template: null, start: TemplateForm) => void }>();
 
@@ -158,9 +160,16 @@ keyboard. What is being written is kept in the browser until it is saved.
 				fromQuickLine = true;
 				return editor?.focusSave();
 			}}
-			onsave={() => {
+			whenFree={async () => (onItsWay ? await onItsWay : true)}
+			onsave={async () => {
 				fromQuickLine = true;
-				return editor?.save();
+				const sent = editor?.save() ?? Promise.resolve(false);
+				onItsWay = sent;
+				try {
+					await sent;
+				} finally {
+					if (onItsWay === sent) onItsWay = undefined;
+				}
 			}}
 		/>
 		{#if templates.length > 0}
