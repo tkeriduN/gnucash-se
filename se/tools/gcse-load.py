@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+"""Users at work on one company, through the API: how long they wait.
+
+    gcse-load.py --url http://127.0.0.1:8743 --company ID --keys FILE
+                 [--users 20] [--seconds 120] [--think 2.0] [--heavy]
+                 [--json FILE]
+
+Every simulated user is a process of its own, with a key of its own (one
+on each line of FILE), so that what is measured is the server and not this
+program. A user reads most of the time, writes now and then and asks for a
+report once in a while, with a pause between as a person has; --think 0 is
+no pause at all. With --heavy somebody else has the whole of the books
+verified and a month posted meanwhile.
+
+What is reported for each kind of request, and for all of them: how many,
+how many were refused, and the 50th, 95th and 99th percentile of
+
+  wait    from the request was sent until the answer had come, here;
+  queue   how long it waited for the engine (Server-Timing: queue);
+  engine  how long the engine took (Server-Timing: engine);
+  gateway all of the time in the gateway, the book host included.
+
+First a calibration: requests that never reach an engine (GET /health),
+which is what this machine and this program cost by themselves.
+
+Only Python's standard library. Design: docs/design/11-gateway.md,
+section 12, and docs/design/05-serverarkitektur.md, section 7.
+"""
+
+import argparse
+import http.client
+import json
+import multiprocessing
+import random
+import re
+import sys
+import time
+import urllib.parse
+import uuid
+
+# What a user does, and how often (of 100): 70 reads, 20 writes, 8 reports
+# and 2 looks at what posting a month would post.
+MIX = (
+    ("read: voucher list", 30),
+    ("read: one voucher", 30),
+    ("read: accounts", 10),
+    ("write: new voucher", 20),
+    ("report: trial balance", 4),
+    ("report: ledger of an account", 4),
+    ("plan: what posting would post", 2),
+)
+KINDS = [kind for kind, _ in MIX]
+TIMING = re.compile(r"(\w+);dur=([\d.]+)")
+
+
+class Caller:
+    """One user's connection to the server; opened anew when it is lost."""
+
+    def __init__(self, url, key):
+        parts = urllib.parse.urlsplit(url)
+        self.host, self.port = parts.hostname, parts.port
+        self.key = key
+        self.connection = None
+
+    def call(self, method, path, body=None, headers=None):
+        """(status, JSON or None, seconds, {name: milliseconds})."""
+        sent = {"Authorization": "Bearer " + self.key} if self.key else {}
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            sent["Content-Type"] = "application/json"
+        sent.update(headers or {})
+        for attempt in (1, 2):
+            if self.connection is None:
+                self.connection = http.client.HTTPConnection(self.host, self.port, timeout=300)
+            began = time.perf_counter()
+            try:
+                self.connection.request(method, "/api/v1" + path, body=data, headers=sent)
+                response = self.connection.getresponse()
+                raw = response.read()
+                spent = time.perf_counter() - began
+            except (OSError, http.client.HTTPException):
+                self.connection.close()
+                self.connection = None
+                if attempt == 2:
+                    return 0, None, time.perf_counter() - began, {}
+                continue
+            timing = {name: float(value) for name, value in TIMING.findall(response.getheader("Server-Timing", ""))}
+            if response.getheader("Connection", "").lower() == "close":
+                self.connection.close()
+                self.connection = None
+            parsed = None
+            if raw and "json" in response.getheader("Content-Type", ""):
+                parsed = json.loads(raw)
+            return response.status, parsed, spent, timing
+
+
+def user(number, arguments, results):
+    """One user at work until the time is up; the measurements go to @a results."""
+    caller = Caller(arguments.url, arguments.keys[number % len(arguments.keys)])
+    chance = random.Random(arguments.seed + number)
+    company = f"/companies/{arguments.company}"
+    measured = []
+
+    def call(kind, method, path, body=None, headers=None):
+        status, parsed, spent, timing = caller.call(method, company + path, body, headers)
+        if kind:
+            measured.append((kind, status, spent, timing.get("queue"), timing.get("engine"), timing.get("gateway")))
+        return status, parsed
+
+    # What a user has in front of them: the accounts, and where the books
+    # are open for new vouchers.
+    _, accounts = call(None, "GET", "/accounts")
+    _, lock = call(None, "GET", "/lock")
+    if not accounts or not lock:
+        results.put((number, measured, "the company could not be read"))
+        return
+    postable = [account["id"] for account in accounts["items"] if not account.get("placeholder")]
+    year, month, _ = (int(part) for part in lock["lock_date"].split("-"))
+    # The first month that is open; the one after it if somebody is about
+    # to post that month while the others work.
+    for _ in range(2 if arguments.heavy else 1):
+        month, year = (1, year + 1) if month == 12 else (month + 1, year)
+    seen = []
+
+    deadline = time.monotonic() + arguments.seconds
+    # The users do not all begin at once.
+    if arguments.think:
+        time.sleep(chance.uniform(0, arguments.think))
+    while time.monotonic() < deadline:
+        kind = chance.choices(KINDS, weights=[weight for _, weight in MIX])[0]
+        if kind == "read: voucher list":
+            status, page = call(kind, "GET", "/vouchers?limit=50&order=desc")
+            if status == 200:
+                seen = [voucher["id"] for voucher in page["items"]] or seen
+        elif kind == "read: one voucher":
+            if not seen:
+                continue
+            call(kind, "GET", f"/vouchers/{chance.choice(seen)}")
+        elif kind == "read: accounts":
+            call(kind, "GET", "/accounts")
+        elif kind == "write: new voucher":
+            debit, credit = chance.sample(postable, 2)
+            amount = f"{chance.randint(100, 5000000) / 100:.2f}"
+            call(kind, "POST", "/vouchers",
+                 {"date": f"{year}-{month:02}-{chance.randint(1, 28):02}", "text": f"Mätning {number}",
+                  "lines": [{"account": debit, "amount": amount}, {"account": credit, "amount": "-" + amount}]},
+                 {"Idempotency-Key": uuid.uuid4().hex})
+        elif kind == "report: trial balance":
+            call(kind, "GET", f"/reports/trial-balance?from={year}-01-01&to={year}-12-31")
+        elif kind == "report: ledger of an account":
+            call(kind, "GET", f"/reports/ledger?account={chance.choice(postable)}&from={year}-01-01&to={year}-12-31")
+        else:
+            call(kind, "GET", f"/lock/plan?date={year}-{month:02}-28")
+        if arguments.think:
+            time.sleep(chance.expovariate(1 / arguments.think))
+    results.put((number, measured, ""))
+
+
+def heavy(arguments, results):
+    """Somebody has the books verified and a month posted while the others
+    work."""
+    caller = Caller(arguments.url, arguments.keys[-1])
+    company = f"/companies/{arguments.company}"
+    measured = []
+    time.sleep(min(10, arguments.seconds / 4))
+    for kind, method, path in (("heavy: verify the books", "POST", "/verify"),
+                               ("heavy: post a month", None, None),
+                               ("heavy: verify the books", "POST", "/verify")):
+        body = None
+        if method is None:
+            _, lock, _, _ = caller.call("GET", company + "/lock")
+            year, month, _ = (int(part) for part in lock["lock_date"].split("-"))
+            month, year = (1, year + 1) if month == 12 else (month + 1, year)
+            date = f"{year}-{month:02}-28"
+            _, plan, _, _ = caller.call("GET", company + f"/lock/plan?date={date}")
+            method, path, body = "POST", "/lock", {"date": date, "plan_etag": plan["etag"]}
+        status, _, spent, timing = caller.call(method, company + path, body)
+        measured.append((kind, status, spent, timing.get("queue"), timing.get("engine"), timing.get("gateway")))
+    results.put((-1, measured, ""))
+
+
+def percentile(values, percent):
+    if not values:
+        return None
+    ordered = sorted(values)
+    return ordered[min(len(ordered) - 1, int(round(percent / 100 * (len(ordered) - 1))))]
+
+
+def summary(rows):
+    """What is said of a set of measurements: counts and percentiles, in ms."""
+    said = {"requests": len(rows), "refused": sum(1 for row in rows if not 200 <= row[1] < 300)}
+    for name, column, scale in (("wait", 2, 1000), ("queue", 3, 1), ("engine", 4, 1), ("gateway", 5, 1)):
+        values = [row[column] * scale for row in rows if row[column] is not None]
+        said[name] = {f"p{percent}": (round(percentile(values, percent), 2) if values else None)
+                      for percent in (50, 95, 99)}
+        said[name]["max"] = round(max(values), 2) if values else None
+    return said
+
+
+def calibrate(arguments):
+    caller = Caller(arguments.url, "")
+    rows = []
+    for _ in range(300):
+        status, _, spent, _ = caller.call("GET", "/health")
+        rows.append(("calibration", status, spent, None, None, None))
+    return summary(rows)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--url", required=True)
+    parser.add_argument("--company", required=True)
+    parser.add_argument("--keys", required=True, help="a file with a key to the API on each line")
+    parser.add_argument("--users", type=int, default=20)
+    parser.add_argument("--seconds", type=float, default=120)
+    parser.add_argument("--think", type=float, default=2.0, help="the mean pause between requests, in seconds")
+    parser.add_argument("--heavy", action="store_true")
+    parser.add_argument("--seed", type=int, default=20261209)
+    parser.add_argument("--json", help="write the result here as JSON too")
+    arguments = parser.parse_args()
+    with open(arguments.keys, encoding="utf-8") as file:
+        arguments.keys = [line.strip() for line in file if line.strip()]
+    if not arguments.keys:
+        parser.error("the file has no keys")
+
+    result = {"users": arguments.users, "seconds": arguments.seconds, "think": arguments.think,
+              "heavy": arguments.heavy, "calibration": calibrate(arguments)}
+    results = multiprocessing.Queue()
+    workers = [multiprocessing.Process(target=user, args=(number, arguments, results))
+               for number in range(arguments.users)]
+    if arguments.heavy:
+        workers.append(multiprocessing.Process(target=heavy, args=(arguments, results)))
+    began = time.monotonic()
+    for worker in workers:
+        worker.start()
+    rows, problems = [], []
+    for _ in workers:
+        _, measured, problem = results.get()
+        rows += measured
+        if problem:
+            problems.append(problem)
+    for worker in workers:
+        worker.join()
+    lasted = time.monotonic() - began
+
+    result["lasted"] = round(lasted, 1)
+    result["per_second"] = round(len(rows) / lasted, 1)
+    result["problems"] = problems
+    result["all"] = summary([row for row in rows if not row[0].startswith("heavy")])
+    result["kinds"] = {kind: summary([row for row in rows if row[0] == kind])
+                       for kind in sorted({row[0] for row in rows})}
+    if arguments.json:
+        with open(arguments.json, "w", encoding="utf-8") as file:
+            json.dump(result, file, indent=1, ensure_ascii=False)
+
+    def line(name, said):
+        def three(what):
+            return "/".join("-" if said[what][key] is None else f"{said[what][key]:.1f}"
+                            for key in ("p50", "p95", "p99"))
+        print(f"{name:34} {said['requests']:6} {said['refused']:4}   {three('wait'):>22} {three('queue'):>20} "
+              f"{three('engine'):>20}")
+
+    print(f"{arguments.users} users, {arguments.think} s mean pause, {lasted:.0f} s, "
+          f"{result['per_second']} requests a second" + (", with verification and posting meanwhile"
+                                                         if arguments.heavy else ""))
+    print(f"{'':34} {'number':>6} {'ref.':>4}   {'wait p50/95/99 ms':>22} {'queue p50/95/99 ms':>20} "
+          f"{'engine p50/95/99 ms':>20}")
+    line("calibration (no engine)", result["calibration"])
+    for kind, said in result["kinds"].items():
+        line(kind, said)
+    line("all but the heavy ones", result["all"])
+    for problem in problems:
+        print("problem:", problem, file=sys.stderr)
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
