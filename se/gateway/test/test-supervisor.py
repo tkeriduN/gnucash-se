@@ -1,0 +1,521 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+"""The gateway and its book hosts: started, watched, started again and
+stopped; and companies made and taken in.
+
+    test-supervisor.py PATH/TO/gcse-gateway PATH/TO/gcse-server
+
+Most of it is run against a program that stands in for the book host and
+ends the way each test asks (fake-book-host.py); the last part against the
+real one. Only Python's standard library.
+"""
+
+import fcntl
+import json
+import os
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "..", "server", "test"))
+from gateway import Gateway  # noqa: E402
+from bookhost import LANGUAGE, Answer, UnixConnection, psql  # noqa: E402
+
+BINARY = ""
+BOOK_HOST = ""
+FAKE = os.path.join(HERE, "fake-book-host.py")
+
+# What a book host is given of the gateway's environment, and no more.
+ALLOWED = {"PATH", "LANG", "LC_ALL", "LOCPATH", "TZ", "TZDIR", "LD_LIBRARY_PATH", "GNC_UNINSTALLED",
+           "GNC_BUILDDIR", "ASAN_OPTIONS", "LSAN_OPTIONS", "UBSAN_OPTIONS", "GCSE_STORAGE_URI"}
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    # A process that has ended and is not yet collected is not alive.
+    try:
+        with open(f"/proc/{pid}/stat") as file:
+            return file.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return False
+
+
+def wait_until(condition, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.05)
+    return condition()
+
+
+class WithTheStandIn(unittest.TestCase):
+    """The book host is a program that ends as the test asks."""
+
+    def setUp(self):
+        self.gateway = Gateway(BINARY)
+        self.addCleanup(self.gateway.close)
+        self.gateway.settings["server-binary"] = FAKE
+        self.gateway.book_hosts = {"first-backoff-ms": 50, "stop-timeout-ms": 3000, "start-timeout-ms": 20000}
+        self.gateway.write_config()
+        self.gateway.init()
+
+    def company(self, name="Provbolaget AB", plan=None):
+        company = self.gateway.json("company", "add", "--name", name)
+        if plan is not None:
+            with open(os.path.join(self.gateway.company_directory(company), "plan.json"), "w") as file:
+                json.dump(plan, file)
+        return company
+
+    def starts(self, company):
+        """Every time the company's book host was started with "serve"."""
+        path = os.path.join(self.gateway.company_directory(company), "starts.jsonl")
+        with open(path) as file:
+            return [start for start in map(json.loads, file) if start["arguments"][0] == "serve"]
+
+    def test_a_company_is_made_started_and_stopped_in_good_order(self):
+        gateway = self.gateway
+        company = self.company()
+        self.assertRegex(company["id"], r"^[0-9a-f]{32}$")
+        self.assertRegex(company["directory"], r"^[0-9a-f]{12}$")
+        self.assertEqual((company["storage"], company["state"], company["language"]), ("sqlite", "active", "sv"))
+        directory = gateway.company_directory(company)
+        self.assertEqual(os.stat(directory).st_mode & 0o777, 0o700)
+        self.assertEqual(gateway.json("company", "list")["items"], [company])
+
+        self.assertEqual(gateway.start(), {"event": "ready", "companies": 1})
+        gateway.wait_state(company["id"], "ready")
+        self.assertEqual(gateway.states(company["id"]), ["waiting", "starting", "ready"])
+        (start,) = self.starts(company)
+        arguments = start["arguments"]
+        self.assertEqual(arguments[:3], ["serve", "--listen", "unix:" + gateway.socket_of(company)])
+        self.assertIn("--trust-headers", arguments)
+        self.assertEqual(arguments[arguments.index("--language") + 1], "sv")
+        self.assertEqual(arguments[arguments.index("--timezone") + 1], "Europe/Stockholm")
+        # Stopped in good order the last time (it never ran): nothing to break.
+        self.assertNotIn("--break-lock", arguments)
+        # Where the books are is said in the environment, never as an argument.
+        self.assertEqual(start["environment"]["GCSE_STORAGE_URI"], f"sqlite3://{directory}/book.gnucash")
+        self.assertNotIn("book.gnucash", " ".join(arguments))
+        # Of the gateway's own environment it gets what it needs and no more.
+        self.assertLessEqual(set(start["environment"]), ALLOWED)
+        # The company's lock, and nothing else that the gateway has open:
+        # not the control database, not another company's lock.
+        self.assertTrue(start["descriptor_3"])
+        self.assertLessEqual(len(start["descriptors"]), 6, start["descriptors"])
+        self.assertEqual(os.stat(gateway.socket_of(company)).st_mode & 0o777, 0o600)
+
+        self.assertEqual(gateway.stop(), 0)
+        self.assertEqual(gateway.states(company["id"])[-2:], ["stopping", "stopped"])
+        self.assertFalse(alive(start["pid"]))
+        # Stopped in good order: the next start breaks nothing either.
+        gateway.start()
+        gateway.wait_state(company["id"], "ready")
+        self.assertNotIn("--break-lock", self.starts(company)[-1]["arguments"])
+        self.assertEqual(gateway.stop(), 0)
+
+    def test_one_that_ends_is_started_again_and_what_it_left_is_broken(self):
+        gateway = self.gateway
+        company = self.company(plan=[{"ready": True, "then_exit": 1}, {"ready": True}])
+        gateway.start()
+        first, _ = gateway.wait_state(company["id"], "ready")
+        gateway.wait_state(company["id"], "backoff", after=first)
+        gateway.wait_state(company["id"], "ready", after=first + 1)
+        starts = self.starts(company)
+        self.assertEqual(len(starts), 2)
+        self.assertNotIn("--break-lock", starts[0]["arguments"])
+        # It ended without releasing what it held: that is ours to break.
+        self.assertIn("--break-lock", starts[1]["arguments"])
+        self.assertEqual(gateway.stop(), 0)
+
+    def test_one_that_asks_to_be_started_again_is_at_once(self):
+        gateway = self.gateway
+        company = self.company(plan=[{"ready": True, "then_exit": 3}, {"ready": True}])
+        gateway.start()
+        first, _ = gateway.wait_state(company["id"], "ready")
+        gateway.wait_state(company["id"], "ready", after=first + 1)
+        starts = self.starts(company)
+        self.assertEqual(len(starts), 2)
+        # It stopped in good order: nothing of ours is left to break.
+        self.assertNotIn("--break-lock", starts[1]["arguments"])
+        self.assertEqual(gateway.stop(), 0)
+
+    def test_one_that_keeps_asking_to_be_started_again_is_given_up_on(self):
+        gateway = self.gateway
+        company = self.company(plan=[{"ready": True, "then_exit": 3, "after": 0.05}])
+        gateway.start()
+        _, entry = gateway.wait_state(company["id"], "failed", timeout=60)
+        self.assertEqual(entry["reason"], "host.reload-loop")
+        self.assertEqual(len(self.starts(company)), 6)
+        self.assertEqual(gateway.stop(), 0)
+
+    def test_what_another_try_cannot_put_right_is_not_tried_again(self):
+        gateway = self.gateway
+        expected = {}
+        for code, state, reason in ((4, "locked", "storage.locked"), (5, "failed", "storage.failed"),
+                                    (2, "failed", "host.usage"), (6, "failed", "host.listen")):
+            company = self.company(f"Bolag {code}", plan=[{"exit": code}])
+            expected[company["id"]] = (company, state, reason)
+        self.assertEqual(gateway.start()["companies"], 4)
+        for company, state, reason in expected.values():
+            _, entry = gateway.wait_state(company["id"], state)
+            self.assertEqual(entry["reason"], reason)
+        time.sleep(0.5)
+        for company, state, _ in expected.values():
+            self.assertEqual(len(self.starts(company)), 1, state)
+            self.assertEqual(gateway.states(company["id"])[-1], state)
+        # A lock that is someone else's is never broken by the gateway.
+        locked = next(company for company, state, _ in expected.values() if state == "locked")
+        self.assertNotIn("--break-lock", self.starts(locked)[0]["arguments"])
+        self.assertEqual(gateway.stop(), 0)
+
+    def test_one_that_never_gets_ready_is_given_up_on(self):
+        gateway = self.gateway
+        company = self.company(plan=[{"exit": 1}])
+        gateway.start()
+        _, entry = gateway.wait_state(company["id"], "failed", timeout=60)
+        self.assertEqual(entry["reason"], "host.failed")
+        self.assertEqual(len(self.starts(company)), 5)
+        self.assertEqual(gateway.states(company["id"]).count("backoff"), 4)
+        self.assertEqual(gateway.stop(), 0)
+
+    def test_one_that_hangs_is_stopped_and_tried_again(self):
+        gateway = self.gateway
+        gateway.book_hosts["start-timeout-ms"] = 400
+        gateway.write_config()
+        company = self.company(plan=[{"hang": True}, {"ready": True}])
+        gateway.start()
+        gateway.wait_for(lambda entry: entry.get("code") == "host.start-timeout")
+        gateway.wait_state(company["id"], "ready")
+        starts = self.starts(company)
+        self.assertEqual(len(starts), 2)
+        self.assertFalse(alive(starts[0]["pid"]))
+        self.assertEqual(gateway.stop(), 0)
+
+    def test_books_of_another_company_are_not_served(self):
+        gateway = self.gateway
+        company = self.company(plan=[{"ready": True, "company": "f" * 32}])
+        gateway.start()
+        _, entry = gateway.wait_state(company["id"], "failed")
+        self.assertEqual(entry["reason"], "company.mismatch")
+        self.assertNotIn("ready", gateway.states(company["id"]))
+        (start,) = self.starts(company)
+        self.assertTrue(wait_until(lambda: not alive(start["pid"])))
+        self.assertEqual(gateway.stop(), 0)
+
+    def test_one_that_does_not_stop_when_told_is_stopped(self):
+        gateway = self.gateway
+        gateway.book_hosts["stop-timeout-ms"] = 400
+        gateway.write_config()
+        company = self.company(plan=[{"ready": True, "deaf": True}, {"ready": True}])
+        gateway.start()
+        gateway.wait_state(company["id"], "ready")
+        began = time.monotonic()
+        self.assertEqual(gateway.stop(), 0)
+        self.assertLess(time.monotonic() - began, 5)
+        self.assertFalse(alive(self.starts(company)[0]["pid"]))
+        self.assertTrue(any(entry.get("event") == "book-host-ended" and entry.get("signal") == 9
+                            for entry in gateway.log))
+        # That was not in good order, and is remembered as such.
+        gateway.start()
+        gateway.wait_state(company["id"], "ready")
+        self.assertIn("--break-lock", self.starts(company)[1]["arguments"])
+        self.assertEqual(gateway.stop(), 0)
+
+    def test_the_book_hosts_end_with_the_gateway(self):
+        gateway = self.gateway
+        company = self.company()
+        gateway.start()
+        gateway.wait_state(company["id"], "ready")
+        pid = self.starts(company)[0]["pid"]
+        self.assertTrue(alive(pid))
+        gateway.kill()
+        self.assertTrue(wait_until(lambda: not alive(pid)), "the book host outlived the gateway")
+        # The gateway did not get to say that it was stopped in good order.
+        gateway.start()
+        gateway.wait_state(company["id"], "ready")
+        self.assertIn("--break-lock", self.starts(company)[1]["arguments"])
+        self.assertEqual(gateway.stop(), 0)
+
+    def test_a_book_host_that_was_left_behind_is_put_out(self):
+        gateway = self.gateway
+        company = self.company()
+        directory = gateway.company_directory(company)
+        # A book host of an earlier gateway that for some reason lives on:
+        # it holds the company's lock and listens on its socket.
+        lock = os.open(os.path.join(directory, "lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        orphan = subprocess.Popen(
+            [FAKE, "serve", "--listen", "unix:" + gateway.socket_of(company), "--trust-headers"],
+            env={**os.environ, "GCSE_STORAGE_URI": f"sqlite3://{directory}/book.gnucash"},
+            pass_fds=(lock,), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        self.addCleanup(orphan.kill)
+        self.addCleanup(orphan.stdout.close)
+        os.close(lock)
+        self.assertIn("ready", orphan.stdout.readline())
+
+        gateway.start()
+        _, entry = gateway.wait_for(lambda entry: entry.get("state") == "evicting")
+        self.assertEqual(entry["pid"], orphan.pid)
+        gateway.wait_state(company["id"], "ready")
+        self.assertEqual(orphan.wait(timeout=10), 0)
+        starts = self.starts(company)
+        self.assertEqual(len(starts), 2)
+        self.assertNotEqual(starts[1]["pid"], orphan.pid)
+        self.assertIn("--break-lock", starts[1]["arguments"])
+        self.assertEqual(gateway.stop(), 0)
+
+    def test_only_so_many_load_at_once(self):
+        gateway = self.gateway
+        companies = [self.company(f"Bolag {number}", plan=[{"ready": True, "delay": 0.4}])
+                     for number in range(5)]
+        gateway.start()
+        for company in companies:
+            gateway.wait_state(company["id"], "ready")
+        loading, most = set(), 0
+        for entry in gateway.log:
+            if entry.get("event") != "company":
+                continue
+            if entry["state"] == "starting":
+                loading.add(entry["company"])
+            elif entry["state"] != "waiting":
+                loading.discard(entry["company"])
+            most = max(most, len(loading))
+        self.assertEqual(most, 2)
+        self.assertEqual(gateway.stop(), 0)
+        for company in companies:
+            self.assertEqual(gateway.states(company["id"])[-1], "stopped")
+
+    def test_one_gateway_for_a_data_directory(self):
+        gateway = self.gateway
+        gateway.start()
+        code, out, error = gateway.run("serve")
+        self.assertEqual((code, out), (4, ""))
+        self.assertIn("gateway.running", error)
+        self.assertEqual(gateway.stop(), 0)
+        # When it has stopped, the directory is free again.
+        gateway.start()
+        self.assertEqual(gateway.stop(), 0)
+
+    def test_the_directories_are_still_nobody_elses(self):
+        gateway = self.gateway
+        os.chmod(os.path.join(gateway.data, "run"), 0o755)
+        code, out, error = gateway.run("serve")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("data-dir.open", error)
+        os.chmod(os.path.join(gateway.data, "run"), 0o700)
+        other = Gateway(BINARY)
+        self.addCleanup(other.close)
+        code, _, error = other.run("serve")
+        self.assertEqual(code, 1)
+        self.assertIn("gcse-gateway init", error)
+
+    def test_a_company_that_cannot_be_made_leaves_nothing_behind(self):
+        gateway = self.gateway
+        code, out, error = gateway.run("company", "add", "--name", "FAIL AB")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("storage.failed", error)
+        self.assertEqual(os.listdir(os.path.join(gateway.data, "companies")), [])
+        self.assertEqual(gateway.json("company", "list")["items"], [])
+        # Who is to be its administrator has to be someone.
+        code, _, error = gateway.run("company", "add", "--name", "X", "--administrator", "nobody")
+        self.assertEqual(code, 1)
+        self.assertIn("user.not-found", error)
+        self.assertEqual(os.listdir(os.path.join(gateway.data, "companies")), [])
+        for arguments in (("company",), ("company", "fly"), ("company", "add"), ("company", "adopt"),
+                          ("company", "adopt", "--file", "a", "--database", "b")):
+            self.assertEqual(gateway.run(*arguments)[0], 2, arguments)
+        for arguments in (("--language", "de"), ("--timezone", "../../etc/passwd"), ("--timezone", "/etc/localtime")):
+            code, _, error = gateway.run("company", "add", "--name", "X", *arguments)
+            self.assertEqual(code, 1, arguments)
+        self.assertEqual(os.listdir(os.path.join(gateway.data, "companies")), [])
+        gateway.json("user", "add", "anna")
+        made = gateway.json("company", "add", "--name", "Annas AB", "--administrator", "anna",
+                            "--organisation-number", "556000-0000")
+        self.assertEqual(made["organisation_number"], "556000-0000")
+
+
+class WithTheBookHost(unittest.TestCase):
+    """The book host is gcse-server."""
+
+    def setUp(self):
+        self.gateway = Gateway(BINARY)
+        self.addCleanup(self.gateway.close)
+        self.gateway.settings["server-binary"] = BOOK_HOST
+        self.gateway.book_hosts = {"first-backoff-ms": 100}
+        self.gateway.write_config()
+        self.gateway.init()
+
+    def call(self, company, method, path, body=None, role="administrator", user="anna"):
+        """A request to the company's book host, as the gateway will send them."""
+        connection = UnixConnection(self.gateway.socket_of(company))
+        try:
+            headers = {"X-GCSE-User": user, "X-GCSE-Role": role}
+            data = None
+            if body is not None:
+                data = json.dumps(body).encode()
+                headers["Content-Type"] = "application/json"
+                headers["Idempotency-Key"] = os.urandom(8).hex()
+            connection.request(method, f"/api/v1/companies/{company['id']}{path}", body=data, headers=headers)
+            response = connection.getresponse()
+            return Answer(response.status, response.getheaders(), response.read())
+        finally:
+            connection.close()
+
+    def pid_of(self, company):
+        """The process that listens on the company's socket."""
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock.connect(self.gateway.socket_of(company))
+            pid, _, _ = struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            return pid
+        finally:
+            sock.close()
+
+    def test_a_company_is_made_served_and_outlives_its_book_host(self):
+        gateway = self.gateway
+        company = gateway.json("company", "add", "--name", "Provbolaget AB", "--organisation-number", "556000-0000",
+                               "--language", LANGUAGE)
+        directory = gateway.company_directory(company)
+        self.assertEqual(os.stat(os.path.join(directory, "book.gnucash")).st_mode & 0o777, 0o600)
+        gateway.start()
+        _, ready = gateway.wait_state(company["id"], "ready", timeout=120)
+        self.assertGreaterEqual(ready["load_ms"], 0)
+
+        served = self.call(company, "GET", "")
+        self.assertEqual(served.status, 200, served)
+        self.assertEqual((served.json["id"], served.json["name"]), (company["id"], "Provbolaget AB"))
+        account = self.call(company, "POST", "/accounts", {"number": "1930", "name": "Företagskonto", "type": "bank"})
+        self.assertEqual(account.status, 201, account)
+        # The role that the gateway says is the one that the book host holds to.
+        refused = self.call(company, "POST", "/accounts", {"number": "1940", "name": "X", "type": "bank"},
+                            role="reader")
+        self.assertEqual(refused.status, 403)
+
+        # Where the books are is not to be read off the process.
+        pid = self.pid_of(company)
+        for name in ("environ", "cmdline"):
+            with open(f"/proc/{pid}/{name}", "rb") as file:
+                self.assertNotIn(b"book.gnucash", file.read(), name)
+
+        # The book host is killed: it is started again, breaks the lock it
+        # left, and what was entered is there.
+        mark = len(gateway.log)
+        os.kill(pid, signal.SIGKILL)
+        gateway.wait_state(company["id"], "backoff", after=mark)
+        gateway.wait_state(company["id"], "ready", timeout=120, after=mark)
+        self.assertNotEqual(self.pid_of(company), pid)
+        accounts = self.call(company, "GET", "/accounts", role="reader")
+        self.assertEqual([one["number"] for one in accounts.json["items"]], ["1930"])
+        # What the book host logs is passed on, with whose it is.
+        self.assertTrue(any(entry.get("event") == "request" and entry.get("company") == company["id"]
+                            and entry.get("user") == "anna" for entry in gateway.log))
+
+        self.assertEqual(gateway.stop(), 0)
+        self.assertFalse(os.path.exists(gateway.socket_of(company)))
+        # Stopped in good order, it starts again without anything to break.
+        gateway.start()
+        gateway.wait_state(company["id"], "ready", timeout=120)
+        self.assertEqual(self.call(company, "GET", "/accounts").status, 200)
+        self.assertEqual(gateway.stop(), 0)
+
+    def test_books_that_exist_are_taken_in(self):
+        gateway = self.gateway
+        book = os.path.join(gateway.directory, "old.gnucash")
+        made = subprocess.run(
+            [BOOK_HOST, "create", "--name", "Gamla bolaget AB", "--language", LANGUAGE],
+            env={**gateway.environment(), "GCSE_STORAGE_URI": "sqlite3://" + book},
+            capture_output=True, text=True, timeout=120)
+        self.assertEqual(made.returncode, 0, made.stderr)
+        original = json.loads(made.stdout)
+
+        company = gateway.json("company", "adopt", "--file", book, "--language", LANGUAGE)
+        self.assertEqual((company["id"], company["name"], company["storage"]),
+                         (original["id"], "Gamla bolaget AB", "sqlite"))
+        # A copy is what the gateway keeps; what it was given is as it was.
+        self.assertTrue(os.path.exists(book))
+        # The same company is not taken in twice.
+        code, _, error = gateway.run("company", "adopt", "--file", book, "--language", LANGUAGE)
+        self.assertEqual(code, 1)
+        self.assertIn("company.exists", error)
+        self.assertEqual(len(os.listdir(os.path.join(gateway.data, "companies"))), 1)
+        # What is no book is not taken in, and leaves nothing.
+        with open(os.path.join(gateway.directory, "text"), "w") as file:
+            file.write("no book\n")
+        for wrong in (os.path.join(gateway.directory, "text"), os.path.join(gateway.directory, "none")):
+            self.assertEqual(gateway.run("company", "adopt", "--file", wrong, "--language", LANGUAGE)[0], 1, wrong)
+        self.assertEqual(len(os.listdir(os.path.join(gateway.data, "companies"))), 1)
+        code, _, error = gateway.run("company", "adopt", "--database", "gcse_x")
+        self.assertEqual(code, 1)
+        self.assertIn("[postgres]", error)
+
+        gateway.start()
+        gateway.wait_state(company["id"], "ready", timeout=120)
+        self.assertEqual(self.call(company, "GET", "").json["name"], "Gamla bolaget AB")
+        self.assertEqual(gateway.stop(), 0)
+
+    @unittest.skipUnless(os.environ.get("GCSE_PG_URL"), "only where a PostgreSQL server is at hand")
+    def test_a_company_in_a_database_of_its_own(self):
+        gateway = self.gateway
+        # util/se/pg-env: the role gnc with the password gnc may make databases.
+        gateway.postgres = {"host": "127.0.0.1", "user": "gnc", "password": "gnc"}
+        gateway.write_config()
+        company = gateway.json("company", "add", "--name", "Databasbolaget AB", "--language", LANGUAGE)
+        database = "gcse_" + company["directory"]
+        self.addCleanup(psql, f"DROP DATABASE IF EXISTS {database} WITH (FORCE)")
+        self.assertEqual(company["storage"], "postgres")
+        # No book in the directory: only the company's lock will be there.
+        self.assertEqual(os.listdir(gateway.company_directory(company)), [])
+
+        gateway.start()
+        gateway.wait_state(company["id"], "ready", timeout=120)
+        self.assertEqual(self.call(company, "GET", "").json["name"], "Databasbolaget AB")
+        self.assertEqual(self.call(company, "POST", "/accounts",
+                                   {"number": "1930", "name": "Företagskonto", "type": "bank"}).status, 201)
+        pid = self.pid_of(company)
+        for name in ("environ", "cmdline"):
+            with open(f"/proc/{pid}/{name}", "rb") as file:
+                self.assertNotIn(b"postgres://", file.read(), name)
+        self.assertEqual(gateway.stop(), 0)
+        # The address of the database, which has the password in it, is in no log.
+        self.assertNotIn("postgres://", json.dumps(gateway.log))
+        self.assertNotIn(b"postgres://", gateway.stored())
+
+        # The same database can be taken in by another gateway, where it is.
+        other = Gateway(BINARY)
+        self.addCleanup(other.close)
+        other.settings["server-binary"] = BOOK_HOST
+        other.postgres = dict(gateway.postgres)
+        other.write_config()
+        other.init()
+        taken = other.json("company", "adopt", "--database", database, "--language", LANGUAGE)
+        self.assertEqual((taken["id"], taken["storage"]), (company["id"], "postgres"))
+        for wrong in ("no_such_database", "Robert'); DROP TABLE users;--"):
+            self.assertEqual(other.run("company", "adopt", "--database", wrong, "--language", LANGUAGE)[0], 1)
+
+        # A server that is not there is said to be so, without the password.
+        gateway.postgres = {"host": "127.0.0.1", "port": "1", "user": "gnc", "password": "ett-hemligt-ord"}
+        gateway.write_config()
+        code, out, error = gateway.run("company", "add", "--name", "X")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("storage.unreachable", error)
+        self.assertNotIn("ett-hemligt-ord", error)
+        self.assertEqual(len(os.listdir(os.path.join(gateway.data, "companies"))), 1)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 3:
+        sys.exit("usage: test-supervisor.py PATH/TO/gcse-gateway PATH/TO/gcse-server")
+    BINARY = sys.argv.pop(1)
+    BOOK_HOST = sys.argv.pop(1)
+    unittest.main(verbosity=2)

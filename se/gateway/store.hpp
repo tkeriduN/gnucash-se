@@ -105,6 +105,27 @@ struct AuditQuery
     int64_t before = 0;     ///< Only entries with a lower id; 0 from the latest.
 };
 
+/** A company in the register. Where its books are is a kind and a name:
+ *  the address is put together when its book host is started, so that
+ *  the password of a database is never kept here. */
+struct CompanyRecord
+{
+    std::string id;           ///< The id of the books, as the book host says it.
+    std::string slug;         ///< Its name on disk: directory, socket. Random.
+    std::string name;
+    std::string organisation_number;
+    std::string language;     ///< The book host runs in the company's language.
+    std::string timezone;
+    std::string storage_kind; ///< "sqlite" or "postgres".
+    std::string storage_name; ///< The file in the company's directory, or the database.
+    std::string state = "active"; ///< "active" or "disabled".
+    /** Whether its book host was stopped in good order the last time. */
+    bool clean_stop = true;
+    int64_t last_load_ms = 0; ///< How long it took to get ready; 0 if not known.
+    int64_t created_at = 0;
+    std::string created_by;
+};
+
 /** A user name that is taken: 3 to 64 of [a-z0-9._@-], beginning with a
  *  letter or a digit. It is the signature in the processing history of
  *  the books, so it is never changed and never given to someone else. */
@@ -177,6 +198,23 @@ public:
     Result<std::string> use_password_link (const std::string& token,
                                            const std::string& hash,
                                            const Actor& actor);
+
+    /* --- Companies ----------------------------------------------------- */
+
+    /** Enter a company whose books have been made. With @a key, a later
+     *  try to make a company with the same key finds this one. With
+     *  @a administrator, that user becomes its administrator. */
+    Result<CompanyRecord> add_company (const CompanyRecord& company,
+                                       const std::string& key,
+                                       const std::string& administrator,
+                                       const Actor& actor);
+    std::vector<CompanyRecord> companies () const;
+    std::optional<CompanyRecord> company (const std::string& id) const;
+    std::optional<CompanyRecord> company_by_key (const std::string& key) const;
+    /** Whether the company's book host is running (false) or was stopped
+     *  in good order (true). */
+    void set_clean_stop (const std::string& id, bool clean);
+    void set_load_time (const std::string& id, int64_t milliseconds);
 
     /* --- The log ------------------------------------------------------- */
 

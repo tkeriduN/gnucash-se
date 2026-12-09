@@ -3,6 +3,7 @@
 
 #include "commands.hpp"
 
+#include "companies.hpp"
 #include "config.hpp"
 #include "secrets.hpp"
 #include "store.hpp"
@@ -105,29 +106,6 @@ operator_of_the_server ()
     return {"cli:" + name, "cli", "", ""};
 }
 
-/* A directory that is this user's and nobody else's, made if it is not
- * there. One that others can get into is not taken: the sockets of the
- * book hosts and the companies' books are below it. */
-Result<void>
-private_directory (const std::string& path)
-{
-    if (::mkdir (path.c_str (), 0700) != 0 && errno != EEXIST)
-        return std::unexpected (Failure {
-            "data-dir.failed", path + " cannot be made: " + std::strerror (errno),
-            ""});
-    struct stat status {};
-    if (::lstat (path.c_str (), &status) != 0 || !S_ISDIR (status.st_mode))
-        return std::unexpected (
-            Failure {"data-dir.failed", path + " is not a directory.", ""});
-    if (status.st_uid != ::geteuid () || (status.st_mode & 0077) != 0)
-        return std::unexpected (Failure {
-            "data-dir.open",
-            path + " must belong to the user that the gateway runs as and be "
-                   "closed to everybody else (chmod 700).",
-            ""});
-    return {};
-}
-
 json::object
 user_json (const User& user)
 {
@@ -171,6 +149,28 @@ say_link (const Config& config, const User& user, const PasswordLink& link,
     return exit_ok;
 }
 
+json::object
+company_json (const CompanyRecord& company)
+{
+    json::object out {{"id", company.id},
+                      {"name", company.name},
+                      {"language", company.language},
+                      {"timezone", company.timezone},
+                      {"storage", company.storage_kind},
+                      {"directory", company.slug},
+                      {"state", company.state},
+                      {"created_at", gcse::http::rfc3339 (company.created_at)}};
+    if (!company.organisation_number.empty ())
+        out["organisation_number"] = company.organisation_number;
+    return out;
+}
+
+std::string
+text_option (const po::variables_map& given, const char* name)
+{
+    return given.count (name) ? given[name].as<std::string> () : std::string {};
+}
+
 std::optional<bool>
 yes_or_no (const po::variables_map& given, const char* name, std::string& problem)
 {
@@ -204,7 +204,7 @@ command_init (int argc, char** argv)
 
     for (const auto& directory :
          {config->data_dir, config->data_dir + "/companies", config->data_dir + "/run"})
-        if (auto made {private_directory (directory)}; !made)
+        if (auto made {private_directory (directory, true)}; !made)
             return failed (made.error ());
     auto store {Store::create (config->control_database (),
                                (*given)["organisation"].as<std::string> ())};
@@ -323,6 +323,99 @@ command_user (int argc, char** argv)
         return exit_ok;
     }
     return wrong_use ("There is no user " + action + ".");
+}
+
+int
+command_company (int argc, char** argv)
+{
+    po::options_description options;
+    options.add_options ()
+        ("action", po::value<std::string> (), "")
+        ("name", po::value<std::string> (), "")
+        ("organisation-number", po::value<std::string> (), "")
+        ("currency", po::value<std::string> ()->default_value ("SEK"), "")
+        ("fiscal-year-start", po::value<std::string> ()->default_value ("01-01"), "")
+        ("chart", po::value<std::string> (), "")
+        ("language", po::value<std::string> ()->default_value ("sv"), "")
+        ("timezone", po::value<std::string> ()->default_value ("Europe/Stockholm"), "")
+        ("administrator", po::value<std::string> (), "")
+        ("file", po::value<std::string> (), "")
+        ("database", po::value<std::string> (), "");
+    std::string problem;
+    auto given {parse (argc, argv, options, {"action"}, problem)};
+    if (!given)
+        return wrong_use (problem);
+    if (!given->count ("action"))
+        return wrong_use ("company add, company adopt or company list.");
+    auto action {(*given)["action"].as<std::string> ()};
+    if (action != "add" && action != "adopt" && action != "list")
+        return wrong_use ("There is no company " + action + ".");
+    bool as_json {given->count ("json") != 0};
+    if (action == "add" && !given->count ("name"))
+        return wrong_use ("The company needs a name: --name NAME.");
+    if (action == "adopt" && given->count ("file") == given->count ("database"))
+        return wrong_use ("company adopt takes the books from --file FILE or "
+                          "--database NAME.");
+    auto config {settings (*given)};
+    if (!config)
+        return failed (config.error ());
+    auto opened {Store::open (config->control_database ())};
+    if (!opened)
+        return failed (opened.error ());
+    auto& store {**opened};
+
+    if (action == "list")
+    {
+        auto all {store.companies ()};
+        if (as_json)
+        {
+            json::array items;
+            for (const auto& company : all)
+                items.push_back (company_json (company));
+            std::cout << json::serialize (json::object {{"items", items}}) << std::endl;
+            return exit_ok;
+        }
+        for (const auto& company : all)
+            std::printf ("%s  %-8s %-9s %s\n", company.id.c_str (),
+                         company.storage_kind.c_str (), company.state.c_str (),
+                         company.name.c_str ());
+        return exit_ok;
+    }
+
+    Result<CompanyRecord> made {std::unexpected (Failure {})};
+    if (action == "add")
+    {
+        NewCompany wanted;
+        wanted.name = text_option (*given, "name");
+        wanted.organisation_number = text_option (*given, "organisation-number");
+        wanted.currency = text_option (*given, "currency");
+        wanted.fiscal_year_start = text_option (*given, "fiscal-year-start");
+        wanted.chart = text_option (*given, "chart");
+        wanted.language = text_option (*given, "language");
+        wanted.timezone = text_option (*given, "timezone");
+        wanted.administrator = text_option (*given, "administrator");
+        made = create_company (*config, store, wanted, operator_of_the_server ());
+    }
+    else
+    {
+        ExistingCompany existing;
+        existing.file = text_option (*given, "file");
+        existing.database = text_option (*given, "database");
+        existing.language = text_option (*given, "language");
+        existing.timezone = text_option (*given, "timezone");
+        existing.administrator = text_option (*given, "administrator");
+        made = adopt_company (*config, store, existing, operator_of_the_server ());
+    }
+    if (!made)
+        return failed (made.error ());
+    if (as_json)
+        std::cout << json::serialize (company_json (*made)) << std::endl;
+    else
+        std::cout << (action == "add" ? "Made the company " : "Took in the company ")
+                  << made->name << " (" << made->id << ").\n"
+                  << "A gateway that is running starts its book host the next "
+                     "time it is started.\n";
+    return exit_ok;
 }
 
 } // namespace gcse::gateway

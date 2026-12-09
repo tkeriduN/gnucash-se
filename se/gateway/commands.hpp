@@ -21,6 +21,7 @@ enum Exit
     exit_ok = 0,
     exit_failed = 1,
     exit_usage = 2,
+    exit_locked = 4, /* Another gateway runs on the same data directory. */
 };
 
 /** "init": make the data directory and the control database. @a argv
@@ -29,6 +30,13 @@ int command_init (int argc, char** argv);
 
 /** "user add|link|set|list". */
 int command_user (int argc, char** argv);
+
+/** "company add|adopt|list": make a company, or take one in whose books
+ *  exist. */
+int command_company (int argc, char** argv);
+
+/** "serve": run the gateway until it is told to stop (serve.cpp). */
+int command_serve (int argc, char** argv);
 
 } // namespace gcse::gateway
 

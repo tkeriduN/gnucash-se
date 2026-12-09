@@ -49,6 +49,17 @@ struct Config
     };
     std::optional<Postgres> postgres;
 
+    /** How the book hosts are run ([book-hosts]); times in milliseconds.
+     *  What is given here is right for a server; tests wait less. */
+    struct BookHosts
+    {
+        int loading_at_once = 2;
+        int start_timeout = 120000;
+        int stop_timeout = 20000;
+        int first_backoff = 1000;
+    };
+    BookHosts book_hosts;
+
     std::string control_database () const { return data_dir + "/control.sqlite"; }
     /** Whether the public address is one that cookies are marked Secure
      *  for. */
@@ -59,6 +70,12 @@ struct Config
  *  readable by others than its owner, has a setting that is not known,
  *  or lacks one that is needed. */
 Result<Config> load_config (const std::string& path);
+
+/** A directory that is this user's and nobody else's: the control
+ *  database, the companies' books and the sockets of their book hosts
+ *  are below it. With @a make it is made if it is not there. Refused if
+ *  it is someone else's, or others can get into it. */
+Result<void> private_directory (const std::string& path, bool make);
 
 /** Whether @a url is an address without a path that a browser can be
  *  sent to: https anywhere, http on this machine, and http elsewhere

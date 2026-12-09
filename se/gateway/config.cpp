@@ -7,6 +7,8 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
+#include <cstring>
 #include <fstream>
 
 namespace gcse::gateway
@@ -88,6 +90,29 @@ valid_public_url (const std::string& url, bool allow_insecure)
     return allow_insecure || host == "127.0.0.1" || host == "localhost";
 }
 
+Result<void>
+private_directory (const std::string& path, bool make)
+{
+    if (make && ::mkdir (path.c_str (), 0700) != 0 && errno != EEXIST)
+        return std::unexpected (Failure {
+            "data-dir.failed", path + " cannot be made: " + std::strerror (errno),
+            ""});
+    struct stat status {};
+    if (::lstat (path.c_str (), &status) != 0 || !S_ISDIR (status.st_mode))
+        return std::unexpected (Failure {
+            "data-dir.failed",
+            path + " is not a directory" +
+                (make ? "." : ". Has \"gcse-gateway init\" been run?"),
+            ""});
+    if (status.st_uid != ::geteuid () || (status.st_mode & 0077) != 0)
+        return std::unexpected (Failure {
+            "data-dir.open",
+            path + " must belong to the user that the gateway runs as and be "
+                   "closed to everybody else (chmod 700).",
+            ""});
+    return {};
+}
+
 Result<Config>
 load_config (const std::string& path)
 {
@@ -118,10 +143,11 @@ load_config (const std::string& path)
             continue;
         if (line.front () == '[')
         {
-            if (line != "[postgres]")
+            if (line == "[postgres]")
+                has_postgres = true;
+            else if (line != "[book-hosts]")
                 return std::unexpected (wrong (path, number, "there is no section " + line));
-            section = "postgres";
-            has_postgres = true;
+            section = line.substr (1, line.size () - 2);
             continue;
         }
         auto equals {line.find ('=')};
@@ -162,6 +188,25 @@ load_config (const std::string& path)
                 std::stoi (value) < 1 || std::stoi (value) > 65535)
                 return std::unexpected (wrong (path, number, "the port is a number from 1 to 65535"));
             postgres.port = std::stoi (value);
+        }
+        else if (full == "book-hosts.loading-at-once" ||
+                 full == "book-hosts.start-timeout-ms" ||
+                 full == "book-hosts.stop-timeout-ms" ||
+                 full == "book-hosts.first-backoff-ms")
+        {
+            if (value.size () > 7 ||
+                value.find_first_not_of ("0123456789") != std::string::npos ||
+                std::stoi (value) < 1)
+                return std::unexpected (wrong (path, number, name + " is a number, at least 1"));
+            auto amount {std::stoi (value)};
+            if (full == "book-hosts.loading-at-once")
+                config.book_hosts.loading_at_once = amount;
+            else if (full == "book-hosts.start-timeout-ms")
+                config.book_hosts.start_timeout = amount;
+            else if (full == "book-hosts.stop-timeout-ms")
+                config.book_hosts.stop_timeout = amount;
+            else
+                config.book_hosts.first_backoff = amount;
         }
         else
             return std::unexpected (wrong (path, number, "there is no setting " + full));

@@ -23,6 +23,17 @@ if (Python3_Interpreter_FOUND)
   set_tests_properties (test-gcse-gateway-commands PROPERTIES
     ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
     TIMEOUT 600)
+
+  # The gateway and its book hosts: against a program that ends as each
+  # test asks, and against gcse-server.
+  if (WITH_SQL)
+    add_test (NAME test-gcse-gateway-supervisor
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-supervisor.py
+              $<TARGET_FILE:gcse-gateway> $<TARGET_FILE:gcse-server>)
+    set_tests_properties (test-gcse-gateway-supervisor PROPERTIES
+      ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
+      TIMEOUT 600)
+  endif()
 endif()
 
 # The control database and the secrets, by calling them.
