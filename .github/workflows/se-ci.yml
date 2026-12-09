@@ -29,6 +29,8 @@ jobs:
             git diff --stat "$base" HEAD -- gnucash/
             exit 1
           fi
+      - name: The documents that are pointed at exist
+        run: util/se/check-doc-links
   gtk_canary:
     # On a branch that merges upstream, build everything the way upstream does,
     # to see that what was merged still builds and passes upstream's own tests.
