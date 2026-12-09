@@ -359,6 +359,10 @@ Skift+Tab från start).
   skriver och högt (`role="alert"`) först när raden bes bli tagen. En rad med fel ändrar ingenting.
 - Enter lägger raden i tabellen och ställer fokus på spara-knappen, så att ett Enter till sparar. Ctrl+Enter
   sparar direkt. Efter en sparning som kom från snabbraden börjar nästa verifikation där.
+- Nästa rad kan skrivas och skickas medan den förra verifikationen är på väg till servern: raden väntar då
+  i sitt fält tills tabellen är fri. (Rättat 2026-12-09: tidigare skrevs raden in i den förra verifikationens
+  tabell, sparningen hoppades över och raden försvann utan besked. Felet syntes först i CI, där servern är
+  långsam.) Sparades inte den förra verifikationen ligger raden kvar i fältet och inget skrivs över.
 - Anrop av mallar (`/hyra 12000`) kom med mallarna i gren E; se nedan.
 
 **Konteringsmallar**

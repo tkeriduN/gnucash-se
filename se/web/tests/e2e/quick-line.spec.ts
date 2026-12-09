@@ -110,6 +110,54 @@ test('a voucher is typed on one line, looked at, and saved', async ({ signedIn: 
 	]);
 });
 
+test('the next line is typed while the one before is still being saved', async ({
+	signedIn: page,
+	host
+}) => {
+	await openNew(page, host);
+	await page.keyboard.press('Shift+Tab');
+	const quick = page.getByLabel('Snabbrad');
+	await expect(quick).toBeFocused();
+	const before = (await vouchersOf(host)).length;
+
+	// A server that takes its time over every new voucher.
+	await page.route('**/vouchers', async (route) => {
+		if (route.request().method() === 'POST')
+			await new Promise((resolve) => setTimeout(resolve, 600));
+		await route.continue();
+	});
+
+	// Three vouchers, typed and sent without waiting for any answer.
+	await page.keyboard.type('17 Porto 5010:120 1930:=');
+	await page.keyboard.press('Control+Enter');
+	await page.keyboard.type('18 Kaffe 5010:85 1930:=');
+	await page.keyboard.press('Control+Enter');
+	// The line waits in its field while the first is on its way,
+	await expect(quick).toHaveValue('18 Kaffe 5010:85 1930:=');
+	// and an Enter too many while it waits does not send it twice.
+	await page.keyboard.press('Control+Enter');
+	await expect(quick).toHaveValue('', { timeout: 10_000 });
+	await page.keyboard.type('19 Papper 5010:240 1930:=');
+	await page.keyboard.press('Control+Enter');
+
+	await expect
+		.poll(async () => (await vouchersOf(host)).length, { timeout: 15_000 })
+		.toBe(before + 3);
+	const saved = await vouchersOf(host);
+	const one = (text: string) => saved.filter((voucher) => voucher.text === text);
+	for (const [text, day, amount] of [
+		['Porto', '17', '120.00'],
+		['Kaffe', '18', '85.00'],
+		['Papper', '19', '240.00']
+	]) {
+		expect(one(text), text).toHaveLength(1);
+		expect(one(text)[0].date).toBe(`${month()}-${day}`);
+		expect(one(text)[0].lines.map((line) => line.amount)).toEqual([amount, `-${amount}`]);
+	}
+	await expect(quick).toBeFocused();
+	await expect(quick).toHaveValue('');
+});
+
 test('a line that cannot be read says which part, and changes nothing', async ({
 	signedIn: page,
 	host

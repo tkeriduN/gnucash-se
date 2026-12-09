@@ -161,9 +161,10 @@ writing: every cell is always written in.
 	/* What short forms of a date are read against. */
 	let lastDate = /^\d{4}-\d{2}-\d{2}$/.test(draft.date) ? draft.date : today();
 
-	/** Save the voucher, as the button does. */
-	export async function save() {
-		if (saving) return;
+	/** Save the voucher, as the button does. True if it was saved; false if
+	 *  something is wrong with it, or if one is being saved already. */
+	export async function save(): Promise<boolean> {
+		if (saving) return false;
 		commitDate();
 		failure = '';
 		serverMessages = {};
@@ -173,7 +174,7 @@ writing: every cell is always written in.
 			await focusField(
 				first.field === 'lines' ? `lines[${draft.lines[0].key}].account` : first.field
 			);
-			return;
+			return false;
 		}
 		const { voucher, keys } = toNewVoucher(draft, context);
 		saving = true;
@@ -198,6 +199,7 @@ writing: every cell is always written in.
 						})
 					);
 			await onsaved(saved);
+			return true;
 		} catch (error) {
 			const problem = describeFailure(error);
 			if (problem.field) {
@@ -207,6 +209,7 @@ writing: every cell is always written in.
 				serverMessages = { [field]: problem.message };
 				await focusField(field === 'lines' ? `lines[${draft.lines[0].key}].account` : field);
 			} else failure = problem.message;
+			return false;
 		} finally {
 			saving = false;
 		}
