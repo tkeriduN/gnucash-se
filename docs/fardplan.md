@@ -169,8 +169,8 @@ Storlek: S, M, L, XL. Varje steg börjar med en designskiss i `docs/design/`.
 | **2** (byggt 2026-11-27, [design 06](design/06-motorn-for-server.md)) | Motorn för server | Kommandotransaktion i SQL-backenden, aktör per kommando, löpnummer per registrering (`se/seq`), fasta inställningar och språk per bokvärd. Historiken till egna tabeller om K0 kräver det | M | De sista nya krokarna i motorn. Bör vara klart före upstreams frysning |
 | **3** (byggt 2026-11-27, [design 07](design/07-kommandolager.md)) | Kommandolager v1 | Kontoplan, verifikation med flervaluta, lås, rättelse, räkenskapsår med bokslutsomföring, historik, frågor för rapporterna | L | Att motorns egenheter läcker ut i API:t |
 | **4** (byggt 2026-12-03, [design 08](design/08-bokvard-och-api.md)) | Bokvärd, API v1 och CLI | HTTP-server, OpenAPI, ETag, kontraktstester, `gcse` | L | Handskriven HTTP-kod |
-| **5** (pågår, [design 09](design/09-webbklient.md)) | Webbklient | 5a: designsystem, inloggning, kontoplan, tangentbordsdriven verifikationsregistrering. 5b: rapporter, lås, rättelse, historik, räkenskapsår, inställningar | XL | Omfånget |
-| 6 | Gateway | Kontrolldatabas, lokala konton, sessioner, API-nycklar, roller, företagsregister, start och stopp av bokvärdar | L | Säkerhetskod |
+| **5** (byggt 2026-12-07, [design 09](design/09-webbklient.md) och [design 10](design/10-rapporter-och-bokslut.md)) | Webbklient | 5a: designsystem, inloggning, kontoplan, tangentbordsdriven verifikationsregistrering. 5b: rapporter, lås, rättelse, historik, räkenskapsår, inställningar | XL | Omfånget |
+| **6** (pågår, [design 11](design/11-gateway.md)) | Gateway | Kontrolldatabas, lokala konton, sessioner, API-nycklar, roller, företagsregister, start och stopp av bokvärdar | L | Säkerhetskod |
 | K1 | Kontrollpunkt för motorn | Beslut: behåll eller byt motor bakom API:t | S | – |
 | 7 | Underlag | Uppladdning, lagring, koppling till verifikation, regler för underlag på låsta verifikationer | M | – |
 | 8 | Moms | Momsruta och redovisningskod per konto, momsrapport per period, eSKD-fil | M | – |
@@ -198,17 +198,22 @@ GTK-bygge körs bara på synkgrenarna, som kontroll av att upstreams kod fortfar
 ## 6. Kontrollpunkt K1: behåll eller byt motor
 
 Ligger efter steg 6 och före fakturorna, som är den mest motorbundna delen. Mäts med samma skript som i steg 1,
-på en bok med 50 000 verifikationer och 200 000 rader. Förslag på gränser (fastställs av Isak i design 05):
+på böcker med 10 000 och 50 000 verifikationer, och med samtidiga användare genom gatewayen. Gränserna står i
+[design 05](design/05-serverarkitektur.md) avsnitt 7, där också det som redan är uppmätt finns; mätningen
+genom gatewayen beskrivs i [design 11](design/11-gateway.md) avsnitt 12.
 
-| Mätvärde | Föreslagen gräns |
+| Mätvärde | Gräns |
 |---|---|
-| Minne per öppet företag | högst 200 MB |
-| Kallstart från PostgreSQL | högst 3 s |
-| Skrivkommando, 95:e percentilen | högst 150 ms |
-| Rapport, 95:e percentilen | högst 500 ms |
-| Köväntan med 20 samtidiga användare, 95:e percentilen | högst 100 ms |
+| Minne per öppet företag | högst 200 MB vid 10 000 verifikationer och 500 MB vid 50 000 (Isak 2026-11-27, som utgångsläge) |
+| Webbklientens start mot en bokvärd som är igång, från inloggning till första vy | högst 3 s, oavsett bokens storlek (Isak 2026-11-27) |
+| Serverstart: laddning av ett företag med 50 000 verifikationer | högst 30 s (Isak 2026-11-27) |
+| Skrivkommando, 95:e percentilen | högst 150 ms (förslag) |
+| Rapport, 95:e percentilen | högst 500 ms (förslag) |
+| Köväntan med 20 samtidiga användare, 95:e percentilen | högst 100 ms (förslag) |
 | Öppna företag per GB minne | mäts |
 | Antal krokar i upstreamkod och tid per synk | mäts |
+
+"Kallstart från PostgreSQL" är inte längre ett eget mått: bokvärdarna startas med servern och hålls igång.
 
 Faller två eller fler gränser byts motorn bakom API:t.
 

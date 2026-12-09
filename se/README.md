@@ -12,7 +12,8 @@ Här ligger allt som GnuCash SE lägger ovanpå bokföringsmotorn. Katalogen fin
 | `cmake/` | forkens standardvärden för bygget (`SeDefaults.cmake`) | finns |
 | `core/` | kommandolagret `gcse-core`: ett företags bokföring som kommandon och frågor, det enda som anropar motorn ([design 07](../docs/design/07-kommandolager.md)) | finns |
 | `common/` | det som servern och `gcse` delar: Boost.JSON kompilerad i en fil | finns |
-| `server/` | bokvärden `gcse-server`: ett företags bokföring över HTTP ([design 08](../docs/design/08-bokvard-och-api.md)). Gatewayen (konton, sessioner, flera företag) kommer i steg 6 | bokvärden finns |
+| `server/` | bokvärden `gcse-server`: ett företags bokföring över HTTP ([design 08](../docs/design/08-bokvard-och-api.md)). | bokvärden finns |
+| `gateway/` | gatewayen `gcse-gateway`: konton, inloggning, flera företag och start av bokvärdar ([design 11](../docs/design/11-gateway.md)); länkar ingenting av motorn och byggs där libsodium, SQLite och libpq finns | påbörjad (steg 6) |
 | `cli/` | kommandoradsklienten `gcse`, som talar med en bokvärd genom API:t | finns |
 | `web/` | webbklienten (SvelteKit), se [design 09](../docs/design/09-webbklient.md) och [`web/README.md`](web/README.md) | stomme, designsystem och inloggning finns; vyerna byggs |
 | `api/` | `openapi.yaml`, källan för API:t, och kontrollen av den ([design 08](../docs/design/08-bokvard-och-api.md)) | finns |

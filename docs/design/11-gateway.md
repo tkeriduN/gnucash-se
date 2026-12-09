@@ -1,0 +1,385 @@
+# Design 11 – gatewayen: konton, inloggning och flera företag (steg 6), och mätningen för K1
+
+Status: godkänd plan 2026-12-09; byggs gren för gren. Det som är byggt står under "Som byggt" i varje
+avsnitt. Bygger på [design 05](05-serverarkitektur.md) (arkitekturen och gränserna för K1),
+[design 08](08-bokvard-och-api.md) (bokvärden och API:t) och [design 09](09-webbklient.md) (sessionen i
+webbklienten).
+
+## 1. Vad steget bygger
+
+I dag finns bara lokalt läge: en ensam bokvärd per företag, en användare (`--user`, `--role`) och inloggning
+med engångskod från `gcse open`. Efter steget kan flera personer logga in med användarnamn och lösenord, välja
+bland flera företag och ha olika roll i olika företag, och all administration sker i webbklienten.
+
+Bokvärden har redan sin halva av kontraktet (design 08 avsnitt 4.2): `gcse-server serve --listen unix:…
+--trust-headers` tar användare, roll och begärans-id ur `X-GCSE-User`, `X-GCSE-Role` och `X-GCSE-Request-Id`
+och släpper bara in anrop från samma Unix-användare. Gatewayen är ett nytt program framför oförändrade
+bokvärdar. Lokalt läge finns kvar.
+
+Beslut av Isak 2026-12-09:
+
+- **Lagring:** SQLite-fil per företag i gatewayens datakatalog som förval. Är en PostgreSQL-anslutning
+  inställd skapar gatewayen en databas per företag där.
+- **All administration i webbklienten** redan nu: inloggning, företagsväljare, eget konto (lösenord,
+  API-nycklar, sessioner), användare och roller per företag, skapa företag med kontoplansmall, logg.
+- **Nya användare får en engångslänk** (72 timmar) och väljer själva sitt lösenord. Samma länk används när ett
+  lösenord ska återställas. Administratören ser aldrig lösenordet.
+- **K1 mäts som sista gren** i samma omgång.
+
+Grenar, ovanpå varandra: `chore/gateway-groundwork` (0a), `chore/shared-http` (0b), `feat/session-contract`
+(1), `feat/gateway-store` (2), `feat/gateway-supervisor` (3), `feat/gateway-proxy` (4),
+`feat/gateway-sessions` (5), `feat/gateway-admin-api` (6), `feat/web-sign-in` (7), `feat/web-admin` (8),
+`chore/gateway-operations` (9), `feat/k1-measurements` (10).
+
+## 2. Arkitektur
+
+```
+webbläsare / gcse ── HTTPS (Caddy/nginx) ── gcse-gateway (127.0.0.1) ── Unix-socket per företag ── gcse-server
+                                              │
+                                  kontrolldatabas (SQLite) + datakatalog
+```
+
+### 2.1 Programmet
+
+`gcse-gateway` ligger i `se/gateway/` (AGPL-3.0-or-later). Det **länkar ingenting av motorn**: ett företags
+bok rörs bara av företagets bokvärd. Testet `test-gcse-gateway-links` läser det byggda programmet och faller
+om något av GnuCash delade bibliotek, Guile, libdbi eller kommandolagrets namn finns i det.
+
+Beroenden: libsodium (lösenord med argon2id, slumptal, kontrollsummor), SQLite (kontrolldatabasen), libpq
+(skapa ett företags databas i PostgreSQL) och Boost (Beast, Asio, JSON, program_options), som redan används.
+
+### 2.2 Trådar
+
+- **En IO-tråd** (Asio) för alla anslutningar, proxyn och övervakningen av bokvärdar.
+- **En tråd för all SQLite.** Kontrolldatabasen har en ägare; inga lås mellan trådar.
+- **Två trådar för argon2** med en kö på åtta. En storm av inloggningar fördröjer därmed aldrig dem som redan
+  är inloggade, och minnet är begränsat (två beräkningar à 64 MiB åt gången).
+
+Ingen behörighet hålls i minnet. Varje begäran läser session eller nyckel och medlemskap ur databasen, så en
+ändrad roll, en avstängd användare eller ett kommando från `gcse-gateway` på servern gäller genast.
+
+### 2.3 Datakatalogen
+
+```
+<data>/                         0700, ägd av gatewayens användare
+  gateway.lock                  flock: en gateway per datakatalog
+  control.sqlite                kontrolldatabasen (0600)
+  companies/<slug>/book.gnucash företagets bok i SQLite-läget
+  companies/<slug>/lock         flock som bokvärden ärver (avsnitt 6.3)
+  run/<slug>.sock               bokvärdens socket (0600), katalogen 0700
+```
+
+`slug` är tolv slumpade hexadecimala tecken per företag. Sökvägar, socketnamn och databasnamn byggs av det,
+aldrig av företagets id eller namn. Socketens sökväg får vara högst 100 tecken (bokvärdens gräns); gatewayen
+kontrollerar det vid start.
+
+### 2.4 Inställningar
+
+En fil (`--config`, läge 0600 krävs) med: datakatalog, lyssningsadress (`127.0.0.1:PORT`), publik adress
+(`https://bok.example.se`), sökväg till `gcse-server`, webbklientens katalog, och valfritt anslutningen till
+PostgreSQL (värd, port, roll, lösenord) för företagens databaser. Lösenordet till PostgreSQL finns bara där.
+
+**Lagrings-URI:n lagras aldrig i kontrolldatabasen.** Registret har typ (`sqlite`, `postgres`) och namn;
+URI:n sätts ihop när bokvärden startas och ges den i miljön (`GCSE_STORAGE_URI`), aldrig på kommandoraden.
+Bokvärden tömmer variabeln ur sin miljö när den har läst den.
+
+## 3. Kontrolldatabasen
+
+SQLite med WAL, `foreign_keys=ON`, `synchronous=FULL`, STRICT-tabeller. Schemat har en version i `meta` och
+flyttas framåt av gatewayen vid start. All SQL ligger i en fil bakom en klass med domänmetoder; ett andra
+lager (PostgreSQL) kommer först med SaaS-steget.
+
+| Tabell | Kolumner |
+|---|---|
+| `meta` | `key`, `value` |
+| `organisations` | `id`, `name`, `created_at` |
+| `users` | `username` (gemener, `[a-z0-9._@-]`, 3–64 tecken, ändras aldrig), `display_name`, `password_hash` (tom tills valt), `state` (`invited`, `active`, `disabled`), `auth_version`, `created_at`, `last_login_at` |
+| `organisation_members` | `organisation_id`, `username`, `administrator` |
+| `companies` | `id` (bokens id), `organisation_id`, `slug`, `name`, `organisation_number`, `language`, `timezone`, `storage_kind`, `storage_name`, `state` (`creating`, `active`, `disabled`), `clean_stop`, `last_load_ms`, `create_key`, `created_at`, `created_by` |
+| `memberships` | `username`, `company_id`, `role`, `created_at`, `created_by` |
+| `sessions` | `id_hash`, `handle` (publik), `username`, `auth_version`, `created_at`, `last_seen_at`, `expires_at`, `user_agent`, `ip` |
+| `api_keys` | `key_id` (publik), `username`, `name`, `secret_hash`, `company_id`, `role_cap`, `created_at`, `expires_at`, `last_used_at`, `revoked_at` |
+| `password_links` | `token_hash`, `username`, `created_at`, `expires_at`, `used_at`, `created_by` |
+| `audit_log` | `id`, `at`, `organisation_id`, `actor`, `action`, `target_type`, `target`, `company_id`, `detail` (JSON, aldrig hemligheter), `request_id`, `ip`, `login` |
+
+Språk och tidszon står i registret därför att bokvärden måste startas på företagets språk
+(`company.language-mismatch` annars). `auth_version` höjs när lösenordet byts eller användaren stängs av; en
+session med en äldre version gäller inte längre.
+
+**Användare tas aldrig bort, och användarnamn återanvänds aldrig.** Användarnamnet är signaturen i
+behandlingshistoriken; en ny person med ett gammalt namn skulle ärva den historien. En användare stängs av.
+
+## 4. Behörighet
+
+- **Organisation** finns i datamodellen från början; i det här steget finns en. Att vara
+  **organisationsadministratör** är en egen egenskap, skild från rollerna i företagen. Den som har den
+  hanterar användare, företag och medlemskap och ser hela loggen, men har ingen roll i något företag utan att
+  ge sig själv den, och det loggas. Den som skapar ett företag blir dess administratör.
+- **Roll per företag:** administratör, redovisare, registrerare, läsare, med samma rättigheter som i dag
+  (`role_has`). Företagets administratör hanterar företagets medlemmar (på exakt användarnamn) och ser
+  företagets loggposter.
+- Den sista aktiva organisationsadministratören kan inte stängas av eller fråntas egenskapen
+  (409 `user.last-administrator`), kontrollerat i samma databastransaktion som ändringen.
+- Den som inte är medlem i ett företag får 404 `company.not-found`, aldrig 403: att företaget finns är inte
+  något en utomstående ska kunna ta reda på.
+- **API-nyckel:** hör till en användare och kan bindas till ett företag och en högsta roll. Rollen som
+  skickas till bokvärden är den lägsta av medlemskapets roll och nyckelns tak. En nyckel kan inte skapa
+  nycklar, byta lösenord eller avsluta sessioner.
+
+Servernivåns rättigheter (i `GET /session`): `users.manage`, `companies.create`, `audit.read`. I företaget
+tillkommer `members.manage` för företagets administratör; bara gatewayen ger den, så den syns aldrig mot en
+ensam bokvärd.
+
+## 5. API
+
+### 5.1 Ändring i kontraktet (gren 1)
+
+Roll och rättigheter är i dag globala i `GET /session`. De flyttar till företagslistan, eftersom de bakom
+gatewayen är olika i olika företag:
+
+- `GET /companies` ger `CompanyAccess {id, name, organisation_number?, state, role?, permissions[]}`. Den
+  svarar ur registret och fungerar därför också medan ett företag laddar. `Company` (med ETag, från
+  `GET /companies/{company}`) är oförändrad.
+- `Session` behåller `user`, `login`, `csrf_token` och servernivåns `permissions` (tom lista på en ensam
+  bokvärd) och får `display_name`. `role` försvinner.
+- `POST /session` tar antingen `{code}` eller `{username, password}`.
+- `GET /server` får `sign_in`: `[password]` hos gatewayen, `[code]` hos en ensam bokvärd.
+
+Den ensamma bokvärden ger samma former, så webbklienten har en enda kodväg.
+
+### 5.2 En beskrivning, två program
+
+`se/api/openapi.yaml` beskriver båda. Ett anrop märks `x-gcse-served-by: [gateway]` eller `[book-host]` när
+bara det ena programmet svarar på det; utan märkning svarar båda. Bokvärdens kontraktstest hoppar över
+gatewayens anrop, och ett nytt test kör hela API:t genom gatewayen.
+
+### 5.3 Nya anrop (46 → 62)
+
+| Metod och sökväg | operationId | Vem |
+|---|---|---|
+| `PUT /account/password` | `changePassword` | Inloggad i webbläsare, med nuvarande lösenord |
+| `POST /password-link` | `usePasswordLink` | Den som har en giltig länk |
+| `GET /account/sessions` | `listOwnSessions` | Inloggad i webbläsare |
+| `DELETE /account/sessions/{session}` | `endOwnSession` | Inloggad i webbläsare |
+| `GET /account/api-keys` | `listOwnApiKeys` | Inloggad |
+| `POST /account/api-keys` | `createOwnApiKey` | Inloggad i webbläsare |
+| `DELETE /account/api-keys/{key}` | `revokeOwnApiKey` | Inloggad i webbläsare |
+| `GET /users` | `listUsers` | Organisationsadministratör |
+| `POST /users` | `createUser` | Organisationsadministratör; svaret bär länken en gång |
+| `PATCH /users/{username}` | `updateUser` | Organisationsadministratör |
+| `POST /users/{username}/password-link` | `createPasswordLink` | Organisationsadministratör |
+| `GET /companies/{company}/members` | `listMembers` | Företagets administratör eller organisationsadministratör |
+| `PUT /companies/{company}/members/{username}` | `setMember` | Samma |
+| `DELETE /companies/{company}/members/{username}` | `removeMember` | Samma |
+| `POST /companies` | `createCompany` | Organisationsadministratör; med `Idempotency-Key` |
+| `GET /audit-log` | `listAuditLog` | Organisationsadministratör; med `company=` företagets administratör |
+
+De tre anropen under `/companies/{company}/members` fångas av gatewayen före proxyn. Ett test faller om
+bokvärden någon gång får en rutt där.
+
+`/chart-templates` och `/report-layouts` ligger utanför ett företag men svaras i dag av bokvärden genom
+motorkön. Gatewayen svarar på dem själv, ur det som `gcse-server catalog --json` ger vid start.
+
+Nya felkoder (familjerna `user`, `password`, `link`, `key`, `member`, `upstream`, och i `auth`
+`auth.credentials-invalid`, `auth.throttled`, `auth.busy`) får text i webbklienten.
+
+## 6. Bokvärdarna
+
+### 6.1 Tillstånd per företag
+
+`creating`, `starting`, `ready`, `stopping`, `backoff`, `failed`, `locked`, `stopped`.
+
+- **Start:** alla aktiva företag startas med gatewayen, högst två laddar samtidigt. De hålls sedan igång
+  (design 05 avsnitt 4.1: webbklientens start får aldrig ta mer än tre sekunder). Laddtiden sparas per företag.
+- **Klar:** bokvärdens första rad på stdout (`{"event":"ready",…}`) godtas bara om dess `company` är registrets
+  id. Annars stoppas bokvärden och företaget blir `failed`: det fångar en förväxlad lagring. Ger upp efter
+  120 sekunder.
+- **Krasch eller slutkod 1:** omstart genast, sedan efter 1, 2, 4 … högst 60 sekunder. Räknaren nollställs
+  efter fem minuter som `ready`. Fem misslyckanden utan att bli klar ger `failed`.
+- **Slutkod 3** ("starta om mig"): omstart genast; fler än fem på tio minuter ger `failed`.
+- **Slutkod 4** (låst): se 6.3. **Slutkod 2, 5, 6:** `failed`.
+
+### 6.2 Vad klienten ser
+
+| Läge | Svar |
+|---|---|
+| `starting`, `backoff` | 503 `company.loading`, `Retry-After: 1`, från gatewayen utan att ansluta. Webbklienten väntar redan på den koden. |
+| `failed`, `locked` | 503 `company.unavailable`, `Retry-After: 30` |
+| Bokvärden försvann under en läsning | 503 `company.loading` |
+| Bokvärden försvann under en ändring | 503 `company.interrupted`: utfallet är okänt, klienten läser om |
+| Händelseströmmen | Stängs när bokvärden går ned |
+
+### 6.3 Lås
+
+- Ett `flock` på `gateway.lock` hindrar två gatewayer på samma datakatalog.
+- Per företag tas ett `flock` på `companies/<slug>/lock`, på en deskriptor som bokvärden **ärver**. Låset är
+  då ledigt precis när ingen av våra bokvärdar lever, också om gatewayen har kraschat. Bokvärden dör med
+  gatewayen (`PR_SET_PDEATHSIG`).
+- Är ett företags lås upptaget vid start lever en gammal bokvärd kvar. Den hittas genom sin socket
+  (`SO_PEERCRED`), får SIGTERM och sedan SIGKILL.
+- `--break-lock` ges bara när gatewayen håller företagets `flock` **och** registret säger att vårt förra stopp
+  inte var rent (`clean_stop = 0`): då kan motorns kvarlämnade lås bara vara vårt. Var förra stoppet rent har
+  någon annan boken öppen (en vanlig GnuCash som granskar den): företaget blir `locked` och låset bryts
+  aldrig av sig självt.
+
+### 6.4 Start av en bokvärd
+
+`argv` och miljön byggs före `fork`. Barnet gör bara det som är tillåtet mellan `fork` och `exec`:
+`prctl(PR_SET_PDEATHSIG)`, kontroll av föräldern, egen processgrupp, `dup2` av rören och låset,
+`close_range`, `execve`. Miljön är uttrycklig: `GCSE_STORAGE_URI` och en kort vitlista (`LOCPATH`,
+`GNC_UNINSTALLED`, `GNC_BUILDDIR`, `ASAN_OPTIONS`, `LD_LIBRARY_PATH`, `TZ`). Avslut väntas in med
+`pidfd_open`. Bokvärdens stderr tas emot och skrivs vidare med företagets id.
+
+### 6.5 Skapa ett företag
+
+Gatewayen kör `gcse-server create` som eget program, i bakgrunden (en BAS-kontoplan tar någon sekund). I
+PostgreSQL-läget skapar den först databasen med libpq. Alla företag delar roll i PostgreSQL i det här steget;
+skilda roller per företag ger ingen verklig åtskillnad så länge alla bokvärdar kör som samma Unix-användare
+(noteras för SaaS-steget). `gcse-gateway company adopt` registrerar en bok som redan finns.
+
+### 6.6 Stopp
+
+Sluta ta emot, låt pågående begäranden bli klara (högst 10 s), stäng strömmar, SIGTERM till alla bokvärdar
+(högst 20 s), SIGKILL till resten (då står `clean_stop` kvar på 0), stäng databasen.
+
+## 7. Proxyn
+
+- **Buffra, strömma inte.** Hela begäran läses (16 KiB huvud, 1 MiB kropp, bokvärdens gränser), kontrolleras,
+  och en ny begäran byggs från den tolkade formen. Svaret buffras också (tak 64 MiB). Bokvärden bygger ändå
+  svaren i minnet, och en död bokvärd kan då besvaras med ett rent fel i stället för ett avhugget svar.
+- **Ingen återanvändning av anslutningar** mot bokvärden: en Unix-anslutning per begäran. En pool ger
+  kapplöpningen där en ändring inte kan göras om säkert. Kostnaden mäts vid K1.
+- **Tak under bokvärdens:** högst 128 begäranden och 60 strömmar per företag, och 4 strömmar per session.
+  Över taken svarar gatewayen själv 503 `server.busy`.
+- **Tidsgränser:** 120 s för bokvärdens svar, 75 s för en vilande anslutning från klienten.
+- **Huvuden till bokvärden är en vitlista:** `Accept`, `Accept-Language`, `Content-Type`, `If-Match`,
+  `If-None-Match`, `Idempotency-Key`, `Last-Event-ID`. Gatewayen sätter `Host`, `Content-Length`,
+  `Connection`, `X-GCSE-User`, `X-GCSE-Role`, `X-GCSE-Request-Id`. Allt annat släpps, bland annat `Cookie`,
+  `Authorization`, `X-GCSE-CSRF`, `Origin` och `X-Forwarded-*`.
+- **Förfalskning nekas, den tvättas inte bort:** ett inkommande `X-GCSE-*` annat än `X-GCSE-CSRF` ger 400.
+- **Huvuden tillbaka är också en vitlista** (`Content-Type`, `ETag`, `Location`, `Retry-After`, `Allow`,
+  `Idempotent-Replay`, `Cache-Control`, `X-Request-Id`, `Server-Timing` med `gateway;dur=` tillagt, med
+  flera), aldrig `Set-Cookie`. En 401 från en bokvärd blir 502 `upstream.failed`; annars skulle webbläsaren
+  tro att sessionen var slut.
+- **Sökvägen:** företagets del måste vara exakt 32 hexadecimala tecken. `%2f`, `%5c`, `%00`, `//`, `..` och
+  styrtecken nekas. Resten skickas vidare oförändrad; bokvärden kontrollerar id:t igen.
+- **Händelseströmmen** strömmas. Gatewayen håller en lista över strömmar per session och stänger dem vid
+  utloggning, lösenordsbyte, avstängning och rolländring.
+
+HTTP-transporten (en begäran i taget, inga extra byte efter begäran, huvuden som bara får finnas en gång,
+gränser och tidsgränser) är den som bokvärden redan har i `se/server/server.cpp`. Den flyttas till
+`se/common` i gren 0b och delas, så att det finns en handskriven transport och inte två.
+
+## 8. Inloggning, sessioner, nycklar och länkar
+
+- **Lösenord:** argon2id (`crypto_pwhash_str`, 64 MiB, 2 varv), räknas om vid inloggning när inställningarna
+  har ändrats. 12 till 1024 byte.
+- **Inloggning:** okänd användare, avstängd, inbjuden och fel lösenord ger samma svar
+  (401 `auth.credentials-invalid`) och kostar samma tid (en okänd användare kostar en låtsasberäkning).
+  Efter tio misslyckanden per användarnamn, känt eller inte: 429 `auth.throttled` med `Retry-After`, växande
+  till 15 minuter, kontrollerat före beräkningen. Är kön full: 503 `auth.busy`.
+- **Session:** id skapas bara av servern vid inloggning (256 bitar), lagras som kontrollsumma och byts vid
+  lösenordsbyte. En kaka som skickas med vid inloggning godtas aldrig. Gäller 12 timmar utan aktivitet.
+- **Kaka:** `__Host-gcse_session; Secure; HttpOnly; SameSite=Strict; Path=/` när den publika adressen är
+  https. Gatewayen vägrar starta med en publik http-adress som inte är den egna datorn, utan uttrycklig flagga.
+- **CSRF:** varje ändring med kaka kräver `Origin` lika med den publika adressen, `Sec-Fetch-Site:
+  same-origin` om den finns, och `X-GCSE-CSRF`. Värdet härleds ur kakan med en nycklad kontrollsumma och
+  lagras inte. Inloggningen själv kräver `Origin` och JSON.
+- **Host:** måste vara den publika adressen eller lyssningsadressen. Länkar byggs ur inställningen, aldrig
+  ur `Host`.
+- **API-nyckel:** `gcse_<id>_<64 hex>`, lagrad som SHA-256 av hemligheten, slås upp på id och jämförs i
+  konstant tid. Visas en gång.
+- **Engångslänk:** 256 bitar i adressens fragment (`/#set-password=…`), lagrad som kontrollsumma, en
+  användning, 72 timmar. En ny länk gör äldre ogiltiga. Användning avslutar användarens alla sessioner och
+  loggar inte in.
+- **Första administratören** läggs upp på servern: `gcse-gateway init`, `gcse-gateway user add --admin NAMN`
+  skriver ut en länk.
+
+## 9. Säkerhetslista
+
+Varje rad får ett eget nekande test i den gren där punkten byggs.
+
+| Punkt | Test |
+|---|---|
+| Sessionsfixering | Logga in med en planterad kaka; det planterade värdet blir aldrig giltigt |
+| Kakans egenskaper | Läs dem i Playwright; start med publik http-adress vägras |
+| CSRF | Var och en av de tre saknas eller är fel: 403; inloggning utan `Origin`: 403 |
+| Host | Främmande `Host`: 400; en länk innehåller den aldrig |
+| Uppräkning och tid | Samma svar för de fyra fallen; tiden inom tolerans över flera försök |
+| Strypning | Elfte försöket nekas utan beräkning; en pågående session påverkas inte |
+| argon2 under last | 50 samtidiga inloggningar: minnet begränsat, andra begäranden behåller sin svarstid |
+| API-nyckel | Databasen har aldrig hemligheten; återkallad, utgången eller företagsbunden nyckel nekas rätt |
+| Engångslänk | Andra användningen, utgången länk och gammal länk efter ny: alla nekas; länken finns inte i loggen |
+| Smuggling | Dubbla längder, dubbletter, extra byte, okänd överföringskodning: rå-socketfallen körs mot gatewayen |
+| Förfalskade huvuden | `X-GCSE-User`/`X-GCSE-Role` utifrån: 400; bokvärdens logg visar den riktiga användaren |
+| Sökvägar | `%2e%2e`, `%2f`, versaler och 33 tecken i id: 404 eller 400 |
+| Socketkatalog | Start med katalog 0755 vägras |
+| Barnets miljö | Lösenordet till PostgreSQL finns varken i `/proc/PID/cmdline` eller i någon logg, också efter en start med fel lösenord |
+| Ström efter utloggning | En öppen ström avslutas inom en sekund |
+| Logg | Varje åtgärd ger exakt en rad; ingen rad har en hemlighet |
+| Aldrig i logg | Hela testloggen söks igenom efter varje hemlighet som testet använde |
+| Process | Start som root eller med inställningsfil 0644 vägras |
+
+Före frågan om merge körs också en säkerhetsgranskning över gatewaykoden.
+
+## 10. Webbklienten
+
+- `session.svelte.ts`: `signIn(användarnamn, lösenord)`, läget "välj lösenord" (länken tas ur fragmentet som
+  koden i dag), bara servernivåns rättigheter.
+- `company.svelte.ts`: företagslistan, `access` (roll, rättigheter, läge) och `company.can()`; de tolv filer
+  som anropar `session.can` byter till den.
+- `sign-in.svelte` får formuläret i lösenordsläge och behåller dagens kort i kodläge; ny
+  `set-password.svelte`.
+- `/`: ett företag leder direkt dit; flera ger en väljare med namn, nummer, roll och läge.
+- Skalet: företagsbyte i sidofältets huvud; användarmenyn visar rollen i det här företaget och länkar till
+  Mitt konto och administrationen.
+- Nya sidor: `/account`, `/admin/users`, `/admin/companies`, `/admin/log`, `/c/[company]/members`.
+- De befintliga Playwright-testerna kör vidare mot en ensam bokvärd (och är därmed provet på lokalt läge);
+  nya tester använder fixturen `tests/e2e/gateway.ts`.
+
+## 11. Bygge och CI
+
+- Gatewayen byggs bara där libsodium, SQLite och libpq finns. De ärvda arbetsflödena från GnuCash installerar
+  dem inte och rörs inte; forkens `se-ci.yml` sätter `-DGCSE_REQUIRE_GATEWAY=ON`, och där är ett saknat
+  bibliotek ett fel.
+- Nytt jobb **"GnuCash SE under ASAN"** i `se-ci.yml`: alla SE-tester under adressanalys, och ett fel där är
+  ett fel (det ärvda ASAN-jobbet får misslyckas utan att arbetsflödet blir rött).
+- Testerna heter `test-gcse-gateway-*` och följer därmed med i `ctest -R test-gcse-`.
+
+### 11.1 Som byggt (`chore/gateway-groundwork`)
+
+- Byggimagen har fått `libsodium-dev`, `libsqlite3-dev` och `libpq-dev` (eget lager), och webbimagen är
+  ombyggd ovanpå den.
+- `se/gateway/` med `gcse-gateway --version [--json]`, som frågar de tre biblioteken vad de är, och
+  `test-gcse-gateway-links` (fyra testfall): inget av motorn bland de delade biblioteken, inga av
+  kommandolagrets namn i programmet, de tre biblioteken länkade, och slutkod 2 för okänt kommando.
+- `se-ci.yml`: de tre paketen och `-DGCSE_REQUIRE_GATEWAY=ON` i jobben med PostgreSQL och med webbläsare,
+  och det nya jobbet "GnuCash SE under ASAN".
+- K1-tabellen i `docs/fardplan.md` är rättad efter design 05 avsnitt 7.
+
+## 12. Mätningen för K1 (gren 10)
+
+Gränserna står i design 05 avsnitt 7. Det som inte har gått att mäta tidigare är köväntan med 20 samtidiga
+användare, webbklientens start och antal öppna företag per GB.
+
+- **Lastgenerator** i Python (standardbiblioteket), en process per simulerad användare, så att mätningen inte
+  begränsas av Pythons egen låsning. En kalibrering mot ett anrop som inte rör motorn ger brusgolvet.
+- **Böcker** med 10 000 och 50 000 verifikationer, optimerat bygge, PostgreSQL genom `pg-env`, SQLite som
+  andra rad.
+- **Scenarier:** S1: 20 användare med cirka 2 s tanketid (70 % läsningar, 20 % skrivningar, 8 % rapporter,
+  2 % bokföringsplan). S2: 20 användare utan paus i två minuter. S3: S1 medan någon kontrollerar bokföringen
+  och bokför en månad. Förslag: gränsen 100 ms köväntan döms mot S1; S2 och S3 redovisas.
+- **Avläsning:** köväntan och motortid ur `Server-Timing`, som gatewayen släpper igenom och lägger sin egen
+  tid till; minne per företag ur `/proc/PID/smaps_rollup`; serverstart ur uppmätt laddtid; webbklientens
+  start med Playwright från inloggning till första vy; företag per GB genom att starta 5, 10 och 20 kopior.
+
+## 13. Det som inte ingår
+
+- OIDC, betrodda huvuden från en auth-proxy, enhetskod för `gcse` över nätet och tvåfaktor (steg 14). `gcse`
+  talar därför med gatewayen bara på samma dator eller genom en SSH-tunnel i det här steget.
+- Självregistrering, kvoter, flera organisationer i gränssnittet, PostgreSQL som kontrolldatabas och
+  containeravbild (steg 16). E-postutskick av länkar (steg 10).
+- Administrationskommandon i `gcse`: webbklienten är administrationsytan, och `gcse-gateway` räcker för att
+  komma igång.
+- Stopp av bokvärdar som står oanvända. Laddtiden sparas per företag, så att regeln kan komma senare.
+- Idempotensnycklar som överlever en omstart av bokvärden (design 08 avsnitt 7, oförändrat).

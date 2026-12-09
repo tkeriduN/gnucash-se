@@ -40,7 +40,8 @@ Versioner i imagen (2026-11-24) mot kraven i `README.dependencies` på `future`:
 Flera ligger exakt på minimikravet. Höjer upstream kraven behöver imagen byggas om, eller byta bas.
 Imagen innehåller fortfarande GTK och WebKit, eftersom den också används för det fullständiga bygget nedan.
 Utöver upstreams paket har den PostgreSQL 18, `libdbd-pgsql` och valgrind (eget lager i Containerfile,
-tillagt 2026-11-27) samt svenska språkfiler, PyYAML och jsonschema (2026-12-02). Bygg om imagen med kommandot nedan när Containerfile ändras.
+tillagt 2026-11-27), svenska språkfiler, PyYAML och jsonschema (2026-12-02) samt libsodium, SQLite och
+libpq med huvudfiler för gatewayen (2026-12-09; webbimagen byggs om efter den). Bygg om imagen med kommandot nedan när Containerfile ändras.
 
 ## Kommandon
 
@@ -94,6 +95,11 @@ det.) Kör raden före varje push.
   127.0.0.1 (containern har inget nätverk utåt, men loopback finns). `test-gcse-server` och `test-gcse-cli`
   klarar sig med Pythons standardbibliotek; `test-gcse-contract` hoppas över utan PyYAML och jsonschema, om
   inte `GCSE_REQUIRE_CONTRACT` är satt.
+- **Gatewayen** (`bin/gcse-gateway`, [design 11](design/11-gateway.md)) byggs bara där libsodium, SQLite och
+  libpq finns; `-DGCSE_REQUIRE_GATEWAY=ON` gör ett saknat bibliotek till ett fel (så konfigurerar `se-ci.yml`).
+  Den lokala byggkatalogen behöver konfigureras om en gång efter att imagen har fått biblioteken
+  (`../../util/se/future-env cmake -DGCSE_REQUIRE_GATEWAY=ON .`). Dess tester heter `test-gcse-gateway-*`;
+  `test-gcse-gateway-links` läser det byggda programmet och faller om något av motorn är länkat i det.
 - Testhjälpen `se/server/test/bookhost.py` startar och stoppar bokvärden. Ett skalskript som startar en
   bokvärd i bakgrunden i containern måste själv stoppa den (`kill $!`; `kill %1` fungerar inte i `sh`), annars
   blir containern stående.
