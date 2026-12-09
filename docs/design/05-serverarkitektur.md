@@ -486,7 +486,9 @@ verifikationer för varje sida (skulden står redan i design 07), och saldobalan
 varje anrop. Det som motorn själv gör, att registrera, läsa en verifikation och läsa ett kontos rader, tar
 lika lång tid i den stora boken som i den lilla.
 
-**Förslag till beslut (Isak avgör):**
+**Avgjort (Isak 2026-12-09):** gränsen för köväntan döms mot S1; motorn behålls; de två genomsökningarna
+åtgärdas som nästa arbete, före fakturorna, och S1 mäts sedan om på den stora boken. Förslaget som beslutet
+följer:
 
 1. **Gränsen 100 ms köväntan döms mot S1.** S2 (ingen paus alls) mättar en motortråd per definition, och S3
    visar vad ett tungt kommando kostar de andra.
