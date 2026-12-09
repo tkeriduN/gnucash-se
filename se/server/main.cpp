@@ -68,6 +68,7 @@ const char* usage_text {
     "                     [--language sv] [--timezone Europe/Stockholm]\n"
     "  gcse-server routes [--json]\n"
     "  gcse-server catalog [--json] [--data-dir DIRECTORY]\n"
+    "  gcse-server info   [--language sv] [--timezone Europe/Stockholm]\n"
     "\n"
     "Where the books are stored: the environment variable GCSE_STORAGE_URI,\n"
     "or --storage-uri-file FILE, or --storage URI for an address without a\n"
@@ -370,6 +371,38 @@ create (int argc, char** argv)
     return exit_ok;
 }
 
+/* --- info ------------------------------------------------------------- */
+
+/* Which company the books at the address are: for a program that takes a
+ * company in whose books exist, and has none of the engine in it. The
+ * books are opened as a book host opens them, so they must not be open
+ * anywhere else. */
+int
+info (int argc, char** argv)
+{
+    po::options_description options;
+    add_storage_options (options);
+    std::string problem;
+    auto given {parse (argc, argv, options, problem)};
+    if (!given)
+        return wrong_use (problem);
+    auto uri {storage_uri (*given)};
+    if (!uri)
+        return wrong_use (uri.error ());
+    auto ready {gcse::init_process ({(*given)["language"].as<std::string> (),
+                                     (*given)["timezone"].as<std::string> ()})};
+    if (!ready)
+        return failed (ready.error ());
+    auto opened {gcse::Company::open (*uri)};
+    if (!opened)
+        return failed (opened.error ());
+    auto company {(*opened)->info ()};
+    if (!company)
+        return failed (company.error ());
+    std::cout << json::serialize (to_json (*company)) << std::endl;
+    return exit_ok;
+}
+
 /* --- serve ------------------------------------------------------------ */
 
 struct RemoveAtExit
@@ -553,6 +586,8 @@ main (int argc, char** argv)
         return routes (argc - 1, argv + 1);
     if (command == "catalog")
         return catalog (argc - 1, argv + 1);
+    if (command == "info")
+        return info (argc - 1, argv + 1);
     if (command == "create")
         return create (argc - 1, argv + 1);
     if (command == "serve")

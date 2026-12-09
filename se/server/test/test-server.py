@@ -745,6 +745,25 @@ class HowItStartsAndEnds(unittest.TestCase):
         self.assertEqual((code, json.loads(out)), (0, {"charts": [], "layouts": []}))
         self.assertEqual(host.run("catalog", "--no-such-option", storage=False)[0], 2)
 
+    def test_which_company_the_books_are_is_told(self):
+        # For the gateway, when it takes in a company whose books exist.
+        host = self.host
+        made = host.create("Gamla bolaget AB")
+        code, out, error = host.run("info", "--language", LANGUAGE)
+        self.assertEqual(code, 0, error)
+        told = json.loads(out)
+        self.assertEqual((told["id"], told["name"]), (made["id"], "Gamla bolaget AB"))
+        # Books that are open somewhere are not opened to look at.
+        host.start()
+        code, out, error = host.run("info", "--language", LANGUAGE)
+        self.assertEqual((code, out), (4, ""))
+        self.assertEqual(json.loads(error.strip().splitlines()[-1])["code"], "storage.locked")
+        self.assertEqual(host.stop(), 0)
+        # Where there are none, that is said.
+        other = BookHost(BINARY)
+        self.addCleanup(other.close)
+        self.assertEqual(other.run("info", "--language", LANGUAGE)[0], 5)
+
     def test_where_the_books_are_is_wiped_from_the_environment(self):
         # The address may carry the password of a database. Once read it
         # is not to be found in what the system shows of the process.
