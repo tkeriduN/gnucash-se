@@ -51,6 +51,27 @@ if (Python3_Interpreter_FOUND)
     set_tests_properties (test-gcse-gateway-sessions PROPERTIES
       ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
       TIMEOUT 900)
+
+    # What the gateway answers out of its own database: the caller's own
+    # account, the users, the members of a company, new companies, the log.
+    add_test (NAME test-gcse-gateway-admin
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-admin.py
+              $<TARGET_FILE:gcse-gateway> $<TARGET_FILE:gcse-server> $<TARGET_FILE:gcse>)
+    set_tests_properties (test-gcse-gateway-admin PROPERTIES
+      ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
+      TIMEOUT 900)
+
+    # The gateway against the description of the API: every operation that
+    # it answers or passes on. Skipped where PyYAML or jsonschema is
+    # missing, as test-gcse-contract is.
+    add_test (NAME test-gcse-gateway-contract
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-contract-gateway.py
+              $<TARGET_FILE:gcse-gateway> $<TARGET_FILE:gcse-server>
+              ${CMAKE_SOURCE_DIR}/se/api/openapi.yaml)
+    set_tests_properties (test-gcse-gateway-contract PROPERTIES
+      ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
+      SKIP_RETURN_CODE 77
+      TIMEOUT 900)
   endif()
 endif()
 

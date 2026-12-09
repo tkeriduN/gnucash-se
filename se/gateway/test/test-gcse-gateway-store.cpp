@@ -1123,3 +1123,46 @@ TEST (Hashers, a_few_at_a_time_and_the_rest_are_turned_away)
     EXPECT_EQ (answered, 5);
     EXPECT_EQ (most_at_work.load (), 2);
 }
+
+TEST_F (StoreTest, a_session_is_ended_by_its_name_and_goes_on_after_a_new_password)
+{
+    active_user ("anna");
+    active_user ("bob");
+    const Actor browser {"anna", "browser", "", ""};
+    auto one {*m_store->create_session ("anna", "", browser)};
+    auto other {*m_store->create_session ("anna", "", browser)};
+    auto bobs {*m_store->create_session ("bob", "", {"bob", "browser", "", ""})};
+
+    /* By its name a session is ended by its user, and by nobody else. */
+    EXPECT_EQ (m_store->end_session_by_handle ("bob", other.session.handle, browser)
+                   .error ().code, "session.not-found");
+    EXPECT_EQ (m_store->end_session_by_handle ("anna", "0000000000000000", browser)
+                   .error ().code, "session.not-found");
+    EXPECT_TRUE (m_store->session_holder (other.token));
+    ASSERT_TRUE (m_store->end_session_by_handle ("anna", other.session.handle, browser));
+    EXPECT_FALSE (m_store->session_holder (other.token));
+    EXPECT_TRUE (m_store->session_holder (one.token));
+    EXPECT_TRUE (m_store->session_holder (bobs.token));
+    EXPECT_EQ (m_store->audit_log ({"", 1, 0})[0].action, "session.ended");
+
+    /* A session that goes on after a new password is no new login. */
+    m_now += 500;
+    auto logins {[this]
+                 {
+                     size_t count {0};
+                     for (const auto& entry : m_store->audit_log ({"", 1000, 0}))
+                         if (entry.action == "login.succeeded" && entry.target == "anna")
+                             ++count;
+                     return count;
+                 }};
+    auto before {logins ()};
+    auto last_login {m_store->user ("anna")->last_login_at};
+    ASSERT_TRUE (m_store->set_password ("anna", *hash_password ("ett nytt långt lösenord"),
+                                        browser));
+    EXPECT_FALSE (m_store->session_holder (one.token));
+    auto goes_on {m_store->create_session ("anna", "", browser, false)};
+    ASSERT_TRUE (goes_on);
+    EXPECT_TRUE (m_store->session_holder (goes_on->token));
+    EXPECT_EQ (logins (), before);
+    EXPECT_EQ (m_store->user ("anna")->last_login_at, last_login);
+}

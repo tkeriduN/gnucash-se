@@ -1207,7 +1207,7 @@ Store::credentials (const std::string& username) const
 
 Result<NewSession>
 Store::create_session (const std::string& username, const std::string& user_agent,
-                       const Actor& actor)
+                       const Actor& actor, bool logged_in)
 {
     Transaction transaction {m_impl->db};
     auto user {m_impl->user (m_organisation, username)};
@@ -1242,10 +1242,14 @@ Store::create_session (const std::string& username, const std::string& user_agen
         .integer (user->auth_version).integer (now)
         .integer (made.session.expires_at).text (made.session.user_agent)
         .text (actor.ip).run ();
-    Statement {m_impl->db, "UPDATE users SET last_login_at = ?1 WHERE username = ?2"}
-        .integer (now).text (username).run ();
-    m_impl->audit (m_organisation, actor, "login.succeeded", "user", username, "",
-                   "{}");
+    if (logged_in)
+    {
+        Statement {m_impl->db,
+                   "UPDATE users SET last_login_at = ?1 WHERE username = ?2"}
+            .integer (now).text (username).run ();
+        m_impl->audit (m_organisation, actor, "login.succeeded", "user", username, "",
+                       "{}");
+    }
     transaction.commit ();
     return made;
 }
@@ -1305,6 +1309,22 @@ Store::end_session (const std::string& token, const Actor& actor)
     m_impl->audit (m_organisation, actor, "logout", "user", actor.name, "", "{}");
     transaction.commit ();
     return true;
+}
+
+Result<void>
+Store::end_session_by_handle (const std::string& username, const std::string& handle,
+                              const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    Statement {m_impl->db, "DELETE FROM sessions WHERE handle = ?1 AND username = ?2"}
+        .text (handle).text (username).run ();
+    if (sqlite3_changes (m_impl->db) == 0)
+        return std::unexpected (
+            refused ("session.not-found", "There is no such session."));
+    m_impl->audit (m_organisation, actor, "session.ended", "user", username, "",
+                   "{}");
+    transaction.commit ();
+    return {};
 }
 
 std::vector<Session>

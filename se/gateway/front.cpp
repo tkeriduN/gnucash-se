@@ -7,6 +7,8 @@
 
 #include "front.hpp"
 
+#include "admin.hpp"
+#include "companies.hpp"
 #include "logins.hpp"
 #include "secrets.hpp"
 
@@ -129,15 +131,53 @@ effective_role (const Reach& reach, const std::optional<ApiKey>& key)
     return gcse::http::role_name (gcse::http::lower_role (*has, *cap));
 }
 
+/* Whether the caller asks as an administrator of the organisation. A key
+ * that is for one company, or may do no more than a role, has nothing to
+ * do with what belongs to no company, whoever its owner is. */
+bool
+administrator (const Caller& caller)
+{
+    return caller.user.administrator &&
+        (!caller.key || (caller.key->company.empty () && caller.key->role_cap.empty ()));
+}
+
 /* What the caller may do that belongs to no company. */
 json::array
 server_permissions (const Caller& caller)
 {
     json::array permissions;
-    if (caller.user.administrator)
+    if (administrator (caller))
         for (const char* name : {"users.manage", "companies.create", "audit.read"})
             permissions.emplace_back (name);
     return permissions;
+}
+
+/* What the caller may do in a company with this role: what the role lets
+ * them do with its books, and, for its administrator, to see to who its
+ * members are. That last one is the gateway's alone to give. */
+json::array
+company_permissions (const std::string& role)
+{
+    json::array permissions;
+    if (auto parsed {gcse::http::parse_role (role)})
+        for (const auto& name : gcse::http::permission_names (*parsed))
+            permissions.emplace_back (name);
+    if (role == "administrator")
+        permissions.emplace_back ("members.manage");
+    return permissions;
+}
+
+json::object
+access_json (const CompanyRecord& company, const std::string& role, const char* state)
+{
+    json::object item {{"id", company.id},
+                       {"name", company.name},
+                       {"state", state},
+                       {"role", role}};
+    if (!company.organisation_number.empty ())
+        item["organisation_number"] = company.organisation_number;
+    item["permissions"] = company_permissions (role);
+    return item;
 }
 
 /* What a book host's answer may carry on to the caller. Everything that
@@ -255,6 +295,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
     std::map<std::shared_ptr<UpstreamStream>, Open> streams;
     Throttle throttle;
     Hashers hashers {net};
+    /* Where companies are made: one at a time, a few may wait. */
+    Hashers makers {net, 1, 4};
     asio::steady_timer sweep_timer {net};
     bool sweeping = false;
 
@@ -739,6 +781,313 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             });
     }
 
+    /* --- The gateway's own answers out of its database ----------------- */
+
+    Asker asker (const TurnPtr& turn, const Caller& caller,
+                 const std::optional<Reach>& reach) const
+    {
+        Asker asker;
+        asker.user = caller.user;
+        asker.browser = caller.session.has_value ();
+        asker.session = caller.session ? caller.session->handle : std::string {};
+        asker.whole_key = caller.key && caller.key->company.empty () &&
+            caller.key->role_cap.empty ();
+        asker.role = reach ? effective_role (*reach, caller.key) : std::string {};
+        asker.request_id = turn->note.request_id;
+        return asker;
+    }
+
+    void ask_admin (const TurnPtr& turn, const Caller& caller,
+                    const std::optional<Reach>& reach, const std::string& rest)
+    {
+        store.ask (
+            [turn, rest, who = asker (turn, caller, reach),
+             config = settings.config] (Store& database)
+            { return admin_request (database, config, who, turn->exchange->request (),
+                                    rest); },
+            [self = shared_from_this (), turn] (std::optional<Outcome> outcome)
+            {
+                if (!outcome)
+                    return self->refuse (turn, 503, "server.unavailable",
+                                         "The server cannot answer right now.");
+                /* Who was shut out, taken out of a company or signed out
+                 * listens to it no more, from now. */
+                for (const auto& username : outcome->shut_out)
+                    self->end_streams ([&] (const Open& open)
+                                       { return open.listening.username == username; });
+                for (const auto& left : outcome->left)
+                    self->end_streams ([&] (const Open& open)
+                                       {
+                                           return open.listening.username == left.username &&
+                                               open.listening.company == left.company;
+                                       });
+                for (const auto& session : outcome->ended_sessions)
+                    self->end_streams ([&] (const Open& open)
+                                       { return open.listening.session == session; });
+                if (outcome->own_session_ended)
+                    outcome->response.headers.emplace_back ("Set-Cookie",
+                                                            self->session_cookie (""));
+                self->answer (turn, std::move (outcome->response));
+            });
+    }
+
+    /* --- A new password for one who is signed in ----------------------- */
+
+    void change_password (const TurnPtr& turn, const Caller& caller)
+    {
+        const auto& request {turn->exchange->request ()};
+        if (request.method != "PUT")
+            return refuse (turn, 405, "method.not-allowed",
+                           "A password is changed, and nothing else.");
+        /* A key changes no password: whoever came by one would otherwise
+         * make the account their own. */
+        if (!caller.session)
+            return refuse (turn, 403, "auth.forbidden",
+                           "A password is changed by one who is signed in with it.");
+        if (!is_json (request.header ("content-type")))
+            return refuse (turn, 415, "request.media-type",
+                           "Content-Type: application/json is needed.");
+        auto texts {read_texts (request.body, {{"current_password", longest_password},
+                                               {"new_password", 1024 * 1024}})};
+        if (!texts)
+            return refuse (turn, 400, "request.invalid",
+                           "The password of now and the new one are needed, and "
+                           "nothing else.");
+        auto current {std::make_shared<std::string> (
+            std::move ((*texts)["current_password"]))};
+        auto wanted {std::make_shared<std::string> (std::move ((*texts)["new_password"]))};
+        if (!password_is_taken (*wanted))
+        {
+            forget (*current);
+            forget (*wanted);
+            return answer (turn, problem (400, "password.unacceptable",
+                                          "A password is at least " +
+                                              std::to_string (shortest_password) +
+                                              " characters, and at most " +
+                                              std::to_string (longest_password) +
+                                              " bytes.",
+                                          "new_password", turn->note.request_id));
+        }
+        /* The password of now is guessed at no more often here than
+         * where it is signed in with. */
+        const auto& name {caller.user.username};
+        int64_t wait {0};
+        if (!throttle.admit (name, wait))
+        {
+            forget (*current);
+            forget (*wanted);
+            return refuse (turn, 429, "auth.throttled",
+                           "Too many tries have failed. Wait a while.",
+                           static_cast<int> (wait));
+        }
+        auto user_agent {request.header ("user-agent")};
+        std::string agent {user_agent ? *user_agent : std::string {}};
+        store.ask (
+            [name] (Store& database) { return database.credentials (name); },
+            [self = shared_from_this (), turn, name, current, wanted,
+             agent] (std::optional<Store::Credentials> found)
+            {
+                bool asked {found && found->hash &&
+                            self->hashers.ask (
+                                [stored = *found->hash, current, wanted]
+                                {
+                                    std::optional<std::string> hash;
+                                    if (verify_password (stored, *current))
+                                        hash = hash_password (*wanted);
+                                    forget (*current);
+                                    forget (*wanted);
+                                    return hash;
+                                },
+                                [self, turn, name, agent] (std::optional<std::string> hash)
+                                {
+                                    if (!hash)
+                                    {
+                                        self->throttle.failed (name);
+                                        return self->answer (
+                                            turn,
+                                            problem (400, "password.incorrect",
+                                                     "That is not the password of now.",
+                                                     "current_password",
+                                                     turn->note.request_id));
+                                    }
+                                    self->throttle.succeeded (name);
+                                    self->store_new_password (turn, name, agent, *hash);
+                                })};
+                if (!asked)
+                {
+                    self->throttle.dropped (name);
+                    forget (*current);
+                    forget (*wanted);
+                    self->refuse (turn, 503, found && found->hash ? "auth.busy"
+                                                                  : "server.unavailable",
+                                  "The server cannot do this right now. Try again in "
+                                  "a moment.",
+                                  1);
+                }
+            });
+    }
+
+    void store_new_password (const TurnPtr& turn, const std::string& name,
+                             const std::string& agent, const std::string& hash)
+    {
+        store.ask (
+            [name, agent, hash,
+             by = actor (turn, name, "browser")] (Store& database) -> Result<LetIn>
+            {
+                /* Whatever the old password let in ends here, the session
+                 * that asks among it: it goes on under an id that nobody
+                 * has seen who saw the old one. */
+                if (auto set {database.set_password (name, hash, by)}; !set)
+                    return std::unexpected (set.error ());
+                auto made {database.create_session (name, agent, by, false)};
+                if (!made)
+                    return std::unexpected (made.error ());
+                auto user {database.user (name)};
+                if (!user)
+                    return std::unexpected (Failure {"user.not-found", "", ""});
+                return LetIn {std::move (*made), std::move (*user)};
+            },
+            [self = shared_from_this (), turn, name] (std::optional<Result<LetIn>> in)
+            {
+                if (!in || !*in)
+                    return self->refuse (turn, 503, "server.unavailable",
+                                         "The server cannot answer right now.");
+                self->end_streams ([&] (const Open& open)
+                                   { return open.listening.username == name; });
+                const auto& made {(*in)->made};
+                Caller caller {(*in)->user, std::nullopt, made.session, made.token};
+                auto response {json_response (200, self->session_json (caller))};
+                response.headers.emplace_back ("Set-Cookie",
+                                               self->session_cookie (made.token));
+                self->answer (turn, std::move (response));
+            });
+    }
+
+    /* --- A new company ------------------------------------------------- */
+
+    void make_company (const TurnPtr& turn, const Caller& caller)
+    {
+        const auto& request {turn->exchange->request ()};
+        if (!administrator (caller))
+            return refuse (turn, 403, "auth.forbidden",
+                           "Companies are made by an administrator of the "
+                           "organisation.");
+        if (!is_json (request.header ("content-type")))
+            return refuse (turn, 415, "request.media-type",
+                           "Content-Type: application/json is needed.");
+        /* Making a company takes a while, and an answer that got lost
+         * must not make a second one when it is asked for again. */
+        auto key {request.header ("idempotency-key")};
+        if (!key)
+            return answer (turn, problem (400, "idempotency.key-missing",
+                                          "Idempotency-Key is needed to make a company.",
+                                          "Idempotency-Key", turn->note.request_id));
+        if (key->size () < 8 || key->size () > 128 ||
+            key->find_first_not_of ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+                                    "0123456789._~-") != std::string::npos)
+            return answer (turn, problem (400, "request.invalid",
+                                          "The Idempotency-Key is 8 to 128 letters, "
+                                          "digits and . _ ~ -.",
+                                          "Idempotency-Key", turn->note.request_id));
+        boost::system::error_code unreadable;
+        auto parsed {json::parse (request.body, unreadable)};
+        NewCompany wanted;
+        const std::vector<std::pair<const char*, std::string*>> members {
+            {"name", &wanted.name},
+            {"organisation_number", &wanted.organisation_number},
+            {"currency", &wanted.currency},
+            {"fiscal_year_start", &wanted.fiscal_year_start},
+            {"chart", &wanted.chart},
+            {"language", &wanted.language},
+            {"timezone", &wanted.timezone}};
+        bool readable {!unreadable && parsed.is_object ()};
+        if (readable)
+            for (const auto& member : parsed.as_object ())
+            {
+                auto known {std::find_if (members.begin (), members.end (),
+                                          [&member] (const auto& one)
+                                          { return member.key () == one.first; })};
+                if (known == members.end () || !member.value ().is_string () ||
+                    member.value ().as_string ().size () > 200)
+                {
+                    readable = false;
+                    break;
+                }
+                *known->second = std::string {member.value ().as_string ()};
+            }
+        if (!readable)
+            return refuse (turn, 400, "request.invalid",
+                           "The body is not what a new company is made from.");
+        /* The chart is one of those that come with the program: said
+         * here, before anything is put on the disk. */
+        if (!wanted.chart.empty ())
+        {
+            bool known {false};
+            if (auto charts {catalog.if_contains ("charts")}; charts && charts->is_array ())
+                for (const auto& chart : charts->as_array ())
+                    known = known || (chart.is_object () &&
+                                      chart.as_object ().contains ("id") &&
+                                      chart.as_object ().at ("id") == wanted.chart.c_str ());
+            if (!known)
+                return answer (turn, problem (400, "chart.template-unknown",
+                                              "There is no such chart of accounts.",
+                                              "chart", turn->note.request_id));
+        }
+        wanted.administrator = caller.user.username;
+        /* The key is the caller's own: another user's is another key. */
+        wanted.key = caller.user.username + ":" + *key;
+        /* The books are made by gcse-server, which takes its time: on a
+         * thread of its own, with the database opened for it, one company
+         * at a time. */
+        bool asked {makers.ask (
+            [wanted, config = settings.config,
+             by = actor (turn, caller.user.username,
+                         caller.session ? "browser" : "key")] () -> Result<CompanyRecord>
+            {
+                auto database {Store::open (config.control_database ())};
+                if (!database)
+                    return std::unexpected (database.error ());
+                return create_company (config, **database, wanted, by);
+            },
+            [self = shared_from_this (), turn] (Result<CompanyRecord> made)
+            {
+                if (!made)
+                {
+                    const auto& code {made.error ().code};
+                    bool asked_wrong {code.rfind ("company.", 0) == 0 ||
+                                      code.rfind ("chart.", 0) == 0 ||
+                                      code.rfind ("user.", 0) == 0};
+                    if (!asked_wrong)
+                        gcse::http::log_event ({{"event", "error"},
+                                                {"code", code},
+                                                {"detail", made.error ().detail},
+                                                {"request_id", turn->note.request_id}});
+                    return asked_wrong
+                        ? self->refuse (turn, made.error (), 400)
+                        : self->refuse (turn, 503, "server.unavailable",
+                                        "The company could not be made right now.");
+                }
+                /* A company that is there already was made with this key
+                 * before: it is the answer, and nothing was made. */
+                bool replayed {self->supervisor.status (made->id).has_value ()};
+                if (!replayed && !self->stopping)
+                    self->supervisor.add ({made->id, made->slug, made->language,
+                                           made->timezone,
+                                           storage_uri (self->settings.config, *made),
+                                           made->clean_stop});
+                auto response {json_response (
+                    201, access_json (*made, "administrator", self->state_of (made->id)))};
+                response.headers.emplace_back ("Location",
+                                               api_root + "/companies/" + made->id);
+                if (replayed)
+                    response.headers.emplace_back ("Idempotent-Replay", "true");
+                self->answer (turn, std::move (response));
+            })};
+        if (!asked)
+            refuse (turn, 503, "server.busy",
+                    "Companies are being made already. Try again in a moment.", 2);
+    }
+
     /* --- Choosing a password with a link ------------------------------- */
 
     void choose_password (const TurnPtr& turn)
@@ -846,6 +1195,16 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         const auto& request {turn->exchange->request ()};
         const auto& caller {*known.caller};
 
+        /* What the gateway answers out of its own database. The members
+         * of a company are among it: that part of a company's address
+         * never reaches its book host. */
+        if (admin_address (rest))
+            return ask_admin (turn, caller, known.company, rest);
+        if (rest == "/account/password")
+            return change_password (turn, caller);
+        if (rest == "/companies" && request.method == "POST")
+            return make_company (turn, caller);
+
         if (!company.empty ())
         {
             /* A company that the caller has no role in does not exist, as
@@ -900,21 +1259,9 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         {
             json::array items;
             for (const auto& reach : known.companies)
-            {
-                auto role {effective_role (reach, caller.key)};
-                json::object item {{"id", reach.company.id},
-                                   {"name", reach.company.name},
-                                   {"state", state_of (reach.company.id)},
-                                   {"role", role}};
-                if (!reach.company.organisation_number.empty ())
-                    item["organisation_number"] = reach.company.organisation_number;
-                json::array permissions;
-                if (auto parsed {gcse::http::parse_role (role)})
-                    for (const auto& name : gcse::http::permission_names (*parsed))
-                        permissions.emplace_back (name);
-                item["permissions"] = std::move (permissions);
-                items.push_back (std::move (item));
-            }
+                items.push_back (access_json (reach.company,
+                                              effective_role (reach, caller.key),
+                                              state_of (reach.company.id)));
             return answer (turn, json_response (200, json::object {{"items", items}}));
         }
         if (rest == "/chart-templates" || rest == "/report-layouts")

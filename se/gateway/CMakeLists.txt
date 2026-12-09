@@ -39,6 +39,7 @@ find_package (Threads REQUIRED)
 # gcse-gateway-core: everything but the program itself, so that it can be
 # tested by calling it.
 add_library (gcse-gateway-core STATIC
+  admin.cpp
   commands.cpp
   companies.cpp
   config.cpp
@@ -50,6 +51,7 @@ add_library (gcse-gateway-core STATIC
   store.cpp
   supervisor.cpp
   upstream.cpp
+  admin.hpp
   commands.hpp
   companies.hpp
   config.hpp
