@@ -109,6 +109,40 @@ session med en äldre version gäller inte längre.
 **Användare tas aldrig bort, och användarnamn återanvänds aldrig.** Användarnamnet är signaturen i
 behandlingshistoriken; en ny person med ett gammalt namn skulle ärva den historien. En användare stängs av.
 
+### 3.1 Som byggt (`feat/gateway-store`)
+
+- **`se/gateway/store.hpp/.cpp`**: klassen `Store` med hela schemat ovan som version 1 (`PRAGMA
+  user_version`; en nyare databas än programmet öppnas inte). All SQL ligger i `store.cpp`. Byggt i den här
+  grenen: organisationen, användare (`create_user`, `update_user`, `users`), lösenord (`password_hash`,
+  `set_password`, `rehash_password`), engångslänkar (`create_password_link`, `password_link_user`,
+  `use_password_link`) och loggen (`audit`, `audit_log`). Tabellerna för företag, medlemskap, sessioner och
+  API-nycklar finns, och får sina metoder i de grenar som använder dem.
+- Varje ändring är en `BEGIN IMMEDIATE`-transaktion, så att regeln om sista administratören håller också när
+  ett kommando på servern och gatewayen skriver samtidigt. Klockan ges utifrån, så att testerna kan flytta
+  tiden. Ett fel i databasen själv (full disk, trasig fil) kastas förbi anroparna som ett undantag.
+- **`se/gateway/secrets.hpp/.cpp`**: allt som är kryptografi, och allt är libsodium: `hash_password`,
+  `verify_password`, `spend_a_verification` (för okänd användare), `password_needs_rehash`, `random_hex`,
+  `token_hash` (SHA-256), `keyed_hash` (BLAKE2b med nyckel, för CSRF-värdet) och `same_secret`.
+- **`se/gateway/config.hpp/.cpp`**: inställningsfilen med rader `namn = värde` och avsnittet `[postgres]`.
+  Den tas bara om den ägs av gatewayens användare och inte kan läsas av någon annan; okända inställningar
+  nekas; `public-url` måste vara https utan sökväg, eller http på den egna datorn, om inte
+  `allow-insecure-public-url = yes`.
+- **Kommandon** (`commands.cpp`): `gcse-gateway init --organisation NAMN` (datakatalogen med `companies/` och
+  `run/`, alla 0700, och kontrolldatabasen 0600), `user add NAMN [--display-name] [--admin]`, `user link NAMN`,
+  `user set NAMN [--display-name] [--administrator yes|no] [--disabled yes|no]`, `user list`; alla tar
+  `--config` (eller `GCSE_GATEWAY_CONFIG`) och `--json`. `user add` och `user link` skriver ut adressen
+  `<public-url>/#set-password=<token>`.
+- **Root:** kommandona vägrar köra som root. I en container, där root är den enda användaren, säger
+  `GCSE_GATEWAY_ALLOW_ROOT=yes` att det är avsett; testerna sätter den när de själva körs som root
+  (byggcontainern och CI-jobbet med PostgreSQL).
+- Avvikelse från planen: länken bär bara token, inte användarnamnet. Användarnamnet ges i svaret när länken
+  används.
+- Tester: `test-gcse-gateway-store` (gtest, 13 testfall: lösenord och tokens, databasen görs en gång och
+  öppnas igen, en nyare databas lämnas orörd, användarnamn, länkens livslängd och engångsbruk, lösenordsbyte,
+  sista administratören, avstängning utan borttagning, loggen och att ingen hemlighet finns i databasen, två
+  processer på samma databas) och `test-gcse-gateway-commands` (Python, 13 testfall: inställningsfilens
+  regler, `init`, användarkommandona, root).
+
 ## 4. Behörighet
 
 - **Organisation** finns i datamodellen från början; i det här steget finns en. Att vara
