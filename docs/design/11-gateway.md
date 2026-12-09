@@ -303,6 +303,52 @@ skilda roller per företag ger ingen verklig åtskillnad så länge alla bokvär
 Sluta ta emot, låt pågående begäranden bli klara (högst 10 s), stäng strömmar, SIGTERM till alla bokvärdar
 (högst 20 s), SIGKILL till resten (då står `clean_stop` kvar på 0), stäng databasen.
 
+### 6.7 Som byggt (`feat/gateway-supervisor`)
+
+- **`process.hpp/.cpp`**: `spawn()` (fork och exec med uttrycklig miljö, standard in från `/dev/null`, rör
+  för stdout och stderr, företagets lås som deskriptor 3, allt annat märkt att stängas vid exec,
+  `PR_SET_PDEATHSIG`, egen processgrupp, och ett rör som säger varför ett misslyckat exec misslyckades),
+  `run()` (kör ett program till slut med tidsgräns), `collect()` och `signal_child()` genom processens
+  `pidfd`, och `child_environment()` (vitlistan).
+- **`supervisor.hpp/.cpp`**: tillstånden `waiting`, `starting`, `ready`, `backoff`, `stopping`, `stopped`,
+  `failed`, `locked`, som 6.1 beskriver dem. Skälen som följer med `failed` och `locked`: `host.failed` (fem
+  starter i rad utan att bli klar), `host.reload-loop`, `host.usage`, `host.listen`, `host.not-started`,
+  `storage.failed`, `storage.locked`, `company.mismatch`, `company.lock-held`. En bokvärd som hänger i
+  starten stoppas (`host.start-timeout`) och räknas som en misslyckad start. Varje tillståndsbyte loggas som
+  `{"event":"company","company":…,"state":…}`, och bokvärdens egna loggrader skrivs vidare med företagets
+  id tillagt.
+- **Lås och `--break-lock`** som i 6.3. En kvarlämnad bokvärd (låset upptaget) hittas genom sin socket, får
+  SIGTERM och efter fem sekunder SIGKILL; efter tjugo sekunder ger gatewayen upp (`company.lock-held`).
+  `--break-lock` ges när registret säger att förra stoppet inte var rent, och efter att en egen bokvärd har
+  slutat utan att bli ombedd. Efter slutkod 3 (som är ett ordnat stopp) ges den inte.
+- **`companies.hpp/.cpp`**: `create_company()` (katalog 0700, i PostgreSQL-läget `CREATE DATABASE` via libpq,
+  sedan `gcse-server create`, sedan registret; det som lades upp tas bort om något steg misslyckas),
+  `adopt_company()` (en SQLite-bok kopieras in, en databas används där den är; `gcse-server info` säger
+  vilket företag det är) och `read_catalog()`. Språket är `sv` eller `en` och tidszonen ett namn utan väg ut
+  ur systemets katalog. Lagrings-URI:n sätts ihop i `storage_uri()` och finns bara i barnets miljö.
+- **`Store`** har fått registret: `add_company` (med nyckel för upprepade försök och valfri administratör, i
+  en transaktion), `companies`, `company`, `company_by_key`, `set_clean_stop`, `set_load_time`.
+- **Kommandon:** `gcse-gateway company add|adopt|list` och `gcse-gateway serve [--quiet]`, som i den här
+  grenen startar och övervakar bokvärdarna men ännu inte lyssnar på något. `serve` tar datakatalogens lås
+  (`gateway.lock`; slutkod 4 om en annan gateway kör), kontrollerar att katalogerna fortfarande bara är
+  gatewayens och skriver `{"event":"ready","companies":N}` på stdout.
+- **Inställningar:** avsnittet `[book-hosts]` (`loading-at-once`, `start-timeout-ms`, `stop-timeout-ms`,
+  `first-backoff-ms`).
+- **Bokvärden** har fått `gcse-server info`, som öppnar boken som en bokvärd gör och säger vilket företag den
+  är (slutkod 4 om boken är öppen någon annanstans).
+- Ett företag som läggs upp med `company add` medan gatewayen kör får sin bokvärd vid nästa start; genom
+  API:t (gren 6) startas den direkt.
+- Tester: `test-gcse-gateway-supervisor` (Python, 18 testfall). Femton mot `fake-book-host.py`, ett program
+  som slutar med den kod testet ber om: ordnad start och stopp med kontroll av argument, miljö och öppna
+  deskriptorer; omstart efter krasch med `--break-lock`; slutkod 3; upprepad slutkod 3; slutkoderna 2, 4, 5
+  och 6; fem misslyckade starter; hängande start; fel företag i boken; en bokvärd som inte lyder SIGTERM;
+  bokvärdarna dör med gatewayen; en kvarlämnad bokvärd; högst två laddar samtidigt; en gateway per
+  datakatalog; katalogernas rättigheter; ett företag som inte går att skapa lämnar inget efter sig. Tre mot
+  `gcse-server`: skapa, servera, döda bokvärden och se den komma tillbaka med det som var registrerat; ta in
+  en befintlig bok; och, där PostgreSQL finns, ett företag i egen databas utan att adressen med lösenordet
+  hamnar i logg, miljö, kommandorad eller kontrolldatabas. `test-gcse-gateway-store` har 14 testfall
+  (registret), `test-gcse-gateway-commands` 14 och `test-gcse-server` 38 (`info`).
+
 ## 7. Proxyn
 
 - **Buffra, strömma inte.** Hela begäran läses (16 KiB huvud, 1 MiB kropp, bokvärdens gränser), kontrolleras,
