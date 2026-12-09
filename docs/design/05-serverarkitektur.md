@@ -409,12 +409,109 @@ skrivningar.
 
 Faller två eller fler gränser vid K1 byts motorn bakom API:t.
 
+Utfallet står i avsnitt 7.1.
+
 **Avgjort (Isak 2026-11-27):** laddtiden vid serverstart får vara en halv minut för 50 000 verifikationer.
 Webbklientens start får aldrig överstiga 3 sekunder. Därför hålls bokvärdarna igång (4.1), och "kallstart"
 är inte längre ett eget mått.
 
 **Minnesgränsen (Isak 2026-11-27):** högst 200 MB vid 10 000 verifikationer och högst 500 MB vid 50 000
 gäller som utgångsläge. Uppmätt efter steg 2: 108 MB respektive 456 MB.
+
+### 7.1 Uppmätt vid K1 (2026-12-09)
+
+Mätt genom gatewayen med `util/se/k1-measure` (optimerat bygge, samma böcker som i avsnitt 2, en gateway med
+21 användare med var sin API-nyckel) och lastgeneratorn `se/tools/gcse-load.py`, en process per användare.
+Scenarierna står i [design 11](11-gateway.md) avsnitt 12: S1 är 20 användare med i snitt 2 s paus (70 %
+läsningar, 20 % skrivningar, 8 % rapporter, 2 % bokföringsplan), S3 är S1 medan någon kontrollerar bokföringen
+och bokför en månad, S2 är 20 användare utan paus. Varje scenario gick i två minuter. Tiderna är i
+millisekunder: "väntan" är hela tiden hos klienten, "kö" väntan på motortråden och "motor" tiden i motorn
+(båda ur `Server-Timing`). Ett anrop som aldrig når motorn (`/health`) tog 0,2 ms (95:e percentilen 0,4 ms),
+så gatewayens egen kostnad syns inte i siffrorna.
+
+**Mot gränserna:**
+
+| Mätvärde | Gräns | 10 000 verifikationer | 50 000 verifikationer |
+|---|---|---|---|
+| Minne per öppet företag (Rss efter last) | 200 MB / 500 MB | 114 MB (PostgreSQL), 123 MB (SQLite): klarar | 462 MB (PostgreSQL): klarar. 536 MB (SQLite): **över** |
+| Webbklientens start, inloggning till första vy | 3 s | – | median 0,74 s, högst 0,94 s: klarar |
+| Serverstart, laddning av ett företag | 30 s vid 50 000 | 1,7 s (PostgreSQL), 1,9 s (SQLite) | 7,1 s (PostgreSQL), 9,4 s (SQLite): klarar |
+| Skrivkommando, 95:e percentilen (motortid) | 150 ms | 10 ms (PostgreSQL), 20 ms (SQLite): klarar | 11 ms, 19 ms: klarar |
+| Rapport, 95:e percentilen (motortid) | 500 ms | saldobalans 65 ms, huvudbok för ett konto 1 ms: klarar | saldobalans 270 ms (PostgreSQL), 312 ms (SQLite): klarar |
+| Köväntan med 20 användare (S1), 95:e percentilen | 100 ms | 40 ms (PostgreSQL), 42 ms (SQLite): klarar | **858 ms (PostgreSQL), 1 022 ms (SQLite): klarar inte** |
+| Öppna företag per GB | mäts | 16–22 direkt efter start (SQLite, 5–20 företag, delat minne räknat en gång); i bruk ungefär 8 | ungefär 2 |
+| Krokar i upstreamkod och tid per synk | mäts | steg 6 lade inte till någon krok i upstreams filer; ingen synk gjordes under steget, så tiden mättes inte | |
+
+Webbklientens start mättes med `se/web/tests/k1/client-start.spec.ts` (nio omgångar, varje gång en webbläsare
+som aldrig varit där) mot boken med 50 000 verifikationer i SQLite. I tiden ingår den halva sekund som
+mätningen väntar på att nätverket ska tystna; sidan själv visades på 0,25 s, verifikationslistan på 0,42 s
+och saldobalansen på 0,93 s efter klick.
+
+**Alla tre scenarierna** (alla anrop utom de tunga; 50:e / 95:e / 99:e percentilen):
+
+| Bok och lagring | Scenario | Anrop per sekund | Väntan | Kö | Motor |
+|---|---|---|---|---|---|
+| 10 000, PostgreSQL | S1 | 9,5 | 17 / 74 / 100 | 0 / 40 / 65 | 8 / 58 / 66 |
+| | S3 | 9,4 | 20 / 95 / 566 | 0 / 57 / 500 | 8 / 61 / 70 |
+| | S2 | 45,1 | 435 / 647 / 729 | 410 / 614 / 698 | 8 / 62 / 71 |
+| 10 000, SQLite | S1 | 9,5 | 20 / 78 / 120 | 0 / 42 / 69 | 13 / 58 / 69 |
+| | S3 | 9,5 | 18 / 81 / 129 | 0 / 45 / 85 | 12 / 57 / 68 |
+| | S2 | 45,8 | 432 / 614 / 690 | 407 / 585 / 653 | 12 / 58 / 67 |
+| 50 000, PostgreSQL | S1 | 7,9 | 284 / 995 / 1 405 | 200 / 858 / 1 265 | 9 / 275 / 297 |
+| | S3 | 8,0 | 292 / 1 294 / 2 421 | 196 / 1 222 / 2 402 | 8 / 271 / 295 |
+| | S2 | 10,8 | 1 811 / 2 603 / 3 010 | 1 736 / 2 535 / 2 878 | 9 / 276 / 301 |
+| 50 000, SQLite | S1 | 7,6 | 390 / 1 162 / 1 523 | 254 / 1 022 / 1 411 | 14 / 299 / 337 |
+| | S3 | 7,5 | 386 / 1 535 / 2 707 | 257 / 1 386 / 2 538 | 14 / 292 / 321 |
+| | S2 | 10,5 | 1 840 / 2 791 / 3 140 | 1 731 / 2 692 / 3 026 | 14 / 282 / 310 |
+
+Inget anrop nekades i någon körning. De tunga kommandona i S3: kontroll av bokföringen 0,4–0,5 s vid 10 000
+verifikationer och 2,3–2,6 s vid 50 000; bokföring av en månad 0,5–1,0 s respektive 1,4–2,7 s. Medan ett
+sådant kommando går väntar alla andra, vilket är vad 99:e percentilen i S3 visar.
+
+**Varför kön blir lång i den stora boken.** Motortiden per slag av anrop (median, PostgreSQL):
+
+| Anrop | 10 000 | 50 000 |
+|---|---|---|
+| Ny verifikation | 6 ms | 7 ms |
+| En verifikation | 0,1 ms | 0,1 ms |
+| Kontoplanen | 13 ms | 13 ms |
+| Huvudbok för ett konto | 0,3 ms | 0,8 ms |
+| Verifikationslista, en sida om 50 | 48 ms | **247 ms** |
+| Saldobalans för ett år | 53 ms | **247 ms** |
+
+Två anrop växer med bokens storlek, och de är vanliga: verifikationslistan är 30 % av anropen i S1. Vid åtta
+anrop i sekunden upptar de tillsammans ungefär 70 % av företagets enda motortråd, och då uppstår kö. Orsaken
+ligger i kommandolagret, inte i motorn: `Company::vouchers()` går igenom och sorterar bokens alla
+verifikationer för varje sida (skulden står redan i design 07), och saldobalansen summerar alla rader vid
+varje anrop. Det som motorn själv gör, att registrera, läsa en verifikation och läsa ett kontos rader, tar
+lika lång tid i den stora boken som i den lilla.
+
+**Förslag till beslut (Isak avgör):**
+
+1. **Gränsen 100 ms köväntan döms mot S1.** S2 (ingen paus alls) mättar en motortråd per definition, och S3
+   visar vad ett tungt kommando kostar de andra.
+2. **Motorn behålls.** En gräns faller klart (köväntan vid 50 000 verifikationer) och en hamnar strax över
+   med SQLite (minnet, 536 MB mot 500), men det som fäller köväntan är två genomsökningar i kommandolagret,
+   som skulle finnas kvar med vilken motor som helst bakom samma kod. Vid 10 000 verifikationer klaras alla
+   gränser med marginal.
+3. **De två genomsökningarna åtgärdas före fakturorna, och S1 mäts om på den stora boken:** ett sorterat
+   register över verifikationerna som hålls aktuellt vid varje ändring (så att en sida kostar sin egen
+   storlek), och saldon per konto som inte räknas om från början vid varje rapport. Om de två anropen kommer
+   ned mot tio till tjugo millisekunder bör kön bli som i den mindre boken; det är en uppskattning och ska
+   mätas, inte antas.
+4. **Tunga kommandon** (kontrollen, bokföring av en stor månad) stoppar alla andra i ett par sekunder i en
+   stor bok. Det behöver inte lösas nu, men kontrollen bör på sikt kunna köras utan att hålla kön.
+
+**Det som är osäkert i mätningen:**
+
+- En körning per scenario, på en delad server. Lastgeneratorn gick på samma maskin som servern (containern
+  har fyra processorkärnor), så S2 visar maskinens tak lika mycket som serverns.
+- Minnet direkt efter start i SQLite är inte tillförlitligt: bokvärden för den mindre boken visade 14 MB
+  medan den större lästes in, vilket inte kan vara hela boken (troligen utväxlat minne). Efter S1 visade den
+  123 MB. Tabellen använder därför värdena efter last. Av samma skäl är "företag per GB direkt efter start"
+  en övre gräns; i bruk är det ungefär hälften.
+- Böckerna är syntetiska med verifikationerna jämnt spridda över alla konton (avsnitt 8).
+- Skrivningarna i mätningen är nya verifikationer. Ändring, rättelse och årsavslut mättes inte under last.
 
 ## 8. Kända begränsningar i mätningen
 

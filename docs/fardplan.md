@@ -170,8 +170,8 @@ Storlek: S, M, L, XL. Varje steg börjar med en designskiss i `docs/design/`.
 | **3** (byggt 2026-11-27, [design 07](design/07-kommandolager.md)) | Kommandolager v1 | Kontoplan, verifikation med flervaluta, lås, rättelse, räkenskapsår med bokslutsomföring, historik, frågor för rapporterna | L | Att motorns egenheter läcker ut i API:t |
 | **4** (byggt 2026-12-03, [design 08](design/08-bokvard-och-api.md)) | Bokvärd, API v1 och CLI | HTTP-server, OpenAPI, ETag, kontraktstester, `gcse` | L | Handskriven HTTP-kod |
 | **5** (byggt 2026-12-07, [design 09](design/09-webbklient.md) och [design 10](design/10-rapporter-och-bokslut.md)) | Webbklient | 5a: designsystem, inloggning, kontoplan, tangentbordsdriven verifikationsregistrering. 5b: rapporter, lås, rättelse, historik, räkenskapsår, inställningar | XL | Omfånget |
-| **6** (pågår, [design 11](design/11-gateway.md)) | Gateway | Kontrolldatabas, lokala konton, sessioner, API-nycklar, roller, företagsregister, start och stopp av bokvärdar | L | Säkerhetskod |
-| K1 | Kontrollpunkt för motorn | Beslut: behåll eller byt motor bakom API:t | S | – |
+| **6** (byggt 2026-12-09, [design 11](design/11-gateway.md); drift i [`drift.md`](drift.md)) | Gateway | Kontrolldatabas, lokala konton, sessioner, API-nycklar, roller, företagsregister, start och stopp av bokvärdar | L | Säkerhetskod |
+| K1 (mätt 2026-12-09, [design 05](design/05-serverarkitektur.md) avsnitt 7.1; beslutet är inte fattat) | Kontrollpunkt för motorn | Beslut: behåll eller byt motor bakom API:t | S | – |
 | 7 | Underlag | Uppladdning, lagring, koppling till verifikation, regler för underlag på låsta verifikationer | M | – |
 | 8 | Moms | Momsruta och redovisningskod per konto, momsrapport per period, eSKD-fil | M | – |
 | 9 | SIE-import | Läser SIE typ 4 (4E för flytt från ett annat program, 4I för verifikationer) och typ 1–3 (saldon) enligt utgåva 4C: kontoplan, räkenskapsår, ingående balanser, verifikationer, SRU-koder, objekt. Provas mot SIE-gruppens exempelfiler. Regler för importerade verifikationers serier och nummer och för import i låst period | M–L | Hur importerade verifikationer förhåller sig till lås och obruten numrering |
@@ -216,6 +216,12 @@ genom gatewayen beskrivs i [design 11](design/11-gateway.md) avsnitt 12.
 "Kallstart från PostgreSQL" är inte längre ett eget mått: bokvärdarna startas med servern och hålls igång.
 
 Faller två eller fler gränser byts motorn bakom API:t.
+
+**Mätt 2026-12-09** (design 05 avsnitt 7.1). Vid 10 000 verifikationer klaras alla gränser. Vid 50 000 klaras
+inte köväntan med 20 användare (858 ms mot 100 ms), och minnet hamnar strax över gränsen med SQLite (536 MB;
+462 MB med PostgreSQL). Det som fäller köväntan är två genomsökningar i kommandolagret (verifikationslistan
+och saldobalansen), inte motorn. Förslaget är att behålla motorn, åtgärda de två genomsökningarna före
+fakturorna och mäta om. Beslutet är Isaks och är inte fattat.
 
 ## 7. Nya verktyg och beroenden
 

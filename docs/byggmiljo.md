@@ -175,6 +175,24 @@ util/se/web-env npm run test:e2e          # ca 60 tester, två minuter; skärmbi
 - Versionerna av Node och Playwright står på två ställen som ska bytas samtidigt: imagens `Containerfile`
   och `se/web/package.json`.
 
+### Mätningen för K1
+
+Hela mätningen genom gatewayen (design 05 avsnitt 7.1) körs i ett optimerat bygge, ungefär 35 minuter, och
+ska inte köras samtidigt som ett bygge eller webbläsartesterna:
+
+```sh
+cd .build/release
+FUTURE_BUILD=release ../../util/se/future-env ../../util/se/pg-env \
+    ../../util/se/k1-measure --density 5,10,20 > k1-measure.log
+# därefter webbklientens start, mot boken som mätningen lämnade:
+cd ../..
+FUTURE_BUILD=release GCSE_K1_BOOK=$PWD/.build/release/k1/book-full.gnucash \
+    util/se/web-env npx playwright test -c playwright.k1.config.ts --trace off
+```
+
+`k1-measure --sizes small --seconds 10` är en provkörning på en minut. Resultaten läggs i
+`.build/release/k1/` som JSON; `se/tools/gcse-load.py` går också att köra för sig mot en gateway som är igång.
+
 ### Hela GnuCash med GTK (bara vid synk)
 
 På en synkgren (`chore/sync-upstream-…`) byggs och testas dessutom hela GnuCash, som kontroll av att det som
