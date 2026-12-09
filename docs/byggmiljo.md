@@ -151,12 +151,14 @@ Webbklienten ligger i `se/web/` ([design 09](design/09-webbklient.md)); dess egn
 - **Webbimagen** `localhost/gnucash-future-web:ubuntu26.04` är byggimagen med Node 24 och Playwrights
   Chromium. Den byggs en gång, efter byggimagen:
   `podman build -t localhost/gnucash-future-web:ubuntu26.04 util/se/containers/future-web`.
-- **`util/se/web-env KOMMANDO`** kör i webbimagen med `se/web` som arbetskatalog och `GCSE_SERVER_BIN` och
-  `GCSE_CLI_BIN` satta till programmen i byggkatalogen. Testerna i webbläsare körs där:
+- **`util/se/web-env KOMMANDO`** kör i webbimagen med `se/web` som arbetskatalog och `GCSE_SERVER_BIN`,
+  `GCSE_CLI_BIN` och `GCSE_GATEWAY_BIN` satta till programmen i byggkatalogen. Testerna i webbläsare körs
+  där; de flesta mot en ensam bokvärd (`tests/e2e/bookhost.ts`), inloggningen mot en riktig gateway
+  (`tests/e2e/gateway.ts`, som utan `GCSE_GATEWAY_BIN` letar efter `gcse-gateway` bredvid `gcse-server`):
 
 ```sh
 (cd se/web && npm ci && npm run build)
-util/se/web-env npm run test:e2e          # ca 30 tester, under en minut; skärmbilder i se/web/screenshots/
+util/se/web-env npm run test:e2e          # ca 60 tester, två minuter; skärmbilder i se/web/screenshots/
 ```
 
 - **`util/se/web-preview start`** visar klienten på serverns 127.0.0.1:8743 med ett provföretag som ligger

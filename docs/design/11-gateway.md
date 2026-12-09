@@ -592,6 +592,36 @@ Före frågan om merge körs också en säkerhetsgranskning över gatewaykoden.
 - De befintliga Playwright-testerna kör vidare mot en ensam bokvärd (och är därmed provet på lokalt läge);
   nya tester använder fixturen `tests/e2e/gateway.ts`.
 
+### 10.1 Som byggt (`feat/web-sign-in`)
+
+- **Sessionen** (`session.svelte.ts`) frågar `GET /server` hur man loggar in här (`way`: `password` eller
+  `code`) och har fått lägena `choose-password` och `link-invalid`. Länkens token tas ur adressens fragment
+  på samma sätt som engångskoden, tas bort ur adressfältet och historiken och hålls bara i minnet.
+  `signIn()`, `choosePassword()` (loggar inte in), `forgetLink()` och `renew()` (för lösenordsbytet i nästa
+  gren).
+- **Inloggningen** (`sign-in.svelte`): ett riktigt formulär med `autocomplete="username"` och
+  `current-password`, utan rättstavning och automatisk versal i användarnamnet, och en knapp som visar det
+  skrivna lösenordet (`password-field.svelte`). Fel besvaras med serverns kod översatt, lösenordsfältet töms
+  och användarnamnet står kvar. Det finns ingen "glömt lösenordet"-funktion att klicka på: texten säger att
+  en administratör ger en ny länk. Mot en ensam bokvärd visas kortet om `gcse open` som förut.
+- **Välj lösenord** (`set-password.svelte`): ett fält (inte två) med `autocomplete="new-password"`, så att
+  webbläsaren kan föreslå och spara; minst tolv tecken kontrolleras också i klienten. Efteråt visas
+  inloggningen med beskedet att lösenordet är sparat. En förbrukad länk ger en egen sida med väg till
+  inloggningen.
+- **Start** (`routes/+page.svelte`): ett företag leder direkt dit; flera ger en lista med namn,
+  organisationsnummer, roll och läge; inget företag ger en förklaring. `/?list` visar listan också för den
+  som bara har ett.
+- **Skalet:** den som når fler än ett företag får företagsnamnet i sidofältet som en meny med de andra
+  företagen (med rollen i vart och ett) och "Alla företag". `company.reachable` håller listan.
+- Den gemensamma ramen för sidorna utanför ett företag är `entry-frame.svelte`; formuläret ligger överst på
+  små skärmar så att tangentbordet inte täcker knappen.
+- **Tester:** fixturen `tests/e2e/gateway.ts` startar en riktig `gcse-gateway` per testfil (två företag,
+  fyra användare, den byggda klienten) och `sign-in.spec.ts` har fem scenarier: inloggning med fel och rätt
+  lösenord, väljaren och företagsbytet med tangentbordet, olika roll i olika företag (och att servern nekar
+  det sidan inte visar), länken hela vägen (för kort lösenord, sparat, inloggad utan företag, länken en
+  andra gång), och en session som avslutas av ett nytt lösenord. Kakans egenskaper läses i webbläsaren.
+  Alla sidor går genom axe. De 56 äldre testerna kör oförändrade mot en ensam bokvärd; tillsammans 61.
+
 ## 11. Bygge och CI
 
 - Gatewayen byggs bara där libsodium, SQLite och libpq finns. De ärvda arbetsflödena från GnuCash installerar
