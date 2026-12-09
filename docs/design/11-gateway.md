@@ -183,6 +183,33 @@ motorkön. Gatewayen svarar på dem själv, ur det som `gcse-server catalog --js
 Nya felkoder (familjerna `user`, `password`, `link`, `key`, `member`, `upstream`, och i `auth`
 `auth.credentials-invalid`, `auth.throttled`, `auth.busy`) får text i webbklienten.
 
+### 5.4 Som byggt (`feat/session-contract`)
+
+Bara ändringen i det befintliga kontraktet; de sexton nya anropen kommer med de grenar där gatewayen svarar
+på dem. Antalet anrop är oförändrat (46), antalet scheman 68.
+
+- **Beskrivningen:** `CompanyAccess` (posterna i `GET /companies`: `id`, `name`, `organisation_number?`,
+  `state` (`ready`, `loading`, `unavailable`), `role?`, `permissions`), `Session` utan `role` och med
+  `display_name` och servernivåns `permissions`, `SessionRequest` som `oneOf` av `CodeSignIn` och
+  `PasswordSignIn`, och `sign_in` i `ServerInfo`.
+- **Märkningen `x-gcse-served-by`** (`[book-host]`, `[gateway]`; båda om inget sägs) på anrop och på enskilda
+  parametrar. `check-openapi.py` kontrollerar den och undantar det som bara gatewayen svarar på från reglerna
+  om `If-Match` och `Idempotency-Key` i ett företags bok. `Contract` i `test-contract.py` tar programmet som
+  provas och hoppar över det andra programmets anrop. Än så länge är bara `createSessionCode` märkt.
+- **Bokvärden** svarar med de nya formerna: listan har företaget med anroparens roll och rättigheter (läget är
+  alltid `ready`); sessionen har en tom lista; `sign_in` är `[code]` när bokvärden serverar webbklienten och
+  annars tom. `POST /session` med användarnamn och lösenord ger 404 `session.unavailable` (en bokvärd har inga
+  användare); halva uppgifter eller båda sätten på en gång ger 400.
+- **Webbklienten:** `company.access` (den öppna företagets post ur listan) och `company.can()`; `session.can()`
+  gäller bara servernivån. De tio sidorna och skalet frågar företaget. `company.open()` hämtar företaget och
+  listan samtidigt. Rollen i användarmenyn är rollen i det öppna företaget.
+- Hittat på vägen: meddelandet om att någon annan hade ändrat företagets uppgifter rensades av samma kod som
+  fyller formuläret på nytt, och syntes bara tack vare ordningen mellan två svar. Det står nu kvar till nästa
+  försök att spara.
+- Tester: `test-gcse-http` (formerna, rollernas rättigheter i listan, de fyra sätten att inte logga in med
+  lösenord), `test-gcse-server`, kontraktstestet, och de 56 oförändrade Playwright-testerna mot en ensam
+  bokvärd, som är provet på att lokalt läge fungerar som förut.
+
 ## 6. Bokvärdarna
 
 ### 6.1 Tillstånd per företag
