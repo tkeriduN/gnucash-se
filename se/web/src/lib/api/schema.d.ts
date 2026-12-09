@@ -103,6 +103,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/password-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Choose a password with a link
+         * @description A new user, and one who has forgotten their password, is given a link by an administrator. It is good once, for three days, and only until a newer one is made. The token is the part of the link after `#set-password=`, which a browser sends to no server by itself. Whatever the user was signed in with before is signed out; the new password is then signed in with as usual.
+         */
+        post: operations["usePasswordLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/companies": {
         parameters: {
             query?: never;
@@ -711,6 +731,11 @@ export interface components {
         };
         PasswordSignIn: {
             username: string;
+            password: string;
+        };
+        PasswordChoice: {
+            token: string;
+            /** @description At least 12 characters and at most 1024 bytes. */
             password: string;
         };
         Session: {
@@ -1390,6 +1415,29 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description The session is ended. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    usePasswordLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordChoice"];
+            };
+        };
+        responses: {
+            /** @description The password is stored. */
             204: {
                 headers: {
                     [name: string]: unknown;
