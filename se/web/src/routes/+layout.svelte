@@ -6,6 +6,7 @@ SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 	import './layout.css';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
+	import SetPassword from '#lib/components/app/set-password.svelte';
 	import SignIn from '#lib/components/app/sign-in.svelte';
 	import { Toaster } from '#lib/components/ui/sonner/index.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
@@ -35,6 +36,8 @@ SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 	<div class="flex min-h-svh items-center justify-center" role="status">
 		<span class="text-sm text-muted-foreground">{i18n.t.app.loading}</span>
 	</div>
+{:else if session.state === 'choose-password' || session.state === 'link-invalid'}
+	<SetPassword />
 {:else}
 	<SignIn />
 {/if}

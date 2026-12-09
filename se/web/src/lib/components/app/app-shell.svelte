@@ -6,11 +6,13 @@ The frame around every view of a company: the sidebar with the views, the
 header with search, and who is logged in.
 -->
 <script lang="ts">
+	import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import LogOutIcon from '@lucide/svelte/icons/log-out';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import UserIcon from '@lucide/svelte/icons/user';
 	import type { Snippet } from 'svelte';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
@@ -72,10 +74,69 @@ header with search, and who is logged in.
 <Sidebar.Provider bind:open={sidebarOpen}>
 	<Sidebar.Root collapsible="icon" class="print:hidden">
 		<Sidebar.Header>
-			<div class="flex flex-col gap-0.5 px-2 py-1 group-data-[collapsible=icon]:hidden">
-				<span class="text-xs text-muted-foreground">{t.app.name}</span>
-				<span class="truncate text-sm font-semibold">{company.info?.name ?? t.app.loading}</span>
-			</div>
+			{#if company.reachable.length > 1}
+				<!-- Behind the gateway a user may have several companies: from
+				     one to another, or to the list of them all. -->
+				<DropdownMenu.Root>
+					<DropdownMenu.Trigger>
+						{#snippet child({ props })}
+							<button
+								{...props}
+								type="button"
+								class="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left outline-none group-data-[collapsible=icon]:hidden hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+							>
+								<span class="flex min-w-0 flex-1 flex-col gap-0.5">
+									<span class="text-xs text-muted-foreground">
+										<span class="sr-only">{t.session.switchCompany}:</span>
+										{t.app.name}
+									</span>
+									<span class="truncate text-sm font-semibold">
+										{company.info?.name ?? t.app.loading}
+									</span>
+								</span>
+								<ChevronsUpDownIcon
+									class="size-4 shrink-0 text-muted-foreground"
+									aria-hidden="true"
+								/>
+							</button>
+						{/snippet}
+					</DropdownMenu.Trigger>
+					<DropdownMenu.Content align="start" class="w-64">
+						<DropdownMenu.Group>
+							<DropdownMenu.Label>{t.session.switchCompany}</DropdownMenu.Label>
+							{#each company.reachable as one (one.id)}
+								<DropdownMenu.Item>
+									{#snippet child({ props })}
+										<a
+											{...props}
+											href={resolve('/c/[company]', { company: one.id })}
+											aria-current={one.id === companyId ? 'true' : undefined}
+										>
+											<span class="min-w-0 flex-1 truncate">{one.name}</span>
+											{#if one.role}
+												<span class="text-xs text-muted-foreground">
+													{t.session.roles[one.role]}
+												</span>
+											{/if}
+										</a>
+									{/snippet}
+								</DropdownMenu.Item>
+							{/each}
+						</DropdownMenu.Group>
+						<DropdownMenu.Separator />
+						<DropdownMenu.Item>
+							{#snippet child({ props })}
+								<a {...props} href="{resolve('/')}?list">{t.session.allCompanies}</a>
+							{/snippet}
+						</DropdownMenu.Item>
+					</DropdownMenu.Content>
+				</DropdownMenu.Root>
+			{:else}
+				<div class="flex flex-col gap-0.5 px-2 py-1 group-data-[collapsible=icon]:hidden">
+					<span class="text-xs text-muted-foreground">{t.app.name}</span>
+					<span class="truncate text-sm font-semibold">{company.info?.name ?? t.app.loading}</span>
+				</div>
+			{/if}
 		</Sidebar.Header>
 		<Sidebar.Content>
 			<nav aria-label={t.nav.main}>

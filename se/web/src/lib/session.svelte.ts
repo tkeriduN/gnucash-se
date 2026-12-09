@@ -6,8 +6,11 @@ import { api, ApiError, setCsrfToken, unwrap, whenSessionEnds, type Schemas } fr
 /**
  * Who is using this browser. On a book host that runs on its own, a
  * one-time code in the address (from "gcse open") is exchanged for a
- * session; behind the gateway the same GET /session says who is logged in.
- * Design: docs/design/09-webbklient.md, section 3.2.
+ * session. Behind the gateway the user signs in with a name and a
+ * password, which they have chosen themselves with a link that an
+ * administrator handed them; the same GET /session says who is logged in.
+ * Design: docs/design/09-webbklient.md, section 3.2, and
+ * docs/design/11-gateway.md, section 10.
  */
 export type SessionState =
 	| 'starting'
@@ -15,7 +18,13 @@ export type SessionState =
 	| 'anonymous' // Never logged in here.
 	| 'ended' // Was logged in; the server no longer knows the session.
 	| 'code-invalid' // The code in the address was used or too old.
+	| 'choose-password' // The address was a link to choose a password with.
+	| 'link-invalid' // That link was used, replaced or too old.
 	| 'unreachable'; // No answer from the server.
+
+/** How a browser signs in on this server: with a name and a password
+ *  (the gateway), or let in by "gcse open" (a book host on its own). */
+export type SignInWay = 'password' | 'code';
 
 class Session {
 	state = $state<SessionState>('starting');
@@ -23,7 +32,14 @@ class Session {
 	user = $state('');
 	/** The user's name as people write it. */
 	displayName = $state('');
+	/** How one signs in here; a book host on its own until the server has
+	 *  said otherwise. */
+	way = $state<SignInWay>('code');
+	/** A password was just chosen here: what is left is to sign in with it. */
+	passwordChosen = $state(false);
 	#permissions = $state<ReadonlySet<string>>(new Set());
+	/** The token of the link in the address: kept here and nowhere else. */
+	#link = '';
 
 	constructor() {
 		whenSessionEnds(() => {
@@ -43,7 +59,24 @@ class Session {
 	 *  that the code in the address gives. */
 	async start() {
 		this.state = 'starting';
-		const code = takeCodeFromAddress();
+		const code = takeFromAddress(/^#code=([0-9a-f]{16,128})$/);
+		const link = takeFromAddress(/^#set-password=([0-9a-f]{64})$/);
+		try {
+			const server = await unwrap(api.GET('/server'));
+			this.way = server.sign_in.includes('password') ? 'password' : 'code';
+		} catch (error) {
+			if (error instanceof ApiError && error.status === 0) {
+				this.state = 'unreachable';
+				return;
+			}
+		}
+		// A link to choose a password with is for whoever opens it, whoever
+		// was signed in here before.
+		if (link || this.#link) {
+			this.#link ||= link;
+			this.#leave('choose-password');
+			return;
+		}
 		try {
 			this.#enter(await unwrap(api.GET('/session')));
 			return;
@@ -62,6 +95,43 @@ class Session {
 		} catch (error) {
 			this.#leave(error instanceof ApiError && error.status === 0 ? 'unreachable' : 'code-invalid');
 		}
+	}
+
+	/** Sign in with a name and a password. Throws an ApiError if they are
+	 *  not let in. */
+	async signIn(username: string, password: string) {
+		this.#enter(await unwrap(api.POST('/session', { body: { username, password } })));
+		this.passwordChosen = false;
+	}
+
+	/** Choose the password that the link in the address is for. Throws an
+	 *  ApiError if the password is not taken; a link that is good no more
+	 *  is a state of its own. Choosing does not sign in. */
+	async choosePassword(password: string) {
+		try {
+			await unwrap(api.POST('/password-link', { body: { token: this.#link, password } }));
+		} catch (error) {
+			if (error instanceof ApiError && error.code === 'link.invalid') {
+				this.#link = '';
+				this.state = 'link-invalid';
+				return;
+			}
+			throw error;
+		}
+		this.#link = '';
+		this.passwordChosen = true;
+		this.state = 'anonymous';
+	}
+
+	/** Leave the link be: on to signing in. */
+	forgetLink() {
+		this.#link = '';
+		this.state = 'anonymous';
+	}
+
+	/** The new session that a changed password gave. */
+	renew(session: Schemas['Session']) {
+		this.#enter(session);
 	}
 
 	async signOut() {
@@ -91,12 +161,13 @@ class Session {
 }
 
 /**
- * The one-time code, out of the address and out of sight. It is in the
- * fragment, which the browser sends to no server; once read it is taken
- * out of the address bar and the history too.
+ * What the address carries for this page alone (a one-time code, the token
+ * of a link), out of the address and out of sight. It is in the fragment,
+ * which the browser sends to no server; once read it is taken out of the
+ * address bar and the history too.
  */
-function takeCodeFromAddress(): string {
-	const match = /^#code=([0-9a-f]{16,128})$/.exec(location.hash);
+function takeFromAddress(pattern: RegExp): string {
+	const match = pattern.exec(location.hash);
 	if (!match) return '';
 	history.replaceState(history.state, '', location.pathname + location.search);
 	return match[1];

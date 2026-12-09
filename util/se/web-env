@@ -8,7 +8,7 @@
 #
 # Samma container kan köra gcse-server ur byggkatalogen (.build/future om
 # inget annat anges) och webbläsartesterna mot den: GNC_UNINSTALLED och
-# GNC_BUILDDIR är satta, och GCSE_SERVER_BIN och GCSE_CLI_BIN pekar ut
+# GNC_BUILDDIR är satta, och GCSE_SERVER_BIN, GCSE_CLI_BIN och GCSE_GATEWAY_BIN pekar ut
 # programmen. (GCSE_SERVER är upptaget: där läser gcse serverns adress.)
 #
 # Beroendena installeras på värden, som har nätverk och samma Node:
@@ -57,6 +57,7 @@ exec nice -n 19 podman run --rm $tty $net \
     -e GNC_BUILDDIR="$build" \
     -e GCSE_SERVER_BIN="$build/bin/gcse-server" \
     -e GCSE_CLI_BIN="$build/bin/gcse" \
+    -e GCSE_GATEWAY_BIN="$build/bin/gcse-gateway" \
     -e CI="${CI:-}" \
     -e GCSE_PICTURE_SCALE="${GCSE_PICTURE_SCALE:-1}" \
     -e LANG=C.UTF-8 \
