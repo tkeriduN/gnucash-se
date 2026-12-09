@@ -28,7 +28,7 @@
  * hash chain per series makes changes made outside GnuCash SE
  * detectable.
  *
- * Design: docs/design/01-las-och-numrering.md.
+ * Design: docs/design/01-locks-and-numbering.md.
  */
 
 #ifndef GNC_SE_HPP

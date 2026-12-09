@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 #
 # The book host: one company's books over HTTP.
-# Design: docs/design/08-bokvard-och-api.md.
+# Design: docs/design/08-book-host-and-api.md.
 
 # gcse-http: everything but the sockets. A request in, a response out;
 # tested by calling it. What it shares with the gateway is in gcse-common.

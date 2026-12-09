@@ -26,7 +26,7 @@ First a calibration: requests that never reach an engine (GET /health),
 which is what this machine and this program cost by themselves.
 
 Only Python's standard library. Design: docs/design/11-gateway.md,
-section 12, and docs/design/05-serverarkitektur.md, section 7.
+section 12, and docs/design/05-server-architecture.md, section 7.
 """
 
 import argparse

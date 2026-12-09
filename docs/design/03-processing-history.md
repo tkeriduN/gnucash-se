@@ -2,19 +2,19 @@
 
 Status: **byggt 2026-11-26** på grenen `feat/history`. Bygger på design 01 och 02.
 
-> **2026-11-27:** GTK-gränssnittet som beskrivs här är borttaget (steg 0 i [färdplanen](../fardplan.md)); motorn gäller oförändrat.
+> **2026-11-27:** GTK-gränssnittet som beskrivs här är borttaget (steg 0 i [färdplanen](../roadmap.md)); motorn gäller oförändrat.
 > Avsnitten om gränssnitt och provkörning beskriver det som fanns till och med `50fe4e5fa7` och är förlaga för webbklienten.
 >
-> **Lagringen är ändrad i [design 06](06-motorn-for-server.md):** sökvägarna `se/a/b` nedan är nu platta nycklar `se-a:b`,
+> **Lagringen är ändrad i [design 06](06-engine-for-server.md):** sökvägarna `se/a/b` nedan är nu platta nycklar `se-a:b`,
 > och med SQL ligger behandlingshistoriken i egna tabeller.
 
 Systemdokumentationen (BFNAR 9.2) ingår **inte**: Isak strök den 2026-11-26, eftersom programmet ska byggas
 om kraftigt (serverläge) och dokumentationen då skulle göras två gånger. Den står kvar som ett ouppfyllt krav
-i `../fardplan.md`.
+i `../roadmap.md`.
 
 ## 1. Vad lagen kräver och vad funktionen gör
 
-| Krav | Källa (se `../svenska-krav.md`, avsnitt A3) | Funktion i SE |
+| Krav | Källa (se `../swedish-requirements.md`, avsnitt A3) | Funktion i SE |
 |---|---|---|
 | Behandlingshistorik så att varje bokföringspost kan följas | 5 kap. 11 § BFL | Varje bokförd transaktion bär verifikationsnummer, registreringstidpunkt och bokföringstidpunkt, och rättelser hänvisar åt båda håll (design 01, 02). `gnc_se_history_text()` ställer upp dem |
 | Historiken ska visa de bokföringsposter som har tillförts systemet samt registreringsdatum | BFNAR 9.16 | Samma uppställning: verifikation, datum, registrerad, bokförd, beskrivning, rättelse |

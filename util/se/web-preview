@@ -29,7 +29,7 @@
 # skriver ut; den innehåller en engångskod som gäller i fem minuter.
 # Provsidan http://127.0.0.1:8743/dev/components kräver ingen inloggning.
 #
-# Före start: bygg servern (docs/byggmiljo.md) och klienten
+# Före start: bygg servern (docs/build-environment.md) och klienten
 # ((cd se/web && npm ci && npm run build)).
 #
 # Miljövariabler:

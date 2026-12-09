@@ -1,6 +1,6 @@
 # Design 05 – serverarkitektur och mätning
 
-Status: **utkast 2026-11-27** (steg 1 i [färdplanen](../fardplan.md)), kompletterat samma dag med mätningen
+Status: **utkast 2026-11-27** (steg 1 i [färdplanen](../roadmap.md)), kompletterat samma dag med mätningen
 efter steg 2 (avsnitt 2.6). Arkitekturen är inte byggd. Gränsvärdena i avsnitt 7 är förslag som Isak fastställer.
 
 ## 1. Vad steget ska avgöra
@@ -145,7 +145,7 @@ motorfrågan vid K1 (avsnitt 7).
 
 ### 2.6 Efter steg 2
 
-Steg 2 ([design 06](06-motorn-for-server.md)) gjorde om SE:s lagring till platta nycklar, flyttade
+Steg 2 ([design 06](06-engine-for-server.md)) gjorde om SE:s lagring till platta nycklar, flyttade
 behandlingshistoriken till egna tabeller, lät låsningen använda ett register över olåsta verifikationer och
 rättade en minnesläcka i SQL-backenden.
 

@@ -3,7 +3,7 @@
 #
 # The API of GnuCash SE. This file is the source: the server is tested
 # against it, and the clients' types are generated from it.
-# Design: docs/design/08-bokvard-och-api.md.
+# Design: docs/design/08-book-host-and-api.md.
 openapi: 3.1.0
 info:
   title: GnuCash SE

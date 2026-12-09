@@ -1,7 +1,7 @@
 # Design 07 – kommandolagret
 
-Status: **byggt 2026-11-27** på grenen `feat/command-layer` (steg 3 i [färdplanen](../fardplan.md)). Bygger på
-[design 05](05-serverarkitektur.md), avsnitt 4.2–4.5, och [design 06](06-motorn-for-server.md). Vad som är
+Status: **byggt 2026-11-27** på grenen `feat/command-layer` (steg 3 i [färdplanen](../roadmap.md)). Bygger på
+[design 05](05-server-architecture.md), avsnitt 4.2–4.5, och [design 06](06-engine-for-server.md). Vad som är
 byggt och vad som återstår står i avsnitt 8.
 
 ## 1. Vad lagret är
@@ -132,7 +132,7 @@ Två fel i GnuCash SQL-backend upptäcktes och hanterades:
 - **En anslutning lämnades öppen** när en bok skapades i en databas som redan fanns. Rättat med en rad i
   `gnc-backend-dbi.cpp` (i avvikelselistan).
 
-Kompletterat i steg 4 ([design 08](08-bokvard-och-api.md), avsnitt 3): nekande av alla anrop när företaget är
+Kompletterat i steg 4 ([design 08](08-book-host-and-api.md), avsnitt 3): nekande av alla anrop när företaget är
 trasigt, processens språk och tidszon (`init_process()`), brytning av lås, serier, ändring av företagets
 uppgifter, sidindelad huvudbok, låsplanens etag, text till verifikationen för årets resultat, och att
 kontrollen för in sina fynd i historiken. Testet har 13 testfall per lagring.

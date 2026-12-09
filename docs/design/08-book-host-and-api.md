@@ -1,10 +1,10 @@
 # Design 08 – bokvärden, API v1 och `gcse`
 
-Status: **byggt 2026-12-03** (steg 4 i [färdplanen](../fardplan.md)). API:t är beskrivet i
+Status: **byggt 2026-12-03** (steg 4 i [färdplanen](../roadmap.md)). API:t är beskrivet i
 [`se/api/openapi.yaml`](../../se/api/openapi.yaml) och kommandolagret är kompletterat för det (grenen
 `feat/api-design`); bokvärden och kommandoradsklienten är byggda mot beskrivningen (grenen `feat/book-host`).
 Avsnitt 9 säger var det som byggdes skiljer sig från skissen. Bygger på
-[design 05](05-serverarkitektur.md), avsnitt 4–5, och [design 07](07-kommandolager.md).
+[design 05](05-server-architecture.md), avsnitt 4–5, och [design 07](07-command-layer.md).
 
 ## 1. Vad steget bygger
 
@@ -234,7 +234,7 @@ engelska där systemet saknar svenska språkfiler. Forkens eget arbetsflöde kr�
 ## 7. Det som inte ingår, och skulder
 
 - Webbläsarinloggning i lokalt läge (engångskod till kaka) och statiska filer: steg 5, byggt 2026-12-03
-  ([design 09](09-webbklient.md), avsnitt 3). API:t hade därmed 35 anrop, och har 40 sedan
+  ([design 09](09-web-client.md), avsnitt 3). API:t hade därmed 35 anrop, och har 40 sedan
   konteringsmallarna kom till (design 09, avsnitt 6.3).
 - Konton, sessioner, API-nycklar, lås per företag, start och stopp av bokvärdar: steg 6.
 - Närvaro och konfliktvisning i webbklienten: steg 13. Windows och macOS: steg 15.

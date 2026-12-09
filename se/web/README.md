@@ -6,7 +6,7 @@ SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 # se/web – webbklienten
 
 Webbklienten för GnuCash SE: statiska filer (SvelteKit i SPA-läge) som talar med en bokvärd genom API v1 och
-ingenting annat. Design: [`docs/design/09-webbklient.md`](../../docs/design/09-webbklient.md).
+ingenting annat. Design: [`docs/design/09-web-client.md`](../../docs/design/09-web-client.md).
 
 | Katalog                        | Innehåll                                                                                               |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------ |

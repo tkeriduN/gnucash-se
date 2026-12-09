@@ -3,7 +3,7 @@
 #
 # gcse-gateway under systemd, as an example: /etc/systemd/system/gcse-gateway.service.
 # The user gcse owns /var/lib/gcse and /etc/gcse/gateway.conf (mode 600) and
-# nothing else. How to set it up: docs/drift.md.
+# nothing else. How to set it up: docs/operations.md.
 
 [Unit]
 Description=GnuCash SE gateway (users, companies and their book hosts)

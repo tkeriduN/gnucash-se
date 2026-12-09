@@ -44,7 +44,7 @@ interfaces still change, and it is not ready to keep a company's real books.
 | The gateway: sign-in, sessions, API keys, roles per company, several companies, administration in the web client | Customer and supplier invoices |
 | Charts of accounts from BAS 2026 (limited companies, sole traders) and report layouts that follow the chart | SIE export, single sign-on, installers, bank import, tax forms (SRU), annual reports (iXBRL) |
 
-The plan in full is in [`docs/fardplan.md`](docs/fardplan.md).
+The plan in full is in [`docs/roadmap.md`](docs/roadmap.md).
 
 ## What it looks like
 
@@ -123,9 +123,9 @@ A single book host can also be run on its own on one machine, for one user, with
 
 ## Getting started
 
-- Building and testing: [`docs/byggmiljo.md`](docs/byggmiljo.md).
+- Building and testing: [`docs/build-environment.md`](docs/build-environment.md).
 - Trying a book host from the command line, and what is in `se/`: [`se/README.md`](se/README.md).
-- Running the gateway on a server, backups and upgrades: [`docs/drift.md`](docs/drift.md).
+- Running the gateway on a server, backups and upgrades: [`docs/operations.md`](docs/operations.md).
 - The designs, one per part of the program: [`docs/design/`](docs/design/).
 
 ## What is in this repository
@@ -136,7 +136,7 @@ A single book host can also be run on its own on one machine, for one user, with
 | `libgnucash/se/` | The module in the engine for locks, numbering, corrections, history and fiscal years |
 | `docs/` | The roadmap, the designs, the build environment and operations |
 | `util/se/` | Scripts for the build environment, measurements and the preview |
-| everything else | GnuCash's source tree, which the engine is built from. Its own description is in [`README.gnucash`](README.gnucash); what this project has changed in it is listed in [`docs/avvikelser-mot-upstream.md`](docs/avvikelser-mot-upstream.md) |
+| everything else | GnuCash's source tree, which the engine is built from. Its own description is in [`README.gnucash`](README.gnucash); what this project has changed in it is listed in [`docs/deviations-from-upstream.md`](docs/deviations-from-upstream.md) |
 
 GnuCash's desktop program is in the tree but is not built or changed here.
 

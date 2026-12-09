@@ -2,15 +2,15 @@
 
 Status: **byggt 2026-11-26** på grenen `feat/fiscal-years`. Bygger på design 01–03.
 
-> **2026-11-27:** GTK-gränssnittet som beskrivs här är borttaget (steg 0 i [färdplanen](../fardplan.md)); motorn gäller oförändrat.
+> **2026-11-27:** GTK-gränssnittet som beskrivs här är borttaget (steg 0 i [färdplanen](../roadmap.md)); motorn gäller oförändrat.
 > Avsnitten om gränssnitt och provkörning beskriver det som fanns till och med `50fe4e5fa7` och är förlaga för webbklienten.
 >
-> **Lagringen är ändrad i [design 06](06-motorn-for-server.md):** sökvägarna `se/a/b` nedan är nu platta nycklar `se-a:b`,
+> **Lagringen är ändrad i [design 06](06-engine-for-server.md):** sökvägarna `se/a/b` nedan är nu platta nycklar `se-a:b`,
 > och med SQL ligger behandlingshistoriken i egna tabeller.
 
 ## 1. Vad lagen kräver och vad funktionen gör
 
-| Krav | Källa (se `../svenska-krav.md`, avsnitt A6) | Funktion i SE |
+| Krav | Källa (se `../swedish-requirements.md`, avsnitt A6) | Funktion i SE |
 |---|---|---|
 | Räkenskapsåret är tolv månader; kalenderår eller brutet år | 3 kap. 1 § BFL | En lista med räkenskapsår per bok. Nya år blir tolv månader och följer direkt på det föregående |
 | Förkortat eller förlängt räkenskapsår, högst 18 månader, när bokföringsskyldigheten inträder eller räkenskapsåret läggs om | 3 kap. 3 § BFL | Det första året kan anges fritt, och sista dagen i det senaste året kan flyttas. Längre än 18 månader nekas |

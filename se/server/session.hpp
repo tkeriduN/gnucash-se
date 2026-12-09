@@ -5,7 +5,7 @@
  *  @brief The sessions of web browsers on a book host that runs on its
  *  own: a one-time code, shown by whoever holds the token, is exchanged
  *  for a session that a cookie names.
- *  Design: docs/design/09-webbklient.md, section 3.2.
+ *  Design: docs/design/09-web-client.md, section 3.2.
  */
 
 #ifndef GCSE_SESSION_HPP

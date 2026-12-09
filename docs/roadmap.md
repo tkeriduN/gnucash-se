@@ -1,7 +1,7 @@
 # GnuCash SE – färdplan
 
-Läge 2026-11-27. Underlag: [`svenska-krav.md`](svenska-krav.md) (lagkraven med källor), designskisserna i
-[`design/`](design/) (det som är byggt) och [`avvikelser-mot-upstream.md`](avvikelser-mot-upstream.md) (krokarna
+Läge 2026-11-27. Underlag: [`swedish-requirements.md`](swedish-requirements.md) (lagkraven med källor), designskisserna i
+[`design/`](design/) (det som är byggt) och [`deviations-from-upstream.md`](deviations-from-upstream.md) (krokarna
 i upstreams kod). Planen nedan godkändes av Isak 2026-11-27 och ersätter den tidigare stegordningen.
 
 ## Varför en fork
@@ -27,10 +27,10 @@ Grundfunktionerna i motorn (`libgnucash/se`), byggda 2026-11-26–27. Numren är
 
 | Design | Innehåll | Lagkrav |
 |---|---|---|
-| [01](design/01-las-och-numrering.md) | Periodlåsning med ett låsdatum per bok som bara kan flyttas framåt. Verifikationsserier, en per räkenskapsår som standard. Nummer tilldelas vid låsning i registreringsordning. Spärr mot ändring och radering av låsta transaktioner. Kontroll att serien är obruten. Upptäckt av ändringar gjorda utanför SE | BFNAR 2.1, 5.9–5.10 |
-| [02](design/02-rattelse.md) | Rättelseverifikation från en låst post, med hänvisning åt båda håll och vem och när | 5:5, 5:9 BFL, BFNAR 2.17–2.18, 5.15–5.16 |
-| [03](design/03-behandlingshistorik.md) | Logg över låsningar, rättelser och systemändringar som följer med boken, och uppställning av varje bokförd post med registrerings- och bokföringstid | 5:11 BFL, BFNAR 9.16 |
-| [04](design/04-rakenskapsar.md) | Räkenskapsår per bok, även brutet, förkortat och förlängt; serier per år; avsluta räkenskapsår | 3 kap. BFL |
+| [01](design/01-locks-and-numbering.md) | Periodlåsning med ett låsdatum per bok som bara kan flyttas framåt. Verifikationsserier, en per räkenskapsår som standard. Nummer tilldelas vid låsning i registreringsordning. Spärr mot ändring och radering av låsta transaktioner. Kontroll att serien är obruten. Upptäckt av ändringar gjorda utanför SE | BFNAR 2.1, 5.9–5.10 |
+| [02](design/02-corrections.md) | Rättelseverifikation från en låst post, med hänvisning åt båda håll och vem och när | 5:5, 5:9 BFL, BFNAR 2.17–2.18, 5.15–5.16 |
+| [03](design/03-processing-history.md) | Logg över låsningar, rättelser och systemändringar som följer med boken, och uppställning av varje bokförd post med registrerings- och bokföringstid | 5:11 BFL, BFNAR 9.16 |
+| [04](design/04-fiscal-years.md) | Räkenskapsår per bok, även brutet, förkortat och förlängt; serier per år; avsluta räkenskapsår | 3 kap. BFL |
 
 Funktionerna nåddes genom en insticksmodul i GnuCash GTK-program. Den togs bort 2026-11-27 (steg 0 nedan), så
 tills webbklienten klarar kärnan (steg 5) finns de bara som API i motorn, med tester.
@@ -99,9 +99,9 @@ görs om från C till C++.
   behandlingshistoriken i egna tabeller: en bokändring tar 10–22 ms.
 - Laddtid och minne växer med boken. Efter steg 2, i optimerat bygge från PostgreSQL: 1,8 s och 108 MB för
   10 000 verifikationer, 7,9 s och 456 MB för 50 000. En ny verifikation tar 10–12 ms, en låsning 3 ms per
-  verifikation, rapportläsningarna under 0,1 s ([design 05](design/05-serverarkitektur.md), avsnitt 2.6).
+  verifikation, rapportläsningarna under 0,1 s ([design 05](design/05-server-architecture.md), avsnitt 2.6).
 - SQL-backenden frigjorde inte resultaten av sina SELECT-frågor. Rättat i steg 2 (finns även i vanlig GnuCash).
-- Utan GTK är 91 av de tidigare 141 testerna kvar (alla gröna 2026-11-27, se [`byggmiljo.md`](byggmiljo.md)).
+- Utan GTK är 91 av de tidigare 141 testerna kvar (alla gröna 2026-11-27, se [`build-environment.md`](build-environment.md)).
   De 50 som försvann är rapporter (31), import (13) och GTK (6).
 - Guile krävs fortfarande av bygget men länkas inte in i servern.
 - Logik som bara finns i GTK-lagret och måste byggas om i servern: balanskontroll och växelkurs vid
@@ -165,13 +165,13 @@ Storlek: S, M, L, XL. Varje steg börjar med en designskiss i `docs/design/`.
 | # | Steg | Levererar | Storlek | Största risk |
 |---|---|---|---|---|
 | **0** (byggt 2026-11-27) | Omläggning | GTK ur bygget via eget standardvärde. Krokarna i GTK-filer återställs; `gnc-plugin-se.*` och `util/se/gui-test` tas bort. `distcheck` byts mot `check` i CI, eget arbetsflöde `se-ci.yml`, kontroll att `gnucash/` är identisk med upstream. Katalogen `se/` med licensfiler. Ny baslinje (91 tester). Färdplanen och avvikelselistan skrivs om | S–M | Bygget utan GTK är oprövat på Windows och macOS |
-| **1** (mätt 2026-11-27, [design 05](design/05-serverarkitektur.md)) | Mätning och arkitektur (K0) | PostgreSQL i byggmiljön, bokgenerator, mätvärden (laddtid, minne, tid per bokändring, libdbi mot PostgreSQL). `docs/design/05-serverarkitektur.md` med gränsvärdena för K1 | M | libdbi mot PostgreSQL |
-| **2** (byggt 2026-11-27, [design 06](design/06-motorn-for-server.md)) | Motorn för server | Kommandotransaktion i SQL-backenden, aktör per kommando, löpnummer per registrering (`se/seq`), fasta inställningar och språk per bokvärd. Historiken till egna tabeller om K0 kräver det | M | De sista nya krokarna i motorn. Bör vara klart före upstreams frysning |
-| **3** (byggt 2026-11-27, [design 07](design/07-kommandolager.md)) | Kommandolager v1 | Kontoplan, verifikation med flervaluta, lås, rättelse, räkenskapsår med bokslutsomföring, historik, frågor för rapporterna | L | Att motorns egenheter läcker ut i API:t |
-| **4** (byggt 2026-12-03, [design 08](design/08-bokvard-och-api.md)) | Bokvärd, API v1 och CLI | HTTP-server, OpenAPI, ETag, kontraktstester, `gcse` | L | Handskriven HTTP-kod |
-| **5** (byggt 2026-12-07, [design 09](design/09-webbklient.md) och [design 10](design/10-rapporter-och-bokslut.md)) | Webbklient | 5a: designsystem, inloggning, kontoplan, tangentbordsdriven verifikationsregistrering. 5b: rapporter, lås, rättelse, historik, räkenskapsår, inställningar | XL | Omfånget |
-| **6** (byggt 2026-12-09, [design 11](design/11-gateway.md); drift i [`drift.md`](drift.md)) | Gateway | Kontrolldatabas, lokala konton, sessioner, API-nycklar, roller, företagsregister, start och stopp av bokvärdar | L | Säkerhetskod |
-| K1 (mätt och avgjort 2026-12-09, [design 05](design/05-serverarkitektur.md) avsnitt 7.1) | Kontrollpunkt för motorn | Motorn behålls. Före steg 7: verifikationslistan och saldobalansen i kommandolagret görs oberoende av bokens storlek, och köväntan mäts om vid 50 000 verifikationer | S | – |
+| **1** (mätt 2026-11-27, [design 05](design/05-server-architecture.md)) | Mätning och arkitektur (K0) | PostgreSQL i byggmiljön, bokgenerator, mätvärden (laddtid, minne, tid per bokändring, libdbi mot PostgreSQL). `docs/design/05-server-architecture.md` med gränsvärdena för K1 | M | libdbi mot PostgreSQL |
+| **2** (byggt 2026-11-27, [design 06](design/06-engine-for-server.md)) | Motorn för server | Kommandotransaktion i SQL-backenden, aktör per kommando, löpnummer per registrering (`se/seq`), fasta inställningar och språk per bokvärd. Historiken till egna tabeller om K0 kräver det | M | De sista nya krokarna i motorn. Bör vara klart före upstreams frysning |
+| **3** (byggt 2026-11-27, [design 07](design/07-command-layer.md)) | Kommandolager v1 | Kontoplan, verifikation med flervaluta, lås, rättelse, räkenskapsår med bokslutsomföring, historik, frågor för rapporterna | L | Att motorns egenheter läcker ut i API:t |
+| **4** (byggt 2026-12-03, [design 08](design/08-book-host-and-api.md)) | Bokvärd, API v1 och CLI | HTTP-server, OpenAPI, ETag, kontraktstester, `gcse` | L | Handskriven HTTP-kod |
+| **5** (byggt 2026-12-07, [design 09](design/09-web-client.md) och [design 10](design/10-reports-and-closing.md)) | Webbklient | 5a: designsystem, inloggning, kontoplan, tangentbordsdriven verifikationsregistrering. 5b: rapporter, lås, rättelse, historik, räkenskapsår, inställningar | XL | Omfånget |
+| **6** (byggt 2026-12-09, [design 11](design/11-gateway.md); drift i [`operations.md`](operations.md)) | Gateway | Kontrolldatabas, lokala konton, sessioner, API-nycklar, roller, företagsregister, start och stopp av bokvärdar | L | Säkerhetskod |
+| K1 (mätt och avgjort 2026-12-09, [design 05](design/05-server-architecture.md) avsnitt 7.1) | Kontrollpunkt för motorn | Motorn behålls. Före steg 7: verifikationslistan och saldobalansen i kommandolagret görs oberoende av bokens storlek, och köväntan mäts om vid 50 000 verifikationer | S | – |
 | 7 | Underlag | Uppladdning, lagring, koppling till verifikation, regler för underlag på låsta verifikationer | M | – |
 | 8 | Moms | Momsruta och redovisningskod per konto, momsrapport per period, eSKD-fil | M | – |
 | 9 | SIE-import | Läser SIE typ 4 (4E för flytt från ett annat program, 4I för verifikationer) och typ 1–3 (saldon) enligt utgåva 4C: kontoplan, räkenskapsår, ingående balanser, verifikationer, SRU-koder, objekt. Provas mot SIE-gruppens exempelfiler. Regler för importerade verifikationers serier och nummer och för import i låst period | M–L | Hur importerade verifikationer förhåller sig till lås och obruten numrering |
@@ -199,7 +199,7 @@ GTK-bygge körs bara på synkgrenarna, som kontroll av att upstreams kod fortfar
 
 Ligger efter steg 6 och före fakturorna, som är den mest motorbundna delen. Mäts med samma skript som i steg 1,
 på böcker med 10 000 och 50 000 verifikationer, och med samtidiga användare genom gatewayen. Gränserna står i
-[design 05](design/05-serverarkitektur.md) avsnitt 7, där också det som redan är uppmätt finns; mätningen
+[design 05](design/05-server-architecture.md) avsnitt 7, där också det som redan är uppmätt finns; mätningen
 genom gatewayen beskrivs i [design 11](design/11-gateway.md) avsnitt 12.
 
 | Mätvärde | Gräns |
@@ -305,7 +305,7 @@ byggs inte här.
 | Område | Upstreamspåret | Forken |
 |---|---|---|
 | Lås, numrering, rättelse, behandlingshistorik, räkenskapsår | Avvisat av upstream 2026-11-26, respektive inget arbete | Byggt här |
-| Rättningar av sv_SE-mallarna och mall-laddaren, BAS 2026-kontomallar | Rättningarna är mergade i upstreams `stable`; BAS 2026-mallarna är inte skickade än | Inplockade i förväg 2026-12-06 ([avvikelser](avvikelser-mot-upstream.md), "Plockat ur upstream i förväg"); kommer annars via synk |
+| Rättningar av sv_SE-mallarna och mall-laddaren, BAS 2026-kontomallar | Rättningarna är mergade i upstreams `stable`; BAS 2026-mallarna är inte skickade än | Inplockade i förväg 2026-12-06 ([avvikelser](deviations-from-upstream.md), "Plockat ur upstream i förväg"); kommer annars via synk |
 | Kontomatchning när kontoträd slås ihop | Mergad i upstreams `stable` (#2380) | Kommer via synk; behövs inte här, där en mall läses in i en tom kontoplan |
 | SIE-export och -import | Planerat upstream (mot 6.0) | Byggs här genom API:t (import steg 9, export steg 12). Upstreams kod väntas hamna i GTK-programmet, som inte byggs här; hamnar tolkningen i motorn kan den återanvändas |
 | Redovisningskoder per konto | Skjutet till efter 6.0 | Egna `se/`-nycklar nu (steg 8); upstreams lösning mappas in om den kommer |

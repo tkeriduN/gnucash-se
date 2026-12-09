@@ -30,7 +30,7 @@ Med --density startas så många små företag (medium) i SQLite på en gång, o
 minnet summeras: företag per GB.
 
 Resultatet skrivs som text på standard ut och som JSON i --out.
-Design: docs/design/11-gateway.md avsnitt 12, docs/design/05-serverarkitektur.md
+Design: docs/design/11-gateway.md avsnitt 12, docs/design/05-server-architecture.md
 avsnitt 7.
 """
 

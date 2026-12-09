@@ -1,9 +1,9 @@
 # Design 09 – webbklienten
 
-Status: **utkast 2026-12-03** (steg 5 i [färdplanen](../fardplan.md)). Byggt hittills: bokvärdens del
+Status: **utkast 2026-12-03** (steg 5 i [färdplanen](../roadmap.md)). Byggt hittills: bokvärdens del
 (`feat/web-session`, avsnitt 3.3) och stommen med designsystem, inloggning och skal (`feat/web-foundation`,
 avsnitt 5.3). Här granskar Isak utseende och skiss; därefter byggs resten enligt avsnitt 9. Bygger på
-[design 05](05-serverarkitektur.md), avsnitt 4, och [design 08](08-bokvard-och-api.md).
+[design 05](05-server-architecture.md), avsnitt 4, och [design 08](08-book-host-and-api.md).
 
 ## 1. Vad steget bygger
 

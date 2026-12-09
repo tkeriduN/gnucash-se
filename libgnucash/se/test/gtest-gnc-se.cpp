@@ -1707,7 +1707,7 @@ TEST_F (SeTest, the_hash_of_a_transaction_is_stable)
 
     ASSERT_TRUE (lock (date (2025, 1, 31)).ok);
     /* Worked out independently from the format described in
-     * docs/design/01-las-och-numrering.md, section 6.3. */
+     * docs/design/01-locks-and-numbering.md, section 6.3. */
     EXPECT_EQ (slot (trans, "hash"),
                "75fa10fea9c39a141128a8e0565d7e13135240d701dc648adbbe202ba2f5e730");
     EXPECT_TRUE (gnc_se_verify (m_book).empty ());

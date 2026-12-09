@@ -1,7 +1,7 @@
 # Design 06 – motorn för server
 
-Status: **byggt 2026-11-27** på grenen `feat/server-engine` (steg 2 i [färdplanen](../fardplan.md)). Bygger på
-mätningen i [design 05](05-serverarkitektur.md); resultatet står i dess avsnitt 2.6 och sammanfattas i
+Status: **byggt 2026-11-27** på grenen `feat/server-engine` (steg 2 i [färdplanen](../roadmap.md)). Bygger på
+mätningen i [design 05](05-server-architecture.md); resultatet står i dess avsnitt 2.6 och sammanfattas i
 avsnitt 12 här.
 
 ## 1. Vad steget ska åstadkomma
@@ -169,7 +169,7 @@ Efter varje punkt: `test-gnc-se` och hela sviten, och den lilla mätningen.
 | `libgnucash/backend/sql/gnc-sql-backend.cpp`, `.hpp` | registrering av objektbackenden, ett anrop först i `sync()`, och tre funktioner som skickar transaktioner vidare till anslutningen |
 | `libgnucash/backend/sql/gnc-sql-connection.hpp`, `gnc-sql-backend.hpp`, `gnc-slots-sql.cpp`, `gnc-bill-term-sql.cpp`, `test/utest-gnc-backend-sql.cpp` | `GncSqlResultPtr` som `std::unique_ptr` (avsnitt 8) |
 
-Alla står i `docs/avvikelser-mot-upstream.md`.
+Alla står i `docs/deviations-from-upstream.md`.
 
 ## 12. Resultat
 

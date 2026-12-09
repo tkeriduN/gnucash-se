@@ -2,15 +2,15 @@
 
 Status: **byggt 2026-11-26** på grenen `feat/correction`. Bygger på design 01 (lås och numrering).
 
-> **2026-11-27:** GTK-gränssnittet som beskrivs här är borttaget (steg 0 i [färdplanen](../fardplan.md)); motorn gäller oförändrat.
+> **2026-11-27:** GTK-gränssnittet som beskrivs här är borttaget (steg 0 i [färdplanen](../roadmap.md)); motorn gäller oförändrat.
 > Avsnitten om gränssnitt och provkörning beskriver det som fanns till och med `50fe4e5fa7` och är förlaga för webbklienten.
 >
-> **Lagringen är ändrad i [design 06](06-motorn-for-server.md):** sökvägarna `se/a/b` nedan är nu platta nycklar `se-a:b`,
+> **Lagringen är ändrad i [design 06](06-engine-for-server.md):** sökvägarna `se/a/b` nedan är nu platta nycklar `se-a:b`,
 > och med SQL ligger behandlingshistoriken i egna tabeller.
 
 ## 1. Vad lagen kräver och vad funktionen gör
 
-| Krav | Källa (se `../svenska-krav.md`, avsnitt A2) | Funktion i SE |
+| Krav | Källa (se `../swedish-requirements.md`, avsnitt A2) | Funktion i SE |
 |---|---|---|
 | En bokförd post rättas genom en särskild rättelsepost, inte genom ändring | BFNAR 2.17 | En låst transaktion går inte att ändra (design 01). Den rättas med `gnc_se_correct()` |
 | Rättelseposten är en ny bokföringspost med egen verifikation | BFNAR 2.18 | Rättelsen är en egen transaktion som får eget verifikationsnummer när den bokförs |

@@ -8,7 +8,7 @@
  *  reading of an address.
  *
  *  Nothing here knows about a company or the engine: the book host and
- *  the gateway both stand on it. Design: docs/design/08-bokvard-och-api.md
+ *  the gateway both stand on it. Design: docs/design/08-book-host-and-api.md
  *  and docs/design/11-gateway.md.
  */
 

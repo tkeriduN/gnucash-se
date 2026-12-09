@@ -5,15 +5,15 @@ Status: **steg 1 byggt 2026-11-26**: motorn i `libgnucash/se/` och gränssnittet
 Skissen granskades av Isak 2026-11-26; besluten står i avsnitt 9. Kodhänvisningar gäller
 `upstream/future` `515c96a83d` (2026-11-25).
 
-> **2026-11-27:** GTK-gränssnittet som beskrivs här är borttaget (steg 0 i [färdplanen](../fardplan.md)); motorn gäller oförändrat.
+> **2026-11-27:** GTK-gränssnittet som beskrivs här är borttaget (steg 0 i [färdplanen](../roadmap.md)); motorn gäller oförändrat.
 > Avsnitten om gränssnitt och provkörning beskriver det som fanns till och med `50fe4e5fa7` och är förlaga för webbklienten.
 >
-> **Lagringen är ändrad i [design 06](06-motorn-for-server.md):** sökvägarna `se/a/b` nedan är nu platta nycklar `se-a:b`,
+> **Lagringen är ändrad i [design 06](06-engine-for-server.md):** sökvägarna `se/a/b` nedan är nu platta nycklar `se-a:b`,
 > och med SQL ligger behandlingshistoriken i egna tabeller.
 
 ## 1. Vad lagen kräver och vad funktionen ska göra
 
-| Krav | Källa (se `../svenska-krav.md`, avsnitt A) | Funktion i SE |
+| Krav | Källa (se `../swedish-requirements.md`, avsnitt A) | Funktion i SE |
 |---|---|---|
 | Det bokförda ska vara varaktigt. I ett program där poster kan ändras eller raderas är ingenting bokfört förrän en aktiv åtgärd låser dem | BFNAR 2.1 med kommentar | **Låsning** ("Bokför") som en uttrycklig åtgärd. Efter den kan posten inte ändras eller raderas i SE |
 | Låsning senast vid tidsgränserna i 5 kap. 2 § BFL och BFNAR kap. 3 (se 3.1) | BFNAR 2.1, 3 kap. | Periodlåsning. SE påminner när preliminära poster är äldre än gränsen. Ingen automatisk låsning i första versionen |
@@ -187,7 +187,7 @@ På boken:
 | Nyckel | Typ | Innehåll |
 |---|---|---|
 | `se/lock-date` | datum | låsdatum D |
-| `se/fiscal-year-start` | text | räkenskapsårets första dag som `MM-DD`, standard `01-01`. Sedan design 04 är det bara mönstret för år som boken ännu inte har; se [`04-rakenskapsar.md`](04-rakenskapsar.md) |
+| `se/fiscal-year-start` | text | räkenskapsårets första dag som `MM-DD`, standard `01-01`. Sedan design 04 är det bara mönstret för år som boken ännu inte har; se [`04-fiscal-years.md`](04-fiscal-years.md) |
 | `se/series/<kod>/description` | text | t.ex. "Verifikationer" (standardserien `A`) |
 | `se/series/<kod>/period` | text | `fiscal-year` (standard) eller `continuous` |
 | `se/series/<kod>/periods/<period>/next` | heltal | nästa nummer i perioden. `<period>` är året då räkenskapsåret börjar (t.ex. `2025`), eller `all` för en löpande serie |
@@ -325,7 +325,7 @@ Byggt:
 - gränssnittet enligt avsnitt 7;
 - tester: `libgnucash/se/test/gtest-gnc-se.cpp` (37 testfall, bl.a. rundtur genom XML och SQLite, faktura,
   kontoradering, tidsgränser och en oberoende uträknad referenshash). Gränssnittet är provkört på virtuell
-  skärm med `util/se/gui-test/` (se `docs/byggmiljo.md`).
+  skärm med `util/se/gui-test/` (se `docs/build-environment.md`).
 
 Kända begränsningar:
 

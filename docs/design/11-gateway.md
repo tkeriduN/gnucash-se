@@ -1,8 +1,8 @@
 # Design 11 – gatewayen: konton, inloggning och flera företag (steg 6), och mätningen för K1
 
 Status: godkänd plan 2026-12-09; byggs gren för gren. Det som är byggt står under "Som byggt" i varje
-avsnitt. Bygger på [design 05](05-serverarkitektur.md) (arkitekturen och gränserna för K1),
-[design 08](08-bokvard-och-api.md) (bokvärden och API:t) och [design 09](09-webbklient.md) (sessionen i
+avsnitt. Bygger på [design 05](05-server-architecture.md) (arkitekturen och gränserna för K1),
+[design 08](08-book-host-and-api.md) (bokvärden och API:t) och [design 09](09-web-client.md) (sessionen i
 webbklienten).
 
 ## 1. Vad steget bygger
@@ -669,7 +669,7 @@ Före frågan om merge körs också en säkerhetsgranskning över gatewaykoden.
   kommandolagrets namn i programmet, de tre biblioteken länkade, och slutkod 2 för okänt kommando.
 - `se-ci.yml`: de tre paketen och `-DGCSE_REQUIRE_GATEWAY=ON` i jobben med PostgreSQL och med webbläsare,
   och det nya jobbet "GnuCash SE under ASAN".
-- K1-tabellen i `docs/fardplan.md` är rättad efter design 05 avsnitt 7.
+- K1-tabellen i `docs/roadmap.md` är rättad efter design 05 avsnitt 7.
 
 ### 11.2 Som byggt (`chore/shared-http`)
 
@@ -699,7 +699,7 @@ Före frågan om merge körs också en säkerhetsgranskning över gatewaykoden.
 
 ### 11.3 Som byggt (`chore/gateway-operations`)
 
-- **[`docs/drift.md`](../drift.md)** beskriver hur gatewayen körs på en server: första uppsättningen, var
+- **[`docs/operations.md`](../operations.md)** beskriver hur gatewayen körs på en server: första uppsättningen, var
   bokföringen ligger, säkerhetskopiering och återställning, uppgradering, loggar, vad proxyn ska göra, och
   felsökning.
 - **Exempel** i `se/gateway/examples/`: `gateway.conf` (ett test läser in den, också med allt bortkommenterat
@@ -742,7 +742,7 @@ användare, webbklientens start och antal öppna företag per GB.
 - **Webbklientens start** mäts med `se/web/tests/k1/client-start.spec.ts` (egen konfiguration
   `playwright.k1.config.ts`, inte en del av testerna), mot en gateway som fixturen i `tests/e2e/gateway.ts`
   startar med boken som `k1-measure` lämnat.
-- **Resultatet** och förslaget till beslut står i [design 05](05-serverarkitektur.md) avsnitt 7.1. I korthet:
+- **Resultatet** och förslaget till beslut står i [design 05](05-server-architecture.md) avsnitt 7.1. I korthet:
   vid 10 000 verifikationer klaras alla gränser; vid 50 000 klaras inte köväntan med 20 användare, och
   orsaken är två genomsökningar i kommandolagret (verifikationslistan och saldobalansen), inte motorn.
 - **Efter säkerhetsgranskningen** (inga fynd över ribban; iakttagelserna står i granskningens rapport): en

@@ -1,4 +1,4 @@
-<!-- Kopierad 2026-11-26 från Isaks följeslagarrepo gnucash-sweden (docs/svenska-krav.md, läge 2026-11-24),
+<!-- Kopierad 2026-11-26 från Isaks följeslagarrepo gnucash-sweden (docs/swedish-requirements.md, läge 2026-11-24),
      oförändrad. Rättelser och tillägg görs här i forken från och med nu. -->
 <!-- Researchunderlag sammanställt 2026-11-24 av en AI-agent. [V] = läst i primärkälla, [S] = sekundärkälla,
      [EJ VERIFIERAT] = ej bekräftat. Kontrollera mot källorna innan något här används som beslutsunderlag. -->
@@ -80,7 +80,7 @@ Källor:
 ### A4. Tidpunkt för bokföring, kontantmetod och faktureringsmetod
 - **5 kap. 2 § BFL:**
   - Kontanta in- och utbetalningar ska bokföras senast påföljande arbetsdag.
-    *Tillägg i forken 2026-11-26 [V]:* "kontanta" omfattar sedlar och mynt, postväxlar, mottagna checkar och andra betalningsanvisningar som omedelbart kan omsättas i pengar, inte bank- eller plusgiro, kontokort eller företagets egna checkar (BFNAR 1.9 med kommentar, VL 13:2 s. 12). Se även `design/01-las-och-numrering.md`, avsnitt 3.1.
+    *Tillägg i forken 2026-11-26 [V]:* "kontanta" omfattar sedlar och mynt, postväxlar, mottagna checkar och andra betalningsanvisningar som omedelbart kan omsättas i pengar, inte bank- eller plusgiro, kontokort eller företagets egna checkar (BFNAR 1.9 med kommentar, VL 13:2 s. 12). Se även `design/01-locks-and-numbering.md`, avsnitt 3.1.
   - Andra affärshändelser ska bokföras "så snart det kan ske".
   - Företag med nettoomsättning normalt högst 3 mkr får vänta tills betalning sker (kontantmetoden). Vid årets slut ska alla obetalda fordringar och skulder bokföras.
 - **BFNAR punkterna 3.1–3.3:** definitioner av "påföljande arbetsdag" och "så snart det kan ske".

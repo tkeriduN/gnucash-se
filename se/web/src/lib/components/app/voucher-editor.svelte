@@ -4,7 +4,7 @@ SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 The form in which a voucher is written: a date, a series and a text, and
 lines with an account and an amount in debit or credit. Made to be used
-without the mouse (docs/design/09-webbklient.md, section 6.3):
+without the mouse (docs/design/09-web-client.md, section 6.3):
 
   Tab, Shift+Tab     the next and the previous field
   Enter              the next field; in the empty account cell of the last

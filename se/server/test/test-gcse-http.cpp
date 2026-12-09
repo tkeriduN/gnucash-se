@@ -645,7 +645,7 @@ TEST_F (HttpTest, TrustedHeaders)
 }
 
 /* Every route with every role, against the table of
- * docs/design/08-bokvard-och-api.md, section 4.5. */
+ * docs/design/08-book-host-and-api.md, section 4.5. */
 TEST_F (HttpTest, RoleMatrix)
 {
     /* a: administrator, r: accountant, c: clerk, l: reader. */

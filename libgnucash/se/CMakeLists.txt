@@ -1,5 +1,5 @@
 # GnuCash SE: lock date and voucher numbering.
-# Design: docs/design/01-las-och-numrering.md
+# Design: docs/design/01-locks-and-numbering.md
 #
 # The sources are compiled into gnc-engine (see ../engine/CMakeLists.txt),
 # so that the engine itself enforces the locks for every program that

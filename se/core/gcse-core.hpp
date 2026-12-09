@@ -7,7 +7,7 @@
  *
  *  Nothing from the accounting engine shows here, so that the engine can
  *  be replaced without the API changing. Design:
- *  docs/design/07-kommandolager.md.
+ *  docs/design/07-command-layer.md.
  *
  *  Conventions: identities are text that the caller does not interpret.
  *  Amounts are decimal numbers as text ("1234.50"), never floating

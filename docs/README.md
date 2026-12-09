@@ -15,7 +15,7 @@ byggs det som svensk lag kräver men som inte passar in i GnuCash själv:
 Det som är byggt i dag är motorn (`libgnucash/se`), bokvärden med sitt API (`gcse-server`), kommandot `gcse`,
 webbklienten (`se/web`) och gatewayen för flera användare och flera företag (`gcse-gateway`). GnuCash
 GTK-program byggs inte längre i forken. Vad som är klart och vad som återstår står i
-[`fardplan.md`](fardplan.md).
+[`roadmap.md`](roadmap.md).
 
 Upstreams underhållare har bedömt att lås och verifikationsnumrering inte passar GnuCash övergripande design
 (John Ralls på gnucash-devel 2026-11-26). GnuCash SE är därför ett fristående projekt med egen inriktning.
@@ -47,12 +47,12 @@ Forken bygger på `future` eftersom 6.0 (feature freeze 2027-02-07, release 2027
 git fetch upstream --tags
 git switch -c chore/sync-upstream-ÅÅÅÅ-MM-DD future
 git merge upstream/future          # merge, inte rebase: grenen är delad
-# lös konflikter, bygg och testa (docs/byggmiljo.md), merge in i future
+# lös konflikter, bygg och testa (docs/build-environment.md), merge in i future
 ```
 
 Forkens ändringar hålls små och avgränsade så att synkningarna blir billiga: egna filer och moduler hellre än
 ändringar mitt i upstreams kod. Varje ändring i en upstreamfil förs in i
-[`avvikelser-mot-upstream.md`](avvikelser-mot-upstream.md). Katalogen `gnucash/` (GTK-programmet) byggs inte och
+[`deviations-from-upstream.md`](deviations-from-upstream.md). Katalogen `gnucash/` (GTK-programmet) byggs inte och
 hålls identisk med upstream. På synkgrenarna (`chore/sync-upstream-…`) bygger CI dessutom hela GnuCash med GTK,
 som kontroll av att det som togs in fortfarande bygger och klarar upstreams egna tester.
 
@@ -62,22 +62,22 @@ En bok som har skapats eller öppnats i GnuCash SE är en SE-bok och används i 
 öppna den för att granska innehållet, men att arbeta i samma bok i både GnuCash och SE stöds inte. SE lagrar
 sina uppgifter (lås, serier, historik) i bokens KVP-data och sätter ingen feature-flagga, eftersom en sådan får
 vanlig GnuCash att vägra öppna boken helt. Ändringar som ändå görs utanför SE upptäcks och rapporteras som
-fel; se [`design/01-las-och-numrering.md`](design/01-las-och-numrering.md).
+fel; se [`design/01-locks-and-numbering.md`](design/01-locks-and-numbering.md).
 
 ## Innehåll i docs/
 
 | Fil | Innehåll |
 |---|---|
-| [`fardplan.md`](fardplan.md) | forkens mål, beslut och ordning |
-| [`svenska-krav.md`](svenska-krav.md) | lagkrav och tekniska gränssnitt (BFL, BFNAR, BAS, SIE, moms, deklaration, årsredovisning) |
-| [`avvikelser-mot-upstream.md`](avvikelser-mot-upstream.md) | allt forken ändrar i upstreams filer |
-| [`byggmiljo.md`](byggmiljo.md) | bygga och testa forken |
-| [`drift.md`](drift.md) | köra gatewayen på en server: uppsättning, säkerhetskopiering, uppgradering, felsökning |
+| [`roadmap.md`](roadmap.md) | forkens mål, beslut och ordning |
+| [`swedish-requirements.md`](swedish-requirements.md) | lagkrav och tekniska gränssnitt (BFL, BFNAR, BAS, SIE, moms, deklaration, årsredovisning) |
+| [`deviations-from-upstream.md`](deviations-from-upstream.md) | allt forken ändrar i upstreams filer |
+| [`build-environment.md`](build-environment.md) | bygga och testa forken |
+| [`operations.md`](operations.md) | köra gatewayen på en server: uppsättning, säkerhetskopiering, uppgradering, felsökning |
 | [`design/`](design/) | designskisser, en per funktion: 01 lås och numrering, 02 rättelseverifikation, 03 behandlingshistorik, 04 räkenskapsår, 05 serverarkitektur och mätning, 06 motorn för server, 07 kommandolagret, 08 bokvärden, API v1 och `gcse`, 09 webbklienten, 10 rapporter och bokslut, 11 gatewayen och mätningen för K1 |
 | [`../se/README.md`](../se/README.md) | katalogen för server, API och webbklient, och dess licens |
 
-Kontoplanen BAS används (beslut 2026-12-06, se `fardplan.md`): kontomallarna för BAS 2026 ligger i
-`data/accounts/sv_SE/`. BAS egen leverans i JSON-format är licensbelagd och används inte (`svenska-krav.md`,
+Kontoplanen BAS används (beslut 2026-12-06, se `roadmap.md`): kontomallarna för BAS 2026 ligger i
+`data/accounts/sv_SE/`. BAS egen leverans i JSON-format är licensbelagd och används inte (`swedish-requirements.md`,
 avsnitt B4).
 
 ## Licens

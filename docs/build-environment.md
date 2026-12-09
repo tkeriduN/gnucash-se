@@ -77,7 +77,7 @@ också sina PostgreSQL-fall, och `test-gcse-contract` utför hela API:t en gång
 ### Bokvärden och `gcse`
 
 Programmen hamnar i `bin/gcse-server` och `bin/gcse` (bara på Linux, `WITH_SE_SERVER`). Fyra tester hör till
-dem ([design 08](design/08-bokvard-och-api.md), avsnitt 9):
+dem ([design 08](design/08-book-host-and-api.md), avsnitt 9):
 
 ```sh
 ../../util/se/future-env ctest -R "test-gcse-(http|server|contract|cli)" --output-on-failure
@@ -138,12 +138,12 @@ resultatet med `callgrind_annotate --inclusive=yes`. SQL-satserna en körning sk
 `PG_OPTIONS="-c log_statement=all -c log_duration=on"` till `pg-env`; loggens sökväg finns i `$PG_ENV_LOG`.
 
 Mätprogrammet är `bin/gcse-bench` (`se/tools/gcse-bench.cpp`); resultat och tolkning står i
-[`design/05-serverarkitektur.md`](design/05-serverarkitektur.md). Mätningen är inget bygge, men den belastar
+[`design/05-server-architecture.md`](design/05-server-architecture.md). Mätningen är inget bygge, men den belastar
 en kärna och disken i många minuter: kör den inte samtidigt som ett bygge.
 
 ### Webbklienten
 
-Webbklienten ligger i `se/web/` ([design 09](design/09-webbklient.md)); dess egna kommandon står i
+Webbklienten ligger i `se/web/` ([design 09](design/09-web-client.md)); dess egna kommandon står i
 [`se/web/README.md`](../se/web/README.md).
 
 - **Värden** har Node 24 och nätverk: `(cd se/web && npm ci)` installerar beroendena, och lint, typkontroll,

@@ -1,8 +1,8 @@
 # Design 10 – kontoplansmallar, rapporter och bokslut (steg 5b)
 
 Status: godkänd plan 2026-12-06; byggs gren för gren. Det som är byggt står under "Som byggt" i varje
-avsnitt. Föregås av [design 09](09-webbklient.md) (5a) och bygger på [design 07](07-kommandolager.md) och
-[design 08](08-bokvard-och-api.md).
+avsnitt. Föregås av [design 09](09-web-client.md) (5a) och bygger på [design 07](07-command-layer.md) och
+[design 08](08-book-host-and-api.md).
 
 ## 1. Vad steget bygger
 
@@ -82,7 +82,7 @@ I klienten erbjuder sidan Kontoplan valet av mall när kontoplanen är tom, för
 
 - **BAS 2026** kom in som inplockade commits (rättningarna i de svenska mallarna och mall-laddaren ur
   `upstream/stable`, mallarna ur upstreamspårets gren), se
-  [avvikelser](../avvikelser-mot-upstream.md), "Plockat ur upstream i förväg". #2380 (kontomatchning) är inte
+  [avvikelser](../deviations-from-upstream.md), "Plockat ur upstream i förväg". #2380 (kontomatchning) är inte
   plockad: den rör `gnucash/` och behövs inte, eftersom en mall läses in i en tom kontoplan.
 - **Motorn:** `gnc_se_history_hold()` och `gnc_se_history_release(book, text)` (`gnc-se.cpp`). Händelsen
   har typen `account`.

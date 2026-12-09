@@ -4,7 +4,7 @@
 # The data files of GnuCash SE: which charts of accounts a company can start
 # from, and the layouts of the balance report and the result report. They are read by the
 # book host when it starts, from share/gnucash/se.
-# Design: docs/design/10-rapporter-och-bokslut.md.
+# Design: docs/design/10-reports-and-closing.md.
 
 set (se_DATA charts.json)
 set (se_LAYOUTS report-layouts/bas-2026.json report-layouts/by-type.json)

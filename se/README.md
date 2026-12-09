@@ -10,21 +10,21 @@ Här ligger allt som GnuCash SE lägger ovanpå bokföringsmotorn. Katalogen fin
 | Katalog | Innehåll | Status |
 |---|---|---|
 | `cmake/` | forkens standardvärden för bygget (`SeDefaults.cmake`) | finns |
-| `core/` | kommandolagret `gcse-core`: ett företags bokföring som kommandon och frågor, det enda som anropar motorn ([design 07](../docs/design/07-kommandolager.md)) | finns |
+| `core/` | kommandolagret `gcse-core`: ett företags bokföring som kommandon och frågor, det enda som anropar motorn ([design 07](../docs/design/07-command-layer.md)) | finns |
 | `common/` | det som programmen delar och som inte känner motorn: Boost.JSON kompilerad i en fil, och `gcse-common` med HTTP-transporten, begäran och svar, rollerna, hemligheter, loggen och webbklientens filer | finns |
-| `server/` | bokvärden `gcse-server`: ett företags bokföring över HTTP ([design 08](../docs/design/08-bokvard-och-api.md)). | bokvärden finns |
+| `server/` | bokvärden `gcse-server`: ett företags bokföring över HTTP ([design 08](../docs/design/08-book-host-and-api.md)). | bokvärden finns |
 | `gateway/` | gatewayen `gcse-gateway`: konton, inloggning, flera företag och start av bokvärdar ([design 11](../docs/design/11-gateway.md)); länkar ingenting av motorn och byggs där libsodium, SQLite och libpq finns | påbörjad (steg 6) |
 | `cli/` | kommandoradsklienten `gcse`, som talar med en bokvärd genom API:t | finns |
-| `web/` | webbklienten (SvelteKit), se [design 09](../docs/design/09-webbklient.md) och [`web/README.md`](web/README.md) | stomme, designsystem och inloggning finns; vyerna byggs |
-| `api/` | `openapi.yaml`, källan för API:t, och kontrollen av den ([design 08](../docs/design/08-bokvard-och-api.md)) | finns |
+| `web/` | webbklienten (SvelteKit), se [design 09](../docs/design/09-web-client.md) och [`web/README.md`](web/README.md) | stomme, designsystem och inloggning finns; vyerna byggs |
+| `api/` | `openapi.yaml`, källan för API:t, och kontrollen av den ([design 08](../docs/design/08-book-host-and-api.md)) | finns |
 | `test/` | tester för hela kedjan | planerat |
 | `tools/` | utvecklingsverktyg: `gcse-bench` genererar en bok och mäter motorn med den | finns |
 
-Planen står i [`../docs/fardplan.md`](../docs/fardplan.md).
+Planen står i [`../docs/roadmap.md`](../docs/roadmap.md).
 
 ## Prova
 
-Från byggkatalogen, i byggmiljön (`docs/byggmiljo.md`):
+Från byggkatalogen, i byggmiljön (`docs/build-environment.md`):
 
 ```sh
 export GNC_UNINSTALLED=YES GNC_BUILDDIR=$PWD            # motorns lagringsmoduler hittas i byggträdet
@@ -41,7 +41,7 @@ bin/gcse report trial-balance 2026-01-01 2026-12-31
 ```
 
 Med `--web-root KATALOG` serverar bokvärden också webbklienten ur den katalogen, och `bin/gcse open` ger en
-adress med engångskod som loggar in en webbläsare ([design 09](../docs/design/09-webbklient.md)).
+adress med engångskod som loggar in en webbläsare ([design 09](../docs/design/09-web-client.md)).
 `util/se/web-preview start` gör båda delarna för granskning.
 
 `gcse --help` och `gcse-server --help` visar resten. Bokvärden lyssnar bara på den egna maskinen; den som

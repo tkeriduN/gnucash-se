@@ -6,7 +6,7 @@
  *
  *  The book host checks the role against every command; the gateway
  *  says which role a user has in which company. Both read the same
- *  table. Design: docs/design/05-serverarkitektur.md, section 5.
+ *  table. Design: docs/design/05-server-architecture.md, section 5.
  */
 
 #ifndef GCSE_ROLES_HPP

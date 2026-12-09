@@ -4,7 +4,7 @@
 /** @file gcse.cpp
  *  @brief gcse, the command line client of GnuCash SE. Everything it
  *  does, it does through the API of a book host; it knows nothing of
- *  the engine. Design: docs/design/08-bokvard-och-api.md, section 5.
+ *  the engine. Design: docs/design/08-book-host-and-api.md, section 5.
  */
 
 #include <boost/asio/connect.hpp>

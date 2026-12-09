@@ -5,7 +5,7 @@ import { defineConfig, devices } from '@playwright/test';
 
 /**
  * The measurement of how long the web client takes to start, for
- * checkpoint K1 (docs/design/05-serverarkitektur.md, section 7). Not a
+ * checkpoint K1 (docs/design/05-server-architecture.md, section 7). Not a
  * part of the tests: it is run by hand, against an optimised build and a
  * book of 50 000 vouchers that util/se/k1-measure has left:
  *

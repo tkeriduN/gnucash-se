@@ -1,5 +1,5 @@
 {
-  "//": "SPDX-License-Identifier: AGPL-3.0-or-later. SPDX-FileCopyrightText: 2026 Isak Adamssvärd. The charts of accounts that a company can start from: an id, the account template file below the directory of account templates, what to call it, and the layout of the reports that goes with it. Design: docs/design/10-rapporter-och-bokslut.md.",
+  "//": "SPDX-License-Identifier: AGPL-3.0-or-later. SPDX-FileCopyrightText: 2026 Isak Adamssvärd. The charts of accounts that a company can start from: an id, the account template file below the directory of account templates, what to call it, and the layout of the reports that goes with it. Design: docs/design/10-reports-and-closing.md.",
   "format": 1,
   "charts": [
     {
