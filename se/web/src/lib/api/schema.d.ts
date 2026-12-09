@@ -82,12 +82,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Who the caller is and what they may do */
+        /**
+         * Who the caller is
+         * @description What the caller may do in a company is said with the company, in `GET /companies`: behind the gateway it differs from one company to the next.
+         */
         get: operations["getSession"];
         put?: never;
         /**
-         * Exchange a one-time code for a browser session
-         * @description The answer sets the session's cookie. From then on every request that changes something carries `X-GCSE-CSRF` with the `csrf_token` given here, and comes from the book host's own page.
+         * Sign a browser in
+         * @description With a one-time code on a book host that is run on its own, with a user name and a password behind the gateway; `sign_in` of `GET /server` says which. The answer sets the session's cookie. From then on every request that changes something carries `X-GCSE-CSRF` with the `csrf_token` given here, and comes from the server's own page.
          */
         post: operations["createSession"];
         /**
@@ -107,7 +110,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The companies that the caller can reach */
+        /**
+         * The companies that the caller can reach, and what they may do in each
+         * @description A book host that is run on its own has one company. Behind the gateway these are the companies that the caller is a member of; the list is answered also while a company is being loaded.
+         */
         get: operations["listCompanies"];
         put?: never;
         post?: never;
@@ -698,19 +704,26 @@ export interface components {
             url: string;
             expires_in: number;
         };
-        SessionRequest: {
+        /** @description One way to sign in or the other, never both. */
+        SessionRequest: components["schemas"]["CodeSignIn"] | components["schemas"]["PasswordSignIn"];
+        CodeSignIn: {
             code: string;
         };
+        PasswordSignIn: {
+            username: string;
+            password: string;
+        };
         Session: {
+            /** @description The name that the caller signs what they do with. */
             user: string;
-            /** @enum {unknown} */
-            role: "administrator" | "accountant" | "clerk" | "reader";
+            /** @description The caller's name as people write it. */
+            display_name: string;
             /**
              * @description How the caller showed who they are.
              * @enum {unknown}
              */
             login: "gateway" | "token" | "browser";
-            /** @description What the caller may do, for a client to show the right things. The server decides for itself with every request. */
+            /** @description What the caller may do that belongs to no company: `users.manage`, `companies.create`, `audit.read`. Nothing, on a book host that is run on its own. For a client to show the right things; the server decides for itself with every request. */
             permissions: string[];
             /** @description Only with a browser session: the value to send in `X-GCSE-CSRF` with every request that changes something. */
             csrf_token?: string;
@@ -721,9 +734,29 @@ export interface components {
             license: string;
             /** @description Where the source code of this very program is offered. */
             source: string;
+            /** @description How a browser signs in here: with a one-time code (a book host that serves the web client on its own), or with a user name and a password (the gateway). Empty where a browser cannot sign in. */
+            sign_in: ("code" | "password")[];
         };
         CompanyList: {
-            items: components["schemas"]["Company"][];
+            items: components["schemas"]["CompanyAccess"][];
+        };
+        /** @description A company as the caller reaches it. */
+        CompanyAccess: {
+            id: components["schemas"]["Id"];
+            name: string;
+            organisation_number?: string;
+            /**
+             * @description Whether the company's books can be worked with right now. One that is `loading` soon is; one that is `unavailable` needs someone who runs the server.
+             * @enum {unknown}
+             */
+            state: "ready" | "loading" | "unavailable";
+            /**
+             * @description The caller's role in the company. Absent for one who reaches it without being a member.
+             * @enum {unknown}
+             */
+            role?: "administrator" | "accountant" | "clerk" | "reader";
+            /** @description What the caller may do in the company, for a client to show the right things. The server decides for itself with every request. */
+            permissions: string[];
         };
         Company: {
             id: components["schemas"]["Id"];

@@ -13,7 +13,6 @@ waiting past its time limit, and the ways to what is done most.
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
-	import { session } from '#lib/session.svelte.js';
 	import type { PageProps } from './$types';
 
 	let { params }: PageProps = $props();
@@ -69,15 +68,15 @@ waiting past its time limit, and the ways to what is done most.
 			</Card.Content>
 		</Card.Root>
 		<nav class="flex flex-wrap gap-2" aria-label={t.company.shortcuts}>
-			{#if session.can('vouchers.write')}
+			{#if company.can('vouchers.write')}
 				<Button href={resolve('/c/[company]/vouchers/new', to)}>{t.nav.newVoucher}</Button>
 			{/if}
-			{#if session.can('posting.lock')}
+			{#if company.can('posting.lock')}
 				<Button variant="outline" href={resolve('/c/[company]/posting', to)}>
 					{t.nav.posting}
 				</Button>
 			{/if}
-			{#if session.can('reports.read')}
+			{#if company.can('reports.read')}
 				<Button variant="outline" href={resolve('/c/[company]/reports/ledger', to)}>
 					{t.nav.ledger}
 				</Button>

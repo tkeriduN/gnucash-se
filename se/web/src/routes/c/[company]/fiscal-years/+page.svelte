@@ -22,7 +22,6 @@ year's result, and the closing of a year.
 	import { company } from '#lib/company.svelte.js';
 	import { addDays, fiscalYearStart, isDate, isoDate, parseDateInput, today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
-	import { session } from '#lib/session.svelte.js';
 	import type { PageProps } from './$types';
 
 	let { params }: PageProps = $props();
@@ -32,7 +31,7 @@ year's result, and the closing of a year.
 	const t = $derived(i18n.t);
 	const f = $derived(t.fiscalYears);
 	const path = $derived({ params: { path: { company: params.company } } });
-	const mayWrite = $derived(session.can('fiscal-years.write'));
+	const mayWrite = $derived(company.can('fiscal-years.write'));
 
 	let years = $state<Year[]>([]);
 	let failure = $state('');

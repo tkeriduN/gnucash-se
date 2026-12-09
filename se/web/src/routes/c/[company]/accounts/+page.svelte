@@ -25,7 +25,6 @@ stands on each account so far this fiscal year.
 	import { fiscalYearStart, today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import { formatApi } from '#lib/money.js';
-	import { session } from '#lib/session.svelte.js';
 	import type { PageProps } from './$types';
 
 	type Account = Schemas['Account'];
@@ -36,7 +35,7 @@ stands on each account so far this fiscal year.
 	const t = $derived(i18n.t);
 	const a = $derived(t.accounts);
 	const path = $derived({ params: { path: { company: params.company } } });
-	const mayWrite = $derived(session.can('accounts.write'));
+	const mayWrite = $derived(company.can('accounts.write'));
 	const types: AccountType[] = [
 		'asset',
 		'bank',

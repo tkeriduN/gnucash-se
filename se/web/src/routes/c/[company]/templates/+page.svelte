@@ -21,7 +21,6 @@ them here.
 	import { company } from '#lib/company.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import { formatAmount } from '#lib/money.js';
-	import { session } from '#lib/session.svelte.js';
 	import { loadBooks, type Books } from '#lib/vouchers/books.js';
 	import { loadTemplates, shareText, type Template } from '#lib/vouchers/templates.js';
 	import type { PageProps } from './$types';
@@ -30,7 +29,7 @@ them here.
 
 	const t = $derived(i18n.t);
 	const m = $derived(t.templates);
-	const mayWrite = $derived(session.can('templates.write'));
+	const mayWrite = $derived(company.can('templates.write'));
 	const show = (amount: bigint) => formatAmount(amount, { language: i18n.language });
 
 	let templates = $state<Template[]>([]);

@@ -20,7 +20,6 @@ with the plan that was shown; it cannot be undone.
 	import { isDate, parseDateInput, today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import { monthBefore } from '#lib/reports/period.js';
-	import { session } from '#lib/session.svelte.js';
 	import type { PageProps } from './$types';
 
 	let { params }: PageProps = $props();
@@ -28,7 +27,7 @@ with the plan that was shown; it cannot be undone.
 	const t = $derived(i18n.t);
 	const p = $derived(t.posting);
 	const path = $derived({ params: { path: { company: params.company } } });
-	const mayLock = $derived(session.can('posting.lock'));
+	const mayLock = $derived(company.can('posting.lock'));
 
 	let status = $state<Schemas['LockStatus'] | null>(null);
 	let failure = $state('');

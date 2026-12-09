@@ -17,7 +17,6 @@ changed and that the numbering is unbroken.
 	import { company } from '#lib/company.svelte.js';
 	import { localMoment } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
-	import { session } from '#lib/session.svelte.js';
 	import type { PageProps } from './$types';
 
 	let { params }: PageProps = $props();
@@ -113,7 +112,7 @@ changed and that the numbering is unbroken.
 	<h1 class="text-xl font-semibold">{h.title}</h1>
 	<p class="text-sm text-muted-foreground">{h.intro}</p>
 
-	{#if session.can('books.verify')}
+	{#if company.can('books.verify')}
 		<section class="flex flex-col gap-3" aria-labelledby="check-heading">
 			<h2 id="check-heading" class="text-base font-semibold">{h.checkTitle}</h2>
 			<p class="text-sm text-muted-foreground">{h.checkIntro}</p>
