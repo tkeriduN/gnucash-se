@@ -194,7 +194,7 @@ export interface paths {
         };
         /**
          * The caller's keys to the API
-         * @description Also the ones that are revoked. The keys themselves are not kept.
+         * @description Also the ones that are revoked. The keys themselves are not kept. Not for a key that is for one company or one role.
          */
         get: operations["listOwnApiKeys"];
         put?: never;
@@ -294,7 +294,7 @@ export interface paths {
         put?: never;
         /**
          * A new link for a user to choose a password with
-         * @description For an administrator of the organisation, for a user who has forgotten their password or lost the first link. The links that the user had are good no more; the password they have holds until the new link is used.
+         * @description For an administrator of the organisation, in a browser session (a key changes no password), for a user who has forgotten their password or lost the first link. The links that the user had are good no more; the password they have holds until the new link is used.
          */
         post: operations["createPasswordLink"];
         delete?: never;

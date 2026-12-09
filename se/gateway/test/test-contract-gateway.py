@@ -108,9 +108,9 @@ def own(host, client, gateway, other_company):
     post("/api/v1/users", {"username": "berit"}, expect=409)
     call("POST", "/api/v1/password-link", {"token": token_of(made.json["link"]["url"]), "password": PASSWORD},
          headers=origin, expect=204, login=False)
-    link = post("/api/v1/users/berit/password-link")
-    call("POST", "/api/v1/password-link", {"token": token_of(link.json["url"]), "password": "för kort"},
-         headers=origin, expect=400, login=False)
+    # A key changes no password: a link for a user who is there is made
+    # in a browser.
+    post("/api/v1/users/berit/password-link", expect=403)
     assert len(get("/api/v1/users").json["items"]) == 2
     get("/api/v1/users/berit")
     call("PATCH", "/api/v1/users/berit", {"display_name": "Berit Ek-Lind", "administrator": True, "disabled": False},
@@ -125,6 +125,10 @@ def own(host, client, gateway, other_company):
     assert get("/api/v1/session", headers=browser, login=False).json["login"] == "browser"
     post("/api/v1/users", {"username": "utan-csrf"}, expect=403,
          headers={name: value for name, value in browser.items() if name != "X-GCSE-CSRF"}, login=False)
+    # A new link, for one who has forgotten: the administrator hands it over.
+    link = post("/api/v1/users/anna/password-link", headers=browser, login=False)
+    call("POST", "/api/v1/password-link", {"token": token_of(link.json["url"]), "password": "för kort"},
+         headers=origin, expect=400, login=False)
 
     # Her own account: the password, the sessions, the keys.
     changed = call("PUT", "/api/v1/account/password", {"current_password": PASSWORD, "new_password": PASSWORD + "-2"},

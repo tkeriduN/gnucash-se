@@ -216,8 +216,8 @@ test('a session that the server has ended is said to be over', async ({ page, st
 
 	// Bob is given a new link and uses it elsewhere: what the old password
 	// had let in is let in no more.
-	const link = await gateway.api<{ url: string }>('POST', '/users/bob/password-link');
-	const token = /#set-password=([0-9a-f]{64})$/.exec(link.url)![1];
+	const link = gateway.run<{ link: string }>('user', 'link', 'bob');
+	const token = /#set-password=([0-9a-f]{64})$/.exec(link.link)![1];
 	await gateway.choosePassword('bob', token, 'bob-har-bytt-till-ett-nytt');
 	await page.getByRole('link', { name: 'Kontoplan' }).click();
 	await expect(page.getByRole('heading', { level: 1, name: 'Logga in' })).toBeVisible();

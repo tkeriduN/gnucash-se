@@ -659,7 +659,7 @@ export const en: Messages = {
 		loadFailed: 'It could not be read.',
 		passwordTitle: 'Password',
 		passwordHelp:
-			'When you change your password you are signed out of every other browser. Your API keys are not affected.',
+			'When you change your password you are signed out of every other browser. Your API keys are not affected: revoke them below if someone else may have had access to the account.',
 		currentPassword: 'Current password',
 		changePassword: 'Change password',
 		passwordChanged: 'The password is changed.',
