@@ -49,7 +49,9 @@ function serverCodes(): string[] {
 		'../server/app.cpp',
 		'../server/json-io.cpp',
 		'../server/server.cpp',
-		'../common/transport.cpp'
+		'../common/transport.cpp',
+		// What the gateway answers itself (docs/design/11-gateway.md).
+		'../gateway/front.cpp'
 	];
 	const families = [
 		'request',
@@ -75,7 +77,8 @@ function serverCodes(): string[] {
 		'result',
 		'date',
 		'amount',
-		'currency'
+		'currency',
+		'upstream'
 	];
 	const pattern = new RegExp(`"((?:${families.join('|')})\\.[a-z]+(?:-[a-z]+)*)"`, 'g');
 	const codes = new Set<string>(['not-found', 'conflict', 'reload-required']);

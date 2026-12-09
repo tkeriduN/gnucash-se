@@ -713,6 +713,8 @@ export const sv = {
 		'idempotency.key-reused': 'Samma nyckel användes för en annan begäran.',
 		'reload-required': 'Servern måste läsa in bokföringen på nytt.',
 		'server.busy': 'Servern har för mycket att göra just nu. Försök igen strax.',
+		'server.unavailable': 'Servern kan inte svara just nu. Försök igen strax.',
+		'upstream.failed': 'Företagets bokföring gick inte att nå. Försök igen strax.',
 		'storage.failed': 'Det gick inte att spara. Försök igen.',
 		'storage.locked': 'Bokföringen används av ett annat program.',
 		'storage.exists': 'Det finns redan något lagrat där.',
@@ -722,6 +724,10 @@ export const sv = {
 		'process.locale-missing': 'Servern saknar språket.',
 		'process.timezone-unknown': 'Tidszonen finns inte.',
 		'company.loading': 'Företaget läses in.',
+		'company.unavailable':
+			'Företagets bokföring går inte att öppna just nu. Den som sköter servern behöver titta på den.',
+		'company.interrupted':
+			'Servern avbröts mitt i ändringen. Det går inte att säga om den blev gjord: läs om sidan innan du försöker igen.',
 		'company.not-found': 'Företaget finns inte här.',
 		'company.name-missing': 'Företaget behöver ett namn.',
 		'company.currency-missing': 'Företaget behöver en valuta.',

@@ -714,6 +714,8 @@ export const en: Messages = {
 		'idempotency.key-reused': 'The same key was used for another request.',
 		'reload-required': 'The server has to read the books again.',
 		'server.busy': 'The server has too much to do right now. Try again shortly.',
+		'server.unavailable': 'The server cannot answer right now. Try again in a moment.',
+		'upstream.failed': "The company's books could not be reached. Try again in a moment.",
 		'storage.failed': 'It could not be saved. Try again.',
 		'storage.locked': 'The books are in use by another program.',
 		'storage.exists': 'Something is stored there already.',
@@ -723,6 +725,10 @@ export const en: Messages = {
 		'process.locale-missing': 'The server lacks the language.',
 		'process.timezone-unknown': 'There is no such time zone.',
 		'company.loading': 'The company is being loaded.',
+		'company.unavailable':
+			"The company's books cannot be opened right now. Whoever runs the server needs to look at it.",
+		'company.interrupted':
+			'The server was interrupted in the middle of the change. Whether it was made cannot be said: load the page again before you try again.',
 		'company.not-found': 'The company is not here.',
 		'company.name-missing': 'The company needs a name.',
 		'company.currency-missing': 'The company needs a currency.',
