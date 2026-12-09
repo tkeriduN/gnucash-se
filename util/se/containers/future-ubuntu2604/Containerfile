@@ -37,6 +37,13 @@ RUN apt-get update \
       language-pack-sv python3-yaml python3-jsonschema \
  && rm -rf /var/lib/apt/lists/*
 
+# Gatewayen (steg 6): libsodium för lösenord (argon2id) och slumptal, SQLite för kontrolldatabasen
+# och libpq för att skapa ett företags databas i PostgreSQL. Gatewayen byggs bara där alla tre finns.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      libsodium-dev libsqlite3-dev libpq-dev \
+ && rm -rf /var/lib/apt/lists/*
+
 # Samma tidszon som upstreams CI; vissa tester är tidszonsberoende.
 ENV TZ=America/Los_Angeles \
     CTEST_OUTPUT_ON_FAILURE=On \

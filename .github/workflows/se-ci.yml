@@ -77,14 +77,14 @@ jobs:
         uses: actions/checkout@v6
       - run: sudo apt-get update
       - name: Install additional dependencies
-        run: sudo apt-get install -y gettext cmake libxslt-dev xsltproc ninja-build libboost-all-dev libgtk-3-dev guile-2.2-dev libgwengui-gtk3-dev libaqbanking-dev libofx-dev libdbi-dev libdbd-sqlite3 libwebkit2gtk-4.1-dev  googletest libdbd-pgsql postgresql postgresql-client language-pack-sv python3-yaml python3-jsonschema
+        run: sudo apt-get install -y gettext cmake libxslt-dev xsltproc ninja-build libboost-all-dev libgtk-3-dev guile-2.2-dev libgwengui-gtk3-dev libaqbanking-dev libofx-dev libdbi-dev libdbd-sqlite3 libwebkit2gtk-4.1-dev  googletest libdbd-pgsql postgresql postgresql-client language-pack-sv python3-yaml python3-jsonschema libsodium-dev libsqlite3-dev libpq-dev
       - name: Stop the server that the package starts
         run: sudo systemctl stop postgresql || true
       - name: Configure
         run: |
           mkdir build
           cd build
-          cmake -G Ninja $GITHUB_WORKSPACE
+          cmake -G Ninja -DGCSE_REQUIRE_GATEWAY=ON $GITHUB_WORKSPACE
       - name: Build
         run: |
           cd build
@@ -103,6 +103,43 @@ jobs:
         if: failure()
         with:
           name: TestLog-postgresql
+          path: ${{ github.workspace }}/build/Testing/Temporary/LastTest.log
+  asan:
+    # Everything of GnuCash SE under the address sanitizer, and a failure
+    # here is a failure: the job inherited from GnuCash runs the same tests
+    # but is allowed to fail. The gateway is the program that the network
+    # reaches, so what it is made of is run this way on every push.
+    name: GnuCash SE under ASAN
+    runs-on: ubuntu-26.04
+    env:
+      TZ: America/Los_Angeles
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - run: sudo apt-get update
+      - name: Install additional dependencies
+        run: sudo apt-get install -y gettext cmake libxslt-dev xsltproc ninja-build libboost-all-dev libgtk-3-dev guile-2.2-dev libgwengui-gtk3-dev libaqbanking-dev libofx-dev libdbi-dev libdbd-sqlite3 libwebkit2gtk-4.1-dev  googletest language-pack-sv python3-yaml python3-jsonschema libsodium-dev libsqlite3-dev libpq-dev
+      - name: Configure
+        run: |
+          mkdir build
+          cd build
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=Asan -DGCSE_REQUIRE_GATEWAY=ON $GITHUB_WORKSPACE
+      - name: Build
+        run: |
+          cd build
+          ninja
+          ninja test-gnc-se test-gcse-core test-gcse-http
+      - name: Test
+        run: |
+          cd build
+          ctest -R "test-gnc-se|test-gcse-" --output-on-failure
+        env:
+          GCSE_REQUIRE_SV: "1"
+          GCSE_REQUIRE_CONTRACT: "1"
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: TestLog-asan
           path: ${{ github.workspace }}/build/Testing/Temporary/LastTest.log
   web:
     # The web client on its own: that it is formatted, typed, tested and
@@ -157,12 +194,12 @@ jobs:
         uses: actions/checkout@v6
       - run: sudo apt-get update
       - name: Install additional dependencies
-        run: sudo apt-get install -y gettext cmake libxslt-dev xsltproc ninja-build libboost-all-dev libgtk-3-dev guile-2.2-dev libgwengui-gtk3-dev libaqbanking-dev libofx-dev libdbi-dev libdbd-sqlite3 libwebkit2gtk-4.1-dev  googletest language-pack-sv
+        run: sudo apt-get install -y gettext cmake libxslt-dev xsltproc ninja-build libboost-all-dev libgtk-3-dev guile-2.2-dev libgwengui-gtk3-dev libaqbanking-dev libofx-dev libdbi-dev libdbd-sqlite3 libwebkit2gtk-4.1-dev  googletest language-pack-sv libsodium-dev libsqlite3-dev libpq-dev
       - name: Build the book host
         run: |
           mkdir build
           cd build
-          cmake -G Ninja $GITHUB_WORKSPACE
+          cmake -G Ninja -DGCSE_REQUIRE_GATEWAY=ON $GITHUB_WORKSPACE
           # Everything: the storage backends are loaded when a company is
           # opened and are no build dependency of gcse-server.
           ninja
