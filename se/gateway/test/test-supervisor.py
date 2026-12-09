@@ -93,7 +93,9 @@ class WithTheStandIn(unittest.TestCase):
         self.assertEqual(os.stat(directory).st_mode & 0o777, 0o700)
         self.assertEqual(gateway.json("company", "list")["items"], [company])
 
-        self.assertEqual(gateway.start(), {"event": "ready", "companies": 1})
+        ready = gateway.start()
+        self.assertEqual((ready["event"], ready["companies"]), ("ready", 1))
+        self.assertRegex(ready["url"], r"^http://127\.0\.0\.1:\d+$")
         gateway.wait_state(company["id"], "ready")
         self.assertEqual(gateway.states(company["id"]), ["waiting", "starting", "ready"])
         (start,) = self.starts(company)

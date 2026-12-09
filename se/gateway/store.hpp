@@ -126,6 +126,52 @@ struct CompanyRecord
     std::string created_by;
 };
 
+/** A user's role in a company. */
+struct Membership
+{
+    std::string username;
+    std::string display_name;
+    std::string company;
+    std::string role;       ///< "administrator", "accountant", "clerk", "reader".
+    int64_t created_at = 0;
+};
+
+/** A company as a user reaches it. */
+struct Reach
+{
+    CompanyRecord company;
+    std::string role;
+};
+
+/** A key to the API. What is stored of it lets nobody in. */
+struct ApiKey
+{
+    std::string id;         ///< The public part: names the key.
+    std::string username;
+    std::string name;       ///< What its owner calls it.
+    std::string company;    ///< The only company it reaches; empty for all of the owner's.
+    std::string role_cap;   ///< The most it may do there; empty for what the owner may.
+    int64_t created_at = 0;
+    int64_t expires_at = 0; ///< 0: it does not.
+    int64_t last_used_at = 0;
+    int64_t revoked_at = 0;
+};
+
+/** A key that was just made, with the text that is shown once and is the
+ *  key itself: "gcse_ID_SECRET". */
+struct NewApiKey
+{
+    ApiKey key;
+    std::string token;
+};
+
+/** Who a key lets in. */
+struct KeyHolder
+{
+    User user;
+    ApiKey key;
+};
+
 /** A user name that is taken: 3 to 64 of [a-z0-9._@-], beginning with a
  *  letter or a digit. It is the signature in the processing history of
  *  the books, so it is never changed and never given to someone else. */
@@ -215,6 +261,38 @@ public:
      *  in good order (true). */
     void set_clean_stop (const std::string& id, bool clean);
     void set_load_time (const std::string& id, int64_t milliseconds);
+
+    /* --- Who may do what in a company ---------------------------------- */
+
+    /** Give the user a role in the company, or another one than they
+     *  had. */
+    Result<Membership> set_member (const std::string& company,
+                                   const std::string& username,
+                                   const std::string& role, const Actor& actor);
+    Result<void> remove_member (const std::string& company,
+                                const std::string& username, const Actor& actor);
+    std::vector<Membership> members (const std::string& company) const;
+    /** The user's role in the company; nothing if they have none. */
+    std::optional<std::string> member_role (const std::string& username,
+                                            const std::string& company) const;
+    /** The companies that the user has a role in, by name. */
+    std::vector<Reach> companies_of (const std::string& username) const;
+
+    /* --- Keys to the API ----------------------------------------------- */
+
+    /** A new key for the user. With @a company it reaches that company
+     *  alone; with @a role_cap it may do no more there than that role. */
+    Result<NewApiKey> create_api_key (const std::string& username,
+                                      const std::string& name,
+                                      const std::string& company,
+                                      const std::string& role_cap,
+                                      int64_t expires_at, const Actor& actor);
+    std::vector<ApiKey> api_keys (const std::string& username) const;
+    Result<void> revoke_api_key (const std::string& username,
+                                 const std::string& key_id, const Actor& actor);
+    /** Who the key lets in, if it is a key that is good and its owner can
+     *  log in. That it was used is noted, at most once a minute. */
+    std::optional<KeyHolder> api_key_holder (const std::string& token);
 
     /* --- The log ------------------------------------------------------- */
 

@@ -12,10 +12,14 @@
 
 #include "companies.hpp"
 #include "config.hpp"
+#include "front.hpp"
+#include "store-thread.hpp"
 #include "store.hpp"
 #include "supervisor.hpp"
 
 #include <log.hpp>
+#include <static.hpp>
+#include <transport.hpp>
 
 #include <boost/asio/executor_work_guard.hpp>
 #include <boost/asio/io_context.hpp>
@@ -112,8 +116,49 @@ command_serve (int argc, char** argv)
         return stopped_by (opened.error ());
     auto& store {**opened};
 
+    /* What the web client is and what comes with the book host as data,
+     * read once. The gateway has none of the engine in it, so the second
+     * is asked of the book host. */
+    FrontSettings front_settings;
+    front_settings.config = *config;
+    front_settings.version = GCSE_VERSION;
+    front_settings.openapi_file =
+        config->openapi_file.empty () ? GCSE_OPENAPI_FILE : config->openapi_file;
+    if (!config->web_root.empty ())
+    {
+        auto web {gcse::http::StaticFiles::load (config->web_root)};
+        if (!web)
+            return stopped_by ({"web-root.invalid", web.error (), ""});
+        front_settings.web = *web;
+    }
+    auto catalog {read_catalog (*config)};
+    if (!catalog)
+        return stopped_by (catalog.error ());
+    front_settings.catalog = *catalog;
+
     asio::io_context net {1};
     auto work {asio::make_work_guard (net)};
+    auto where {gcse::http::parse_listen (config->listen)};
+    if (!where || where->unix_socket)
+        return stopped_by ({"listen.invalid",
+                            "listen is 127.0.0.1:PORT: what the network reaches "
+                            "is a proxy with TLS in front.",
+                            ""},
+                           exit_usage);
+    gcse::http::TransportLimits limits;
+    limits.connections = 2048;
+    limits.streams = 1024;
+    /* A browser keeps a connection for the next request. */
+    limits.read = std::chrono::seconds {75};
+    limits.log = !quiet;
+    gcse::http::Listener listener {net, limits};
+    auto address {listener.listen (*where)};
+    if (!address)
+        return stopped_by ({"listen.failed", address.error (), ""}, exit_listen);
+    front_settings.listen_authority = *address;
+    /* The control database has a thread of its own: the network thread
+     * never waits for the disk. */
+    StoreThread store_thread {store, net};
     /* A client or a book host that has gone away is an error on a write,
      * not a signal. */
     std::signal (SIGPIPE, SIG_IGN);
@@ -128,11 +173,20 @@ command_serve (int argc, char** argv)
     settings.first_backoff = std::chrono::milliseconds {config->book_hosts.first_backoff};
     settings.log = !quiet;
     SupervisorEvents events;
-    events.clean_stop = [&store] (const std::string& id, bool clean)
-    { store.set_clean_stop (id, clean); };
-    events.loaded = [&store] (const std::string& id, int64_t milliseconds)
-    { store.set_load_time (id, milliseconds); };
+    events.clean_stop = [&store_thread] (const std::string& id, bool clean)
+    {
+        store_thread.note ([id, clean] (Store& database)
+                           { database.set_clean_stop (id, clean); });
+    };
+    events.loaded = [&store_thread] (const std::string& id, int64_t milliseconds)
+    {
+        store_thread.note ([id, milliseconds] (Store& database)
+                           { database.set_load_time (id, milliseconds); });
+    };
     Supervisor supervisor {net, settings, events};
+    Front front {net, std::move (front_settings), store_thread, supervisor};
+    listener.start ([&front] (std::shared_ptr<gcse::http::Exchange> exchange)
+                    { front.handle (std::move (exchange)); });
 
     size_t started = 0;
     for (const auto& company : store.companies ())
@@ -153,12 +207,16 @@ command_serve (int argc, char** argv)
                 return;
             if (!quiet)
                 log_event ({{"event", "stopping"}});
-            supervisor.stop ([&] { work.reset (); });
+            /* Nothing new is taken; what is under way gets to finish; then
+             * the book hosts are stopped, and last the gateway itself. */
+            front.stop ();
+            listener.stop ([&] { supervisor.stop ([&] { work.reset (); }); });
         });
 
     /* For the program that started this one: the gateway runs. */
     std::cout << json::serialize (json::object {
                      {"event", "ready"},
+                     {"url", "http://" + *address},
                      {"companies", static_cast<int64_t> (started)}})
               << std::endl;
     try

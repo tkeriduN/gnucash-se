@@ -168,6 +168,8 @@ load_config (const std::string& path)
             config.server_binary = value;
         else if (full == "web-root")
             config.web_root = value;
+        else if (full == "openapi-file")
+            config.openapi_file = value;
         else if (full == "allow-insecure-public-url")
         {
             auto answer {yes_or_no (value)};

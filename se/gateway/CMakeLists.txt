@@ -42,22 +42,31 @@ add_library (gcse-gateway-core STATIC
   commands.cpp
   companies.cpp
   config.cpp
+  front.cpp
   process.cpp
   secrets.cpp
   serve.cpp
   store.cpp
   supervisor.cpp
+  upstream.cpp
   commands.hpp
   companies.hpp
   config.hpp
+  front.hpp
   process.hpp
   secrets.hpp
+  store-thread.hpp
   store.hpp
   supervisor.hpp
+  upstream.hpp
 )
 set_target_properties (gcse-gateway-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories (gcse-gateway-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions (gcse-gateway-core PRIVATE
+  GCSE_VERSION="${PROJECT_VERSION}"
+  # Until GnuCash SE is installed anywhere, the description of the API is
+  # read from the source tree; openapi-file in the settings says otherwise.
+  GCSE_OPENAPI_FILE="${CMAKE_SOURCE_DIR}/se/api/openapi.yaml"
   BOOST_JSON_NO_LIB # Boost.JSON is compiled in gcse-json, from its headers.
   BOOST_ASIO_NO_DEPRECATED
 )

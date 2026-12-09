@@ -46,6 +46,9 @@ const char* usage_text {
     "                           [--language sv] [--timezone Europe/Stockholm]\n"
     "                           [--administrator USER]\n"
     "  gcse-gateway company list\n"
+    "  gcse-gateway member set COMPANY USER ROLE | remove COMPANY USER | list COMPANY\n"
+    "  gcse-gateway key add USER [--name TEXT] [--company ID] [--role ROLE]\n"
+    "  gcse-gateway key list USER | revoke USER KEY\n"
     "  gcse-gateway serve [--quiet]\n"
     "  gcse-gateway --version [--json]\n"
     "\n"
@@ -71,8 +74,12 @@ const char* usage_text {
     "\"company adopt\" takes in books that exist: a file is copied, a database\n"
     "is used where it is.\n"
     "\n"
+    "A role is administrator, accountant, clerk or reader. A key is what a\n"
+    "program shows in place of a password (Authorization: Bearer KEY); it is\n"
+    "written out once, when it is made.\n"
+    "\n"
     "It ends with 0, or: 1 failure, 2 wrong use, 4 another gateway runs on the\n"
-    "same data directory.\n"};
+    "same data directory, 6 the address to listen on cannot be had.\n"};
 
 int
 wrong_use (const std::string& what)
@@ -160,7 +167,7 @@ main (int argc, char** argv)
     if (command == "--version")
         return version (more);
     if (command != "init" && command != "user" && command != "company" &&
-        command != "serve")
+        command != "member" && command != "key" && command != "serve")
         return wrong_use (command.empty () ? "No command is given."
                                            : "There is no command " + command + ".");
     /* The gateway is what the network reaches. It has no use for the
@@ -188,6 +195,10 @@ main (int argc, char** argv)
             return command_user (argc - 1, argv + 1);
         if (command == "company")
             return command_company (argc - 1, argv + 1);
+        if (command == "member")
+            return command_member (argc - 1, argv + 1);
+        if (command == "key")
+            return command_key (argc - 1, argv + 1);
         return command_serve (argc - 1, argv + 1);
     }
     catch (const std::exception& error)

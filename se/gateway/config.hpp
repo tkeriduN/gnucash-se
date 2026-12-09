@@ -38,6 +38,9 @@ struct Config
     std::string server_binary = "gcse-server";
     /** The files of the web client. */
     std::string web_root;
+    /** The description of the API, to serve it; where the program was
+     *  built from, if nothing else is said. */
+    std::string openapi_file;
 
     /** Where companies are made if they are not kept in SQLite. */
     struct Postgres

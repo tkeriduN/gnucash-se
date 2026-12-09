@@ -418,4 +418,186 @@ command_company (int argc, char** argv)
     return exit_ok;
 }
 
+int
+command_member (int argc, char** argv)
+{
+    po::options_description options;
+    options.add_options ()
+        ("action", po::value<std::string> (), "")
+        ("company", po::value<std::string> (), "")
+        ("username", po::value<std::string> (), "")
+        ("role", po::value<std::string> (), "");
+    std::string problem;
+    auto given {parse (argc, argv, options, {"action", "company", "username", "role"},
+                       problem)};
+    if (!given)
+        return wrong_use (problem);
+    auto action {text_option (*given, "action")};
+    auto company {text_option (*given, "company")};
+    auto username {text_option (*given, "username")};
+    auto role {text_option (*given, "role")};
+    bool complete {(action == "list" && !company.empty () && username.empty ()) ||
+                   (action == "set" && !role.empty ()) ||
+                   (action == "remove" && !username.empty () && role.empty ())};
+    if (!complete)
+        return wrong_use ("member set COMPANY USER ROLE, member remove COMPANY USER "
+                          "or member list COMPANY.");
+    auto config {settings (*given)};
+    if (!config)
+        return failed (config.error ());
+    auto opened {Store::open (config->control_database ())};
+    if (!opened)
+        return failed (opened.error ());
+    auto& store {**opened};
+    bool as_json {given->count ("json") != 0};
+    auto member_json {[] (const Membership& member)
+                      {
+                          return json::object {
+                              {"username", member.username},
+                              {"display_name", member.display_name},
+                              {"role", member.role}};
+                      }};
+
+    if (action == "set")
+    {
+        auto member {store.set_member (company, username, role,
+                                       operator_of_the_server ())};
+        if (!member)
+            return failed (member.error ());
+        if (as_json)
+            std::cout << json::serialize (member_json (*member)) << std::endl;
+        else
+            std::cout << member->username << " is " << member->role << " there.\n";
+        return exit_ok;
+    }
+    if (action == "remove")
+    {
+        auto removed {store.remove_member (company, username,
+                                           operator_of_the_server ())};
+        if (!removed)
+            return failed (removed.error ());
+        if (as_json)
+            std::cout << json::serialize (json::object {{"username", username},
+                                                        {"removed", true}})
+                      << std::endl;
+        else
+            std::cout << username << " has no role there any more.\n";
+        return exit_ok;
+    }
+    if (!store.company (company))
+        return failed ({"company.not-found", "There is no such company.", ""});
+    auto all {store.members (company)};
+    if (as_json)
+    {
+        json::array items;
+        for (const auto& member : all)
+            items.push_back (member_json (member));
+        std::cout << json::serialize (json::object {{"items", items}}) << std::endl;
+        return exit_ok;
+    }
+    for (const auto& member : all)
+        std::printf ("%-24s %-14s %s\n", member.username.c_str (),
+                     member.role.c_str (), member.display_name.c_str ());
+    return exit_ok;
+}
+
+int
+command_key (int argc, char** argv)
+{
+    po::options_description options;
+    options.add_options ()
+        ("action", po::value<std::string> (), "")
+        ("username", po::value<std::string> (), "")
+        ("key", po::value<std::string> (), "")
+        ("name", po::value<std::string> (), "")
+        ("company", po::value<std::string> (), "")
+        ("role", po::value<std::string> (), "");
+    std::string problem;
+    auto given {parse (argc, argv, options, {"action", "username", "key"}, problem)};
+    if (!given)
+        return wrong_use (problem);
+    auto action {text_option (*given, "action")};
+    auto username {text_option (*given, "username")};
+    auto key_id {text_option (*given, "key")};
+    bool complete {!username.empty () &&
+                   ((action == "add" && key_id.empty ()) ||
+                    (action == "list" && key_id.empty ()) ||
+                    (action == "revoke" && !key_id.empty ()))};
+    if (!complete)
+        return wrong_use ("key add USER [--name TEXT] [--company ID] [--role ROLE], "
+                          "key list USER or key revoke USER KEY.");
+    auto config {settings (*given)};
+    if (!config)
+        return failed (config.error ());
+    auto opened {Store::open (config->control_database ())};
+    if (!opened)
+        return failed (opened.error ());
+    auto& store {**opened};
+    bool as_json {given->count ("json") != 0};
+    auto key_json {[] (const ApiKey& key)
+                   {
+                       json::object out {{"id", key.id},
+                                         {"name", key.name},
+                                         {"created_at", gcse::http::rfc3339 (key.created_at)},
+                                         {"revoked", key.revoked_at != 0}};
+                       if (!key.company.empty ())
+                           out["company"] = key.company;
+                       if (!key.role_cap.empty ())
+                           out["role"] = key.role_cap;
+                       if (key.last_used_at)
+                           out["last_used_at"] = gcse::http::rfc3339 (key.last_used_at);
+                       return out;
+                   }};
+
+    if (action == "add")
+    {
+        auto name {text_option (*given, "name")};
+        auto made {store.create_api_key (username, name.empty () ? "key" : name,
+                                         text_option (*given, "company"),
+                                         text_option (*given, "role"), 0,
+                                         operator_of_the_server ())};
+        if (!made)
+            return failed (made.error ());
+        if (as_json)
+        {
+            auto out {key_json (made->key)};
+            out["token"] = made->token;
+            std::cout << json::serialize (out) << std::endl;
+        }
+        else
+            std::cout << "A key for " << username
+                      << ". It is shown this once and cannot be shown again:\n\n  "
+                      << made->token << "\n";
+        return exit_ok;
+    }
+    if (action == "revoke")
+    {
+        auto revoked {store.revoke_api_key (username, key_id,
+                                            operator_of_the_server ())};
+        if (!revoked)
+            return failed (revoked.error ());
+        if (as_json)
+            std::cout << json::serialize (json::object {{"id", key_id}, {"revoked", true}})
+                      << std::endl;
+        else
+            std::cout << "The key " << key_id << " is good no more.\n";
+        return exit_ok;
+    }
+    if (!store.user (username))
+        return failed ({"user.not-found", "There is no such user.", ""});
+    auto all {store.api_keys (username)};
+    if (as_json)
+    {
+        json::array items;
+        for (const auto& key : all)
+            items.push_back (key_json (key));
+        std::cout << json::serialize (json::object {{"items", items}}) << std::endl;
+        return exit_ok;
+    }
+    for (const auto& key : all)
+        std::printf ("%s  %-8s %s\n", key.id.c_str (),
+                     key.revoked_at ? "revoked" : "", key.name.c_str ());
+    return exit_ok;
+}
+
 } // namespace gcse::gateway

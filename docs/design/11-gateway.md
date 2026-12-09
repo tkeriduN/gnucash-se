@@ -377,6 +377,51 @@ HTTP-transporten (en begäran i taget, inga extra byte efter begäran, huvuden s
 gränser och tidsgränser) är den som bokvärden redan har i `se/server/server.cpp`. Den flyttas till
 `se/common` i gren 0b och delas, så att det finns en handskriven transport och inte två.
 
+### 7.1 Som byggt (`feat/gateway-proxy`)
+
+- **`serve` lyssnar nu.** `Listener` ur `se/common/transport` tar emot (2 048 anslutningar, 1 024 strömmar,
+  75 s för en vilande anslutning), `Front` (`front.hpp/.cpp`) avgör vad som ska göras med varje begäran, och
+  kontrolldatabasen har en egen tråd (`store-thread.hpp`): en begäran frågar den en gång (vem är anroparen,
+  når den företaget, vilka företag når den) och får svaret tillbaka på nätverkstråden. Första raden på stdout
+  är `{"event":"ready","url":"http://127.0.0.1:PORT","companies":N}`. Slutkod 6 om adressen inte går att
+  lyssna på.
+- **Inloggning i den här grenen är API-nyckeln** (`Authorization: Bearer gcse_<id>_<hemlighet>`). `Store` har
+  fått `create_api_key`, `api_keys`, `revoke_api_key` och `api_key_holder`, och medlemskapen: `set_member`,
+  `remove_member`, `members`, `member_role`, `companies_of`. En nyckel släpper in sin ägare också om ägaren
+  inte har valt lösenord (ett program har inget att välja), men aldrig en som är avstängd. När nyckeln
+  senast användes noteras högst en gång i minuten.
+- **Gatewayens egna svar:** `/health`, `/server` (`sign_in: [password]`) och `/openapi.yaml` utan inloggning;
+  `GET /session`; `GET /companies` ur registret med anroparens roll och rättigheter och bokvärdens läge
+  (`ready`, `loading`, `unavailable`); `GET /chart-templates` och `GET /report-layouts` ur det som
+  `gcse-server catalog --json` sa vid start, på det språk som parametern `language` anger (bara gatewayen
+  har den parametern); och webbklientens filer utanför `/api`, med samma `StaticFiles` och CSP som bokvärden.
+- **Proxyn** som i avsnitt 7: adressen skickas vidare som den kom, men bara om företagets del är 32
+  hexadecimala tecken och sökvägen inte kan läsas på två sätt; huvuden till och från bokvärden är vitlistor;
+  inkommande `X-GCSE-*` (utom CSRF-huvudet), `Expect` och andra överföringskodningar än `chunked` nekas;
+  begärans id är gatewayens eget och följer med till bokvärdens logg; `Server-Timing` får `gateway;dur=`
+  tillagt. Den som saknar roll i företaget får 404 `company.not-found`, ordagrant samma svar som för ett
+  företag som inte finns. En nyckel bunden till ett företag når inget annat, och rollen som skickas är den
+  lägsta av medlemskapets och nyckelns tak.
+- **När bokvärden inte kan svara:** 503 `company.loading` (`Retry-After: 1`) medan den startar eller startas
+  om, 503 `company.unavailable` (`Retry-After: 30`) om den har gett upp, 503 `company.interrupted` om en
+  ändring skickades men inget svar kom, 502 `upstream.failed` för ett svar som inte kan lämnas vidare.
+- **Händelseströmmen** läses från bokvärden och skickas vidare bit för bit. Den stängs när bokvärden går
+  ned, när anroparen går, och när gatewayen stoppas.
+- **Stopp:** strömmarna stängs, lyssnaren slutar ta emot och väntar ut det som pågår, sedan stoppas
+  bokvärdarna, sist databastråden.
+- **Kommandon:** `gcse-gateway member set|remove|list` och `gcse-gateway key add|list|revoke`, för att sätta
+  upp och prova utan webbklient. Inställningen `openapi-file`.
+- **Webbklienten** har fått texter för `company.unavailable`, `company.interrupted`, `upstream.failed` och
+  `server.unavailable`, och `i18n.test.ts` läser nu också `se/gateway/front.cpp`.
+- Skjutet till gren 6: hela kontraktstestet kört genom gatewayen (det kräver att alla gatewayens anrop
+  finns). Tak per session för strömmar kommer med sessionerna i gren 5.
+- Tester: `test-gcse-gateway-proxy` (Python, 16 testfall): vem anroparen är (ingen nyckel, fel nyckel,
+  återkallad nyckel, avstängd ägare), företagslistan per användare och nyckel, språket för mallarna, en
+  begäran hela vägen med signatur och begärans id i bokvärdens logg, villkorade anrop och HEAD, företag utan
+  roll, adresser som kan läsas på två sätt, förfalskade huvuden, Host och Origin, transportens nekanden,
+  webbklientens filer, händelseströmmen och en bokvärd som dödas och kommer tillbaka, och stoppet.
+  `test-gcse-gateway-store` har 16 testfall (medlemskap, nycklar) och `test-gcse-gateway-commands` 16.
+
 ## 8. Inloggning, sessioner, nycklar och länkar
 
 - **Lösenord:** argon2id (`crypto_pwhash_str`, 64 MiB, 2 varv), räknas om vid inloggning när inställningarna

@@ -23,7 +23,8 @@ class Gateway:
         self.data = os.path.join(self.directory, "data")
         self.config = os.path.join(self.directory, "gateway.conf")
         self.public_url = public_url
-        self.settings = {"data-dir": self.data, "public-url": public_url}
+        # A port that the system chooses: tests are run side by side.
+        self.settings = {"data-dir": self.data, "public-url": public_url, "listen": "127.0.0.1:0"}
         self.postgres = {}
         self.book_hosts = {}
         self.process = None

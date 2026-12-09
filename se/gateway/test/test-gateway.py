@@ -265,6 +265,66 @@ class Users(Commands):
         self.assertEqual(gateway.run("user", "set", "nobody", "--disabled", "yes")[0], 1)
 
 
+class MembersAndKeys(Commands):
+    def setUp(self):
+        super().setUp()
+        self.gateway.settings["server-binary"] = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                              "fake-book-host.py")
+        self.gateway.write_config()
+        self.gateway.init()
+        self.gateway.json("user", "add", "anna")
+        self.company = self.gateway.json("company", "add", "--name", "Alfa AB")
+
+    def test_a_role_is_given_listed_and_taken_away(self):
+        gateway, company = self.gateway, self.company["id"]
+        self.assertEqual(gateway.json("member", "list", company), {"items": []})
+        self.assertEqual(gateway.json("member", "set", company, "anna", "accountant")["role"], "accountant")
+        self.assertEqual(gateway.json("member", "set", company, "anna", "reader")["role"], "reader")
+        self.assertEqual([(one["username"], one["role"]) for one in gateway.json("member", "list", company)["items"]],
+                         [("anna", "reader")])
+        code, out, _ = gateway.run("member", "list", company)
+        self.assertEqual(code, 0)
+        self.assertRegex(out, r"anna\s+reader")
+        for arguments, error in ((("set", company, "anna", "owner"), "member.role-unknown"),
+                                 (("set", company, "nobody", "reader"), "user.not-found"),
+                                 (("set", "0" * 32, "anna", "reader"), "company.not-found"),
+                                 (("list", "0" * 32), "company.not-found")):
+            code, out, said = gateway.run("member", *arguments)
+            self.assertEqual((code, out), (1, ""), arguments)
+            self.assertIn(error, said)
+        self.assertEqual(gateway.json("member", "remove", company, "anna"), {"username": "anna", "removed": True})
+        self.assertIn("member.not-found", gateway.run("member", "remove", company, "anna")[2])
+        for arguments in ((), ("set", company, "anna"), ("remove", company), ("list",), ("fly", company)):
+            self.assertEqual(gateway.run("member", *arguments)[0], 2, arguments)
+
+    def test_a_key_is_written_out_once(self):
+        gateway = self.gateway
+        made = gateway.json("key", "add", "anna", "--name", "Löneprogrammet", "--company", self.company["id"],
+                            "--role", "clerk")
+        self.assertRegex(made["token"], r"^gcse_[0-9a-f]{16}_[0-9a-f]{64}$")
+        self.assertEqual((made["name"], made["company"], made["role"], made["revoked"]),
+                         ("Löneprogrammet", self.company["id"], "clerk", False))
+        code, out, _ = gateway.run("key", "add", "anna")
+        self.assertEqual(code, 0)
+        self.assertIn("shown this once", out)
+        listed = gateway.json("key", "list", "anna")["items"]
+        self.assertEqual([key["name"] for key in listed], ["Löneprogrammet", "key"])
+        # What is listed, and what is stored, is not the key.
+        self.assertNotIn("token", listed[0])
+        self.assertNotIn(made["token"].encode(), gateway.stored())
+        self.assertNotIn(made["token"].rsplit("_", 1)[1].encode(), gateway.stored())
+        gateway.json("key", "revoke", "anna", made["id"])
+        self.assertTrue(gateway.json("key", "list", "anna")["items"][0]["revoked"])
+        for arguments, error in ((("revoke", "anna", made["id"]), "key.not-found"),
+                                 (("add", "nobody"), "user.not-found"), (("list", "nobody"), "user.not-found"),
+                                 (("add", "anna", "--role", "owner"), "member.role-unknown")):
+            code, out, said = gateway.run("key", *arguments)
+            self.assertEqual((code, out), (1, ""), arguments)
+            self.assertIn(error, said)
+        for arguments in ((), ("add",), ("revoke", "anna"), ("list",), ("fly", "anna")):
+            self.assertEqual(gateway.run("key", *arguments)[0], 2, arguments)
+
+
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         sys.exit("usage: test-gateway.py PATH/TO/gcse-gateway")
