@@ -95,6 +95,24 @@ class TheSettings(Commands):
             self.addCleanup(other.close)
             self.assertEqual(other.run("init", "--organisation", "X")[0], 0, address)
 
+    def test_the_example_of_the_settings_is_one_that_is_taken(self):
+        gateway = self.gateway
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "examples", "gateway.conf"), encoding="utf-8") as file:
+            example = file.read()
+        self.assertIn("data-dir = /var/lib/gcse", example)
+        # As it is, and with everything that is commented out put in.
+        for text in (example, re.sub(r"(?m)^#(\[[a-z-]+\]|[a-z-]+ = )", r"\1", example)):
+            other = Gateway(BINARY)
+            self.addCleanup(other.close)
+            with open(other.config, "w", encoding="utf-8") as file:
+                file.write(text.replace("data-dir = /var/lib/gcse", "data-dir = " + other.data))
+            os.chmod(other.config, 0o600)
+            code, _, error = other.run("init", "--organisation", "Byrån AB")
+            self.assertEqual(code, 0, error)
+            self.assertEqual(other.json("user", "list"), {"items": []})
+        self.assertIn("[postgres]\nhost = 127.0.0.1", text)
+        self.assertIn("[book-hosts]\nloading-at-once = 2", text)
+
     def test_the_database_of_the_companies_is_described_whole(self):
         gateway = self.gateway
         gateway.postgres = {"host": "127.0.0.1", "port": "5432", "user": "gcse", "password": "hemligt"}

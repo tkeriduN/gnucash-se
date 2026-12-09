@@ -161,9 +161,16 @@ Webbklienten ligger i `se/web/` ([design 09](design/09-webbklient.md)); dess egn
 util/se/web-env npm run test:e2e          # ca 60 tester, två minuter; skärmbilder i se/web/screenshots/
 ```
 
-- **`util/se/web-preview start`** visar klienten på serverns 127.0.0.1:8743 med ett provföretag som ligger
-  kvar i `.build/web-preview/`; `url` skriver ut en adress med engångskod och `stop` stoppar. Från en annan
-  dator: `ssh -L 8743:127.0.0.1:8743 …` med samma portnummer i båda ändar.
+- **`util/se/web-preview start`** visar klienten på serverns 127.0.0.1:8743 genom gatewayen, med två
+  användare (`anna`, administratör, och `bodil`) och två företag som ligger kvar i `.build/gw-preview/`.
+  Första gången skrivs en länk ut för var och en av användarna, och `util/se/web-preview links` ger nya
+  länkar när som helst; den som öppnar länken väljer lösenordet. `stop` stoppar. Finns den ensamma
+  bokvärdens provföretag (`.build/web-preview/`) tas en kopia av det in som första företag.
+  `util/se/web-preview book-host` visar i stället en ensam bokvärd som förut, och `url` skriver ut dess
+  adress med engångskod. Från en annan dator: `ssh -L 8743:127.0.0.1:8743 …` med samma portnummer i båda
+  ändar. Katalognamnet är kort med avsikt: sökvägen till bokvärdarnas socketar får högst hundra tecken.
+  Byggkatalogen har en ärvd åtkomstlista som går före `umask`, så skriptet sätter rättigheterna på
+  gatewayens inställningsfil uttryckligen.
 - Miljövariabeln `GCSE_SERVER` är upptagen (där läser `gcse` serverns adress); använd den inte till annat.
 - Versionerna av Node och Playwright står på två ställen som ska bytas samtidigt: imagens `Containerfile`
   och `se/web/package.json`.
