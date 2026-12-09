@@ -41,8 +41,11 @@ ROOT = "/api/v1"
 class Contract:
     """The description, and what has been held against it so far."""
 
-    def __init__(self, document):
+    def __init__(self, document, program="book-host"):
+        """@a program is the one that is tested: what the description says
+        that only the other one answers is left out."""
         self.document = document
+        self.program = program
         self.operations = []
         self.problems = []
         self.carried_out = set()   # operationIds answered as described, not refused.
@@ -53,12 +56,19 @@ class Contract:
                 "^" + re.sub(r"\\\{[^}]+\\\}", "([^/]+)", re.escape(template)) + "$"
             )
             for method in METHODS:
-                if method in item:
+                if method in item and self.serves(item[method]):
                     parameters = [
-                        self.resolve(parameter)
-                        for parameter in item.get("parameters", []) + item[method].get("parameters", [])
+                        parameter
+                        for parameter in (
+                            self.resolve(one)
+                            for one in item.get("parameters", []) + item[method].get("parameters", [])
+                        )
+                        if self.serves(parameter)
                     ]
                     self.operations.append((method.upper(), template, pattern, item[method], parameters))
+
+    def serves(self, node):
+        return self.program in node.get("x-gcse-served-by", [self.program])
 
     def resolve(self, node):
         while isinstance(node, dict) and "$ref" in node:
@@ -278,10 +288,14 @@ def scenario(host, client):
     call("DELETE", "/api/v1/session", headers=browser, expect=204, login=False)
     get("/accounts", headers=browser, expect=401, login=False)
     post("/api/v1/session", {"code": code}, expect=401, headers={"Origin": host.url}, login=False)
+    # With a password one signs in at the gateway; a book host has no users.
+    post("/api/v1/session", {"username": "anna", "password": "ett-langt-losenord"}, expect=404,
+         headers={"Origin": host.url}, login=False)
 
     # The company and its series.
     companies = get("/api/v1/companies")
     assert [company["id"] for company in companies.json["items"]] == [host.company]
+    assert companies.json["items"][0]["role"] == "administrator"
     company = get("")
     call("PATCH", "", {"name": "Kontraktsbolaget AB", "organisation_number": "556111-1111",
                        "deferral": "quarter"},

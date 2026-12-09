@@ -101,10 +101,13 @@ struct ResultVoucherRequest
 };
 Read<ResultVoucherRequest> read_result_voucher_request (const std::string& body);
 
-/** A one-time code for a browser session. */
+/** What a browser signs in with: a one-time code, or a user name and a
+ *  password. One of the two; @a code is empty for the second. */
 struct SessionRequest
 {
     std::string code;
+    std::string username;
+    std::string password;
 };
 Read<SessionRequest> read_session_request (const std::string& body);
 

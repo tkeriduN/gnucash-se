@@ -95,6 +95,7 @@ paths:
       tags: [session]
       operationId: createSessionCode
       summary: A one-time code that logs a browser in
+      x-gcse-served-by: [book-host]
       description: >
         Only for the holder of the token, on a book host that serves the web
         client on its own. The code is good once and for a short time. It is
@@ -116,11 +117,14 @@ paths:
     post:
       tags: [session]
       operationId: createSession
-      summary: Exchange a one-time code for a browser session
+      summary: Sign a browser in
       description: >
-        The answer sets the session's cookie. From then on every request that
-        changes something carries `X-GCSE-CSRF` with the `csrf_token` given
-        here, and comes from the book host's own page.
+        With a one-time code on a book host that is run on its own, with a
+        user name and a password behind the gateway; `sign_in` of
+        `GET /server` says which. The answer sets the session's cookie. From
+        then on every request that changes something carries `X-GCSE-CSRF`
+        with the `csrf_token` given here, and comes from the server's own
+        page.
       security: []
       requestBody:
         required: true
@@ -141,7 +145,11 @@ paths:
     get:
       tags: [session]
       operationId: getSession
-      summary: Who the caller is and what they may do
+      summary: Who the caller is
+      description: >
+        What the caller may do in a company is said with the company, in
+        `GET /companies`: behind the gateway it differs from one company to
+        the next.
       responses:
         "200":
           description: The caller.
@@ -164,7 +172,11 @@ paths:
     get:
       tags: [company]
       operationId: listCompanies
-      summary: The companies that the caller can reach
+      summary: The companies that the caller can reach, and what they may do in each
+      description: >
+        A book host that is run on its own has one company. Behind the
+        gateway these are the companies that the caller is a member of; the
+        list is answered also while a company is being loaded.
       responses:
         "200":
           description: The companies.
@@ -1125,27 +1137,45 @@ components:
         expires_in: { type: integer }
 
     SessionRequest:
+      description: One way to sign in or the other, never both.
+      oneOf:
+        - $ref: "#/components/schemas/CodeSignIn"
+        - $ref: "#/components/schemas/PasswordSignIn"
+
+    CodeSignIn:
       type: object
       required: [code]
       additionalProperties: false
       properties:
         code: { type: string, minLength: 1, maxLength: 128 }
 
-    Session:
+    PasswordSignIn:
       type: object
-      required: [user, role, login, permissions]
+      required: [username, password]
       additionalProperties: false
       properties:
-        user: { type: string }
-        role: { enum: [administrator, accountant, clerk, reader] }
+        username: { type: string, minLength: 1, maxLength: 64 }
+        password: { type: string, minLength: 1, maxLength: 1024 }
+
+    Session:
+      type: object
+      required: [user, display_name, login, permissions]
+      additionalProperties: false
+      properties:
+        user:
+          type: string
+          description: The name that the caller signs what they do with.
+        display_name: { type: string, description: The caller's name as people write it. }
         login:
           enum: [gateway, token, browser]
           description: How the caller showed who they are.
         permissions:
           type: array
           description: >
-            What the caller may do, for a client to show the right things.
-            The server decides for itself with every request.
+            What the caller may do that belongs to no company: `users.manage`,
+            `companies.create`, `audit.read`. Nothing, on a book host that is
+            run on its own. For a client to show the right things; the server
+            decides for itself with every request.
           items: { type: string }
         csrf_token:
           type: string
@@ -1155,13 +1185,20 @@ components:
 
     ServerInfo:
       type: object
-      required: [name, version, license, source]
+      required: [name, version, license, source, sign_in]
       additionalProperties: false
       properties:
         name: { type: string }
         version: { type: string }
         license: { type: string }
         source: { type: string, description: Where the source code of this very program is offered. }
+        sign_in:
+          type: array
+          description: >
+            How a browser signs in here: with a one-time code (a book host
+            that serves the web client on its own), or with a user name and
+            a password (the gateway). Empty where a browser cannot sign in.
+          items: { enum: [code, password] }
 
     CompanyList:
       type: object
@@ -1170,7 +1207,32 @@ components:
       properties:
         items:
           type: array
-          items: { $ref: "#/components/schemas/Company" }
+          items: { $ref: "#/components/schemas/CompanyAccess" }
+
+    CompanyAccess:
+      type: object
+      description: A company as the caller reaches it.
+      required: [id, name, state, permissions]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        name: { type: string }
+        organisation_number: { type: string }
+        state:
+          enum: [ready, loading, unavailable]
+          description: >
+            Whether the company's books can be worked with right now. One
+            that is `loading` soon is; one that is `unavailable` needs
+            someone who runs the server.
+        role:
+          enum: [administrator, accountant, clerk, reader]
+          description: The caller's role in the company. Absent for one who reaches it without being a member.
+        permissions:
+          type: array
+          description: >
+            What the caller may do in the company, for a client to show the
+            right things. The server decides for itself with every request.
+          items: { type: string }
 
     Company:
       type: object
