@@ -10,6 +10,9 @@
  *  speaks to over a socket of its own.
  */
 
+#include "commands.hpp"
+#include "secrets.hpp"
+
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -19,27 +22,41 @@
 #include <sodium.h>
 #include <sqlite3.h>
 #include <sys/stat.h>
+#include <unistd.h>
+
+using namespace gcse::gateway;
 
 namespace
 {
 
-/* How the process ends. The numbers that the book host also has mean the
- * same here. */
-enum Exit
-{
-    exit_ok = 0,
-    exit_failed = 1,
-    exit_usage = 2,
-};
-
 const char* usage_text {
     "gcse-gateway, the gateway of GnuCash SE: users, companies and their book hosts.\n"
     "\n"
+    "  gcse-gateway init --organisation NAME\n"
+    "  gcse-gateway user add NAME [--display-name TEXT] [--admin]\n"
+    "  gcse-gateway user link NAME\n"
+    "  gcse-gateway user set NAME [--display-name TEXT] [--administrator yes|no]\n"
+    "                             [--disabled yes|no]\n"
+    "  gcse-gateway user list\n"
     "  gcse-gateway --version [--json]\n"
-    "  gcse-gateway --help\n"
     "\n"
-    "The commands that set up and run a gateway come with the branches of step 6\n"
-    "(docs/design/11-gateway.md).\n"};
+    "Every command but --version takes --config FILE (or the environment\n"
+    "variable GCSE_GATEWAY_CONFIG) and --json. The file of settings has lines\n"
+    "of the form name = value:\n"
+    "\n"
+    "  data-dir = /var/lib/gcse          where the gateway keeps what is its own\n"
+    "  public-url = https://bok.example  the address that users open\n"
+    "  listen = 127.0.0.1:8743\n"
+    "  server-binary = gcse-server\n"
+    "  web-root = /usr/share/gcse/web\n"
+    "  [postgres]                        if companies are kept in PostgreSQL\n"
+    "  host = ...  port = 5432  user = ...  password = ...  (a line each)\n"
+    "\n"
+    "The file must be readable by its owner alone. \"user add\" and \"user link\"\n"
+    "write out an address where the user chooses a password; it is good once,\n"
+    "for 72 hours. The first administrator is made with \"user add NAME --admin\".\n"
+    "\n"
+    "It ends with 0, or: 1 failure, 2 wrong use.\n"};
 
 int
 wrong_use (const std::string& what)
@@ -126,6 +143,36 @@ main (int argc, char** argv)
     }
     if (command == "--version")
         return version (more);
-    return wrong_use (command.empty () ? "No command is given."
-                                       : "There is no command " + command + ".");
+    if (command != "init" && command != "user")
+        return wrong_use (command.empty () ? "No command is given."
+                                           : "There is no command " + command + ".");
+    /* The gateway is what the network reaches. It has no use for the
+     * rights of root, and what it made as root nobody else could run. In
+     * a container, where root is the only user there is and is root of
+     * nothing else, GCSE_GATEWAY_ALLOW_ROOT=yes says so. */
+    auto allowed {std::getenv ("GCSE_GATEWAY_ALLOW_ROOT")};
+    if (::geteuid () == 0 && !(allowed && std::string {allowed} == "yes"))
+    {
+        std::cerr << "gcse-gateway: not to be run as root. Give it a user of "
+                     "its own.\n";
+        return exit_failed;
+    }
+    if (!start_secrets ())
+    {
+        std::cerr << "gcse-gateway: libsodium could not be started.\n";
+        return exit_failed;
+    }
+    /* The command is argv[0] of its own options. */
+    try
+    {
+        if (command == "init")
+            return command_init (argc - 1, argv + 1);
+        return command_user (argc - 1, argv + 1);
+    }
+    catch (const std::exception& error)
+    {
+        /* The control database could not do what it was asked. */
+        std::cerr << "gcse-gateway: store.failed: " << error.what () << "\n";
+        return exit_failed;
+    }
 }

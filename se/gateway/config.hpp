@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+/** @file config.hpp
+ *  @brief The settings of a gateway: one file, read once.
+ *
+ *  The file may hold the password of the database that the companies'
+ *  books are kept in, so it is taken only if nobody but its owner can
+ *  read it. Design: docs/design/11-gateway.md, section 2.4.
+ */
+
+#ifndef GCSE_GATEWAY_CONFIG_HPP
+#define GCSE_GATEWAY_CONFIG_HPP
+
+#include "store.hpp"
+
+#include <optional>
+#include <string>
+
+namespace gcse::gateway
+{
+
+struct Config
+{
+    /** Where the gateway keeps what is its own: the control database,
+     *  the companies kept in SQLite, the sockets of the book hosts. */
+    std::string data_dir;
+    /** Where it listens: "127.0.0.1:PORT". A reverse proxy with TLS in
+     *  front is what the network reaches. */
+    std::string listen = "127.0.0.1:8743";
+    /** The address that users open, without a path: "https://bok.example.se".
+     *  Links are built from it, and requests have to be addressed to it. */
+    std::string public_url;
+    /** An address that is not https and not this machine sends passwords
+     *  and cookies in the clear; it is taken only if this says so. */
+    bool allow_insecure_public_url = false;
+    /** The program that is started for each company. */
+    std::string server_binary = "gcse-server";
+    /** The files of the web client. */
+    std::string web_root;
+
+    /** Where companies are made if they are not kept in SQLite. */
+    struct Postgres
+    {
+        std::string host;
+        int port = 5432;
+        std::string user;
+        std::string password;
+    };
+    std::optional<Postgres> postgres;
+
+    std::string control_database () const { return data_dir + "/control.sqlite"; }
+    /** Whether the public address is one that cookies are marked Secure
+     *  for. */
+    bool secure () const { return public_url.rfind ("https://", 0) == 0; }
+};
+
+/** Read the file at @a path. Refused, with why, if it cannot be read, is
+ *  readable by others than its owner, has a setting that is not known,
+ *  or lacks one that is needed. */
+Result<Config> load_config (const std::string& path);
+
+/** Whether @a url is an address without a path that a browser can be
+ *  sent to: https anywhere, http on this machine, and http elsewhere
+ *  only with @a allow_insecure. */
+bool valid_public_url (const std::string& url, bool allow_insecure);
+
+} // namespace gcse::gateway
+
+#endif /* GCSE_GATEWAY_CONFIG_HPP */

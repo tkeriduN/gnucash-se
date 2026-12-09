@@ -35,13 +35,34 @@ if (gcse_gateway_missing)
 endif()
 
 find_package (Threads REQUIRED)
+
+# gcse-gateway-core: everything but the program itself, so that it can be
+# tested by calling it.
+add_library (gcse-gateway-core STATIC
+  commands.cpp
+  config.cpp
+  secrets.cpp
+  store.cpp
+  commands.hpp
+  config.hpp
+  secrets.hpp
+  store.hpp
+)
+set_target_properties (gcse-gateway-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories (gcse-gateway-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions (gcse-gateway-core PRIVATE
+  BOOST_JSON_NO_LIB # Boost.JSON is compiled in gcse-json, from its headers.
+)
+target_link_libraries (gcse-gateway-core PUBLIC
+  gcse-common gcse-json
+  PkgConfig::GCSE_SODIUM PkgConfig::GCSE_SQLITE PkgConfig::GCSE_PQ
+  ${Boost_PROGRAM_OPTIONS_LIBRARY} Threads::Threads)
+
 add_executable (gcse-gateway main.cpp)
 target_compile_definitions (gcse-gateway PRIVATE
   GCSE_VERSION="${PROJECT_VERSION}"
 )
-target_link_libraries (gcse-gateway PRIVATE
-  PkgConfig::GCSE_SODIUM PkgConfig::GCSE_SQLITE PkgConfig::GCSE_PQ
-  ${Boost_PROGRAM_OPTIONS_LIBRARY} Threads::Threads)
+target_link_libraries (gcse-gateway PRIVATE gcse-gateway-core)
 add_dependencies (check gcse-gateway)
 
 add_subdirectory (test)
