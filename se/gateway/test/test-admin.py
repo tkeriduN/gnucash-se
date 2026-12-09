@@ -235,8 +235,10 @@ class OwnKeys(unittest.TestCase):
         self.assertEqual([(one["id"], one["role"]) for one in seen], [(A["id"], "reader")])
         self.assertIn("last_used_at", next(one for one in bob.call("GET", "/account/api-keys").json["items"]
                                            if one["id"] == key["id"]))
-        # With a key the keys are read, and that is all.
-        self.assertEqual(with_key("GET", "/account/api-keys", key["token"]).status, 200)
+        # With a key that is its owner whole the keys are read, and that is
+        # all; one that is for a company or a role is not told of the others.
+        self.assertEqual(with_key("GET", "/account/api-keys", "bob").status, 200)
+        self.assertEqual(with_key("GET", "/account/api-keys", key["token"]).status, 403)
         for method, path, body in (("POST", "/account/api-keys", {"name": "En till"}),
                                    ("DELETE", f"/account/api-keys/{key['id']}", None)):
             refused = with_key(method, path, key["token"], body)
@@ -345,6 +347,15 @@ class Users(unittest.TestCase):
                                         {"token": token_of(second["url"]), "password": again}).status, 204)
         self.assertEqual(browser().sign_in("fia", again).status, 201)
         self.assertEqual(anna.call("POST", "/users/nobody/password-link").status, 404)
+        # A key changes no password: not by a link either, for its owner or
+        # for anyone else. A new user it may add.
+        for name in ("fia", "anna"):
+            refused = with_key("POST", f"/users/{name}/password-link", "anna")
+            self.assertEqual((refused.status, refused.code), (403, "auth.forbidden"), name)
+        self.assertEqual(browser().sign_in("fia", again).status, 201)
+        added = with_key("POST", "/users", "anna", {"username": "greta"})
+        self.assertEqual(added.status, 201, added)
+        SECRETS.add(token_of(added.json["link"]["url"]))
         actions = [row[0] for row in audit_rows(GATEWAY) if row[2] == "fia" and row[1] == "anna"]
         self.assertEqual(actions, ["user.created", "link.created", "link.created", "link.created"])
 

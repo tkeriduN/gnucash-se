@@ -728,6 +728,29 @@ användare, webbklientens start och antal öppna företag per GB.
   tid till; minne per företag ur `/proc/PID/smaps_rollup`; serverstart ur uppmätt laddtid; webbklientens
   start med Playwright från inloggning till första vy; företag per GB genom att starta 5, 10 och 20 kopior.
 
+### 12.1 Som byggt (`feat/k1-measurements`)
+
+- **`se/tools/gcse-load.py`**: lastgeneratorn. En process per användare med egen nyckel, blandningen ovan,
+  paus med `--think` (0 för S2) och `--heavy` för S3. Först en kalibrering mot `/health`. Redovisar antal,
+  nekade och percentiler för väntan, kö och motortid per slag av anrop, som text och som JSON.
+- **`util/se/k1-measure`**: kör hela mätningen i byggcontainern genom `pg-env`: gör böckerna med
+  `gcse-bench`, tar in dem i en gateway (`company adopt`), läser laddtiden ur gatewayens logg och bokvärdarnas
+  minne ur `/proc`, kör S1, S3 och S2 mot varje bok i PostgreSQL och SQLite, och med `--density` startar den
+  5, 10 och 20 företag för måttet företag per GB.
+- **`gcse-bench generate`** skriver nu företagets namn, valuta och språk i boken. Utan dem öppnade bokvärden
+  inte mätböckerna (`company.currency-missing`); det var den risk som planen pekade ut.
+- **Webbklientens start** mäts med `se/web/tests/k1/client-start.spec.ts` (egen konfiguration
+  `playwright.k1.config.ts`, inte en del av testerna), mot en gateway som fixturen i `tests/e2e/gateway.ts`
+  startar med boken som `k1-measure` lämnat.
+- **Resultatet** och förslaget till beslut står i [design 05](05-serverarkitektur.md) avsnitt 7.1. I korthet:
+  vid 10 000 verifikationer klaras alla gränser; vid 50 000 klaras inte köväntan med 20 användare, och
+  orsaken är två genomsökningar i kommandolagret (verifikationslistan och saldobalansen), inte motorn.
+- **Efter säkerhetsgranskningen** (inga fynd över ribban; iakttagelserna står i granskningens rapport): en
+  lösenordslänk för en användare som finns skapas bara i en webbläsarsession, så att en nyckel inte kan byta
+  någons lösenord; en nyckel som är bunden till ett företag eller en roll får inte lista ägarens övriga
+  nycklar; ett databasfel när ett företag skapas ger ett svar (503) i stället för att avsluta gatewayen; och
+  sidan Mitt konto säger att nycklarna överlever ett lösenordsbyte och bör ses över.
+
 ## 13. Det som inte ingår
 
 - OIDC, betrodda huvuden från en auth-proxy, enhetskod för `gcse` över nätet och tvåfaktor (steg 14). `gcse`

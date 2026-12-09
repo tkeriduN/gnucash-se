@@ -657,7 +657,7 @@ export const sv = {
 		loadFailed: 'Det gick inte att läsa in.',
 		passwordTitle: 'Lösenord',
 		passwordHelp:
-			'När du byter lösenord loggas du ut i alla andra webbläsare. Dina API-nycklar påverkas inte.',
+			'När du byter lösenord loggas du ut i alla andra webbläsare. Dina API-nycklar påverkas inte: återkalla dem nedan om någon annan kan ha kommit åt kontot.',
 		currentPassword: 'Nuvarande lösenord',
 		changePassword: 'Byt lösenord',
 		passwordChanged: 'Lösenordet är bytt.',

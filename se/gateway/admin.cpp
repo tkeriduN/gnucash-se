@@ -303,6 +303,10 @@ own_keys (Asked& asked, const std::vector<std::string>& parts)
     auto& store {asked.store};
     if (parts.size () == 2 && (method == "GET" || method == "HEAD"))
     {
+        /* A key that is for one company or one role is not told what
+         * other keys its owner has. */
+        if (!asker.browser && !asker.whole_key)
+            return asked.forbidden ();
         json::array items;
         for (const auto& key : store.api_keys (asker.user.username))
             items.push_back (api_key_json (key));
@@ -413,6 +417,11 @@ users (Asked& asked, const std::vector<std::string>& parts)
             return asked.nothing ();
         if (method != "POST")
             return asked.not_allowed ();
+        /* A key changes no password, its owner's or anyone else's: with a
+         * link to an account that exists, it could. Whoever came by an
+         * administrator's key would otherwise make every account theirs. */
+        if (!asker.browser)
+            return asked.forbidden ();
         auto link {store.create_password_link (username, asker.actor ())};
         if (!link)
             return asked.refuse (link.error ());

@@ -264,7 +264,9 @@ paths:
       operationId: listOwnApiKeys
       summary: The caller's keys to the API
       x-gcse-served-by: [gateway]
-      description: Also the ones that are revoked. The keys themselves are not kept.
+      description: >
+        Also the ones that are revoked. The keys themselves are not kept. Not
+        for a key that is for one company or one role.
       responses:
         "200":
           description: The keys, the oldest first.
@@ -406,10 +408,11 @@ paths:
       summary: A new link for a user to choose a password with
       x-gcse-served-by: [gateway]
       description: >
-        For an administrator of the organisation, for a user who has
-        forgotten their password or lost the first link. The links that the
-        user had are good no more; the password they have holds until the
-        new link is used.
+        For an administrator of the organisation, in a browser session (a
+        key changes no password), for a user who has forgotten their
+        password or lost the first link. The links that the user had are
+        good no more; the password they have holds until the new link is
+        used.
       parameters:
         - $ref: "#/components/parameters/csrf"
       responses:

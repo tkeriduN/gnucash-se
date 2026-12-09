@@ -1060,10 +1060,20 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
              by = actor (turn, caller.user.username,
                          caller.session ? "browser" : "key")] () -> Result<CompanyRecord>
             {
-                auto database {Store::open (config.control_database ())};
-                if (!database)
-                    return std::unexpected (database.error ());
-                return create_company (config, **database, wanted, by);
+                /* On a thread of its own: what the database cannot do
+                 * right now (it is held too long, the disk is full) is an
+                 * answer, not the end of the gateway. */
+                try
+                {
+                    auto database {Store::open (config.control_database ())};
+                    if (!database)
+                        return std::unexpected (database.error ());
+                    return create_company (config, **database, wanted, by);
+                }
+                catch (const std::exception& error)
+                {
+                    return std::unexpected (Failure {"store.failed", error.what (), ""});
+                }
             },
             [self = shared_from_this (), turn] (Result<CompanyRecord> made)
             {

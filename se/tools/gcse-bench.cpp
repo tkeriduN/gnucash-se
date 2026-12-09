@@ -241,6 +241,11 @@ generate (const Options& options)
     auto start {Clock::now ()};
     std::mt19937_64 random {20261127};
     auto accounts {make_accounts (book, currency, options.accounts)};
+    /* What makes the book a company that a book host opens: the load on
+     * the API (K1) is measured on the same books as the engine alone. */
+    gnc_se_book_set_setting (book, "company-name", "Mätbolaget AB");
+    gnc_se_book_set_setting (book, "currency", "SEK");
+    gnc_se_book_set_setting (book, "language", "sv");
 
     /* Whole calendar years, the last one being last year, so that every
      * date is in the past. The last two months are left open: that is
