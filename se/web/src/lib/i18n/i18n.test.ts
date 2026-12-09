@@ -51,7 +51,10 @@ function serverCodes(): string[] {
 		'../server/server.cpp',
 		'../common/transport.cpp',
 		// What the gateway answers itself (docs/design/11-gateway.md).
-		'../gateway/front.cpp'
+		'../gateway/front.cpp',
+		'../gateway/admin.cpp',
+		'../gateway/companies.cpp',
+		'../gateway/store.cpp'
 	];
 	const families = [
 		'request',
@@ -80,8 +83,23 @@ function serverCodes(): string[] {
 		'currency',
 		'upstream',
 		'link',
-		'password'
+		'password',
+		'user',
+		'key',
+		'member'
 	];
+	const logged = new Set([
+		'user.created',
+		'user.changed',
+		'password.changed',
+		'password.chosen',
+		'link.created',
+		'company.created',
+		'member.set',
+		'member.removed',
+		'key.created',
+		'key.revoked'
+	]);
 	const pattern = new RegExp(`"((?:${families.join('|')})\\.[a-z]+(?:-[a-z]+)*)"`, 'g');
 	const codes = new Set<string>(['not-found', 'conflict', 'reload-required']);
 	for (const source of sources)
@@ -89,8 +107,10 @@ function serverCodes(): string[] {
 			new URL(`../../../${source}`, import.meta.url),
 			'utf8'
 		).matchAll(pattern))
-			// The same families name permissions ("company.read") and files.
-			if (!/\.(read|write|hpp)$/.test(match[1])) codes.add(match[1]);
+			// The same families name permissions ("company.read"), files, and
+			// what is written in the gateway's log ("user.created").
+			if (!/\.(read|write|hpp|manage)$/.test(match[1]) && !logged.has(match[1]))
+				codes.add(match[1]);
 	return [...codes].sort();
 }
 

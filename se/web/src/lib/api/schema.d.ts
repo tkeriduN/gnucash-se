@@ -123,6 +123,206 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/account/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change one's own password
+         * @description Only in a browser session, and with the password of now. Whatever the old password had let in is signed out, the caller's other sessions among it. The session that asks goes on under a new cookie, which the answer sets, and with a new `csrf_token`.
+         */
+        put: operations["changePassword"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The browsers that the caller is signed in with
+         * @description Only in a browser session.
+         */
+        get: operations["listOwnSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/sessions/{session}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Sign one of the caller's browsers out
+         * @description Only in a browser session. Ending the session that asks is signing out.
+         */
+        delete: operations["endOwnSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/api-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's keys to the API
+         * @description Also the ones that are revoked. The keys themselves are not kept.
+         */
+        get: operations["listOwnApiKeys"];
+        put?: never;
+        /**
+         * Make a key to the API
+         * @description Only in a browser session: a key makes no keys. A program that sends the key in `Authorization: Bearer` is the user who made it, in the companies that the user has a role in; with `company` in that one alone, with `role` with no more than that role. The key is in the answer and is never shown again.
+         */
+        post: operations["createOwnApiKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/api-keys/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke a key to the API
+         * @description Only in a browser session. The key lets nobody in from now on.
+         */
+        delete: operations["revokeOwnApiKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The users
+         * @description For an administrator of the organisation.
+         */
+        get: operations["listUsers"];
+        put?: never;
+        /**
+         * Add a user
+         * @description For an administrator of the organisation. The user has no password: the answer carries a link, once, to hand over to them, and they choose one themselves. A user name is 3 to 64 of a-z, 0-9 and `. _ @ -`; it is the signature in the books, so it is never changed and never given to anyone else.
+         */
+        post: operations["createUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/{username}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                username: components["parameters"]["username"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A user
+         * @description For an administrator of the organisation.
+         */
+        get: operations["getUser"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a user
+         * @description For an administrator of the organisation. A user is never removed, only disabled: what they signed in the books stays theirs. One who is disabled is signed out at once and none of their keys is good. The last administrator that is not disabled stays one.
+         */
+        patch: operations["updateUser"];
+        trace?: never;
+    };
+    "/users/{username}/password-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                username: components["parameters"]["username"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A new link for a user to choose a password with
+         * @description For an administrator of the organisation, for a user who has forgotten their password or lost the first link. The links that the user had are good no more; the password they have holds until the new link is used.
+         */
+        post: operations["createPasswordLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/audit-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who did what to users, keys, members and companies
+         * @description The gateway's own log, the latest first: sign-ins, and every change to users, links, keys, members and companies. All of it is for an administrator of the organisation; with `company`, what is about that company is also for the company's administrator. What is done in a company's books is in the company's history instead.
+         */
+        get: operations["listAuditLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/companies": {
         parameters: {
             query?: never;
@@ -136,8 +336,61 @@ export interface paths {
          */
         get: operations["listCompanies"];
         put?: never;
+        /**
+         * Make a company
+         * @description For an administrator of the organisation, who becomes the company's administrator. The books are made, with the chart of accounts that is asked for, and the company is read in at once: the answer says `loading` until it can be worked with. `Idempotency-Key` is needed; asked again with the same key, the answer is the company that was made the first time, with `Idempotent-Replay: true`.
+         */
+        post: operations["createCompany"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Who has a role in the company
+         * @description For the company's administrator and for an administrator of the organisation.
+         */
+        get: operations["listMembers"];
+        put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/members/{username}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                username: components["parameters"]["username"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Give a user a role in the company, or another one
+         * @description For the company's administrator and for an administrator of the organisation. The user is named exactly: the company's administrator has no list of users to pick from.
+         */
+        put: operations["setMember"];
+        post?: never;
+        /**
+         * Take a user's role in the company away
+         * @description For the company's administrator and for an administrator of the organisation. The user reaches the company no more, from now.
+         */
+        delete: operations["removeMember"];
         options?: never;
         head?: never;
         patch?: never;
@@ -738,6 +991,157 @@ export interface components {
             /** @description At least 12 characters and at most 1024 bytes. */
             password: string;
         };
+        PasswordChange: {
+            current_password: string;
+            /** @description At least 12 characters and at most 1024 bytes. */
+            new_password: string;
+        };
+        BrowserSession: {
+            /** @description Names the session; it is not what the cookie holds. */
+            id: string;
+            created_at: components["schemas"]["Time"];
+            /** @description To the minute. */
+            last_seen_at: components["schemas"]["Time"];
+            expires_at: components["schemas"]["Time"];
+            /** @description What the browser called itself when it signed in. */
+            user_agent?: string;
+            /** @description The session that asks. */
+            current: boolean;
+        };
+        BrowserSessionList: {
+            items: components["schemas"]["BrowserSession"][];
+        };
+        ApiKey: {
+            /** @description The first part of the key */
+            id: string;
+            name: string;
+            /** @description The only company that the key reaches. */
+            company?: components["schemas"]["Id"];
+            /**
+             * @description The most that the key may do, whatever its owner may.
+             * @enum {unknown}
+             */
+            role?: "administrator" | "accountant" | "clerk" | "reader";
+            created_at: components["schemas"]["Time"];
+            expires_at?: components["schemas"]["Time"];
+            /** @description To the minute. */
+            last_used_at?: components["schemas"]["Time"];
+            revoked: boolean;
+        };
+        ApiKeyList: {
+            items: components["schemas"]["ApiKey"][];
+        };
+        NewApiKey: {
+            name: string;
+            company?: components["schemas"]["Id"];
+            /** @enum {unknown} */
+            role?: "administrator" | "accountant" | "clerk" | "reader";
+            expires_at?: components["schemas"]["Time"];
+        };
+        CreatedApiKey: {
+            id: string;
+            name: string;
+            company?: components["schemas"]["Id"];
+            /** @enum {unknown} */
+            role?: "administrator" | "accountant" | "clerk" | "reader";
+            created_at: components["schemas"]["Time"];
+            expires_at?: components["schemas"]["Time"];
+            revoked: boolean;
+            /** @description The key itself, for `Authorization: Bearer`. Shown here and never again. */
+            token: string;
+        };
+        User: {
+            /** @description The name that the user signs in with and signs what they do with. */
+            username: string;
+            display_name: string;
+            /**
+             * @description `invited`: has not chosen a password yet.
+             * @enum {unknown}
+             */
+            state: "invited" | "active" | "disabled";
+            /** @description Of the organisation. */
+            administrator: boolean;
+            created_at: components["schemas"]["Time"];
+            last_login_at?: components["schemas"]["Time"];
+        };
+        UserList: {
+            items: components["schemas"]["User"][];
+        };
+        NewUser: {
+            username: string;
+            display_name?: string;
+            administrator?: boolean;
+        };
+        UserChange: {
+            display_name?: string;
+            disabled?: boolean;
+            administrator?: boolean;
+        };
+        PasswordLink: {
+            /** @description The address that the user opens to choose a password. Whoever has it can choose the password: it is handed over so that only the user sees it. */
+            url: string;
+            expires_at: components["schemas"]["Time"];
+        };
+        CreatedUser: {
+            user: components["schemas"]["User"];
+            link: components["schemas"]["PasswordLink"];
+        };
+        Member: {
+            username: string;
+            display_name: string;
+            /** @enum {unknown} */
+            role: "administrator" | "accountant" | "clerk" | "reader";
+            created_at: components["schemas"]["Time"];
+        };
+        MemberList: {
+            items: components["schemas"]["Member"][];
+        };
+        MemberRole: {
+            /** @enum {unknown} */
+            role: "administrator" | "accountant" | "clerk" | "reader";
+        };
+        NewCompany: {
+            name: string;
+            organisation_number?: string;
+            /** @description ISO 4217; SEK if it is not said. */
+            currency?: string;
+            /** @description MM-DD; 01-01 if it is not said. */
+            fiscal_year_start?: string;
+            /** @description The id of a chart template; none if it is not said. */
+            chart?: string;
+            /**
+             * @description The language of the company's books; Swedish if it is not said.
+             * @enum {unknown}
+             */
+            language?: "sv" | "en";
+            /** @description E.g. Europe/Stockholm, which it is if it is not said. */
+            timezone?: string;
+        };
+        AuditEntry: {
+            id: number;
+            at: components["schemas"]["Time"];
+            /** @description The user who did it; `cli:NAME` for a command run on the server. Empty for a sign-in that failed with a name that is no user's. */
+            actor: string;
+            /** @description E.g. `login.succeeded`, `user.created`, `member.set`, `key.revoked`. */
+            action: string;
+            /** @description `user`, `key` or `company`. */
+            target_type?: string;
+            target?: string;
+            /** @description The company that it is about. */
+            company?: components["schemas"]["Id"];
+            /** @description What more there is to say; never a secret. */
+            detail?: Record<string, never>;
+            request_id?: string;
+            /**
+             * @description How whoever did it had shown who they are.
+             * @enum {unknown}
+             */
+            login?: "browser" | "key" | "cli" | "link";
+        };
+        AuditPage: {
+            items: components["schemas"]["AuditEntry"][];
+            next?: string;
+        };
         Session: {
             /** @description The name that the caller signs what they do with. */
             user: string;
@@ -1255,6 +1659,7 @@ export interface components {
         /** @description The `ETag` of the resource as the client last read it. */
         ifMatch: string;
         ifNoneMatch: string;
+        username: string;
         /** @description A key of the client's choosing, new for each thing it creates. */
         idempotencyKey: string;
     };
@@ -1447,6 +1852,309 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    changePassword: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordChange"];
+            };
+        };
+        responses: {
+            /** @description The session as it goes on. */
+            200: {
+                headers: {
+                    /** @description The session's new cookie. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listOwnSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sessions, the oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSessionList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    endOwnSession: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session is ended. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listOwnApiKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The keys, the oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKeyList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createOwnApiKey: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewApiKey"];
+            };
+        };
+        responses: {
+            /** @description The key, with the text that is the key itself. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedApiKey"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    revokeOwnApiKey: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key is revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listUsers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The users, by user name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createUser: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewUser"];
+            };
+        };
+        responses: {
+            /** @description The user, and the link to choose a password with. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedUser"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                username: components["parameters"]["username"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The user. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateUser: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path: {
+                username: components["parameters"]["username"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserChange"];
+            };
+        };
+        responses: {
+            /** @description The user. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createPasswordLink: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path: {
+                username: components["parameters"]["username"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordLink"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listAuditLog: {
+        parameters: {
+            query?: {
+                company?: components["schemas"]["Id"];
+                /** @description The most items wanted; the server may give fewer. */
+                limit?: components["parameters"]["limit"];
+                /** @description The `next` of the page before. */
+                after?: components["parameters"]["after"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the log. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     listCompanies: {
         parameters: {
             query?: never;
@@ -1464,6 +2172,116 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CompanyList"];
                 };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createCompany: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCompany"];
+            };
+        };
+        responses: {
+            /** @description The company, as its maker reaches it. */
+            201: {
+                headers: {
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyAccess"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The members, by user name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setMember: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                username: components["parameters"]["username"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberRole"];
+            };
+        };
+        responses: {
+            /** @description The member. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Member"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    removeMember: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                username: components["parameters"]["username"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The user has no role in the company. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Problem"];
         };
