@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+/** @file store.hpp
+ *  @brief The control database: who the users are, what they may do and
+ *  which companies there are. SQLite, with all of its SQL in store.cpp.
+ *
+ *  Nothing of a company's books is here, and nothing that could open
+ *  them: where a company is stored is a kind and a name, and the
+ *  address is put together when its book host is started. No secret is
+ *  kept as it is: passwords as argon2id, tokens as checksums.
+ *  Design: docs/design/11-gateway.md, sections 3 and 4.
+ *
+ *  A Store belongs to one thread. Another process may have the same
+ *  database open (the commands of gcse-gateway while the gateway runs):
+ *  every change is one transaction.
+ */
+
+#ifndef GCSE_GATEWAY_STORE_HPP
+#define GCSE_GATEWAY_STORE_HPP
+
+#include <cstdint>
+#include <expected>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+struct sqlite3;
+
+namespace gcse::gateway
+{
+
+/** Why something was not done: a stable code as the API has them, a text
+ *  for people, and the field of the request that it is about. */
+struct Failure
+{
+    std::string code;
+    std::string detail;
+    std::string field;
+};
+
+template <typename T> using Result = std::expected<T, Failure>;
+
+/** Seconds since 1970. Given to the store so that tests can move time. */
+using Clock = std::function<int64_t ()>;
+
+/** Who does something, for the log: the user (or "cli:NAME" for a
+ *  command run on the server), how they showed who they are, and the
+ *  request it was done in. */
+struct Actor
+{
+    std::string name;
+    std::string login;      ///< "browser", "key", "cli", "link"; empty for the gateway itself.
+    std::string request_id;
+    std::string ip;
+};
+
+struct User
+{
+    std::string username;
+    std::string display_name;
+    std::string state;      ///< "invited" (no password yet), "active", "disabled".
+    bool administrator = false; ///< Of the organisation.
+    int64_t auth_version = 1;   ///< Raised when the password or the state changes.
+    int64_t created_at = 0;
+    int64_t last_login_at = 0;  ///< 0: never.
+};
+
+struct UserChange
+{
+    std::optional<std::string> display_name;
+    std::optional<bool> disabled;
+    std::optional<bool> administrator;
+};
+
+/** A link to choose a password with. The token is given once, here; what
+ *  is stored is its checksum. */
+struct PasswordLink
+{
+    std::string token;
+    int64_t expires_at = 0;
+};
+
+struct AuditEntry
+{
+    int64_t id = 0;
+    int64_t at = 0;
+    std::string actor;
+    std::string action;      ///< "user.created", "login.failed", ...
+    std::string target_type; ///< "user", "company", "key", ... or empty.
+    std::string target;
+    std::string company;     ///< The company it is about; empty if none.
+    std::string detail;      ///< A JSON object, never with a secret in it.
+    std::string request_id;
+    std::string ip;
+    std::string login;
+};
+
+struct AuditQuery
+{
+    std::string company;    ///< Only what is about this company; empty for all.
+    int limit = 100;        ///< 1 to 1000.
+    int64_t before = 0;     ///< Only entries with a lower id; 0 from the latest.
+};
+
+/** A user name that is taken: 3 to 64 of [a-z0-9._@-], beginning with a
+ *  letter or a digit. It is the signature in the processing history of
+ *  the books, so it is never changed and never given to someone else. */
+bool valid_username (const std::string& name);
+
+class Store
+{
+public:
+    /** How long a link to choose a password is good for. */
+    static constexpr int64_t link_lifetime = 72 * 3600;
+
+    /** Make a new database at @a path, with one organisation. Refused if
+     *  there is something at the path already. */
+    static Result<std::unique_ptr<Store>> create (const std::string& path,
+                                                  const std::string& organisation,
+                                                  Clock clock = nullptr);
+    /** Open the database at @a path, and bring it to the version of this
+     *  program if it is of an older one. */
+    static Result<std::unique_ptr<Store>> open (const std::string& path,
+                                                Clock clock = nullptr);
+    ~Store ();
+    Store (const Store&) = delete;
+    Store& operator= (const Store&) = delete;
+
+    /** The one organisation of this step: its id and its name. */
+    const std::string& organisation () const { return m_organisation; }
+    std::string organisation_name () const;
+
+    /** A secret of the gateway's own, made when the database was: by
+     *  name, 64 hexadecimal digits. "csrf" is the key that the values
+     *  against cross-site requests are derived with. */
+    std::string secret (const std::string& name) const;
+
+    /* --- Users --------------------------------------------------------- */
+
+    /** A new user, without a password: they choose one with a link. */
+    Result<User> create_user (const std::string& username,
+                              const std::string& display_name, bool administrator,
+                              const Actor& actor);
+    std::optional<User> user (const std::string& username) const;
+    std::vector<User> users () const;
+    /** Change the name, the state or whether the user is an
+     *  administrator of the organisation. The last administrator that is
+     *  active cannot be disabled or made an ordinary user. */
+    Result<User> update_user (const std::string& username, const UserChange& change,
+                              const Actor& actor);
+
+    /** The stored form of the user's password, if they are active and
+     *  have one: what a login is verified against. */
+    std::optional<std::string> password_hash (const std::string& username) const;
+    /** Store a new password for a user who has shown the old one. Every
+     *  session of theirs ends, and no link to choose a password with is
+     *  good any more. */
+    Result<void> set_password (const std::string& username, const std::string& hash,
+                               const Actor& actor);
+    /** The password is the same, stored with the cost of today. */
+    void rehash_password (const std::string& username, const std::string& hash);
+    void record_login (const std::string& username);
+
+    /* --- Links to choose a password with ------------------------------- */
+
+    /** A new link for the user; the ones they had are no longer good. */
+    Result<PasswordLink> create_password_link (const std::string& username,
+                                               const Actor& actor);
+    /** Whose link the token is, if it is good: asked before the password
+     *  is hashed, which takes its time. Changes nothing. */
+    std::optional<std::string> password_link_user (const std::string& token) const;
+    /** Use the link: the password is stored, the user is active, their
+     *  sessions end and the link is used up. Gives the user name. */
+    Result<std::string> use_password_link (const std::string& token,
+                                           const std::string& hash,
+                                           const Actor& actor);
+
+    /* --- The log ------------------------------------------------------- */
+
+    /** Write an entry of the log. @a detail is a JSON object; whoever
+     *  calls sees to it that no secret is in it. */
+    void audit (const Actor& actor, const std::string& action,
+                const std::string& target_type = "", const std::string& target = "",
+                const std::string& company = "", const std::string& detail = "{}");
+    /** The latest entries first. */
+    std::vector<AuditEntry> audit_log (const AuditQuery& query = {}) const;
+
+    struct Impl; ///< Known to store.cpp alone.
+
+private:
+    Store ();
+    std::unique_ptr<Impl> m_impl;
+    std::string m_organisation;
+};
+
+} // namespace gcse::gateway
+
+#endif /* GCSE_GATEWAY_STORE_HPP */

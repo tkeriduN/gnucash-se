@@ -14,4 +14,23 @@ if (Python3_Interpreter_FOUND)
     ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
     SKIP_RETURN_CODE 77
     TIMEOUT 600)
+
+  # The program as whoever runs the server uses it: its settings and its
+  # commands.
+  add_test (NAME test-gcse-gateway-commands
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-gateway.py
+            $<TARGET_FILE:gcse-gateway>)
+  set_tests_properties (test-gcse-gateway-commands PROPERTIES
+    ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
+    TIMEOUT 600)
 endif()
+
+# The control database and the secrets, by calling them.
+set (test_gcse_gateway_store_INCLUDES
+  ${CMAKE_SOURCE_DIR}/se/gateway
+  ${CMAKE_BINARY_DIR}/common # for config.h
+)
+set (test_gcse_gateway_store_LIBS gcse-gateway-core gtest)
+gnc_add_test (test-gcse-gateway-store test-gcse-gateway-store.cpp
+  test_gcse_gateway_store_INCLUDES test_gcse_gateway_store_LIBS)
+target_compile_definitions (test-gcse-gateway-store PRIVATE BOOST_JSON_NO_LIB)

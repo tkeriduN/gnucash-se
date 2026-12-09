@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+"""gcse-gateway as whoever runs the server uses it: its settings and the
+commands that set a gateway up and let people into it.
+
+    test-gateway.py PATH/TO/gcse-gateway
+
+Only Python's standard library.
+"""
+
+import os
+import re
+import stat
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gateway import Gateway  # noqa: E402
+
+BINARY = ""
+
+
+def mode(path):
+    return stat.S_IMODE(os.stat(path).st_mode)
+
+
+class Commands(unittest.TestCase):
+    def setUp(self):
+        self.gateway = Gateway(BINARY)
+        self.addCleanup(self.gateway.close)
+
+
+class TheSettings(Commands):
+    def refused(self, why, **arguments):
+        code, out, error = self.gateway.run("init", "--organisation", "X", **arguments)
+        self.assertEqual((code, out), (1, ""), error)
+        self.assertIn(why, error)
+        self.assertFalse(os.path.exists(self.gateway.data), "nothing is made when the settings are refused")
+
+    def test_the_file_is_for_its_owner_alone(self):
+        # It may hold the password of a database.
+        for others in (0o644, 0o640, 0o604):
+            self.gateway.write_config(mode=others)
+            self.refused("chmod 600")
+        self.gateway.write_config()
+        self.assertEqual(self.gateway.run("init", "--organisation", "X")[0], 0)
+
+    def test_where_the_settings_are_has_to_be_said(self):
+        self.refused("config.missing", config=False)
+        code, _, error = self.gateway.run(
+            "init", "--organisation", "X", config=False,
+            environment={"GCSE_GATEWAY_CONFIG": os.path.join(self.gateway.directory, "none.conf")})
+        self.assertEqual(code, 1)
+        self.assertIn("cannot be read", error)
+        # The environment says it as well as the option does.
+        code, _, error = self.gateway.run(
+            "init", "--organisation", "X", config=False,
+            environment={"GCSE_GATEWAY_CONFIG": self.gateway.config})
+        self.assertEqual(code, 0, error)
+
+    def test_what_is_needed_and_what_is_not_known(self):
+        gateway = self.gateway
+        for missing in ("data-dir", "public-url"):
+            kept = gateway.settings.pop(missing)
+            gateway.write_config()
+            self.refused(missing)
+            gateway.settings[missing] = kept
+        gateway.settings["colour"] = "blue"
+        gateway.write_config()
+        self.refused("there is no setting colour")
+        del gateway.settings["colour"]
+        gateway.settings["data-dir"] = "relative/path"
+        gateway.write_config()
+        code, _, error = gateway.run("init", "--organisation", "X")
+        self.assertEqual(code, 1)
+        self.assertIn("whole path", error)
+
+    def test_the_public_address_is_one_that_keeps_passwords_safe(self):
+        gateway = self.gateway
+        for address in ("http://bok.example.se", "http://192.168.1.10:8743", "ftp://bok.example.se",
+                        "https://bok.example.se/gcse", "https://bok.example.se/", "https://user@bok.example.se",
+                        "bok.example.se", "https://", "https://bok.example.se:99999"):
+            gateway.settings["public-url"] = address
+            gateway.write_config()
+            self.refused("public-url")
+        # Said outright, an address in the clear is taken: on a closed network.
+        gateway.settings["public-url"] = "http://192.168.1.10:8743"
+        gateway.settings["allow-insecure-public-url"] = "yes"
+        gateway.write_config()
+        self.assertEqual(gateway.run("init", "--organisation", "X")[0], 0)
+        for address in ("https://bok.example.se", "https://bok.example.se:8443", "http://localhost:8743"):
+            other = Gateway(BINARY, public_url=address)
+            self.addCleanup(other.close)
+            self.assertEqual(other.run("init", "--organisation", "X")[0], 0, address)
+
+    def test_the_database_of_the_companies_is_described_whole(self):
+        gateway = self.gateway
+        gateway.postgres = {"host": "127.0.0.1", "port": "5432", "user": "gcse", "password": "hemligt"}
+        gateway.write_config()
+        self.assertEqual(gateway.run("init", "--organisation", "X")[0], 0)
+        # The password is in the file of settings and nowhere else.
+        self.assertNotIn(b"hemligt", gateway.stored())
+        other = Gateway(BINARY)
+        self.addCleanup(other.close)
+        other.postgres = {"port": "5432"}
+        other.write_config()
+        code, _, error = other.run("init", "--organisation", "X")
+        self.assertEqual(code, 1)
+        self.assertIn("[postgres] needs host and user", error)
+        other.postgres = {"host": "db", "user": "gcse", "port": "0"}
+        other.write_config()
+        self.assertIn("port", other.run("init", "--organisation", "X")[2])
+
+
+class Init(Commands):
+    def test_it_makes_what_the_gateway_keeps_for_this_user_alone(self):
+        gateway = self.gateway
+        made = gateway.init("Byrån AB")
+        self.assertEqual(made["name"], "Byrån AB")
+        self.assertRegex(made["organisation"], r"^[0-9a-f]{32}$")
+        for directory in ("", "companies", "run"):
+            self.assertEqual(mode(os.path.join(gateway.data, directory)), 0o700, directory)
+        self.assertEqual(mode(os.path.join(gateway.data, "control.sqlite")), 0o600)
+        # Once: what is there is not written over.
+        code, out, error = gateway.run("init", "--organisation", "En annan")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("store.exists", error)
+        self.assertEqual(gateway.json("user", "list"), {"items": []})
+
+    def test_a_directory_that_others_can_get_into_is_not_taken(self):
+        gateway = self.gateway
+        os.mkdir(gateway.data, 0o755)
+        code, _, error = gateway.run("init", "--organisation", "X")
+        self.assertEqual(code, 1)
+        self.assertIn("data-dir.open", error)
+        self.assertEqual(os.listdir(gateway.data), [])
+        os.chmod(gateway.data, 0o700)
+        self.assertEqual(gateway.run("init", "--organisation", "X")[0], 0)
+
+    def test_wrong_use(self):
+        gateway = self.gateway
+        for arguments in (("init",), ("init", "--organisation"), ("init", "--colour", "blue"),
+                          ("user",), ("user", "add"), ("user", "fly", "anna"), ("user", "list", "anna"),
+                          ("user", "set", "anna"), ("user", "set", "anna", "--disabled", "maybe")):
+            code, out, error = gateway.run(*arguments)
+            # Without a gateway set up, some of these fail before they are
+            # found to be wrong; what matters is that none of them works.
+            self.assertIn(code, (1, 2), arguments)
+            self.assertEqual(out, "", arguments)
+        gateway.init()
+        for arguments in (("user",), ("user", "add"), ("user", "fly", "anna"), ("user", "list", "anna"),
+                          ("user", "set", "anna"), ("user", "set", "anna", "--disabled", "maybe")):
+            code, out, error = gateway.run(*arguments)
+            self.assertEqual((code, out), (2, ""), (arguments, error))
+
+    @unittest.skipUnless(os.geteuid() == 0, "only where the tests are run as root")
+    def test_it_is_not_run_as_root_unless_that_is_said(self):
+        code, out, error = self.gateway.run("init", "--organisation", "X", allow_root=False)
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("root", error)
+        self.assertFalse(os.path.exists(self.gateway.data))
+        # What it is, it says to anyone.
+        self.assertEqual(self.gateway.run("--version", config=False, allow_root=False)[0], 0)
+
+
+class Users(Commands):
+    def setUp(self):
+        super().setUp()
+        self.gateway.init()
+
+    def test_the_first_administrator_gets_a_link_to_choose_a_password_with(self):
+        gateway = self.gateway
+        anna = gateway.json("user", "add", "anna", "--display-name", "Anna Berg", "--admin")
+        self.assertEqual(
+            (anna["username"], anna["display_name"], anna["state"], anna["administrator"]),
+            ("anna", "Anna Berg", "invited", True),
+        )
+        # The address is the public one, with the token where no server sees it.
+        match = re.fullmatch(re.escape(gateway.public_url) + r"/#set-password=([0-9a-f]{64})", anna["link"])
+        self.assertTrue(match, anna["link"])
+        expires = datetime.strptime(anna["link_expires_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        left = expires - datetime.now(timezone.utc)
+        self.assertTrue(timedelta(hours=71, minutes=59) < left <= timedelta(hours=72), left)
+        # What is stored of the link is not what lets one in.
+        self.assertNotIn(match.group(1).encode(), gateway.stored())
+
+        # For a person, the same in words.
+        code, out, error = gateway.run("user", "add", "bob")
+        self.assertEqual(code, 0, error)
+        self.assertIn("Added the user bob.", out)
+        self.assertRegex(out, r"\n  http://127\.0\.0\.1:8743/#set-password=[0-9a-f]{64}\n")
+        self.assertIn("good once", out)
+
+        users = gateway.json("user", "list")["items"]
+        self.assertEqual([(user["username"], user["administrator"]) for user in users], [("anna", True), ("bob", False)])
+        self.assertNotIn("link", users[0])
+        self.assertNotIn("password", str(users))
+        code, out, _ = gateway.run("user", "list")
+        self.assertEqual(code, 0)
+        self.assertRegex(out, r"anna\s+invited\s+administrator\s+Anna Berg")
+
+    def test_a_name_is_plain_and_taken_once(self):
+        gateway = self.gateway
+        gateway.json("user", "add", "anna")
+        code, out, error = gateway.run("user", "add", "anna", "--admin")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("user.exists", error)
+        self.assertFalse(gateway.json("user", "list")["items"][0]["administrator"])
+        for name in ("Anna", "an", "anna berg", "../anna", "ånna"):
+            code, out, error = gateway.run("user", "add", name)
+            self.assertEqual((code, out), (1, ""), name)
+            self.assertIn("user.name-invalid", error)
+        self.assertEqual(len(gateway.json("user", "list")["items"]), 1)
+
+    def test_a_new_link_for_one_who_lost_theirs(self):
+        gateway = self.gateway
+        first = gateway.json("user", "add", "anna")["link"]
+        second = gateway.json("user", "link", "anna")
+        self.assertNotEqual(second["link"], first)
+        self.assertEqual(second["username"], "anna")
+        code, out, error = gateway.run("user", "link", "nobody")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("user.not-found", error)
+
+    def test_one_who_is_locked_out_is_let_in_from_the_server(self):
+        gateway = self.gateway
+        gateway.json("user", "add", "anna", "--admin")
+        gateway.json("user", "add", "bob")
+        # The last administrator stays one, also when the server's own
+        # user asks.
+        for change in (("--administrator", "no"), ("--disabled", "yes")):
+            code, out, error = gateway.run("user", "set", "anna", *change)
+            self.assertEqual((code, out), (1, ""))
+            self.assertIn("user.last-administrator", error)
+        bob = gateway.json("user", "set", "bob", "--administrator", "yes", "--display-name", "Bo B")
+        self.assertEqual((bob["administrator"], bob["display_name"]), (True, "Bo B"))
+        self.assertEqual(gateway.json("user", "set", "anna", "--disabled", "yes")["state"], "disabled")
+        code, _, error = gateway.run("user", "link", "anna")
+        self.assertEqual(code, 1)
+        self.assertIn("user.disabled", error)
+        self.assertEqual(gateway.json("user", "set", "anna", "--disabled", "no")["state"], "invited")
+        code, out, _ = gateway.run("user", "set", "bob", "--administrator", "no")
+        self.assertEqual(code, 0)
+        self.assertIn("bob is invited.", out)
+        self.assertEqual(gateway.run("user", "set", "nobody", "--disabled", "yes")[0], 1)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.exit("usage: test-gateway.py PATH/TO/gcse-gateway")
+    BINARY = sys.argv.pop(1)
+    unittest.main(verbosity=2)

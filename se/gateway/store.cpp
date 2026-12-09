@@ -1,0 +1,809 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+/** @file store.cpp
+ *  @brief The control database in SQLite. Every statement of SQL that the
+ *  gateway has is in this file.
+ */
+
+#include "store.hpp"
+
+#include "secrets.hpp"
+
+#include <boost/json.hpp>
+
+#include <sqlite3.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <chrono>
+#include <stdexcept>
+#include <utility>
+
+namespace json = boost::json;
+
+namespace gcse::gateway
+{
+
+bool
+valid_username (const std::string& name)
+{
+    if (name.size () < 3 || name.size () > 64)
+        return false;
+    auto plain {[] (char c)
+                { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); }};
+    if (!plain (name.front ()))
+        return false;
+    return std::all_of (name.begin (), name.end (), [&] (char c)
+                        {
+                            return plain (c) || c == '.' || c == '_' || c == '@' ||
+                                   c == '-';
+                        });
+}
+
+namespace
+{
+
+/* The database could not do what it was asked: the disk is full, the
+ * file is not a database, another process holds it for too long. Nothing
+ * that a request can put right, so it is thrown past the callers and
+ * answered as a failure of the server. */
+struct StoreError : std::runtime_error
+{
+    using std::runtime_error::runtime_error;
+};
+
+/* One statement: prepared, bound, stepped and finalized. */
+class Statement
+{
+public:
+    Statement (sqlite3* db, const char* sql) : m_db {db}
+    {
+        if (sqlite3_prepare_v2 (db, sql, -1, &m_statement, nullptr) != SQLITE_OK)
+            throw StoreError {std::string {"prepare: "} + sqlite3_errmsg (db)};
+    }
+    ~Statement () { sqlite3_finalize (m_statement); }
+    Statement (const Statement&) = delete;
+    Statement& operator= (const Statement&) = delete;
+
+    Statement& text (const std::string& value)
+    {
+        sqlite3_bind_text (m_statement, ++m_bound, value.data (),
+                           static_cast<int> (value.size ()), SQLITE_TRANSIENT);
+        return *this;
+    }
+    Statement& integer (int64_t value)
+    {
+        sqlite3_bind_int64 (m_statement, ++m_bound, value);
+        return *this;
+    }
+    Statement& null ()
+    {
+        sqlite3_bind_null (m_statement, ++m_bound);
+        return *this;
+    }
+    /** The text, or NULL for an empty one. */
+    Statement& text_or_null (const std::string& value)
+    {
+        return value.empty () ? null () : text (value);
+    }
+
+    /** True while there is a row to read. */
+    bool step ()
+    {
+        auto result {sqlite3_step (m_statement)};
+        if (result == SQLITE_ROW)
+            return true;
+        if (result == SQLITE_DONE)
+            return false;
+        throw StoreError {std::string {"step: "} + sqlite3_errmsg (m_db)};
+    }
+    void run () { step (); }
+
+    std::string column_text (int index) const
+    {
+        auto text {sqlite3_column_text (m_statement, index)};
+        return text ? std::string {reinterpret_cast<const char*> (text),
+                                   static_cast<size_t> (
+                                       sqlite3_column_bytes (m_statement, index))}
+                    : std::string {};
+    }
+    int64_t column_integer (int index) const
+    {
+        return sqlite3_column_int64 (m_statement, index);
+    }
+    bool column_is_null (int index) const
+    {
+        return sqlite3_column_type (m_statement, index) == SQLITE_NULL;
+    }
+
+private:
+    sqlite3* m_db;
+    sqlite3_stmt* m_statement = nullptr;
+    int m_bound = 0;
+};
+
+void
+execute (sqlite3* db, const char* sql)
+{
+    char* message = nullptr;
+    if (sqlite3_exec (db, sql, nullptr, nullptr, &message) != SQLITE_OK)
+    {
+        std::string what {message ? message : "unknown"};
+        sqlite3_free (message);
+        throw StoreError {"exec: " + what};
+    }
+}
+
+/* A change is one transaction, taken for writing from its start, so that
+ * what it reads is what it writes over: two processes never both find
+ * the last administrator still to be there. */
+class Transaction
+{
+public:
+    explicit Transaction (sqlite3* db) : m_db {db}
+    {
+        execute (db, "BEGIN IMMEDIATE");
+    }
+    ~Transaction ()
+    {
+        if (!m_done)
+            sqlite3_exec (m_db, "ROLLBACK", nullptr, nullptr, nullptr);
+    }
+    void commit ()
+    {
+        execute (m_db, "COMMIT");
+        m_done = true;
+    }
+
+private:
+    sqlite3* m_db;
+    bool m_done = false;
+};
+
+/* The first version of the database. A change to it after the gateway
+ * has been in use is a new entry in migrations below, never an edit
+ * here. */
+const char* schema_1 {R"sql(
+CREATE TABLE meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE organisations (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE users (
+  username TEXT PRIMARY KEY,
+  display_name TEXT NOT NULL,
+  password_hash TEXT,
+  state TEXT NOT NULL CHECK (state IN ('invited', 'active', 'disabled')),
+  auth_version INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  last_login_at INTEGER
+) STRICT;
+
+CREATE TABLE organisation_members (
+  organisation_id TEXT NOT NULL REFERENCES organisations (id),
+  username TEXT NOT NULL REFERENCES users (username),
+  administrator INTEGER NOT NULL DEFAULT 0 CHECK (administrator IN (0, 1)),
+  PRIMARY KEY (organisation_id, username)
+) STRICT;
+CREATE INDEX organisation_members_user ON organisation_members (username);
+
+CREATE TABLE companies (
+  id TEXT PRIMARY KEY,
+  organisation_id TEXT NOT NULL REFERENCES organisations (id),
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  organisation_number TEXT NOT NULL DEFAULT '',
+  language TEXT NOT NULL,
+  timezone TEXT NOT NULL,
+  storage_kind TEXT NOT NULL CHECK (storage_kind IN ('sqlite', 'postgres')),
+  storage_name TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('creating', 'active', 'disabled')),
+  clean_stop INTEGER NOT NULL DEFAULT 1 CHECK (clean_stop IN (0, 1)),
+  last_load_ms INTEGER,
+  create_key TEXT UNIQUE,
+  created_at INTEGER NOT NULL,
+  created_by TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE memberships (
+  username TEXT NOT NULL REFERENCES users (username),
+  company_id TEXT NOT NULL REFERENCES companies (id),
+  role TEXT NOT NULL
+    CHECK (role IN ('administrator', 'accountant', 'clerk', 'reader')),
+  created_at INTEGER NOT NULL,
+  created_by TEXT NOT NULL,
+  PRIMARY KEY (username, company_id)
+) STRICT;
+CREATE INDEX memberships_company ON memberships (company_id);
+
+CREATE TABLE sessions (
+  id_hash TEXT PRIMARY KEY,
+  handle TEXT NOT NULL UNIQUE,
+  username TEXT NOT NULL REFERENCES users (username),
+  auth_version INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  last_seen_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  user_agent TEXT NOT NULL DEFAULT '',
+  ip TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE INDEX sessions_user ON sessions (username);
+
+CREATE TABLE api_keys (
+  key_id TEXT PRIMARY KEY,
+  username TEXT NOT NULL REFERENCES users (username),
+  name TEXT NOT NULL,
+  secret_hash TEXT NOT NULL,
+  company_id TEXT REFERENCES companies (id),
+  role_cap TEXT
+    CHECK (role_cap IS NULL
+           OR role_cap IN ('administrator', 'accountant', 'clerk', 'reader')),
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER,
+  last_used_at INTEGER,
+  revoked_at INTEGER
+) STRICT;
+CREATE INDEX api_keys_user ON api_keys (username);
+
+CREATE TABLE password_links (
+  token_hash TEXT PRIMARY KEY,
+  username TEXT NOT NULL REFERENCES users (username),
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  used_at INTEGER,
+  created_by TEXT NOT NULL
+) STRICT;
+CREATE INDEX password_links_user ON password_links (username);
+
+CREATE TABLE audit_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at INTEGER NOT NULL,
+  organisation_id TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target_type TEXT NOT NULL DEFAULT '',
+  target TEXT NOT NULL DEFAULT '',
+  company_id TEXT,
+  detail TEXT NOT NULL DEFAULT '{}',
+  request_id TEXT NOT NULL DEFAULT '',
+  ip TEXT NOT NULL DEFAULT '',
+  login TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE INDEX audit_log_company ON audit_log (company_id, id);
+)sql"};
+
+/* What takes a database from one version to the next, in order: the
+ * entry at index N makes version N + 1. */
+const std::vector<const char*> migrations {schema_1};
+
+Failure
+refused (std::string code, std::string detail, std::string field = "")
+{
+    return {std::move (code), std::move (detail), std::move (field)};
+}
+
+User
+read_user (const Statement& row)
+{
+    User user;
+    user.username = row.column_text (0);
+    user.display_name = row.column_text (1);
+    user.state = row.column_text (2);
+    user.auth_version = row.column_integer (3);
+    user.created_at = row.column_integer (4);
+    user.last_login_at = row.column_integer (5);
+    user.administrator = row.column_integer (6) != 0;
+    return user;
+}
+
+/* A user with whether they are an administrator of the organisation. */
+const char* select_user {
+    "SELECT u.username, u.display_name, u.state, u.auth_version, u.created_at,"
+    "       COALESCE (u.last_login_at, 0), COALESCE (m.administrator, 0)"
+    "  FROM users u"
+    "  LEFT JOIN organisation_members m"
+    "         ON m.username = u.username AND m.organisation_id = ?1"};
+
+} // namespace
+
+struct Store::Impl
+{
+    sqlite3* db = nullptr;
+    Clock clock;
+
+    ~Impl ()
+    {
+        if (db)
+            sqlite3_close (db);
+    }
+
+    int64_t now () const { return clock (); }
+
+    /* Open the file, which is this user's alone, and set the connection
+     * up: what is committed is on the disk, and a process that finds the
+     * database taken waits a while for it. */
+    void connect (const std::string& path, bool create)
+    {
+        int flags {SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW |
+                   (create ? SQLITE_OPEN_CREATE : 0)};
+        if (sqlite3_open_v2 (path.c_str (), &db, flags, nullptr) != SQLITE_OK)
+        {
+            std::string what {db ? sqlite3_errmsg (db) : "out of memory"};
+            throw StoreError {path + ": " + what};
+        }
+        ::chmod (path.c_str (), 0600);
+        sqlite3_busy_timeout (db, 5000);
+        execute (db, "PRAGMA journal_mode = WAL");
+        execute (db, "PRAGMA synchronous = FULL");
+        execute (db, "PRAGMA foreign_keys = ON");
+        execute (db, "PRAGMA trusted_schema = OFF");
+    }
+
+    int version ()
+    {
+        Statement statement {db, "PRAGMA user_version"};
+        return statement.step () ? static_cast<int> (statement.column_integer (0)) : 0;
+    }
+
+    /* Bring the database to the version of this program. */
+    void migrate ()
+    {
+        auto have {version ()};
+        if (have > static_cast<int> (migrations.size ()))
+            throw StoreError {"the database is of a newer version of the gateway"};
+        for (auto next = static_cast<size_t> (have); next < migrations.size ();
+             ++next)
+        {
+            Transaction transaction {db};
+            execute (db, migrations[next]);
+            execute (db, ("PRAGMA user_version = " + std::to_string (next + 1))
+                             .c_str ());
+            transaction.commit ();
+        }
+    }
+
+    std::string meta (const std::string& key) const
+    {
+        Statement statement {db, "SELECT value FROM meta WHERE key = ?1"};
+        statement.text (key);
+        return statement.step () ? statement.column_text (0) : std::string {};
+    }
+
+    void set_meta (const std::string& key, const std::string& value)
+    {
+        Statement {db, "INSERT INTO meta (key, value) VALUES (?1, ?2) "
+                       "ON CONFLICT (key) DO UPDATE SET value = excluded.value"}
+            .text (key).text (value).run ();
+    }
+
+    std::optional<User> user (const std::string& organisation,
+                              const std::string& username) const
+    {
+        Statement statement {
+            db, (std::string {select_user} + " WHERE u.username = ?2").c_str ()};
+        statement.text (organisation).text (username);
+        if (!statement.step ())
+            return std::nullopt;
+        return read_user (statement);
+    }
+
+    /* Administrators of the organisation that can log in. */
+    int64_t active_administrators (const std::string& organisation) const
+    {
+        Statement statement {
+            db, "SELECT COUNT (*) FROM organisation_members m"
+                "  JOIN users u ON u.username = m.username"
+                " WHERE m.organisation_id = ?1 AND m.administrator = 1"
+                "   AND u.state <> 'disabled'"};
+        statement.text (organisation);
+        return statement.step () ? statement.column_integer (0) : 0;
+    }
+
+    void audit (const std::string& organisation, const Actor& actor,
+                const std::string& action, const std::string& target_type,
+                const std::string& target, const std::string& company,
+                const std::string& detail)
+    {
+        Statement {db, "INSERT INTO audit_log (at, organisation_id, actor, action,"
+                       " target_type, target, company_id, detail, request_id, ip,"
+                       " login) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"}
+            .integer (now ()).text (organisation).text (actor.name).text (action)
+            .text (target_type).text (target).text_or_null (company).text (detail)
+            .text (actor.request_id).text (actor.ip).text (actor.login).run ();
+    }
+
+    /* Whatever let the user in before does so no longer: their sessions
+     * and the links they had to choose a password with. */
+    void end_access (const std::string& username)
+    {
+        Statement {db, "DELETE FROM sessions WHERE username = ?1"}
+            .text (username).run ();
+        Statement {db, "DELETE FROM password_links WHERE username = ?1 "
+                       "AND used_at IS NULL"}
+            .text (username).run ();
+    }
+};
+
+Store::Store () : m_impl {std::make_unique<Impl> ()} {}
+Store::~Store () = default;
+
+namespace
+{
+
+Clock
+system_clock_or (Clock clock)
+{
+    if (clock)
+        return clock;
+    return []
+    {
+        return static_cast<int64_t> (
+            std::chrono::duration_cast<std::chrono::seconds> (
+                std::chrono::system_clock::now ().time_since_epoch ())
+                .count ());
+    };
+}
+
+} // namespace
+
+Result<std::unique_ptr<Store>>
+Store::create (const std::string& path, const std::string& organisation,
+               Clock clock)
+{
+    if (organisation.empty () || organisation.size () > 200)
+        return std::unexpected (refused ("organisation.name-invalid",
+                                         "The organisation needs a name.", "name"));
+    struct stat status {};
+    if (::lstat (path.c_str (), &status) == 0)
+        return std::unexpected (
+            refused ("store.exists", "There is something at " + path + " already."));
+    std::unique_ptr<Store> store {new Store};
+    store->m_impl->clock = system_clock_or (std::move (clock));
+    try
+    {
+        store->m_impl->connect (path, true);
+        store->m_impl->migrate ();
+        Transaction transaction {store->m_impl->db};
+        store->m_organisation = random_hex (16);
+        Statement {store->m_impl->db,
+                   "INSERT INTO organisations (id, name, created_at) "
+                   "VALUES (?1, ?2, ?3)"}
+            .text (store->m_organisation).text (organisation)
+            .integer (store->m_impl->now ()).run ();
+        store->m_impl->set_meta ("secret.csrf", random_hex (32));
+        transaction.commit ();
+    }
+    catch (const StoreError& error)
+    {
+        return std::unexpected (refused ("store.failed", error.what ()));
+    }
+    return store;
+}
+
+Result<std::unique_ptr<Store>>
+Store::open (const std::string& path, Clock clock)
+{
+    struct stat status {};
+    if (::stat (path.c_str (), &status) != 0)
+        return std::unexpected (
+            refused ("store.missing", "There is no database at " + path + "."));
+    std::unique_ptr<Store> store {new Store};
+    store->m_impl->clock = system_clock_or (std::move (clock));
+    try
+    {
+        store->m_impl->connect (path, false);
+        store->m_impl->migrate ();
+        Statement statement {store->m_impl->db,
+                             "SELECT id FROM organisations ORDER BY created_at, id "
+                             "LIMIT 1"};
+        if (!statement.step ())
+            return std::unexpected (refused (
+                "store.failed", "The database at " + path + " has no organisation."));
+        store->m_organisation = statement.column_text (0);
+    }
+    catch (const StoreError& error)
+    {
+        return std::unexpected (refused ("store.failed", error.what ()));
+    }
+    return store;
+}
+
+std::string
+Store::organisation_name () const
+{
+    Statement statement {m_impl->db, "SELECT name FROM organisations WHERE id = ?1"};
+    statement.text (m_organisation);
+    return statement.step () ? statement.column_text (0) : std::string {};
+}
+
+std::string
+Store::secret (const std::string& name) const
+{
+    return m_impl->meta ("secret." + name);
+}
+
+/* --- Users ------------------------------------------------------------ */
+
+Result<User>
+Store::create_user (const std::string& username, const std::string& display_name,
+                    bool administrator, const Actor& actor)
+{
+    if (!valid_username (username))
+        return std::unexpected (refused (
+            "user.name-invalid",
+            "A user name is 3 to 64 of a-z, 0-9, '.', '_', '@' and '-', and begins "
+            "with a letter or a digit.",
+            "username"));
+    auto shown {display_name.empty () ? username : display_name};
+    if (shown.size () > 200)
+        return std::unexpected (
+            refused ("user.name-invalid", "The name is too long.", "display_name"));
+    Transaction transaction {m_impl->db};
+    if (m_impl->user (m_organisation, username))
+        return std::unexpected (refused (
+            "user.exists",
+            "There is a user with that name already. A user name is never given "
+            "to someone else.",
+            "username"));
+    Statement {m_impl->db, "INSERT INTO users (username, display_name, state, "
+                           "created_at) VALUES (?1, ?2, 'invited', ?3)"}
+        .text (username).text (shown).integer (m_impl->now ()).run ();
+    Statement {m_impl->db, "INSERT INTO organisation_members (organisation_id, "
+                           "username, administrator) VALUES (?1, ?2, ?3)"}
+        .text (m_organisation).text (username).integer (administrator ? 1 : 0).run ();
+    m_impl->audit (m_organisation, actor, "user.created", "user", username, "",
+                   json::serialize (json::object {{"administrator", administrator}}));
+    transaction.commit ();
+    return *m_impl->user (m_organisation, username);
+}
+
+std::optional<User>
+Store::user (const std::string& username) const
+{
+    return m_impl->user (m_organisation, username);
+}
+
+std::vector<User>
+Store::users () const
+{
+    std::vector<User> all;
+    Statement statement {
+        m_impl->db, (std::string {select_user} + " ORDER BY u.username").c_str ()};
+    statement.text (m_organisation);
+    while (statement.step ())
+        all.push_back (read_user (statement));
+    return all;
+}
+
+Result<User>
+Store::update_user (const std::string& username, const UserChange& change,
+                    const Actor& actor)
+{
+    if (change.display_name &&
+        (change.display_name->empty () || change.display_name->size () > 200))
+        return std::unexpected (refused ("user.name-invalid",
+                                         "The name is empty or too long.",
+                                         "display_name"));
+    Transaction transaction {m_impl->db};
+    auto before {m_impl->user (m_organisation, username)};
+    if (!before)
+        return std::unexpected (
+            refused ("user.not-found", "There is no such user."));
+
+    bool was_disabled {before->state == "disabled"};
+    bool disabled {change.disabled.value_or (was_disabled)};
+    bool administrator {change.administrator.value_or (before->administrator)};
+    /* Someone has to be able to put right what goes wrong: the last
+     * administrator who can log in stays one, and stays able to. */
+    bool counted_before {before->administrator && !was_disabled};
+    bool counted_after {administrator && !disabled};
+    if (counted_before && !counted_after &&
+        m_impl->active_administrators (m_organisation) <= 1)
+        return std::unexpected (refused (
+            "user.last-administrator",
+            "The last administrator cannot be disabled or made an ordinary user.",
+            change.disabled ? "disabled" : "administrator"));
+
+    json::object detail;
+    if (change.display_name && *change.display_name != before->display_name)
+    {
+        Statement {m_impl->db, "UPDATE users SET display_name = ?1 WHERE username = ?2"}
+            .text (*change.display_name).text (username).run ();
+        detail["display_name"] = true;
+    }
+    if (disabled != was_disabled)
+    {
+        /* A user who is let in again has the password they had, if they
+         * had one; one who is shut out is shut out everywhere at once. */
+        Statement {m_impl->db,
+                   "UPDATE users SET state = CASE WHEN ?1 = 1 THEN 'disabled' "
+                   "WHEN password_hash IS NULL THEN 'invited' ELSE 'active' END, "
+                   "auth_version = auth_version + 1 WHERE username = ?2"}
+            .integer (disabled ? 1 : 0).text (username).run ();
+        if (disabled)
+            m_impl->end_access (username);
+        detail["disabled"] = disabled;
+    }
+    if (administrator != before->administrator)
+    {
+        Statement {m_impl->db, "UPDATE organisation_members SET administrator = ?1 "
+                               "WHERE organisation_id = ?2 AND username = ?3"}
+            .integer (administrator ? 1 : 0).text (m_organisation).text (username)
+            .run ();
+        detail["administrator"] = administrator;
+    }
+    if (!detail.empty ())
+        m_impl->audit (m_organisation, actor, "user.changed", "user", username, "",
+                       json::serialize (detail));
+    transaction.commit ();
+    return *m_impl->user (m_organisation, username);
+}
+
+std::optional<std::string>
+Store::password_hash (const std::string& username) const
+{
+    Statement statement {m_impl->db,
+                         "SELECT password_hash FROM users WHERE username = ?1 "
+                         "AND state = 'active' AND password_hash IS NOT NULL"};
+    statement.text (username);
+    if (!statement.step ())
+        return std::nullopt;
+    return statement.column_text (0);
+}
+
+Result<void>
+Store::set_password (const std::string& username, const std::string& hash,
+                     const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    auto found {m_impl->user (m_organisation, username)};
+    if (!found || found->state != "active")
+        return std::unexpected (
+            refused ("user.not-found", "There is no such user."));
+    Statement {m_impl->db, "UPDATE users SET password_hash = ?1, "
+                           "auth_version = auth_version + 1 WHERE username = ?2"}
+        .text (hash).text (username).run ();
+    m_impl->end_access (username);
+    m_impl->audit (m_organisation, actor, "password.changed", "user", username, "",
+                   "{}");
+    transaction.commit ();
+    return {};
+}
+
+void
+Store::rehash_password (const std::string& username, const std::string& hash)
+{
+    Statement {m_impl->db, "UPDATE users SET password_hash = ?1 WHERE username = ?2 "
+                           "AND state = 'active'"}
+        .text (hash).text (username).run ();
+}
+
+void
+Store::record_login (const std::string& username)
+{
+    Statement {m_impl->db, "UPDATE users SET last_login_at = ?1 WHERE username = ?2"}
+        .integer (m_impl->now ()).text (username).run ();
+}
+
+/* --- Links to choose a password with ----------------------------------- */
+
+Result<PasswordLink>
+Store::create_password_link (const std::string& username, const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    auto found {m_impl->user (m_organisation, username)};
+    if (!found)
+        return std::unexpected (
+            refused ("user.not-found", "There is no such user."));
+    if (found->state == "disabled")
+        return std::unexpected (refused (
+            "user.disabled", "The user is disabled and cannot choose a password."));
+    PasswordLink link {random_hex (32), m_impl->now () + link_lifetime};
+    /* One link at a time: a new one is asked for because the old one is
+     * lost, or has got to where it should not be. */
+    Statement {m_impl->db, "DELETE FROM password_links WHERE username = ?1 "
+                           "AND used_at IS NULL"}
+        .text (username).run ();
+    Statement {m_impl->db, "INSERT INTO password_links (token_hash, username, "
+                           "created_at, expires_at, created_by) "
+                           "VALUES (?1, ?2, ?3, ?4, ?5)"}
+        .text (token_hash (link.token)).text (username).integer (m_impl->now ())
+        .integer (link.expires_at).text (actor.name).run ();
+    m_impl->audit (m_organisation, actor, "link.created", "user", username, "",
+                   json::serialize (json::object {{"expires_at", link.expires_at}}));
+    transaction.commit ();
+    return link;
+}
+
+std::optional<std::string>
+Store::password_link_user (const std::string& token) const
+{
+    Statement statement {
+        m_impl->db, "SELECT l.username FROM password_links l"
+                    "  JOIN users u ON u.username = l.username"
+                    " WHERE l.token_hash = ?1 AND l.used_at IS NULL"
+                    "   AND l.expires_at > ?2 AND u.state <> 'disabled'"};
+    statement.text (token_hash (token)).integer (m_impl->now ());
+    if (!statement.step ())
+        return std::nullopt;
+    return statement.column_text (0);
+}
+
+Result<std::string>
+Store::use_password_link (const std::string& token, const std::string& hash,
+                          const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    auto username {password_link_user (token)};
+    if (!username)
+        return std::unexpected (refused (
+            "link.invalid", "The link is not one that can be used (any more)."));
+    Statement {m_impl->db, "UPDATE users SET password_hash = ?1, state = 'active', "
+                           "auth_version = auth_version + 1 WHERE username = ?2"}
+        .text (hash).text (*username).run ();
+    Statement {m_impl->db,
+               "UPDATE password_links SET used_at = ?1 WHERE token_hash = ?2"}
+        .integer (m_impl->now ()).text (token_hash (token)).run ();
+    m_impl->end_access (*username);
+    Actor by {actor};
+    by.name = *username;
+    m_impl->audit (m_organisation, by, "password.chosen", "user", *username, "",
+                   "{}");
+    transaction.commit ();
+    return *username;
+}
+
+/* --- The log ---------------------------------------------------------- */
+
+void
+Store::audit (const Actor& actor, const std::string& action,
+              const std::string& target_type, const std::string& target,
+              const std::string& company, const std::string& detail)
+{
+    m_impl->audit (m_organisation, actor, action, target_type, target, company,
+                   detail);
+}
+
+std::vector<AuditEntry>
+Store::audit_log (const AuditQuery& query) const
+{
+    std::vector<AuditEntry> entries;
+    Statement statement {
+        m_impl->db,
+        "SELECT id, at, actor, action, target_type, target,"
+        "       COALESCE (company_id, ''), detail, request_id, ip, login"
+        "  FROM audit_log"
+        " WHERE organisation_id = ?1"
+        "   AND (?2 = '' OR company_id = ?2)"
+        "   AND (?3 = 0 OR id < ?3)"
+        " ORDER BY id DESC LIMIT ?4"};
+    statement.text (m_organisation).text (query.company).integer (query.before)
+        .integer (std::clamp (query.limit, 1, 1000));
+    while (statement.step ())
+    {
+        AuditEntry entry;
+        entry.id = statement.column_integer (0);
+        entry.at = statement.column_integer (1);
+        entry.actor = statement.column_text (2);
+        entry.action = statement.column_text (3);
+        entry.target_type = statement.column_text (4);
+        entry.target = statement.column_text (5);
+        entry.company = statement.column_text (6);
+        entry.detail = statement.column_text (7);
+        entry.request_id = statement.column_text (8);
+        entry.ip = statement.column_text (9);
+        entry.login = statement.column_text (10);
+        entries.push_back (std::move (entry));
+    }
+    return entries;
+}
+
+} // namespace gcse::gateway
