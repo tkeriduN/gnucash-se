@@ -17,12 +17,12 @@ export type SessionState =
 	| 'code-invalid' // The code in the address was used or too old.
 	| 'unreachable'; // No answer from the server.
 
-type Role = Schemas['Session']['role'];
-
 class Session {
 	state = $state<SessionState>('starting');
+	/** The name that the user signs what they do with. */
 	user = $state('');
-	role = $state<Role>('reader');
+	/** The user's name as people write it. */
+	displayName = $state('');
 	#permissions = $state<ReadonlySet<string>>(new Set());
 
 	constructor() {
@@ -31,7 +31,9 @@ class Session {
 		});
 	}
 
-	/** Whether the user may do what the permission names. For showing the
+	/** Whether the user may do what the permission names, of what belongs
+	 *  to no company (users, new companies, the log): what they may do in
+	 *  a company is said by the company (company.can). For showing the
 	 *  right things; the server decides for itself with every request. */
 	can(permission: string): boolean {
 		return this.#permissions.has(permission);
@@ -73,7 +75,7 @@ class Session {
 
 	#enter(session: Schemas['Session']) {
 		this.user = session.user;
-		this.role = session.role;
+		this.displayName = session.display_name;
 		this.#permissions = new Set(session.permissions);
 		setCsrfToken(session.csrf_token ?? '');
 		this.state = 'ready';
@@ -81,6 +83,7 @@ class Session {
 
 	#leave(state: SessionState) {
 		this.user = '';
+		this.displayName = '';
 		this.#permissions = new Set();
 		setCsrfToken('');
 		this.state = state;

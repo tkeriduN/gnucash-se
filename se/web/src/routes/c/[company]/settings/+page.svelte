@@ -20,7 +20,6 @@ language, the start of the fiscal year) is shown and cannot be changed.
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
-	import { session } from '#lib/session.svelte.js';
 	import type { PageProps } from './$types';
 
 	let { params }: PageProps = $props();
@@ -28,7 +27,7 @@ language, the start of the fiscal year) is shown and cannot be changed.
 	const t = $derived(i18n.t);
 	const s = $derived(t.settings);
 	const info = $derived(company.info);
-	const mayWrite = $derived(session.can('company.write'));
+	const mayWrite = $derived(company.can('company.write'));
 	const path = $derived({ params: { path: { company: params.company } } });
 
 	let series = $state<Schemas['Series'][]>([]);
@@ -76,11 +75,14 @@ language, the start of the fiscal year) is shown and cannot be changed.
 		defaultSeries = from.default_series;
 		deferral = from.deferral;
 		layout = from.report_layout ?? '';
-		nameProblem = detailsFailure = '';
+		nameProblem = '';
 	}
 
 	/* The form shows the company as it was read; it is filled again when
-	 * the company is read anew (after a save, here or by someone else). */
+	 * the company is read anew (after a save, here or by someone else).
+	 * What was said about the last try to save stays until the next one:
+	 * that someone else changed the company is told beside what they
+	 * changed it to. */
 	let filledFor = '';
 	$effect(() => {
 		const etag = company.info?.etag ?? '';
@@ -299,7 +301,14 @@ language, the start of the fiscal year) is shown and cannot be changed.
 					<div class="flex flex-wrap items-center gap-3">
 						<Button type="submit" disabled={saving}>{t.common.save}</Button>
 						{#if changed}
-							<Button type="button" variant="outline" onclick={() => fill(info)}>
+							<Button
+								type="button"
+								variant="outline"
+								onclick={() => {
+									fill(info);
+									detailsFailure = '';
+								}}
+							>
 								{s.reset}
 							</Button>
 							<span class="text-sm text-muted-foreground" role="status">{s.unsaved}</span>

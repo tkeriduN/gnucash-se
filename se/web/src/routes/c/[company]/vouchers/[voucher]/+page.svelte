@@ -25,7 +25,6 @@ correcting entry, made from here.
 	import { localMoment } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import { formatAmount, fromApi, zero } from '#lib/money.js';
-	import { session } from '#lib/session.svelte.js';
 	import { loadBooks, type Books } from '#lib/vouchers/books.js';
 	import { emptyDraft, fromVoucher, type Draft } from '#lib/vouchers/draft.js';
 	import type { PageProps } from './$types';
@@ -35,8 +34,8 @@ correcting entry, made from here.
 	const t = $derived(i18n.t);
 	const v = $derived(t.vouchers);
 	const list = $derived(resolve('/c/[company]/vouchers', { company: params.company }));
-	const mayWrite = $derived(session.can('vouchers.write'));
-	const mayCorrect = $derived(session.can('posting.correct'));
+	const mayWrite = $derived(company.can('vouchers.write'));
+	const mayCorrect = $derived(company.can('posting.correct'));
 
 	type Voucher = Schemas['Voucher'];
 	let voucher = $state<Voucher | null>(null);

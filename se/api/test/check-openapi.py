@@ -24,6 +24,8 @@ except ImportError as error:
     sys.exit(1 if os.environ.get("GCSE_REQUIRE_CONTRACT") else 77)
 
 METHODS = ("get", "put", "post", "delete", "patch", "head", "options")
+# The two programs that the description is of (docs/design/11-gateway.md).
+PROGRAMS = ("book-host", "gateway")
 
 
 def resolve(document, reference):
@@ -113,6 +115,11 @@ def check(document):
                 seen[operation_id] = where
             if not operation.get("tags"):
                 problem(where, "has no tag")
+            # Which of the two programs answer: both, unless it is said.
+            served_by = operation.get("x-gcse-served-by", list(PROGRAMS))
+            if not isinstance(served_by, list) or not served_by or set(served_by) - set(PROGRAMS):
+                problem(where, f"x-gcse-served-by is a list of {' and '.join(PROGRAMS)}")
+                served_by = list(PROGRAMS)
             responses = operation.get("responses", {})
             if not any(str(status).startswith("2") for status in responses):
                 problem(where, "describes no successful answer")
@@ -124,10 +131,16 @@ def check(document):
                 if "$ref" in parameter:
                     parameter = resolve(document, parameter["$ref"])
                 names.add(parameter.get("name"))
+                only = parameter.get("x-gcse-served-by")
+                if only is not None and (not isinstance(only, list) or not only or set(only) - set(served_by)):
+                    problem(where, f"the parameter {parameter.get('name')} is served by a program that does not "
+                                   "serve the operation")
             # What creates something in a company's books takes an
             # Idempotency-Key, and what changes a resource there names the
             # version it started from. (A session is not in the books.)
-            in_the_books = path.startswith("/companies/")
+            # What only the gateway answers is not in the books either: who
+            # is a member of a company is kept by the gateway.
+            in_the_books = path.startswith("/companies/") and "book-host" in served_by
             if in_the_books and "201" in responses and "Idempotency-Key" not in names:
                 problem(where, "creates something but takes no Idempotency-Key")
             if in_the_books and method in ("put", "patch", "delete") and "If-Match" not in names:

@@ -73,6 +73,8 @@ class TheBooks(Served):
         self.assertEqual(host.get("/api/v1/health", login=False).json, {"status": "ok"})
         server = host.get("/api/v1/server", login=False).json
         self.assertEqual(server["license"], "AGPL-3.0-or-later")
+        # No web client is served, so a browser has no way in.
+        self.assertEqual(server["sign_in"], [])
         description = host.get("/api/v1/openapi.yaml", login=False)
         self.assertEqual(description.status, 200)
         self.assertIn(b"openapi: 3.1", description.body)
@@ -355,6 +357,8 @@ class TheWebClient(unittest.TestCase):
         return self.host.request(method, path, body=body, headers=headers, login=False)
 
     def log_in(self):
+        # A client asks how a browser signs in here before it shows anything.
+        self.assertEqual(self.host.get("/api/v1/server", login=False).json["sign_in"], ["code"])
         code = self.host.post("/api/v1/session/codes").json["code"]
         made = self.browser("POST", "/api/v1/session", {"code": code})
         self.assertEqual(made.status, 201, made)
@@ -412,8 +416,13 @@ class TheWebClient(unittest.TestCase):
         self.assertEqual(self.browser("POST", "/api/v1/session", {"code": code}).code, "session.code-invalid")
 
         who = self.browser("GET", "/api/v1/session", cookie=session)
-        self.assertEqual((who.json["user"], who.json["role"], who.json["login"]), ("local", "administrator", "browser"))
-        self.assertIn("vouchers.write", who.json["permissions"])
+        self.assertEqual((who.json["user"], who.json["login"]), ("local", "browser"))
+        self.assertNotIn("role", who.json)
+        self.assertEqual(who.json["permissions"], [])
+        # What the session may do in the company is said with the company.
+        (company,) = self.browser("GET", "/api/v1/companies", cookie=session).json["items"]
+        self.assertEqual((company["role"], company["state"]), ("administrator", "ready"))
+        self.assertIn("vouchers.write", company["permissions"])
 
         account = {"number": "1930", "name": "Företagskonto", "type": "bank"}
         self.assertEqual(self.browser("POST", "/accounts", account, cookie=session, csrf=csrf).status, 201)

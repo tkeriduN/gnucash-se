@@ -29,7 +29,7 @@ header with search, and who is logged in.
 	const t = $derived(i18n.t);
 	const destinations = $derived(
 		allDestinations(companyId).filter(
-			(destination) => !destination.permission || session.can(destination.permission)
+			(destination) => !destination.permission || company.can(destination.permission)
 		)
 	);
 	/* The view that is shown: the longest address that the page's begins with. */
@@ -178,7 +178,9 @@ header with search, and who is logged in.
 								<span class="block text-xs font-normal text-muted-foreground">
 									{t.session.signedInAs}
 								</span>
-								{session.user} · {t.session.roles[session.role]}
+								{session.user}{company.access?.role
+									? ` · ${t.session.roles[company.access.role]}`
+									: ''}
 							</DropdownMenu.Label>
 						</DropdownMenu.Group>
 						<DropdownMenu.Separator />

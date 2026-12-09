@@ -20,7 +20,6 @@ keyboard. What is being written is kept in the browser until it is saved.
 	import { company } from '#lib/company.svelte.js';
 	import { today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
-	import { session } from '#lib/session.svelte.js';
 	import { loadBooks, type Books } from '#lib/vouchers/books.js';
 	import { emptyDraft, emptyLine, isEmptyLine, type Draft } from '#lib/vouchers/draft.js';
 	import {
@@ -191,7 +190,7 @@ keyboard. What is being written is kept in the browser until it is saved.
 				>
 					{v.clear}
 				</Button>
-				{#if session.can('templates.write')}
+				{#if company.can('templates.write')}
 					<Button
 						type="button"
 						variant="ghost"

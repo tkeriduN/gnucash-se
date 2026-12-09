@@ -733,8 +733,25 @@ read_result_voucher_request (const std::string& body)
 Read<SessionRequest>
 read_session_request (const std::string& body)
 {
-    return read<SessionRequest> (body, [] (ObjectReader& in, SessionRequest& out)
-                                 { out.code = in.string ("code", true, 128); });
+    auto request {read<SessionRequest> (
+        body, [] (ObjectReader& in, SessionRequest& out)
+        {
+            out.code = in.optional_string ("code", 128).value_or ("");
+            out.username = in.optional_string ("username", 64).value_or ("");
+            out.password = in.optional_string ("password", 1024).value_or ("");
+        })};
+    if (!request)
+        return request;
+    /* One way to sign in or the other, whole, and not both. */
+    bool by_code {!request->code.empty ()};
+    bool by_password {!request->username.empty () && !request->password.empty ()};
+    if (by_code == by_password || (by_code && (!request->username.empty () ||
+                                               !request->password.empty ())))
+        return std::unexpected (gcse::Error {
+            "request.invalid",
+            "A code, or a user name and a password, is needed.",
+            by_code || request->username.empty () ? "code" : "password"});
+    return request;
 }
 
 Read<SessionCodeRequest>

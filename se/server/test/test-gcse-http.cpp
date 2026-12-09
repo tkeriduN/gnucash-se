@@ -455,6 +455,8 @@ TEST_F (HttpTest, ServerInformation)
     EXPECT_EQ (server.text ("license"), "AGPL-3.0-or-later");
     EXPECT_FALSE (server.text ("version").empty ());
     EXPECT_NE (server.text ("source").find ("https://"), std::string::npos);
+    /* No web client is served here, so there is no way for a browser in. */
+    EXPECT_TRUE (server.body.as_object ().at ("sign_in").as_array ().empty ());
 
     auto description {m_app->handle (
         request ("GET", "/api/v1/openapi.yaml", "", {{"host", authority}}),
@@ -466,7 +468,24 @@ TEST_F (HttpTest, ServerInformation)
     auto companies {get ("/api/v1/companies")};
     ASSERT_EQ (companies.status (), 200);
     ASSERT_EQ (companies.items ().size (), 1U);
-    EXPECT_EQ (companies.items ()[0].as_object ().at ("id").as_string (), m_id);
+    auto company = companies.items ()[0].as_object ();
+    EXPECT_EQ (company.at ("id").as_string (), m_id);
+    EXPECT_FALSE (company.at ("name").as_string ().empty ());
+    EXPECT_EQ (company.at ("state").as_string (), "ready");
+    /* The caller's role here and what it lets them do: no more is said
+     * of the company in the list. */
+    EXPECT_EQ (company.at ("role").as_string (), "administrator");
+    EXPECT_EQ (company.at ("permissions").as_array ().size (), 15U);
+    EXPECT_FALSE (company.contains ("etag"));
+    EXPECT_FALSE (company.contains ("lock_date"));
+    for (const auto& [role, count] : std::map<std::string, size_t> {
+             {"accountant", 14}, {"clerk", 7}, {"reader", 7}})
+    {
+        auto seen = call ("GET", "/api/v1/companies", "", {}, role)
+                        .items ()[0].as_object ();
+        EXPECT_EQ (seen.at ("role").as_string (), role);
+        EXPECT_EQ (seen.at ("permissions").as_array ().size (), count) << role;
+    }
 }
 
 TEST_F (HttpTest, LoadingAndBroken)
@@ -2100,6 +2119,22 @@ TEST_F (BrowserTest, ACodeBecomesASession)
     EXPECT_EQ (browser ("POST", "/api/v1/session", "{}").status (), 400);
     EXPECT_EQ (browser ("POST", "/api/v1/session", R"({"code": 5})").text ("field"),
                "code");
+    /* A user name and a password are what the gateway signs in with; a
+     * book host has no users. Half of it, or both ways at once, is no
+     * way to sign in anywhere. */
+    auto by_password {browser ("POST", "/api/v1/session",
+                               R"({"username": "anna", "password": "ett-langt-losenord"})")};
+    EXPECT_EQ (by_password.status (), 404);
+    EXPECT_EQ (by_password.code (), "session.unavailable");
+    EXPECT_TRUE (by_password.header ("Set-Cookie").empty ());
+    auto half {browser ("POST", "/api/v1/session", R"({"username": "anna"})")};
+    EXPECT_EQ (half.status (), 400);
+    EXPECT_EQ (half.text ("field"), "password");
+    EXPECT_EQ (browser ("POST", "/api/v1/session",
+                        R"({"code": "c", "username": "anna", "password": "p"})")
+                   .status (), 400);
+    EXPECT_EQ (browser ("POST", "/api/v1/session", R"({"code": "c", "extra": 1})")
+                   .status (), 400);
     auto body {json::serialize (json::object {{"code", code}})};
     /* A browser says where its request comes from; nothing else logs in. */
     EXPECT_EQ (browser ("POST", "/api/v1/session", body, {{"origin", ""}}).status (),
@@ -2112,7 +2147,8 @@ TEST_F (BrowserTest, ACodeBecomesASession)
     auto made {browser ("POST", "/api/v1/session", body)};
     ASSERT_EQ (made.status (), 201) << made.response.body;
     EXPECT_EQ (made.text ("user"), "anna");
-    EXPECT_EQ (made.text ("role"), "accountant");
+    EXPECT_EQ (made.text ("display_name"), "anna");
+    EXPECT_FALSE (made.body.as_object ().contains ("role"));
     EXPECT_EQ (made.text ("login"), "browser");
     EXPECT_EQ (made.text ("csrf_token").size (), 64U);
     auto cookie {made.header ("Set-Cookie")};
@@ -2133,7 +2169,14 @@ TEST_F (BrowserTest, ACodeBecomesASession)
     ASSERT_EQ (who.status (), 200) << who.response.body;
     EXPECT_EQ (who.text ("login"), "browser");
     EXPECT_EQ (who.text ("csrf_token"), m_csrf);
-    auto permissions = who.body.as_object ().at ("permissions").as_array ();
+    /* Nothing that belongs to no company is for a book host to allow;
+     * what the session may do in the company is said with the company. */
+    EXPECT_TRUE (who.body.as_object ().at ("permissions").as_array ().empty ());
+    auto companies {browser ("GET", "/api/v1/companies")};
+    ASSERT_EQ (companies.status (), 200) << companies.response.body;
+    auto reached = companies.items ()[0].as_object ();
+    EXPECT_EQ (reached.at ("role").as_string (), "accountant");
+    auto permissions = reached.at ("permissions").as_array ();
     auto may {[&] (const char* permission)
               {
                   return std::find (permissions.begin (), permissions.end (),

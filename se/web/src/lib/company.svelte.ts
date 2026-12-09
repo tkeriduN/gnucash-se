@@ -4,32 +4,52 @@
 import { api, ApiError, unwrap, type Schemas } from './api/client';
 
 /**
- * The company whose books are open, and the server it is on. A book host
- * that has just started answers at once but may still be reading the
- * books: then this waits, and says so.
+ * The company whose books are open, what the user may do in it, and the
+ * server it is on. A book host that has just started answers at once but
+ * may still be reading the books: then this waits, and says so.
  */
+type Access = Schemas['CompanyAccess'];
+
 export type CompanyState = 'idle' | 'loading' | 'ready' | 'reload-required' | 'missing' | 'failed';
 
 class Company {
 	state = $state<CompanyState>('idle');
 	info = $state<Schemas['Company'] | null>(null);
+	/** The open company as the user reaches it: their role there and what
+	 *  it lets them do. Behind the gateway it differs between companies. */
+	access = $state<Access | null>(null);
 	server = $state<Schemas['ServerInfo'] | null>(null);
 	error = $state<ApiError | null>(null);
 	#timer: ReturnType<typeof setTimeout> | undefined;
 
+	/** Whether the user may do what the permission names in the open
+	 *  company. For showing the right things; the server decides for
+	 *  itself with every request. */
+	can(permission: string): boolean {
+		return this.access?.permissions.includes(permission) ?? false;
+	}
+
 	/** The companies that the user can reach; on a book host, the one. */
-	async list(): Promise<Schemas['Company'][]> {
+	async list(): Promise<Access[]> {
 		return (await unwrap(api.GET('/companies'))).items;
 	}
 
 	/** Open the company with this id; waits while the server loads it. */
 	async open(id: string) {
 		clearTimeout(this.#timer);
-		if (this.info?.id !== id) this.info = null;
+		if (this.info?.id !== id) {
+			this.info = null;
+			this.access = null;
+		}
 		try {
-			this.info = await unwrap(
-				api.GET('/companies/{company}', { params: { path: { company: id } } })
-			);
+			// The company itself, and what the user may do in it: the second
+			// is said by the list of the companies that they can reach.
+			const [info, companies] = await Promise.all([
+				unwrap(api.GET('/companies/{company}', { params: { path: { company: id } } })),
+				this.list()
+			]);
+			this.access = companies.find((one) => one.id === id) ?? null;
+			this.info = info;
 			this.state = 'ready';
 			this.error = null;
 		} catch (error) {

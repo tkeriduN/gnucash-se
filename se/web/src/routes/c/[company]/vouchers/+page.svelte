@@ -22,7 +22,6 @@ The vouchers, the latest first, a page at a time.
 	import { parseDateInput, today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import { formatAmount, formatApi, fromApi, sum, zero } from '#lib/money.js';
-	import { session } from '#lib/session.svelte.js';
 	import { loadBooks, type Books } from '#lib/vouchers/books.js';
 	import { parseSearch } from '#lib/vouchers/search.js';
 	import type { PageProps } from './$types';
@@ -156,7 +155,7 @@ The vouchers, the latest first, a page at a time.
 <div class="mx-auto flex max-w-6xl flex-col gap-4">
 	<div class="flex flex-wrap items-center justify-between gap-2">
 		<h1 class="text-xl font-semibold">{v.title}</h1>
-		{#if session.can('vouchers.write')}
+		{#if company.can('vouchers.write')}
 			<Button href={resolve('/c/[company]/vouchers/new', { company: params.company })}>
 				<PlusIcon aria-hidden="true" />
 				{v.newTitle}

@@ -240,6 +240,7 @@ struct Context
     std::string company;             /* The path up to the company. */
     std::string etag;                /* From If-Match. */
     const Config& config;
+    const Identity& identity;        /* Who asks. */
 };
 
 using Made = std::expected<Prepared::Work, Response>;
@@ -417,15 +418,28 @@ const std::array<Route, 46> routes_table {{
 
     {"GET", "/companies", "listCompanies", Permission::CompanyRead, false, false,
      false,
-     [] (const Context&) -> Made
+     [] (const Context& context) -> Made
      {
-         return [] (gcse::Company& company)
+         /* The one company of this book host, as the caller reaches it:
+          * with the role they have here and what it lets them do. Behind
+          * the gateway the list is the gateway's, of several. */
+         return [role = context.identity.role] (gcse::Company& company)
          {
              auto info {company.info ()};
              if (!info)
                  return problem (info.error ());
+             json::object item {{"id", info->id},
+                                {"name", info->name},
+                                {"state", "ready"},
+                                {"role", role_name (role)}};
+             if (!info->organisation_number.empty ())
+                 item["organisation_number"] = info->organisation_number;
+             json::array permissions;
+             for (const auto& name : permission_names (role))
+                 permissions.emplace_back (name);
+             item["permissions"] = std::move (permissions);
              return json_response (
-                 200, json::object {{"items", json::array {to_json (*info)}}});
+                 200, json::object {{"items", json::array {std::move (item)}}});
          };
      }},
     {"GET", "/companies/{company}", "getCompany", Permission::CompanyRead, false,
@@ -1149,22 +1163,14 @@ login_name (Login login)
 json::object
 session_json (const Identity& identity, const std::string& csrf)
 {
-    json::array permissions;
-    for (auto permission :
-         {Permission::CompanyRead, Permission::CompanyWrite,
-          Permission::AccountsRead, Permission::AccountsWrite,
-          Permission::VouchersRead, Permission::VouchersWrite,
-          Permission::TemplatesWrite,
-          Permission::PostingLock, Permission::PostingCorrect,
-          Permission::FiscalYearsRead, Permission::FiscalYearsWrite,
-          Permission::HistoryRead, Permission::BooksVerify,
-          Permission::ReportsRead, Permission::EventsRead})
-        if (role_has (identity.role, permission))
-            permissions.emplace_back (permission_name (permission));
+    /* What the caller may do in the company is said with the company
+     * (listCompanies). What is said here is what belongs to no company,
+     * and a book host has nothing of that: users and companies are the
+     * gateway's. */
     json::object session {{"user", identity.user},
-                          {"role", role_name (identity.role)},
+                          {"display_name", identity.user},
                           {"login", login_name (identity.login)},
-                          {"permissions", std::move (permissions)}};
+                          {"permissions", json::array {}}};
     if (!csrf.empty ())
         session["csrf_token"] = csrf;
     return session;
@@ -1388,6 +1394,11 @@ App::prepare (const Request& request) const
             if (!wanted)
                 return immediately (problem (wanted.error (), request_id),
                                     request_id, head);
+            /* Users and their passwords are the gateway's. */
+            if (wanted->code.empty ())
+                return fail (404, "session.unavailable",
+                             "This book host signs a browser in with a one-time "
+                             "code, not with a password.");
             auto session {m_sessions.redeem (wanted->code)};
             if (!session)
                 return fail (401, "session.code-invalid",
@@ -1404,7 +1415,8 @@ App::prepare (const Request& request) const
                     {"name", "GnuCash SE"},
                     {"version", GCSE_VERSION},
                     {"license", "AGPL-3.0-or-later"},
-                    {"source", m_config.source_url}}),
+                    {"source", m_config.source_url},
+                    {"sign_in", browsers ? json::array {"code"} : json::array {}}}),
                 request_id, head);
         std::ifstream file {m_config.openapi_file, std::ios::binary};
         if (!file)
@@ -1591,8 +1603,8 @@ App::prepare (const Request& request) const
         return prepared;
     }
 
-    Context context {request, params,
-                     api_root + "/companies/" + company, etag, m_config};
+    Context context {request, params, api_root + "/companies/" + company, etag,
+                     m_config, prepared.identity};
     auto made {route->handler (context)};
     if (!made)
     {
