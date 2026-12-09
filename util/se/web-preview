@@ -1,42 +1,42 @@
 #!/bin/sh
-# Visa webbklienten för granskning på den här maskinens 127.0.0.1, på en fast
-# port, med provdata som ligger kvar mellan körningarna.
+# Show the web client for review on this machine's 127.0.0.1, on a fixed
+# port, with example data that is kept between runs.
 #
-#   util/se/web-preview start      gatewayen med två användare och två företag
-#                                  (i förgrunden; Ctrl-C stoppar)
-#   util/se/web-preview links      nya länkar för användarna att välja lösenord med
-#   util/se/web-preview stop       stoppa det som kör
+#   util/se/web-preview start      the gateway with two users and two companies
+#                                  (in the foreground; Ctrl-C stops it)
+#   util/se/web-preview links      new links for the users to choose a password with
+#   util/se/web-preview stop       stop what is running
 #
-#   util/se/web-preview book-host  i stället: en ensam bokvärd med ett företag
-#   util/se/web-preview url        adress som loggar in en webbläsare hos den
+#   util/se/web-preview book-host  instead: a book host on its own, with one company
+#   util/se/web-preview url        an address that signs a browser in there
 #
-# Genom gatewayen (start) loggar man in med användarnamn och lösenord. Första
-# gången skrivs en länk ut för var och en av användarna anna (administratör
-# för organisationen och för båda företagen) och bodil (läsare i det ena
-# företaget, redovisare i det andra); den som öppnar länken väljer lösenordet.
-# "links" ger nya länkar när som helst. Provdata ligger i
-# .build/gw-preview/. Finns det redan ett provföretag från den
-# ensamma bokvärden (.build/web-preview/) tas en kopia av det in som det
-# första företaget.
+# Through the gateway (start) one signs in with a user name and a password.
+# The first time a link is printed for each of the users anna (administrator
+# of the organisation and of both companies) and bodil (reader in one of the
+# companies, accountant in the other); whoever opens the link chooses the
+# password. "links" gives new links at any time. The example data is in
+# .build/gw-preview/. If there is an example company from the book host on
+# its own already (.build/web-preview/), a copy of it is taken in as the
+# first company.
 #
-# Allt lyssnar bara på 127.0.0.1. Från en annan dator nås det genom en
-# SSH-tunnel med SAMMA portnummer i båda ändar (servern svarar bara på sin
-# egen adress):
+# Everything listens on 127.0.0.1 only. From another computer it is reached
+# through an SSH tunnel with the SAME port number at both ends (the server
+# answers to its own address only):
 #
-#   ssh -L 8743:127.0.0.1:8743 ANVÄNDARE@SERVERN
+#   ssh -L 8743:127.0.0.1:8743 USER@THE-SERVER
 #
-# Hos den ensamma bokvärden (book-host) öppnas i stället adressen som "url"
-# skriver ut; den innehåller en engångskod som gäller i fem minuter.
-# Provsidan http://127.0.0.1:8743/dev/components kräver ingen inloggning.
+# With the book host on its own (book-host), open the address that "url"
+# prints instead; it has a one-time code in it that is good for five minutes.
+# The showcase page http://127.0.0.1:8743/dev/components needs no sign-in.
 #
-# Före start: bygg servern (docs/build-environment.md) och klienten
-# ((cd se/web && npm ci && npm run build)).
+# Before starting: build the server (docs/build-environment.md) and the
+# client ((cd se/web && npm ci && npm run build)).
 #
-# Miljövariabler:
-#   WEB_PREVIEW_PORT   porten (standard: 8743)
-#   WEB_PREVIEW_CHART  kontoplansmall för ett nytt provföretag (standard:
-#                      bas-2026-ab-k2; "-" ger en tom kontoplan)
-#   FUTURE_BUILD      byggkatalog under .build/ (standard: future)
+# Environment variables:
+#   WEB_PREVIEW_PORT   the port (default: 8743)
+#   WEB_PREVIEW_CHART  the chart template of a new example company (default:
+#                      bas-2026-ab-k2; "-" gives an empty chart of accounts)
+#   FUTURE_BUILD      the build directory under .build/ (default: future)
 set -eu
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -44,8 +44,8 @@ src=$(CDPATH= cd -- "$here/../.." && pwd)
 port=${WEB_PREVIEW_PORT:-8743}
 build="$src/.build/${FUTURE_BUILD:-future}"
 data="$src/.build/web-preview"
-# Kort namn: sökvägen till bokvärdarnas socketar under den får högst
-# hundra tecken.
+# A short name: the path to the sockets of the book hosts below it may be at
+# most a hundred characters.
 gateway="$src/.build/gw-preview"
 name=gcse-web-preview
 chart=${WEB_PREVIEW_CHART:-bas-2026-ab-k2}
@@ -53,21 +53,21 @@ image=${WEB_IMAGE:-localhost/gnucash-future-web:ubuntu26.04}
 
 built() {
     [ -x "$build/bin/gcse-server" ] ||
-        { echo "web-preview: $build/bin/gcse-server finns inte; bygg servern först" >&2; exit 1; }
+        { echo "web-preview: $build/bin/gcse-server is not there; build the server first" >&2; exit 1; }
     [ -f "$src/se/web/build/index.html" ] ||
-        { echo "web-preview: se/web/build finns inte; kör npm run build i se/web först" >&2; exit 1; }
+        { echo "web-preview: se/web/build is not there; run npm run build in se/web first" >&2; exit 1; }
 }
 
 case "${1:-start}" in
 start)
     built
     [ -x "$build/bin/gcse-gateway" ] ||
-        { echo "web-preview: $build/bin/gcse-gateway finns inte; bygg med -DGCSE_REQUIRE_GATEWAY=ON" >&2; exit 1; }
+        { echo "web-preview: $build/bin/gcse-gateway is not there; build with -DGCSE_REQUIRE_GATEWAY=ON" >&2; exit 1; }
     mkdir -p "$gateway"
-    echo "web-preview: http://127.0.0.1:$port/ (provsidan: /dev/components)"
-    # Värdens nätverk: med rotlös podman nås annars inte en tjänst som bara
-    # lyssnar på containerns 127.0.0.1. I containern är root den enda
-    # användaren, och gatewayen får veta att det är avsett.
+    echo "web-preview: http://127.0.0.1:$port/ (the showcase page: /dev/components)"
+    # The host's network: with rootless podman a service that listens on the
+    # container's 127.0.0.1 only is not reached otherwise. In the container
+    # root is the only user, and the gateway is told that this is meant.
     exec podman run --rm --replace --name "$name" --network=host \
         --cpus 2 -v "$src:$src" -w "$src/se/web" \
         -e GNC_UNINSTALLED=YES -e GNC_BUILDDIR="$build" \
@@ -85,18 +85,19 @@ start)
                     "listen = 127.0.0.1:$port" \
                     "server-binary = $build/bin/gcse-server" \
                     "web-root = $PWD/build" > "$gateway/gateway.conf"
-                # Byggkatalogen kan ha en ärvd åtkomstlista som går före
-                # umask; gatewayen läser bara en fil som är dess egen.
+                # The build directory may have an inherited access list that
+                # goes before the umask; the gateway reads only a file that
+                # is its own.
                 chmod 600 "$gateway/gateway.conf"
                 run init --organisation "Provbyrån AB" > /dev/null
-                echo "web-preview: användarna väljer lösenord med var sin länk:"
+                echo "web-preview: the users choose their passwords with a link each:"
                 run user add anna --display-name "Anna Andersson" --admin
                 run user add bodil --display-name "Bodil Bengtsson"
                 if [ -f "$old/book.gnucash" ]; then
-                    # En kopia av den ensamma bokvärdens provföretag. Den
-                    # bokvärden kan ha lämnat ett lås efter sig; gatewayen
-                    # bryter bara sina egna, så kopian öppnas och stängs
-                    # först av en bokvärd som får bryta det.
+                    # A copy of the example company of the book host on its
+                    # own. That book host may have left a lock behind; the
+                    # gateway breaks only its own, so the copy is first
+                    # opened and closed by a book host that may break it.
                     cp "$old/book.gnucash" "$gateway/import.gnucash"
                     GCSE_STORAGE_URI="sqlite3://$gateway/import.gnucash" \
                         "$build/bin/gcse-server" serve --listen 127.0.0.1:0 \
@@ -142,10 +143,10 @@ links)
 book-host)
     built
     mkdir -p "$data"
-    echo "web-preview: http://127.0.0.1:$port/ (provsidan: /dev/components)"
-    echo "web-preview: adress med inloggning: util/se/web-preview url"
-    # Värdens nätverk: med rotlös podman nås annars inte en tjänst som bara
-    # lyssnar på containerns 127.0.0.1.
+    echo "web-preview: http://127.0.0.1:$port/ (the showcase page: /dev/components)"
+    echo "web-preview: an address that signs in: util/se/web-preview url"
+    # The host's network: with rootless podman a service that listens on the
+    # container's 127.0.0.1 only is not reached otherwise.
     exec podman run --rm --replace --name "$name" --network=host \
         --cpus 2 -v "$src:$src" -w "$src/se/web" \
         -e GNC_UNINSTALLED=YES -e GNC_BUILDDIR="$build" \
@@ -172,7 +173,7 @@ stop)
     exec podman stop "$name"
     ;;
 *)
-    echo "web-preview: start, links, stop, book-host eller url" >&2
+    echo "web-preview: start, links, stop, book-host or url" >&2
     exit 2
     ;;
 esac

@@ -1,25 +1,27 @@
 #!/bin/sh
-# Mät motorn med en genererad bok mot XML, SQLite och PostgreSQL. Samma skript används vid
-# varje mätning (K0 i steg 1, K1 före fakturorna), så att siffrorna går att jämföra.
+# Measure the engine with books that are generated, in XML, SQLite and PostgreSQL. The same
+# script is used at every measurement (K0 in step 1, K1 before invoices), so that the figures
+# can be compared.
 #
-# Körs INNE i byggcontainern, från byggkatalogen, med en tillfällig PostgreSQL-server:
+# Run INSIDE the build container, from the build directory, with a temporary PostgreSQL
+# server:
 #
 #   cd .build/future
 #   ../../util/se/future-env ../../util/se/pg-env ../../util/se/bench-all full
 #
-# Storlekar:
-#   small   1 300 konton, 1 år, 2 000 verifikationer
-#   medium  1 300 konton, 5 år, 10 000 verifikationer (gränserna vid kontrollpunkten gäller här)
-#   full    1 300 konton, 5 år, 50 000 verifikationer (den stora boken)
+# Sizes:
+#   small   1,300 accounts, 1 year, 2,000 vouchers
+#   medium  1,300 accounts, 5 years, 10,000 vouchers (the limits of the checkpoint are for this)
+#   full    1,300 accounts, 5 years, 50,000 vouchers (the large books)
 #
-# Mät i ett optimerat bygge, som en server körs. Standardbygget i .build/future har ingen
-# byggtyp och därmed ingen optimering:
+# Measure in an optimised build, as a server is run. The usual build in .build/future has no
+# build type and so no optimisation:
 #   mkdir -p .build/release
 #   FUTURE_BUILD=release util/se/future-env cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo ../..
 #   FUTURE_BUILD=release util/se/future-env ninja -j4
 #   FUTURE_BUILD=release util/se/future-env ../../util/se/pg-env ../../util/se/bench-all medium
-# BENCH_OPS anger hur många gånger varje skrivning upprepas (standard 30).
-# BENCH_BACKENDS väljer lagring, t.ex. "sqlite3 postgres" (standard: alla tre).
+# BENCH_OPS says how many times each write is repeated (default 30).
+# BENCH_BACKENDS chooses the storage, e.g. "sqlite3 postgres" (default: all three).
 set -eu
 
 size=${1:-full}
@@ -27,13 +29,13 @@ case "$size" in
     small) gen="--accounts=1300 --years=1 --per-year=2000" ;;
     medium) gen="--accounts=1300 --years=5 --per-year=2000" ;;
     full)  gen="--accounts=1300 --years=5 --per-year=10000" ;;
-    *) echo "bench-all: okänd storlek $size (small, medium eller full)" >&2; exit 2 ;;
+    *) echo "bench-all: unknown size $size (small, medium or full)" >&2; exit 2 ;;
 esac
 ops=${BENCH_OPS:-30}
 backends=${BENCH_BACKENDS:-xml sqlite3 postgres}
 
-[ -x bin/gcse-bench ] || { echo "bench-all: bin/gcse-bench saknas; kör från byggkatalogen" >&2; exit 1; }
-echo "byggtyp: $(sed -n 's/^CMAKE_BUILD_TYPE:STRING=//p' CMakeCache.txt | sed 's/^$/(ingen: ooptimerat)/')"
+[ -x bin/gcse-bench ] || { echo "bench-all: bin/gcse-bench is missing; run from the build directory" >&2; exit 1; }
+echo "build type: $(sed -n 's/^CMAKE_BUILD_TYPE:STRING=//p' CMakeCache.txt | sed 's/^$/(none: not optimised)/')"
 echo
 export GNC_UNINSTALLED=YES GNC_BUILDDIR="$PWD"
 
@@ -44,26 +46,26 @@ for backend in $backends; do
     case "$backend" in
         xml|sqlite3) uri="$backend://$dir/book-$backend.gnucash" ;;
         postgres)
-            [ -n "${GCSE_PG_URL:-}" ] || { echo "bench-all: GCSE_PG_URL saknas; kör genom pg-env" >&2; exit 1; }
+            [ -n "${GCSE_PG_URL:-}" ] || { echo "bench-all: GCSE_PG_URL is not set; run through pg-env" >&2; exit 1; }
             uri="$GCSE_PG_URL/bench_$size"
-            # Motorn kan inte själv skapa databasen med libpq 14 eller senare: dess felhanterare
-            # känner inte igen det nya felmeddelandet för "databasen finns inte" (design 05).
+            # The engine cannot make the database itself with libpq 14 or later: its error
+            # handler does not know the new message for "the database does not exist" (design 05).
             psql -q -h 127.0.0.1 -U postgres -c "DROP DATABASE IF EXISTS bench_$size" \
                 -c "CREATE DATABASE bench_$size OWNER gnc" ;;
-        *) echo "bench-all: okänd lagring $backend" >&2; exit 2 ;;
+        *) echo "bench-all: unknown storage $backend" >&2; exit 2 ;;
     esac
     echo "## $backend, $size"
     echo
     # shellcheck disable=SC2086
     bin/gcse-bench generate "$uri" $gen
-    bin/gcse-bench measure "$uri" --ops="$ops" || echo "(measure slutade med fel)"
+    bin/gcse-bench measure "$uri" --ops="$ops" || echo "(measure ended with an error)"
     case "$backend" in
-        xml|sqlite3) echo "storlek på disk: $(du -h "$dir/book-$backend.gnucash" | cut -f1)" ;;
+        xml|sqlite3) echo "size on disk: $(du -h "$dir/book-$backend.gnucash" | cut -f1)" ;;
         postgres)
             psql -h 127.0.0.1 -U gnc -d "bench_$size" -At \
-                -c "select 'rader i slots: ' || count(*) from slots" \
-                -c "select 'varav SE-historiken i bokens KVP: ' || count(*) from slots where name like 'se-history:%'" \
-                -c "select 'databasens storlek: ' || pg_size_pretty(pg_database_size(current_database()))" ;;
+                -c "select 'rows in slots: ' || count(*) from slots" \
+                -c "select 'of which the SE history in the KVP of the books: ' || count(*) from slots where name like 'se-history:%'" \
+                -c "select 'size of the database: ' || pg_size_pretty(pg_database_size(current_database()))" ;;
     esac
     echo
 done

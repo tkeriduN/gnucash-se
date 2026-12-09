@@ -1,37 +1,39 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Isak Adamssvärd
-"""Mätningen för kontrollpunkt K1: användare som arbetar genom gatewayen.
+"""The measurement for checkpoint K1: users at work through the gateway.
 
-Körs INNE i byggcontainern, från en byggkatalog med optimerat bygge, med en
-tillfällig PostgreSQL-server (se util/se/bench-all om bygget):
+Run INSIDE the build container, from a build directory with an optimised
+build, with a temporary PostgreSQL server (see util/se/bench-all for the
+build):
 
   cd .build/release
   FUTURE_BUILD=release ../../util/se/future-env ../../util/se/pg-env \\
       ../../util/se/k1-measure [--sizes "medium full"] [--storages "postgres sqlite"]
                                [--seconds 120] [--density 0|5,10,20] [--out k1]
 
-För varje lagring skapas en gateway med tjugoen användare och ett företag
-per storlek (böckerna görs av gcse-bench, samma som i K0-mätningen):
+For each storage a gateway is made, with twenty-one users and a company for
+each size (the books are made by gcse-bench, the same as in the K0
+measurement):
 
-  medium  1 300 konton, 5 år, 10 000 verifikationer
-  full    1 300 konton, 5 år, 50 000 verifikationer
+  medium  1,300 accounts, 5 years, 10,000 vouchers
+  full    1,300 accounts, 5 years, 50,000 vouchers
 
-och mot varje företag körs tre scenarier med se/tools/gcse-load.py:
+and three scenarios are run against each company with se/tools/gcse-load.py:
 
-  S1  20 användare med i snitt 2 s paus (70 % läsningar, 20 % skrivningar,
-      8 % rapporter, 2 % bokföringsplan)
-  S3  som S1, medan någon kontrollerar bokföringen och bokför en månad
-  S2  20 användare utan paus
+  S1  20 users with a pause of 2 s on average (70% reads, 20% writes,
+      8% reports, 2% looks at what posting would post)
+  S3  as S1, while somebody has the books verified and a month posted
+  S2  20 users with no pause at all
 
-(S2 sist: det lägger till tusentals verifikationer.) Dessutom mäts tiden
-att läsa in varje företag vid start och bokvärdarnas minne före och efter.
-Med --density startas så många små företag (medium) i SQLite på en gång, och
-minnet summeras: företag per GB.
+(S2 last: it adds thousands of vouchers.) The time to load each company at
+start is measured as well, and the memory of the book hosts before and after.
+With --density that many small companies (medium) are started at once in
+SQLite, and their memory is summed: companies per GB.
 
-Resultatet skrivs som text på standard ut och som JSON i --out.
-Design: docs/design/11-gateway.md avsnitt 12, docs/design/05-server-architecture.md
-avsnitt 7.
+The result is written as text on standard out and as JSON in --out.
+Design: docs/design/11-gateway.md section 12, docs/design/05-server-architecture.md
+section 7.
 """
 
 import argparse
@@ -70,7 +72,7 @@ def free_port():
 
 
 class Gateway:
-    """En gateway i en egen katalog, med korta sökvägar (socketarna)."""
+    """A gateway in a directory of its own, with short paths (the sockets)."""
 
     def __init__(self, build, storage):
         self.build = build
@@ -86,7 +88,7 @@ class Gateway:
         lines = [f"data-dir = {self.directory}/data", f"public-url = {self.url}", f"listen = 127.0.0.1:{self.port}",
                  f"server-binary = {build}/bin/gcse-server"]
         if storage == "postgres":
-            # util/se/pg-env: rollen gnc med lösenordet gnc får skapa databaser.
+            # util/se/pg-env: the role gnc with the password gnc may make databases.
             lines += ["[postgres]", "host = 127.0.0.1", "user = gnc", "password = gnc"]
         with open(os.open(self.config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
             file.write("\n".join(lines) + "\n")
@@ -119,28 +121,28 @@ class Gateway:
             return json.load(response)
 
     def start(self):
-        """Starta och vänta tills alla företag är inlästa; sekunder det tog."""
+        """Start, and wait until every company is loaded; the seconds it took."""
         began = time.monotonic()
         with open(self.log, "a") as log:
             self.process = subprocess.Popen([f"{self.build}/bin/gcse-gateway", "serve"], env=self.env,
                                             stdout=subprocess.DEVNULL, stderr=log)
         while True:
             if self.process.poll() is not None:
-                raise RuntimeError(f"gatewayen slutade med {self.process.returncode}: {open(self.log).read()[-2000:]}")
+                raise RuntimeError(f"the gateway ended with {self.process.returncode}: {open(self.log).read()[-2000:]}")
             try:
                 companies = self.api("/companies")["items"]
                 if all(company["state"] == "ready" for company in companies):
                     return time.monotonic() - began
                 if any(company["state"] == "unavailable" for company in companies):
-                    raise RuntimeError(f"ett företag gick inte att öppna: {open(self.log).read()[-2000:]}")
+                    raise RuntimeError(f"a company could not be opened: {open(self.log).read()[-2000:]}")
             except OSError:
                 pass
             if time.monotonic() - began > 900:
-                raise RuntimeError("företagen blev inte inlästa på en kvart")
+                raise RuntimeError("the companies were not loaded within a quarter of an hour")
             time.sleep(0.2)
 
     def load_times(self):
-        """Millisekunder att läsa in varje företag, ur gatewayens logg."""
+        """The milliseconds it took to load each company, from the gateway's log."""
         times = {}
         with open(self.log) as log:
             for line in log:
@@ -153,7 +155,7 @@ class Gateway:
         return times
 
     def memory(self, company):
-        """Bokvärdens minne i MB: (Rss, Pss)."""
+        """The memory of the book host in MB: (Rss, Pss)."""
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             sock.connect(os.path.join(self.directory, "data", "run", company["directory"] + ".sock"))
@@ -180,7 +182,7 @@ class Gateway:
 
 
 def generate(build, uri, size):
-    """En bok av gcse-bench; raden som säger vad som gjordes."""
+    """Books made by gcse-bench; the line that says what was made."""
     env = {**os.environ, "GNC_UNINSTALLED": "YES", "GNC_BUILDDIR": build}
     out = run(f"{build}/bin/gcse-bench", "generate", uri, *SIZES[size], env=env)
     return " ".join(line.strip() for line in out.strip().splitlines()[-2:])
@@ -195,35 +197,35 @@ def scenarios(gateway, company, seconds, out, label):
                                "--keys", gateway.keys, "--users", str(USERS), "--seconds", str(seconds),
                                "--json", target, *options], text=True)
         if done.returncode != 0:
-            print(f"(gcse-load slutade med {done.returncode})")
+            print(f"(gcse-load ended with {done.returncode})")
         if os.path.exists(target):
             with open(target) as file:
                 results[name] = json.load(file)
-        print(f"\nbokvärdens minne efter {name}: {gateway.memory(company)[0]} MB (Rss)", flush=True)
+        print(f"\nmemory of the book host after {name}: {gateway.memory(company)[0]} MB (Rss)", flush=True)
     return results
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Mätningen för K1.")
+    parser = argparse.ArgumentParser(description="The measurement for K1.")
     parser.add_argument("--sizes", default="medium full")
     parser.add_argument("--storages", default="postgres sqlite")
     parser.add_argument("--seconds", type=float, default=120)
-    parser.add_argument("--density", default="0", help="t.ex. 5,10,20: så många företag (medium, SQLite) på en gång")
+    parser.add_argument("--density", default="0", help="e.g. 5,10,20: that many companies (medium, SQLite) at once")
     parser.add_argument("--out", default="k1")
     arguments = parser.parse_args()
     build = os.getcwd()
     if not os.path.exists(os.path.join(build, "bin", "gcse-gateway")):
-        print("k1-measure: bin/gcse-gateway saknas; kör från byggkatalogen", file=sys.stderr)
+        print("k1-measure: bin/gcse-gateway is missing; run from the build directory", file=sys.stderr)
         return 1
     os.makedirs(arguments.out, exist_ok=True)
     with open("CMakeCache.txt") as cache:
         kind = next((line.split("=", 1)[1].strip() for line in cache if line.startswith("CMAKE_BUILD_TYPE:")), "")
-    print(f"byggtyp: {kind or '(ingen: ooptimerat)'}, processorer i containern: {os.cpu_count()}")
+    print(f"build type: {kind or '(none: not optimised)'}, processors in the container: {os.cpu_count()}")
     whole = {"build": kind, "runs": {}}
 
     for storage in [one for one in arguments.storages.split() if one]:
         if storage == "postgres" and not os.environ.get("GCSE_PG_URL"):
-            print("k1-measure: GCSE_PG_URL saknas; kör genom pg-env", file=sys.stderr)
+            print("k1-measure: GCSE_PG_URL is not set; run through pg-env", file=sys.stderr)
             return 1
         gateway = Gateway(build, storage)
         try:
@@ -243,14 +245,14 @@ def main():
                     kept = os.path.join(arguments.out, f"book-{size}.gnucash")
                     shutil.copyfile(book, kept)
                     os.remove(book)
-                print(f"\n## {storage}, {size}: {said} (allt på {time.monotonic() - began:.0f} s)", flush=True)
+                print(f"\n## {storage}, {size}: {said} (all of it in {time.monotonic() - began:.0f} s)", flush=True)
             started = gateway.start()
             times = gateway.load_times()
-            print(f"\ngatewayen med {len(companies)} företag var igång efter {started:.1f} s")
+            print(f"\nthe gateway with {len(companies)} companies was running after {started:.1f} s")
             for size, company in companies.items():
                 rss, pss = gateway.memory(company)
                 load = times.get(company["id"])
-                print(f"{storage}, {size}: inläst på {load} ms, minne {rss} MB (Rss), {pss} MB (Pss)", flush=True)
+                print(f"{storage}, {size}: loaded in {load} ms, memory {rss} MB (Rss), {pss} MB (Pss)", flush=True)
                 whole["runs"][f"{storage}-{size}"] = {"load_ms": load, "rss_mb": rss, "pss_mb": pss}
             for size, company in companies.items():
                 label = f"{storage}-{size}"
@@ -262,7 +264,7 @@ def main():
 
     counts = [int(part) for part in arguments.density.split(",") if int(part) > 0]
     if counts:
-        print("\n## Företag per GB (medium, SQLite)\n", flush=True)
+        print("\n## Companies per GB (medium, SQLite)\n", flush=True)
         gateway = Gateway(build, "sqlite")
         try:
             adopted = []
@@ -278,8 +280,8 @@ def main():
                 rss, pss = sum(one[0] for one in memory), sum(one[1] for one in memory)
                 with open(f"/proc/{gateway.process.pid}/smaps_rollup") as rollup:
                     own = next(int(line.split()[1]) / 1024 for line in rollup if line.startswith("Rss:"))
-                print(f"{count} företag: igång efter {started:.1f} s, bokvärdarna {rss} MB (Rss), {pss} MB (Pss), "
-                      f"gatewayen {own:.0f} MB; {1024 * count / pss:.1f} företag per GB", flush=True)
+                print(f"{count} companies: running after {started:.1f} s, the book hosts {rss} MB (Rss), {pss} MB (Pss), "
+                      f"the gateway {own:.0f} MB; {1024 * count / pss:.1f} companies per GB", flush=True)
                 whole["density"][count] = {"started_s": round(started, 1), "rss_mb": rss, "pss_mb": pss,
                                            "gateway_mb": round(own), "per_gb": round(1024 * count / pss, 1)}
                 gateway.stop()

@@ -1,30 +1,30 @@
 #!/bin/sh
-# Kör ett kommando med en tillfällig PostgreSQL-server igång. Avsett att köras INNE i
-# byggcontainern (imagen har PostgreSQL och libdbd-pgsql):
+# Run a command with a temporary PostgreSQL server running. Meant to be run INSIDE the build
+# container (the image has PostgreSQL and libdbd-pgsql):
 #
 #   util/se/future-env ../../util/se/pg-env ctest -R test-backend-dbi --output-on-failure
 #   util/se/future-env ../../util/se/pg-env bin/gcse-bench generate "$GCSE_PG_URL/bench"
 #
-# Servern får en ny, tom datakatalog i containerns /tmp, lyssnar bara på 127.0.0.1 och
-# försvinner med containern. Inloggningen är öppen ("trust") för allt på 127.0.0.1, så
-# användarnamnet och lösenordet nedan är inga hemligheter: de finns bara för att motorns
-# databas-URI kräver dem.
+# The server gets a new, empty data directory in the container's /tmp, listens on 127.0.0.1
+# only and is gone with the container. Logging in is open ("trust") to everything on
+# 127.0.0.1, so the user name and the password below are no secrets: they are there only
+# because the engine's database URI asks for them.
 #
-# Variabler som kommandot får:
-#   GCSE_PG_URL     postgres://gnc:gnc@127.0.0.1   (lägg till /databasnamn)
-#   TEST_PGSQL_URL  en färdig, tom databas för upstreams test-backend-dbi
+# Variables that the command is given:
+#   GCSE_PG_URL     postgres://gnc:gnc@127.0.0.1   (add /the-name-of-a-database)
+#   TEST_PGSQL_URL  an empty database, ready for upstream's test-backend-dbi
 #
-# Miljövariabler in:
-#   PG_FSYNC        "off" stänger av fsync (snabbare, men mäter inte varaktig skrivning)
-#   PG_OPTIONS      fler serverinställningar, t.ex. "-c log_statement=all -c log_duration=on"
-#                   (loggen ligger i $PG_ENV_LOG medan kommandot kör)
+# Environment variables in:
+#   PG_FSYNC        "off" turns fsync off (faster, but durable writes are then not measured)
+#   PG_OPTIONS      more settings for the server, e.g. "-c log_statement=all -c log_duration=on"
+#                   (the log is in $PG_ENV_LOG while the command runs)
 set -eu
 
-[ $# -gt 0 ] || { echo "pg-env: inget kommando angivet" >&2; exit 2; }
+[ $# -gt 0 ] || { echo "pg-env: no command was given" >&2; exit 2; }
 
 pgbin=$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -n 1)
 [ -n "$pgbin" ] && [ -x "$pgbin/initdb" ] ||
-    { echo "pg-env: hittar ingen PostgreSQL (körs skriptet i byggcontainern?)" >&2; exit 1; }
+    { echo "pg-env: no PostgreSQL found (is the script run in the build container?)" >&2; exit 1; }
 
 data=$(mktemp -d /tmp/pg-env.XXXXXX)
 chown postgres "$data"
