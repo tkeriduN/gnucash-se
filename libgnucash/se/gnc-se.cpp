@@ -1364,6 +1364,63 @@ note_unposted (Transaction* trans, bool destroying, bool creating)
     }
 }
 
+/* What the guard has let through since it was last asked for. Nothing is
+ * kept until somebody has asked once, and what is kept is only to be
+ * trusted for as long as the register of unposted transactions is: the
+ * same things pass the guard by. */
+namespace
+{
+struct TouchedList
+{
+    unsigned generation;
+    std::vector<GncGUID> transactions;
+};
+}
+
+static const char* TOUCHED_KEY = "gnc-se-touched";
+/* More than this and the one who asks is told to start over instead. */
+static const size_t TOUCHED_MOST = 1000000;
+
+static void
+note_touched (const Transaction* trans)
+{
+    auto list {static_cast<TouchedList*> (
+        qof_book_get_data (xaccTransGetBook (trans), TOUCHED_KEY))};
+    if (!list || list->generation != register_generation)
+        return;
+    if (list->transactions.size () >= TOUCHED_MOST)
+    {
+        list->generation = 0; /* No generation: the next one gets "all". */
+        list->transactions.clear ();
+        list->transactions.shrink_to_fit ();
+        return;
+    }
+    list->transactions.push_back (*xaccTransGetGUID (trans));
+}
+
+GncSeTouched
+gnc_se_take_touched (QofBook* book)
+{
+    g_return_val_if_fail (book, (GncSeTouched {true, {}}));
+    auto list {static_cast<TouchedList*> (qof_book_get_data (book, TOUCHED_KEY))};
+    if (!list)
+    {
+        list = new TouchedList {0, {}};
+        qof_book_set_data_fin (book, TOUCHED_KEY, list,
+                               [] (QofBook*, gpointer, gpointer data)
+                               { delete static_cast<TouchedList*> (data); });
+    }
+    if (list->generation != register_generation)
+    {
+        list->generation = register_generation;
+        list->transactions.clear ();
+        return {true, {}};
+    }
+    GncSeTouched result {false, {}};
+    result.transactions.swap (list->transactions);
+    return result;
+}
+
 static std::string last_rejection;
 
 const std::string&
@@ -1410,6 +1467,7 @@ commit_guard (Transaction* trans, const Transaction* orig)
             content (trans, true) != content (orig, false))
             return reject (trans, _("A posted transaction cannot be changed. "
                                     "Correct it with a correcting entry."));
+        note_touched (trans);
         last_rejection.clear ();
         return TRUE;
     }
@@ -1419,6 +1477,7 @@ commit_guard (Transaction* trans, const Transaction* orig)
         if (!lock_in_progress)
             return reject (trans, _("Transactions are posted by locking a "
                                     "period."));
+        note_touched (trans);
         return TRUE;
     }
 
@@ -1442,6 +1501,7 @@ commit_guard (Transaction* trans, const Transaction* orig)
             return reject (trans, _("The date is in a locked period."));
     }
     note_unposted (trans, destroying, creating);
+    note_touched (trans);
     last_rejection.clear ();
     return TRUE;
 }

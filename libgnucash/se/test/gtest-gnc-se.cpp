@@ -1798,6 +1798,81 @@ TEST_F (SeTest, the_register_of_unposted_transactions_keeps_up)
     EXPECT_TRUE (gnc_se_verify (m_book).empty ());
 }
 
+/* What is kept beside the book is told of every transaction that is
+ * saved, whatever was done to it. */
+TEST_F (SeTest, what_is_saved_is_noted_for_the_one_who_asks)
+{
+    auto has {[] (const GncSeTouched& touched, const GncGUID& guid)
+              {
+                  return std::any_of (touched.transactions.begin (),
+                                      touched.transactions.end (),
+                                      [&guid] (const GncGUID& noted)
+                                      { return guid_equal (&noted, &guid); });
+              }};
+
+    /* The first time, and nothing is known: everything may be new. */
+    add_january ();
+    auto touched {gnc_se_take_touched (m_book)};
+    EXPECT_TRUE (touched.all);
+    EXPECT_TRUE (touched.transactions.empty ());
+    touched = gnc_se_take_touched (m_book);
+    EXPECT_FALSE (touched.all);
+    EXPECT_TRUE (touched.transactions.empty ());
+
+    /* A new one and a changed one; what is given out is given out once. */
+    auto added {add (date (2025, 1, 25), 4000, "Added", 40000, m_bank, m_sales)};
+    xaccTransBeginEdit (m_second);
+    xaccTransSetDescription (m_second, "Changed");
+    xaccTransCommitEdit (m_second);
+    touched = gnc_se_take_touched (m_book);
+    EXPECT_FALSE (touched.all);
+    EXPECT_TRUE (has (touched, *xaccTransGetGUID (added)));
+    EXPECT_TRUE (has (touched, *xaccTransGetGUID (m_second)));
+    EXPECT_FALSE (has (touched, *xaccTransGetGUID (m_first)));
+    EXPECT_TRUE (gnc_se_take_touched (m_book).transactions.empty ());
+
+    /* A deleted one is noted, though it is gone. */
+    auto gone {*xaccTransGetGUID (added)};
+    xaccTransBeginEdit (added);
+    xaccTransDestroy (added);
+    xaccTransCommitEdit (added);
+    touched = gnc_se_take_touched (m_book);
+    EXPECT_TRUE (has (touched, gone));
+    EXPECT_EQ (xaccTransLookup (&gone, m_book), nullptr);
+
+    /* Posting notes every transaction that it posts. */
+    ASSERT_EQ (lock (date (2025, 1, 31)).locked, 3);
+    touched = gnc_se_take_touched (m_book);
+    EXPECT_FALSE (touched.all);
+    for (auto trans : {m_first, m_second, m_third})
+        EXPECT_TRUE (has (touched, *xaccTransGetGUID (trans)));
+
+    /* A correction notes the entry that corrects, the copy to put right
+     * and the posted original, which gets its reference to them. */
+    auto result {gnc_se_correct (m_first, date (2025, 2, 10), "IA",
+                                 "Wrong amount", true)};
+    ASSERT_TRUE (result.ok) << result.error;
+    ASSERT_NE (result.replacement, nullptr);
+    touched = gnc_se_take_touched (m_book);
+    EXPECT_TRUE (has (touched, *xaccTransGetGUID (result.correction)));
+    EXPECT_TRUE (has (touched, *xaccTransGetGUID (result.replacement)));
+    EXPECT_TRUE (has (touched, *xaccTransGetGUID (m_first)));
+
+    /* A change that the guard refuses is not noted. */
+    xaccTransBeginEdit (m_second);
+    xaccTransSetDescription (m_second, "Not allowed");
+    xaccTransCommitEdit (m_second);
+    EXPECT_FALSE (has (gnc_se_take_touched (m_book),
+                       *xaccTransGetGUID (m_second)));
+
+    /* When the guard has been away, anything may have happened. */
+    gnc_se_shutdown ();
+    gnc_se_init ();
+    touched = gnc_se_take_touched (m_book);
+    EXPECT_TRUE (touched.all);
+    EXPECT_FALSE (gnc_se_take_touched (m_book).all);
+}
+
 /* Design 06: whoever is acting signs what has no signature of its own. */
 TEST_F (SeTest, the_actor_signs_entries_without_a_signature)
 {

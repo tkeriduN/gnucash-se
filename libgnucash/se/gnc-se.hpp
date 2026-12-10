@@ -537,6 +537,29 @@ bool gnc_se_book_remove_template (QofBook* book, const std::string& id);
  *  when it was first saved in GnuCash SE, or 0 if it has none. */
 int64_t gnc_se_trans_get_seq (const Transaction* trans);
 
+/** @name What has been saved since it was last asked for
+ *
+ * For one who keeps something beside the book that follows from its
+ * transactions (a register in memory) and has to bring it up to date.
+ * Every transaction that the guard lets through is noted, whoever saved
+ * it and whatever was changed: new, changed, posted, corrected and
+ * deleted ones. A transaction may be noted more than once, and one that
+ * is noted may be gone.
+ @{ */
+struct GncSeTouched
+{
+    /** Anything may have been changed: this is the first time it is
+     *  asked for, or the book has been read from its storage or the guard
+     *  has been away since the last time. @a transactions is then empty. */
+    bool all;
+    std::vector<GncGUID> transactions;
+};
+
+/** What has been saved in the book since this was last called. One
+ *  caller per book: what is given out is given out once. */
+GncSeTouched gnc_se_take_touched (QofBook* book);
+/** @} */
+
 /** @name The voucher that carries the year's result
  *
  * At the end of a fiscal year its result is carried from the income
