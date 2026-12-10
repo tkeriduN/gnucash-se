@@ -10,7 +10,7 @@
  *  What is refused here is refused for the book host and the gateway
  *  alike: a body with two lengths, a second request sent before the
  *  first is answered, a header that may be given once given twice,
- *  more than the limits take. Design: docs/design/08-bokvard-och-api.md,
+ *  more than the limits take. Design: docs/design/08-book-host-and-api.md,
  *  section 4, and docs/design/11-gateway.md, section 7.
  */
 

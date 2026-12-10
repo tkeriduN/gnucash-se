@@ -1,30 +1,32 @@
 #!/bin/sh
-# Kör ett kommando i webbmiljön för GnuCash SE: byggimagen med Node och
-# Playwrights Chromium. Arbetskatalogen är se/web.
+# Run a command in the web environment of GnuCash SE: the build image with
+# Node and Playwright's Chromium. The working directory is se/web.
 #
 #   util/se/web-env npm run check
 #   util/se/web-env npm run test:e2e
-#   util/se/web-env                  (utan argument: interaktivt skal)
+#   util/se/web-env                  (without arguments: an interactive shell)
 #
-# Samma container kan köra gcse-server ur byggkatalogen (.build/future om
-# inget annat anges) och webbläsartesterna mot den: GNC_UNINSTALLED och
-# GNC_BUILDDIR är satta, och GCSE_SERVER_BIN, GCSE_CLI_BIN och GCSE_GATEWAY_BIN pekar ut
-# programmen. (GCSE_SERVER är upptaget: där läser gcse serverns adress.)
+# The same container can run gcse-server from the build directory
+# (.build/future unless told otherwise) and the browser tests against it:
+# GNC_UNINSTALLED and GNC_BUILDDIR are set, and GCSE_SERVER_BIN, GCSE_CLI_BIN
+# and GCSE_GATEWAY_BIN name the programs. (GCSE_SERVER is taken: that is where
+# gcse reads the address of the server.)
 #
-# Beroendena installeras på värden, som har nätverk och samma Node:
+# The dependencies are installed on the host, which has a network and the
+# same Node:
 #   (cd se/web && npm ci)
-# Containern har inget nätverk utåt om inte WEB_NET=1 är satt.
+# The container has no network outwards unless WEB_NET=1 is set.
 #
-# Image byggs en gång, efter byggimagen:
+# The image is built once, after the build image:
 #   podman build -t localhost/gnucash-future-web:ubuntu26.04 util/se/containers/future-web
 #
-# Miljövariabler:
-#   GNUCASH_SRC   källträd (standard: repots rot)
-#   WEB_IMAGE     image (standard: localhost/gnucash-future-web:ubuntu26.04)
-#   FUTURE_BUILD  byggkatalog under källträdets .build/ (standard: future)
-#   WEB_NET       sätt till 1 för nätverk i containern, eller till host för
-#                 värdens nätverk (det web-preview använder)
-#   FUTURE_CPUS   antal processorer containern får använda (standard: 4)
+# Environment variables:
+#   GNUCASH_SRC   the source tree (default: the root of the repository)
+#   WEB_IMAGE     the image (default: localhost/gnucash-future-web:ubuntu26.04)
+#   FUTURE_BUILD  the build directory under the source tree's .build/ (default: future)
+#   WEB_NET       set to 1 for a network in the container, or to host for
+#                 the host's network (which web-preview uses)
+#   FUTURE_CPUS   how many processors the container may use (default: 4)
 set -eu
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -33,7 +35,7 @@ image=${WEB_IMAGE:-localhost/gnucash-future-web:ubuntu26.04}
 build="$src/.build/${FUTURE_BUILD:-future}"
 
 [ -f "$src/se/web/package.json" ] ||
-    { echo "web-env: hittar ingen webbklient i $src/se/web" >&2; exit 1; }
+    { echo "web-env: no web client found in $src/se/web" >&2; exit 1; }
 
 case "${WEB_NET:-0}" in
     0)    net="--network=none" ;;
@@ -46,7 +48,7 @@ tty=""
 
 [ $# -gt 0 ] || set -- bash
 
-# Chromium behöver mer delat minne än containerns standard.
+# Chromium needs more shared memory than the container's default.
 # shellcheck disable=SC2086
 exec nice -n 19 podman run --rm $tty $net \
     --cpus "${FUTURE_CPUS:-4}" \

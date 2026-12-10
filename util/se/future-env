@@ -1,26 +1,28 @@
 #!/bin/sh
-# Kör ett kommando i byggcontainern för GnuCash SE på grenen `future` (blivande 6.0).
+# Run a command in the build container of GnuCash SE, on the branch `future` (what will be
+# GnuCash 6.0).
 #
 #   util/se/future-env cmake --version
 #   util/se/future-env ninja -j4
-#   util/se/future-env            (utan argument: interaktivt skal)
+#   util/se/future-env            (without arguments: an interactive shell)
 #
-# Källträdet är det här repot. Det monteras på samma absoluta sökväg som på värden, så att
-# sökvägar i byggkatalogen och eventuella git-worktrees stämmer. Arbetskatalogen är
-# byggkatalogen (.build/future om inget annat anges). Root i containern motsvarar den egna
-# användaren på värden (rotlös podman), så byggfilerna ägs av den.
+# The source tree is this repository. It is mounted at the same absolute path as on the host,
+# so that paths in the build directory, and in any git worktrees, hold. The working directory
+# is the build directory (.build/future unless told otherwise). Root in the container is the
+# user's own account on the host (rootless podman), so the files that are built belong to it.
 #
-# Image byggs en gång med:
+# The image is built once, with:
 #   podman build -t localhost/gnucash-future:ubuntu26.04 util/se/containers/future-ubuntu2604
 #
-# Miljövariabler:
-#   GNUCASH_SRC   källträd (standard: repots rot, två nivåer upp från det här skriptet)
-#   FUTURE_IMAGE  image (standard: localhost/gnucash-future:ubuntu26.04)
-#   FUTURE_BUILD  byggkatalog under källträdets .build/ (standard: future). Används för ett
-#                 andra bygge vid sidan av det vanliga, t.ex. FUTURE_BUILD=gtk för hela GnuCash
-#   FUTURE_NET    sätt till 1 för nätverk i containern (standard: inget nätverk)
-#   FUTURE_CPUS   antal processorer containern får använda (standard: 4)
-#   TZ            tidszon i containern (standard: imagens, America/Los_Angeles som upstreams CI)
+# Environment variables:
+#   GNUCASH_SRC   the source tree (default: the root of the repository, two levels up from here)
+#   FUTURE_IMAGE  the image (default: localhost/gnucash-future:ubuntu26.04)
+#   FUTURE_BUILD  the build directory under the source tree's .build/ (default: future). For a
+#                 second build beside the usual one, e.g. FUTURE_BUILD=gtk for all of GnuCash
+#   FUTURE_NET    set to 1 for a network in the container (default: none)
+#   FUTURE_CPUS   how many processors the container may use (default: 4)
+#   TZ            the time zone in the container (default: the image's, America/Los_Angeles as
+#                 in upstream's CI)
 set -eu
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -29,7 +31,7 @@ image=${FUTURE_IMAGE:-localhost/gnucash-future:ubuntu26.04}
 build="$src/.build/${FUTURE_BUILD:-future}"
 
 [ -f "$src/CMakeLists.txt" ] && [ -e "$src/.git" ] ||
-    { echo "future-env: hittar inget GnuCash-källträd i $src" >&2; exit 1; }
+    { echo "future-env: no GnuCash source tree found in $src" >&2; exit 1; }
 mkdir -p "$build"
 
 net="--network=none"

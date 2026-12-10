@@ -7,7 +7,7 @@
 
 The server is tested against the description; this checks the description
 itself: that every reference leads somewhere, that every schema is a valid
-JSON Schema, and the rules that docs/design/08-bokvard-och-api.md sets for
+JSON Schema, and the rules that docs/design/08-book-host-and-api.md sets for
 it. Exits with 77 (skipped) where PyYAML or jsonschema is missing, unless
 GCSE_REQUIRE_CONTRACT is set.
 """

@@ -5,7 +5,7 @@
  *  @brief The book host's threads: connections on a network thread, the
  *  company's work on the thread that calls run(). The transport itself
  *  is the one in se/common, shared with the gateway.
- *  Design: docs/design/08-bokvard-och-api.md, section 4.
+ *  Design: docs/design/08-book-host-and-api.md, section 4.
  */
 
 #ifndef GCSE_SERVER_HPP

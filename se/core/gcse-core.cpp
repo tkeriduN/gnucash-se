@@ -3,7 +3,7 @@
 
 /** @file gcse-core.cpp
  *  @brief The command layer on top of the GnuCash engine and GnuCash
- *  SE's module in it. Design: docs/design/07-kommandolager.md.
+ *  SE's module in it. Design: docs/design/07-command-layer.md.
  */
 
 #include <config.h>

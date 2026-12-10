@@ -3,7 +3,7 @@
 
 /** @file static.hpp
  *  @brief The files of the web client, read into memory once and served
- *  from there. Design: docs/design/09-webbklient.md, section 3.1.
+ *  from there. Design: docs/design/09-web-client.md, section 3.1.
  */
 
 #ifndef GCSE_STATIC_HPP

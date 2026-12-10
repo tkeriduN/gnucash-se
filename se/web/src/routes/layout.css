@@ -4,7 +4,7 @@
  *
  * The design tokens of GnuCash SE and the base styles. The components
  * under src/lib/components/ui come from shadcn-svelte (MIT) and read these
- * tokens. Design: docs/design/09-webbklient.md, section 5.
+ * tokens. Design: docs/design/09-web-client.md, section 5.
  */
 
 @import 'tailwindcss';

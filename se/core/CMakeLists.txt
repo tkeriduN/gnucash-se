@@ -3,7 +3,7 @@
 #
 # gcse-core: the command layer. The only code that calls the accounting
 # engine; everything above it sees gcse-core.hpp alone.
-# Design: docs/design/07-kommandolager.md.
+# Design: docs/design/07-command-layer.md.
 
 add_library (gcse-core STATIC gcse-core.cpp gcse-core.hpp)
 set_target_properties (gcse-core PROPERTIES POSITION_INDEPENDENT_CODE ON)

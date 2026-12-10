@@ -1,17 +1,17 @@
-# Byggmiljö för GnuCash-grenen `future` (blivande 6.0).
+# The build environment for GnuCash's branch `future` (what will be 6.0).
 #
-# Speglar upstreams CI-jobb "Ubuntu-26.04 CI Tests" (.github/workflows/ci-tests.yml på `future`):
-# samma distribution och samma paketrad, plus det som GitHubs runner har förinstallerat
-# (kompilator, git, swig, pkg-config, python-headers).
+# It mirrors upstream's CI job "Ubuntu-26.04 CI Tests" (.github/workflows/ci-tests.yml on
+# `future`): the same distribution and the same line of packages, plus what GitHub's runner
+# has installed already (compiler, git, swig, pkg-config, the Python headers).
 #
-# Bygg:  podman build -t localhost/gnucash-future:ubuntu26.04 util/se/containers/future-ubuntu2604
-# Kör:   util/se/future-env <kommando>
+# Build:  podman build -t localhost/gnucash-future:ubuntu26.04 util/se/containers/future-ubuntu2604
+# Run:    util/se/future-env <command>
 
 FROM docker.io/library/ubuntu:26.04
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-# guile: README.dependencies på `future` kräver guile 3.0.
+# guile: README.dependencies on `future` asks for guile 3.0.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       build-essential git ca-certificates pkg-config swig python3-dev tzdata \
@@ -21,30 +21,32 @@ RUN apt-get update \
       language-pack-en language-pack-fr \
  && rm -rf /var/lib/apt/lists/*
 
-# GnuCash SE utöver upstreams paketrad (eget lager, så att raden ovan går att jämföra med upstreams CI):
-# PostgreSQL-server och libdbi-drivrutinen för PostgreSQL, för mätningar och tester mot den databas
-# som servern använder (util/se/pg-env startar en tillfällig databas i containern).
+# GnuCash SE beyond upstream's line of packages (a layer of its own, so that the line above
+# can be compared with upstream's CI): a PostgreSQL server and the libdbi driver for
+# PostgreSQL, for measurements and tests against the database that the server uses
+# (util/se/pg-env starts a temporary database in the container).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       libdbd-pgsql postgresql postgresql-client util-linux time valgrind \
  && rm -rf /var/lib/apt/lists/*
 
-# Servern (steg 4): svenska språkfiler, eftersom en bokvärd kör på företagets språk och
-# behandlingshistorikens texter skrivs på det; PyYAML och jsonschema för kontraktstesterna, som
-# kontrollerar serverns svar mot se/api/openapi.yaml.
+# The server (step 4): the Swedish locale, since a book host runs in the company's language
+# and the texts of the processing history are written in it; PyYAML and jsonschema for the
+# contract tests, which hold the server's answers against se/api/openapi.yaml.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       language-pack-sv python3-yaml python3-jsonschema \
  && rm -rf /var/lib/apt/lists/*
 
-# Gatewayen (steg 6): libsodium för lösenord (argon2id) och slumptal, SQLite för kontrolldatabasen
-# och libpq för att skapa ett företags databas i PostgreSQL. Gatewayen byggs bara där alla tre finns.
+# The gateway (step 6): libsodium for passwords (argon2id) and random numbers, SQLite for
+# the control database and libpq to make a company's database in PostgreSQL. The gateway is
+# built only where all three are found.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       libsodium-dev libsqlite3-dev libpq-dev \
  && rm -rf /var/lib/apt/lists/*
 
-# Samma tidszon som upstreams CI; vissa tester är tidszonsberoende.
+# The same time zone as upstream's CI; some tests depend on the time zone.
 ENV TZ=America/Los_Angeles \
     CTEST_OUTPUT_ON_FAILURE=On \
     LANG=C.UTF-8

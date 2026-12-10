@@ -21,7 +21,7 @@
  *  @brief Keeps GnuCash SE's processing history in two tables of its
  *  own instead of in the book's slots, where every entry would be
  *  written again each time the book is saved.
- *  Design: docs/design/06-motorn-for-server.md.
+ *  Design: docs/design/06-engine-for-server.md.
  */
 
 #ifndef GNC_SE_SQL_H

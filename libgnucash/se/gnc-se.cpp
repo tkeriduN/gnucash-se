@@ -51,8 +51,8 @@ static const int64_t FORMAT_VERSION = 2;
 
 /* The first element of every path that GnuCash SE stores under, on the
  * book and on each transaction. The paths are described in
- * docs/design/01-las-och-numrering.md; how they are stored, in
- * docs/design/06-motorn-for-server.md. */
+ * docs/design/01-locks-and-numbering.md; how they are stored, in
+ * docs/design/06-engine-for-server.md. */
 static const char* SE = "se";
 
 static const char* DEFAULT_SERIES = "A";

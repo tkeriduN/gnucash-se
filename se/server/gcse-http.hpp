@@ -8,7 +8,7 @@
  *
  *  Nothing here knows about Boost.Beast or a network, so all of it is
  *  tested by calling it. What a request and an answer are, and the roles,
- *  are shared with the gateway and come from se/common. Design: docs/design/08-bokvard-och-api.md.
+ *  are shared with the gateway and come from se/common. Design: docs/design/08-book-host-and-api.md.
  */
 
 #ifndef GCSE_HTTP_HPP

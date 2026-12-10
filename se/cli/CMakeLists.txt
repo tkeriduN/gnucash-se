@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 #
 # gcse: the command line client. It speaks the API of a book host and
-# links nothing of the engine. Design: docs/design/08-bokvard-och-api.md.
+# links nothing of the engine. Design: docs/design/08-book-host-and-api.md.
 
 find_package (Threads REQUIRED)
 add_executable (gcse gcse.cpp)

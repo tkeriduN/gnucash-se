@@ -11,7 +11,7 @@
  *  Where the books are stored is given in the environment variable
  *  GCSE_STORAGE_URI or in a file, since the address of a database holds
  *  a password and a command line is there for all to read.
- *  Design: docs/design/08-bokvard-och-api.md, section 4.6.
+ *  Design: docs/design/08-book-host-and-api.md, section 4.6.
  */
 
 #include "catalog.hpp"

@@ -5,7 +5,7 @@
  *  @brief What comes with the program as data: the charts of accounts
  *  that a company can start from (se/data/charts.json) and the layouts of
  *  the reports (se/data/report-layouts/). Read once, when the book host
- *  starts. Design: docs/design/10-rapporter-och-bokslut.md.
+ *  starts. Design: docs/design/10-reports-and-closing.md.
  */
 
 #ifndef GCSE_CATALOG_HPP

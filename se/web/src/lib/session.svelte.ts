@@ -9,7 +9,7 @@ import { api, ApiError, setCsrfToken, unwrap, whenSessionEnds, type Schemas } fr
  * session. Behind the gateway the user signs in with a name and a
  * password, which they have chosen themselves with a link that an
  * administrator handed them; the same GET /session says who is logged in.
- * Design: docs/design/09-webbklient.md, section 3.2, and
+ * Design: docs/design/09-web-client.md, section 3.2, and
  * docs/design/11-gateway.md, section 10.
  */
 export type SessionState =

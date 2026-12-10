@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+"""Check that what GnuCash SE's documents and sources point at is there.
+
+    util/se/check-doc-links [ROOT]
+
+Two kinds of pointers are followed, in the files that git tracks:
+
+  - relative links in the project's own Markdown files (README.md, docs/,
+    se/): the file or directory linked to has to exist;
+  - mentions of a document by its path (docs/... .md) anywhere in the
+    project's own sources and scripts: the document has to exist.
+
+Exits with 1 and lists what is missing. Links to other sites are not
+followed. GnuCash's own files are left alone.
+"""
+
+import os
+import re
+import subprocess
+import sys
+
+OWN = ("README.md", "docs/", "se/", "util/se/", "libgnucash/se/", ".github/workflows/se-ci.yml")
+LINK = re.compile(r"\]\(([^)\s]+)\)")
+MENTION = re.compile(r"(?<![A-Za-z0-9_/.-])(docs/[A-Za-z0-9_./-]+\.md)")
+SKIP = ("node_modules/", "se/web/build/", "se/LICENSES/", "THIRD-PARTY-NOTICES")
+
+
+def main():
+    root = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "..", ".."))
+    os.chdir(root)
+    tracked = subprocess.run(["git", "ls-files", "--", *OWN], capture_output=True, text=True, check=True).stdout
+    missing = []
+    checked = 0
+    for path in tracked.splitlines():
+        if any(part in path for part in SKIP) or not os.path.isfile(path):
+            continue
+        try:
+            with open(path, encoding="utf-8") as file:
+                text = file.read()
+        except UnicodeDecodeError:
+            continue
+        for number, line in enumerate(text.splitlines(), 1):
+            if path.endswith(".md"):
+                for target in LINK.findall(line):
+                    if re.match(r"[a-z][a-z0-9+.-]*:", target) or target.startswith("#"):
+                        continue
+                    checked += 1
+                    there = os.path.normpath(os.path.join(os.path.dirname(path), target.split("#")[0]))
+                    if not os.path.exists(there):
+                        missing.append(f"{path}:{number}: the link {target} leads nowhere")
+            for document in MENTION.findall(line):
+                checked += 1
+                if not os.path.exists(document):
+                    missing.append(f"{path}:{number}: {document} is not there")
+    for one in missing:
+        print("check-doc-links:", one, file=sys.stderr)
+    print(f"check-doc-links: {checked} pointers followed, {len(missing)} missing")
+    return 1 if missing else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

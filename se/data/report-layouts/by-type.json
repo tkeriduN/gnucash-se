@@ -1,5 +1,5 @@
 {
-  "//": "SPDX-License-Identifier: AGPL-3.0-or-later. SPDX-FileCopyrightText: 2026 Isak Adamssvärd. A layout of the balance report and the result report for any chart of accounts: the accounts by their types, under the headings that the chart itself has. Design: docs/design/10-rapporter-och-bokslut.md, section 4.",
+  "//": "SPDX-License-Identifier: AGPL-3.0-or-later. SPDX-FileCopyrightText: 2026 Isak Adamssvärd. A layout of the balance report and the result report for any chart of accounts: the accounts by their types, under the headings that the chart itself has. Design: docs/design/10-reports-and-closing.md, section 4.",
   "format": 1,
   "id": "by-type",
   "title": {

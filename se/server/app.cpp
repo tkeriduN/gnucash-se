@@ -3,7 +3,7 @@
 
 /** @file app.cpp
  *  @brief Routing, login, permissions, preconditions and the routes of
- *  API v1. Design: docs/design/08-bokvard-och-api.md.
+ *  API v1. Design: docs/design/08-book-host-and-api.md.
  */
 
 #include "gcse-http.hpp"
