@@ -148,9 +148,82 @@ Remains, and belongs to later steps or to a decision:
 - **The layer's own error messages are in English** and are translated by the clients on the code; the
   engine's texts (refusals at locking, correction and fiscal years, and the history) are in the company's
   language.
-- **The list of vouchers goes through all vouchers** for every page. That is enough for the sizes that have
-  been measured (design 05); an index per date can be added if it is needed.
+- ~~The list of vouchers goes through all vouchers for every page.~~ Dealt with 2026-12-10, see section 9.
 - **The reports calculate in the accounting currency** with the amounts that are on the lines. Conversion of
   accounts in another currency to the rate of the day is not done.
 - **`se-line` is not included in the voucher's checksum**, so the order of the lines on a posted voucher is
   not protected by the chain (the amounts, the accounts and the texts are).
+
+## 9. The registers (2026-12-10)
+
+The measurement at checkpoint K1 ([design 05](05-server-architecture.md), section 7.1) showed two calls that
+took as long as the books were big, and that are the ones asked for most: a page of the list of vouchers,
+which put every voucher of the books in order to give fifty of them, and the trial balance, which added
+every line of every account. The command layer therefore keeps two registers in memory beside the books. What
+is asked of the API and what it answers are unchanged; the figures are in design 05, section 7.2.
+
+**What is kept** (`Registers` in `gcse-core.cpp`):
+
+- **The list of vouchers** in its two orders, by date and by entry: for each voucher its moment (the engine's
+  `date_posted`), its place in the order of entry (`se-seq`) and its identity, 32 bytes a place.
+- **What each account has** at each moment, kept apart for posted and preliminary vouchers and for the
+  voucher that carries a year's result: the sum of the debits, the sum of the credits and the number of
+  lines, as integers in the smallest unit of the company's currency.
+- **Each transaction as it was filed**, so that what it put into the registers can be taken out again when it
+  has changed.
+
+That is about 20 MB for 50,000 vouchers with 150,000 lines.
+
+**How they are kept up to date.** The SE module notes every transaction that its commit guard lets through
+(`gnc_se_take_touched()` in `libgnucash/se`): new, changed, posted, corrected and deleted ones. The guard is
+where every save of a transaction passes, also the copies that a correction makes. After every command and
+before every answer the command layer takes the notes and files those transactions again, one at a time.
+Posting a year changes thousands of vouchers and moves none of them in the list, so only their sums are
+filed again. When the books have been read from their storage, the registers are built from the beginning;
+the book host does that before it says that it is ready (`Company::warm()`), about 0.4 s for 50,000 vouchers.
+
+**A page of the list** is then: find the place of the cursor, and go through the vouchers from there in the
+direction asked for, holding each one against what the list is narrowed to, until the page is full. When the
+list is narrowed to a span of dates the place of its first day is looked up as well, but only while every
+voucher's moment is the one its date gives; a book from elsewhere may have vouchers for which that is not so,
+and then each voucher is held against the dates as before. Narrowed to an account with few lines (at most
+2,000), the list is made from the lines of the account instead.
+
+**The sums** of the trial balance and of the balance and result reports are added from what the register has
+for each account. The amounts are kept as integers only where that is exact: if a line in the books has a
+value that is not in the currency's smallest unit (books from elsewhere), the sums are worked out from the
+books as before.
+
+**A register that is wrong gives answers that look right.** So:
+
+- The ways that work the answers out from the books alone are kept in the code (`select_from_books()`,
+  `account_ledger()`, `sum_splits()`), and are what is used whenever a register cannot be trusted.
+- At every answer the number of transactions in the register is held against the number in the books, each
+  place that is visited against the voucher that is there, and the number of lines of each account against
+  the account's own. If something differs it is logged, the registers are built anew, and the answer is
+  worked out from the books.
+- With `GCSE_CHECK_REGISTERS` in the environment every answer is worked out both ways, and the process ends
+  if they differ. The tests of the command layer, the book host, the gateway and the web client all run so
+  (the test helpers set it), which makes every one of them a test of the registers. The gateway passes the
+  variable on to its book hosts.
+
+What these checks cannot see is a change of a voucher's date or amounts that the registers were never told
+of, asked about only through the sums: the counts are then the same. Nothing changes a transaction without
+passing the guard, and the check mode is what would show it if something did.
+
+**What still takes as long as the books are big:**
+
+- searching the list by text, voucher number or amount, and narrowing it to what few vouchers are (the
+  preliminary ones read from the oldest end): every voucher is looked at until the page is full, though
+  without being put in order;
+- the general ledger of an account goes through all the lines of the account, whatever the period;
+- the engine itself puts all the lines of an account in order again whenever the account gets a new line
+  (design 05, section 7.2). That is outside the command layer.
+
+**Tests** (`test-gcse-core`): a list read one voucher at a time is the list read in one piece, in both orders
+and both directions and narrowed in seven ways, also after posting and after the books have been read again;
+a list goes on past a voucher that is deleted and past ones that are dated to another place between the
+pages, and a change that is refused leaves it as it was; the sums follow what is entered, posted, corrected
+and deleted; 160 commands drawn at random, with questions after each; and changes made with the engine behind
+the back of the command layer, which a process that checks ends at and one that does not answers right
+after. `test-gnc-se` has what the guard notes.
