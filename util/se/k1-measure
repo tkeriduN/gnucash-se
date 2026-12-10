@@ -188,9 +188,11 @@ def generate(build, uri, size):
     return " ".join(line.strip() for line in out.strip().splitlines()[-2:])
 
 
-def scenarios(gateway, company, seconds, out, label):
+def scenarios(gateway, company, seconds, out, label, bank_share=0):
     results = {}
     for name, options in (("S1", ["--think", "2"]), ("S3", ["--think", "2", "--heavy"]), ("S2", ["--think", "0"])):
+        if bank_share:
+            options = [*options, "--bank-share", str(bank_share)]
         target = os.path.join(out, f"{label}-{name}.json")
         print(f"\n### {label}, {name}\n", flush=True)
         done = subprocess.run([sys.executable, LOAD, "--url", gateway.url, "--company", company["id"],
@@ -212,6 +214,9 @@ def main():
     parser.add_argument("--seconds", type=float, default=120)
     parser.add_argument("--density", default="0", help="e.g. 5,10,20: that many companies (medium, SQLite) at once")
     parser.add_argument("--out", default="k1")
+    parser.add_argument("--bank-share", type=float, default=0,
+                        help="per cent of the users' new vouchers, and of the ledgers they ask for, that are on the "
+                             "bank account of a book made with gcse-bench generate --bank-share")
     parser.add_argument("--books", default="",
                         help="a directory with book-SIZE.gnucash made before (SQLite), used instead of making one: "
                              "for a book that takes long to make, as one with --bank-share")
@@ -264,7 +269,8 @@ def main():
                 whole["runs"][f"{storage}-{size}"] = {"load_ms": load, "rss_mb": rss, "pss_mb": pss}
             for size, company in companies.items():
                 label = f"{storage}-{size}"
-                whole["runs"][label]["scenarios"] = scenarios(gateway, company, arguments.seconds, arguments.out, label)
+                whole["runs"][label]["scenarios"] = scenarios(gateway, company, arguments.seconds, arguments.out,
+                                                              label, arguments.bank_share)
                 whole["runs"][label]["rss_mb_after"] = gateway.memory(company)[0]
             gateway.stop()
         finally:
