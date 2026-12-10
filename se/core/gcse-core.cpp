@@ -1860,6 +1860,9 @@ Company::open (const std::string& uri, const OpenOptions& options)
                        "The storage could not be opened (error " +
                        std::to_string (static_cast<int> (error)) + ").");
     qof_session_load (impl->session, nullptr);
+    /* Reading the books turns the engine's transaction log on again, and
+     * it would be written beside the books from the first change on. */
+    xaccLogDisable ();
     error = qof_session_pop_error (impl->session);
     if (error != ERR_BACKEND_NO_ERR)
         return refuse ("storage.failed",

@@ -245,6 +245,37 @@ TEST_P (CoreTest, a_company_is_created_and_opened_again)
     ASSERT_NO_FATAL_FAILURE (reopen ());
 }
 
+/* The engine can keep a log of every change of a transaction in a file
+ * beside the books. GnuCash SE has the processing history for that, and a
+ * book host that wrote such a file would fill its directory with what is
+ * in the books. */
+TEST_P (CoreTest, no_log_of_transactions_is_written_beside_the_books)
+{
+    auto logs {[this]
+               {
+                   std::vector<std::string> found;
+                   auto dir {g_dir_open (m_dir, 0, nullptr)};
+                   while (auto name = dir ? g_dir_read_name (dir) : nullptr)
+                       if (g_str_has_suffix (name, ".log"))
+                           found.push_back (name);
+                   if (dir)
+                       g_dir_close (dir);
+                   return found;
+               }};
+    /* In the company as it was created... */
+    auto first {enter ("2025-01-10", "Ett", "10.00", "5010", "1930")};
+    ASSERT_TRUE (first.has_value ());
+    EXPECT_TRUE (logs ().empty ());
+    /* ...and as it is read from its storage, which is when the engine
+     * turns its log on. */
+    ASSERT_NO_FATAL_FAILURE (reopen ());
+    auto second {enter ("2025-01-11", "Två", "20.00", "5010", "1930")};
+    ASSERT_TRUE (second.has_value ());
+    NewVoucher changed {"2025-01-12", "Två, ändrad", "", second->lines};
+    ASSERT_TRUE (m_company->update_voucher (second->id, changed, second->etag));
+    EXPECT_TRUE (logs ().empty ());
+}
+
 TEST_P (CoreTest, accounts_are_added_changed_and_deleted)
 {
     using Make = NewAccount;
