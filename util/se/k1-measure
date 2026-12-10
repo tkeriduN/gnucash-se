@@ -212,6 +212,9 @@ def main():
     parser.add_argument("--seconds", type=float, default=120)
     parser.add_argument("--density", default="0", help="e.g. 5,10,20: that many companies (medium, SQLite) at once")
     parser.add_argument("--out", default="k1")
+    parser.add_argument("--books", default="",
+                        help="a directory with book-SIZE.gnucash made before (SQLite), used instead of making one: "
+                             "for a book that takes long to make, as one with --bank-share")
     arguments = parser.parse_args()
     build = os.getcwd()
     if not os.path.exists(os.path.join(build, "bin", "gcse-gateway")):
@@ -240,7 +243,12 @@ def main():
                     companies[size] = gateway.adopt(database=database)
                 else:
                     book = os.path.join(gateway.directory, f"book-{size}.gnucash")
-                    said = generate(build, f"sqlite3://{book}", size)
+                    made = os.path.join(arguments.books, f"book-{size}.gnucash") if arguments.books else ""
+                    if made and os.path.exists(made):
+                        shutil.copyfile(made, book)
+                        said = f"the book {made}, made before"
+                    else:
+                        said = generate(build, f"sqlite3://{book}", size)
                     companies[size] = gateway.adopt(file=book)
                     kept = os.path.join(arguments.out, f"book-{size}.gnucash")
                     shutil.copyfile(book, kept)
