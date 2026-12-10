@@ -33,6 +33,9 @@ class ProcessEnvironment : public ::testing::Environment
 public:
     void SetUp () override
     {
+        /* The command layer checks its registers against the books at
+         * every answer, and ends the process if they differ. */
+        g_setenv ("GCSE_CHECK_REGISTERS", "1", FALSE);
         bool english {g_strcmp0 (g_getenv ("GCSE_TEST_LANGUAGE"), "en") == 0};
         auto swedish {english
                           ? gcse::init_process ({"en", "Europe/Stockholm"})

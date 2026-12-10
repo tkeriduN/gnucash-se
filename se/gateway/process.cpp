@@ -289,7 +289,7 @@ child_environment (const Environment& more)
     for (const char* name :
          {"PATH", "LANG", "LC_ALL", "LOCPATH", "TZ", "TZDIR", "LD_LIBRARY_PATH",
           "GNC_UNINSTALLED", "GNC_BUILDDIR", "ASAN_OPTIONS", "LSAN_OPTIONS",
-          "UBSAN_OPTIONS"})
+          "UBSAN_OPTIONS", "GCSE_CHECK_REGISTERS"})
         if (auto value {std::getenv (name)})
             environment.emplace_back (name, value);
     for (const auto& entry : more)

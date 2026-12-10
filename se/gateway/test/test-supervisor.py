@@ -33,8 +33,11 @@ BOOK_HOST = ""
 FAKE = os.path.join(HERE, "fake-book-host.py")
 
 # What a book host is given of the gateway's environment, and no more.
+# GCSE_CHECK_REGISTERS makes a book host check its registers against the books,
+# which the tests have it do.
 ALLOWED = {"PATH", "LANG", "LC_ALL", "LOCPATH", "TZ", "TZDIR", "LD_LIBRARY_PATH", "GNC_UNINSTALLED",
-           "GNC_BUILDDIR", "ASAN_OPTIONS", "LSAN_OPTIONS", "UBSAN_OPTIONS", "GCSE_STORAGE_URI"}
+           "GNC_BUILDDIR", "ASAN_OPTIONS", "LSAN_OPTIONS", "UBSAN_OPTIONS", "GCSE_STORAGE_URI",
+           "GCSE_CHECK_REGISTERS"}
 
 
 def alive(pid):

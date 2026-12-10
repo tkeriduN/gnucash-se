@@ -730,6 +730,248 @@ init_process (const ProcessOptions& options)
     return {};
 }
 
+/* --- What is kept beside the books ------------------------------------ */
+
+/* Two things are asked for all the time, and worked out from the books
+ * alone they take as long as the books are big: a page of the list of
+ * vouchers, which is some fifty out of all of them in order, and what
+ * the accounts come to. So two registers are kept in memory, of where
+ * each voucher is in the list and of what each account has at each
+ * moment. They are brought up to date from what the SE module says has
+ * been saved (gnc_se_take_touched()), one transaction at a time.
+ *
+ * A register that is wrong gives answers that look right. So the ways
+ * that work the answers out from the books alone are kept, and are what
+ * is used whenever a register cannot be trusted: its count does not
+ * agree with the books, a place in it does not agree with the voucher
+ * that is there, or the books hold amounts that it cannot keep exactly.
+ * With GCSE_CHECK_REGISTERS in the environment every answer is worked
+ * out both ways and the process ends if the two differ; the tests run
+ * so. */
+
+namespace
+{
+
+struct GuidHash
+{
+    size_t operator() (const GncGUID& guid) const
+    {
+        size_t hash;
+        std::memcpy (&hash, &guid, sizeof hash);
+        return hash;
+    }
+};
+
+struct GuidEqual
+{
+    bool operator() (const GncGUID& a, const GncGUID& b) const
+    {
+        return std::memcmp (&a, &b, sizeof (GncGUID)) == 0;
+    }
+};
+
+/* A voucher's place in the list: when it is dated, its place in the
+ * order of entry, and its identity to tell apart what is otherwise the
+ * same. The bytes of an identity are in the order of its text. */
+struct Place
+{
+    time64 posted;
+    int64_t seq;
+    GncGUID guid;
+};
+
+/* By date and then in the order of entry; or in the order of entry
+ * alone. */
+struct PlaceOrder
+{
+    bool by_entry;
+    bool operator() (const Place& a, const Place& b) const
+    {
+        if (!by_entry && a.posted != b.posted)
+            return a.posted < b.posted;
+        if (a.seq != b.seq)
+            return a.seq < b.seq;
+        return std::memcmp (&a.guid, &b.guid, sizeof (GncGUID)) < 0;
+    }
+};
+
+/* The kinds of transactions that a report may leave out. */
+enum : uint8_t
+{
+    KIND_POSTED = 1,   /* Posted; else preliminary. */
+    KIND_TRANSFER = 2, /* Carries a year's result to equity. */
+};
+
+/* What an account has at one moment from transactions of one kind, in
+ * the smallest unit of the company's currency. */
+struct Bucket
+{
+    time64 when;
+    int64_t debit;
+    int64_t credit; /* As a positive number. */
+    int32_t lines;
+    uint8_t kind;
+};
+
+struct AccountSlot
+{
+    std::vector<Bucket> buckets; /* By moment and then by kind. */
+    size_t lines {0};            /* Every line that is filed, of voided
+                                  * transactions too: as many as the
+                                  * account has in the books. */
+};
+
+/* A line of a transaction, as it was filed. */
+struct FiledLine
+{
+    uint32_t slot;
+    bool exact; /* The value is in the currency's smallest unit. */
+    int64_t value;
+};
+
+/* A transaction as it was when it was filed, so that what it put into
+ * the registers can be taken out again when it has changed. */
+struct Filed
+{
+    time64 posted {0};
+    int64_t seq {0};
+    uint8_t kind {0};
+    bool voucher {false};    /* It is in the list of vouchers. */
+    bool voided {false};     /* Its lines count for nothing. */
+    bool plain_date {false}; /* Its moment is the one its date gives. */
+    std::vector<FiledLine> lines;
+};
+
+struct Registers
+{
+    bool built {false};
+    std::unordered_map<GncGUID, Filed, GuidHash, GuidEqual> filed;
+
+    /* The list of vouchers, in its two orders. */
+    std::vector<Place> by_date;
+    std::vector<Place> by_entry;
+    /* Vouchers whose moment is not the one their date gives. While there
+     * are none, the vouchers of a span of dates are next to each other
+     * in the order by date. */
+    size_t odd_dates {0};
+
+    /* What the accounts have. */
+    std::unordered_map<GncGUID, uint32_t, GuidHash, GuidEqual> slot_of;
+    std::vector<AccountSlot> slots;
+    /* Lines whose value is not in the currency's smallest unit: books
+     * from elsewhere. While there are any, sums are worked out from the
+     * books. */
+    size_t inexact {0};
+    bool overflowed {false};   /* A sum did not fit; as above. */
+    bool lines_differ {false}; /* An account has other lines in the books
+                                * than are filed, though nothing has been
+                                * saved since the registers were built;
+                                * as above. */
+    bool untouched_since_built {false};
+
+    void clear () { *this = Registers {}; }
+
+    bool sums_usable () const
+    {
+        return built && inexact == 0 && !overflowed && !lines_differ;
+    }
+
+    void add_to_bucket (uint32_t slot, time64 when, uint8_t kind, int64_t value,
+                        int direction)
+    {
+        auto& buckets {slots[slot].buckets};
+        auto at {std::lower_bound (
+            buckets.begin (), buckets.end (), std::make_pair (when, kind),
+            [] (const Bucket& bucket, const std::pair<time64, uint8_t>& key)
+            { return std::make_pair (bucket.when, bucket.kind) < key; })};
+        if (at == buckets.end () || at->when != when || at->kind != kind)
+        {
+            if (direction < 0)
+            {
+                built = false; /* Taking out what was never put in. */
+                return;
+            }
+            at = buckets.insert (at, Bucket {when, 0, 0, 0, kind});
+        }
+        /* The smallest number has no positive; no amount is that large. */
+        if (value == std::numeric_limits<int64_t>::min ())
+        {
+            overflowed = true;
+            return;
+        }
+        auto& sum {value < 0 ? at->credit : at->debit};
+        auto amount {value < 0 ? -value : value};
+        if (direction > 0 ? __builtin_add_overflow (sum, amount, &sum)
+                          : __builtin_sub_overflow (sum, amount, &sum))
+            overflowed = true;
+        at->lines += direction;
+        if (at->lines == 0)
+            buckets.erase (at);
+    }
+
+    static void add_place (std::vector<Place>& places, const Place& place,
+                           bool by_entry)
+    {
+        PlaceOrder order {by_entry};
+        places.insert (
+            std::lower_bound (places.begin (), places.end (), place, order),
+            place);
+    }
+
+    void remove_place (std::vector<Place>& places, const Place& place,
+                       bool by_entry)
+    {
+        PlaceOrder order {by_entry};
+        auto at {std::lower_bound (places.begin (), places.end (), place, order)};
+        if (at == places.end () || order (place, *at))
+            built = false; /* It should have been there. */
+        else
+            places.erase (at);
+    }
+
+    /* Put what a transaction is into the registers, or take it out
+     * again. @a with_place is false when the transaction stays where it
+     * is in the list of vouchers. */
+    void put (const GncGUID& guid, const Filed& what, int direction,
+              bool with_place)
+    {
+        for (const auto& line : what.lines)
+        {
+            slots[line.slot].lines += static_cast<size_t> (direction);
+            if (!line.exact)
+                inexact += static_cast<size_t> (direction);
+            else if (!what.voided)
+                add_to_bucket (line.slot, what.posted, what.kind, line.value,
+                               direction);
+        }
+        if (!what.voucher || !with_place)
+            return;
+        Place place {what.posted, what.seq, guid};
+        if (direction > 0)
+        {
+            add_place (by_date, place, false);
+            add_place (by_entry, place, true);
+        }
+        else
+        {
+            remove_place (by_date, place, false);
+            remove_place (by_entry, place, true);
+        }
+        if (!what.plain_date)
+            odd_dates += static_cast<size_t> (direction);
+    }
+};
+
+[[noreturn]] void
+registers_differ (const char* what)
+{
+    g_printerr ("gcse-core: %s is not the same from the registers as from the "
+                "books. This is an error in the program.\n", what);
+    std::abort ();
+}
+
+} // namespace
+
 /* --- The company ------------------------------------------------------ */
 
 struct Company::Impl
@@ -741,6 +983,15 @@ struct Company::Impl
     bool whole_file {false}; /* XML: stored when the whole file is saved. */
     bool broken {false};
     std::string actor;
+    /* What is kept beside the books; brought up to date when something
+     * is asked, which changes nothing that a caller can see. */
+    mutable Registers registers;
+    mutable bool registers_given_up {false};
+    /* Every answer is worked out from the books as well, and the two are
+     * held against each other: GCSE_CHECK_REGISTERS is in the
+     * environment. Looked up when the registers are brought up to date,
+     * which every answer begins with. */
+    mutable bool checking {false};
 
     ~Impl ()
     {
@@ -1500,7 +1751,7 @@ struct Company::Impl
         /* The accounts of the report, those that have anything in a
          * column; the other report's accounts make up the result that
          * the balance report shows. */
-        auto all {sum_splits (spans, query.posted_only, !balance)};
+        auto all {sums_of_spans (spans, query.posted_only, !balance)};
         std::vector<const Summed*> accounts;
         Sums carried {nothing}; /* Income and expenses, in the balance report. */
         Sums everything {nothing};
@@ -1683,6 +1934,548 @@ struct Company::Impl
         return result;
     }
 
+    /* --- The registers ------------------------------------------------ */
+
+    uint32_t slot_for (const ::Account* account) const
+    {
+        auto guid {*xaccAccountGetGUID (account)};
+        auto found {registers.slot_of.find (guid)};
+        if (found != registers.slot_of.end ())
+            return found->second;
+        auto slot {static_cast<uint32_t> (registers.slots.size ())};
+        registers.slots.emplace_back ();
+        registers.slot_of.emplace (guid, slot);
+        return slot;
+    }
+
+    /* What a transaction is now, as the registers keep it. */
+    Filed read_for_filing (const Transaction* trans) const
+    {
+        Filed result;
+        result.posted = xaccTransRetDatePosted (trans);
+        result.seq = gnc_se_trans_get_seq (trans);
+        result.kind = static_cast<uint8_t> (
+            (gnc_se_trans_is_locked (trans) ? KIND_POSTED : 0) |
+            (gnc_se_trans_is_result_transfer (trans) ? KIND_TRANSFER : 0));
+        result.voucher = is_voucher (trans);
+        result.voided = xaccTransGetVoidStatus (trans) != 0;
+        result.plain_date =
+            gdate_to_time64 (xaccTransGetDatePostedGDate (trans)) == result.posted;
+        for (auto node = xaccTransGetSplitList (trans); node; node = node->next)
+        {
+            auto split {GNC_SPLIT (node->data)};
+            auto account {xaccSplitGetAccount (split)};
+            if (!account)
+                continue;
+            auto value {xaccSplitGetValue (split)};
+            bool exact {gnc_numeric_denom (value) == fraction};
+            result.lines.push_back (
+                {slot_for (account), exact, exact ? gnc_numeric_num (value) : 0});
+        }
+        return result;
+    }
+
+    /* A transaction has been saved: file it as it is now. */
+    void file_again (const GncGUID& guid) const
+    {
+        registers.untouched_since_built = false;
+        auto trans {xaccTransLookup (&guid, book)};
+        auto found {registers.filed.find (guid)};
+        if (!trans)
+        {
+            if (found != registers.filed.end ())
+            {
+                registers.put (guid, found->second, -1, true);
+                registers.filed.erase (found);
+            }
+            return;
+        }
+        auto now {read_for_filing (trans)};
+        if (found == registers.filed.end ())
+        {
+            registers.put (guid, now, +1, true);
+            registers.filed.emplace (guid, std::move (now));
+            return;
+        }
+        /* Posting a period changes every voucher in it and moves none of
+         * them in the list. */
+        auto& was {found->second};
+        bool moved {was.voucher != now.voucher || was.posted != now.posted ||
+                    was.seq != now.seq || was.plain_date != now.plain_date};
+        registers.put (guid, was, -1, moved);
+        registers.put (guid, now, +1, moved);
+        was = std::move (now);
+    }
+
+    void build_registers () const
+    {
+        registers.clear ();
+        qof_collection_foreach (
+            qof_book_get_collection (book, GNC_ID_TRANS),
+            [] (QofInstance* instance, gpointer data)
+            {
+                auto impl {static_cast<const Impl*> (data)};
+                auto& registers {impl->registers};
+                auto trans {GNC_TRANSACTION (instance)};
+                auto guid {*xaccTransGetGUID (trans)};
+                auto what {impl->read_for_filing (trans)};
+                registers.put (guid, what, +1, false);
+                if (what.voucher)
+                {
+                    registers.by_date.push_back ({what.posted, what.seq, guid});
+                    if (!what.plain_date)
+                        ++registers.odd_dates;
+                }
+                registers.filed.emplace (guid, std::move (what));
+            },
+            const_cast<Impl*> (this));
+        registers.by_entry = registers.by_date;
+        std::sort (registers.by_date.begin (), registers.by_date.end (),
+                   PlaceOrder {false});
+        std::sort (registers.by_entry.begin (), registers.by_entry.end (),
+                   PlaceOrder {true});
+        registers.built = true;
+        registers.untouched_since_built = true;
+    }
+
+    /* Bring the registers up to date with the books. False if they are
+     * not to be used: they do not hold as many transactions as the books
+     * do, though they were built anew. */
+    bool registers_ready () const
+    {
+        checking = g_getenv ("GCSE_CHECK_REGISTERS") != nullptr;
+        if (registers_given_up)
+            return false;
+        auto touched {gnc_se_take_touched (book)};
+        if (!registers.built || touched.all)
+            build_registers ();
+        else
+            for (const auto& guid : touched.transactions)
+                file_again (guid);
+        auto in_books {static_cast<size_t> (qof_collection_count (
+            qof_book_get_collection (book, GNC_ID_TRANS)))};
+        if (registers.built && registers.filed.size () == in_books)
+            return true;
+        if (checking)
+            registers_differ ("The number of transactions");
+        g_warning ("The registers held %zu transactions and the books %zu; "
+                   "they are built anew.", registers.filed.size (), in_books);
+        build_registers ();
+        if (registers.filed.size () == in_books)
+            return true;
+        g_warning ("The registers are not used: they cannot be made to agree "
+                   "with the books.");
+        registers_given_up = true;
+        registers.clear ();
+        return false;
+    }
+
+    /* The lines that the registers have for an account, if they are as
+     * many as the account has in the books. */
+    const AccountSlot* slot_if_whole (const ::Account* account) const
+    {
+        static const AccountSlot nothing {};
+        auto found {registers.slot_of.find (*xaccAccountGetGUID (account))};
+        auto slot {found == registers.slot_of.end ()
+                   ? &nothing : &registers.slots[found->second]};
+        if (slot->lines == xaccAccountGetSplitsSize (account))
+            return slot;
+        if (checking)
+            registers_differ ("The number of lines of an account");
+        /* Lines that belong to no transaction are not filed, and never
+         * will be: if that is what the books have, sums are worked out
+         * from the books from now on. Otherwise something was missed. */
+        if (registers.untouched_since_built)
+            registers.lines_differ = true;
+        else
+            registers.built = false;
+        g_warning ("Account %s has %zu lines in the books and %zu in the "
+                   "registers; its sums are worked out from the books.",
+                   xaccAccountGetCode (account),
+                   xaccAccountGetSplitsSize (account), slot->lines);
+        return nullptr;
+    }
+
+    /* What stands on an account for a period, from the registers; nothing
+     * if they are not to be used for it. As account_ledger() without the
+     * lines. */
+    std::optional<AccountLedger> filed_sums (const ::Account* account,
+                                             time64 start, time64 end,
+                                             time64 year_start,
+                                             bool posted_only) const
+    {
+        if (!registers.sums_usable ())
+            return std::nullopt;
+        auto slot {slot_if_whole (account)};
+        if (!slot)
+            return std::nullopt;
+        bool result_account {is_result_type (xaccAccountGetType (account))};
+        int64_t opening = 0, debit = 0, credit = 0;
+        bool any = false, overflow = false;
+        for (const auto& bucket : slot->buckets)
+        {
+            if (bucket.when > end)
+                break;
+            if (posted_only && !(bucket.kind & KIND_POSTED))
+                continue;
+            if (bucket.when < start)
+            {
+                if (result_account && bucket.when < year_start)
+                    continue;
+                overflow |= __builtin_add_overflow (opening, bucket.debit,
+                                                    &opening);
+                overflow |= __builtin_sub_overflow (opening, bucket.credit,
+                                                    &opening);
+            }
+            else
+            {
+                overflow |= __builtin_add_overflow (debit, bucket.debit, &debit);
+                overflow |= __builtin_add_overflow (credit, bucket.credit,
+                                                    &credit);
+            }
+            any = true;
+        }
+        if (overflow)
+            return std::nullopt;
+        AccountLedger result;
+        result.opening = gnc_numeric_create (opening, fraction);
+        result.debit = gnc_numeric_create (debit, fraction);
+        result.credit = gnc_numeric_create (credit, fraction);
+        result.any = any;
+        return result;
+    }
+
+    /* The sums of an account for a period. @a filed says that the
+     * registers are up to date. */
+    AccountLedger account_sums (const ::Account* account, time64 start,
+                                time64 end, time64 year_start, bool posted_only,
+                                bool filed) const
+    {
+        std::optional<AccountLedger> kept;
+        if (filed)
+            kept = filed_sums (account, start, end, year_start, posted_only);
+        if (kept && !checking)
+            return *kept;
+        auto worked_out {account_ledger (account, start, end, year_start,
+                                         posted_only, false)};
+        if (kept && (!gnc_numeric_equal (kept->opening, worked_out.opening) ||
+                     !gnc_numeric_equal (kept->debit, worked_out.debit) ||
+                     !gnc_numeric_equal (kept->credit, worked_out.credit) ||
+                     kept->any != worked_out.any))
+            registers_differ ("What an account comes to");
+        return worked_out;
+    }
+
+    std::optional<std::vector<Summed>>
+    filed_sums_of_spans (const std::vector<Span>& spans, bool posted_only,
+                         bool skip_transfers) const
+    {
+        if (!registers.sums_usable ())
+            return std::nullopt;
+        std::optional<std::vector<Summed>> result {std::in_place};
+        auto list {gnc_account_get_descendants_sorted (root ())};
+        for (auto node = list; node && result; node = node->next)
+        {
+            auto account {static_cast<::Account*> (node->data)};
+            auto slot {slot_if_whole (account)};
+            if (!slot)
+            {
+                result.reset ();
+                break;
+            }
+            std::vector<int64_t> sums (spans.size (), 0);
+            bool overflow = false;
+            for (const auto& bucket : slot->buckets)
+            {
+                if ((posted_only && !(bucket.kind & KIND_POSTED)) ||
+                    (skip_transfers && (bucket.kind & KIND_TRANSFER)))
+                    continue;
+                int64_t net = 0;
+                overflow |= __builtin_sub_overflow (bucket.debit, bucket.credit,
+                                                    &net);
+                for (size_t i = 0; i < spans.size (); ++i)
+                    if (bucket.when >= spans[i].start &&
+                        bucket.when <= spans[i].end)
+                        overflow |= __builtin_add_overflow (sums[i], net,
+                                                            &sums[i]);
+            }
+            if (overflow)
+            {
+                result.reset ();
+                break;
+            }
+            Summed summed {account, {}};
+            for (auto sum : sums)
+                summed.sums.push_back (gnc_numeric_create (sum, fraction));
+            result->push_back (std::move (summed));
+        }
+        g_list_free (list);
+        return result;
+    }
+
+    /* What each account comes to over each of some spans of time. */
+    std::vector<Summed> sums_of_spans (const std::vector<Span>& spans,
+                                       bool posted_only,
+                                       bool skip_transfers) const
+    {
+        std::optional<std::vector<Summed>> kept;
+        if (registers_ready ())
+            kept = filed_sums_of_spans (spans, posted_only, skip_transfers);
+        if (kept && !checking)
+            return std::move (*kept);
+        auto worked_out {sum_splits (spans, posted_only, skip_transfers)};
+        if (kept)
+        {
+            bool same {kept->size () == worked_out.size ()};
+            for (size_t i = 0; same && i < worked_out.size (); ++i)
+            {
+                same = (*kept)[i].account == worked_out[i].account;
+                for (size_t span = 0; same && span < spans.size (); ++span)
+                    same = gnc_numeric_equal ((*kept)[i].sums[span],
+                                              worked_out[i].sums[span]);
+            }
+            if (!same)
+                registers_differ ("What the accounts come to in a report");
+        }
+        return worked_out;
+    }
+
+    /* --- The list of vouchers ----------------------------------------- */
+
+    /* A voucher's place in the list: its date, its place in the order of
+     * entry and its identity. In the order of entry the date is no part
+     * of the place. */
+    using VoucherKey = std::tuple<time64, int64_t, std::string>;
+
+    /* What is asked of the list of vouchers, checked. */
+    struct Selection
+    {
+        std::optional<GDate> from, to;
+        std::optional<bool> posted;
+        std::string series;
+        ::Account* account {nullptr};
+        /* What is searched for; empty for nothing. */
+        std::function<bool (const Transaction*)> matches;
+        std::optional<VoucherKey> after; /* The cursor. */
+        bool descending {false};
+        bool by_entry {false};
+        size_t limit {100};
+    };
+
+    struct Selected
+    {
+        std::vector<Transaction*> items;
+        std::string next; /* The cursor for the page after; empty if none. */
+    };
+
+    VoucherKey key_of (const Transaction* trans, bool by_entry) const
+    {
+        return VoucherKey {by_entry ? 0 : xaccTransRetDatePosted (trans),
+                           gnc_se_trans_get_seq (trans),
+                           id_of (xaccTransGetGUID (trans))};
+    }
+
+    static std::string cursor_of (const VoucherKey& key)
+    {
+        return std::to_string (std::get<0> (key)) + "." +
+            std::to_string (std::get<1> (key)) + "." + std::get<2> (key);
+    }
+
+    /* Whether a voucher is one of those asked for, wherever it is in the
+     * list. */
+    bool passes (Transaction* trans, const Selection& wanted) const
+    {
+        if (wanted.from || wanted.to)
+        {
+            auto posted {xaccTransGetDatePostedGDate (trans)};
+            if ((wanted.from && g_date_compare (&posted, &*wanted.from) < 0) ||
+                (wanted.to && g_date_compare (&posted, &*wanted.to) > 0))
+                return false;
+        }
+        if (wanted.posted &&
+            *wanted.posted != (gnc_se_trans_is_locked (trans) != 0))
+            return false;
+        if (!wanted.series.empty () && series_of (trans) != wanted.series)
+            return false;
+        if (wanted.account && !xaccTransFindSplitByAccount (trans, wanted.account))
+            return false;
+        return !wanted.matches || wanted.matches (trans);
+    }
+
+    /* A page of the list worked out from the vouchers themselves: every
+     * one of @a candidates is looked at, and those asked for are put in
+     * order. */
+    Selected select_among (const std::vector<Transaction*>& candidates,
+                           const Selection& wanted) const
+    {
+        std::vector<std::pair<VoucherKey, Transaction*>> selected;
+        for (auto trans : candidates)
+        {
+            if (!passes (trans, wanted))
+                continue;
+            auto key {key_of (trans, wanted.by_entry)};
+            /* The page before ended at the cursor; this one goes on from
+             * there, in the direction that was asked for. */
+            if (wanted.after &&
+                (wanted.descending ? key >= *wanted.after : key <= *wanted.after))
+                continue;
+            selected.emplace_back (std::move (key), trans);
+        }
+        std::sort (selected.begin (), selected.end ());
+        if (wanted.descending)
+            std::reverse (selected.begin (), selected.end ());
+
+        Selected page;
+        for (size_t i = 0; i < selected.size () && i < wanted.limit; ++i)
+            page.items.push_back (selected[i].second);
+        if (selected.size () > wanted.limit)
+            page.next = cursor_of (selected[wanted.limit - 1].first);
+        return page;
+    }
+
+    /* From the books alone: every voucher there is. */
+    Selected select_from_books (const Selection& wanted) const
+    {
+        return select_among (all_vouchers (), wanted);
+    }
+
+    /* The vouchers with a line on the account that is asked for, if the
+     * account has so few lines that looking at them all is less work
+     * than going through the register to find them. */
+    std::optional<std::vector<Transaction*>>
+    vouchers_of_small_account (const Selection& wanted) const
+    {
+        static const size_t FEW = 2000;
+        if (!wanted.account || xaccAccountGetSplitsSize (wanted.account) > FEW)
+            return std::nullopt;
+        std::vector<Transaction*> found;
+        for (auto split : xaccAccountGetSplits (wanted.account))
+            if (auto trans {xaccSplitGetParent (split)}; trans && is_voucher (trans))
+                found.push_back (trans);
+        std::sort (found.begin (), found.end ());
+        found.erase (std::unique (found.begin (), found.end ()), found.end ());
+        return found;
+    }
+
+    /* The same page from the register: the place is looked up, and the
+     * vouchers are gone through in order from there until the page is
+     * full. Nothing if the register turns out not to agree with the
+     * books. */
+    std::optional<Selected> select_from_register (const Selection& wanted) const
+    {
+        const auto& places {wanted.by_entry ? registers.by_entry
+                                            : registers.by_date};
+        PlaceOrder order {wanted.by_entry};
+        const GncGUID none {};
+        auto index_of {[&] (const Place& probe)
+                       {
+                           return static_cast<size_t> (
+                               std::lower_bound (places.begin (), places.end (),
+                                                 probe, order) -
+                               places.begin ());
+                       }};
+        /* The vouchers that may be on the page are places[first, last). */
+        size_t first = 0, last = places.size ();
+
+        if (wanted.after)
+        {
+            const auto& [posted, seq, id] {*wanted.after};
+            if (wanted.by_entry && posted != 0)
+            {
+                /* In the order of entry no voucher has a date in its
+                 * place; a cursor that has one is before them all or
+                 * after them all. */
+                if (wanted.descending ? posted < 0 : posted > 0)
+                    return Selected {};
+            }
+            else
+            {
+                /* The identity in a cursor is text, and is held against
+                 * the identities as text. */
+                auto at {index_of ({posted, seq, none})};
+                auto beside {[&] (size_t i)
+                             {
+                                 return i < places.size () &&
+                                     places[i].seq == seq &&
+                                     (wanted.by_entry ||
+                                      places[i].posted == posted);
+                             }};
+                if (wanted.descending)
+                {
+                    while (beside (at) && id_of (&places[at].guid) < id)
+                        ++at;
+                    last = at;
+                }
+                else
+                {
+                    while (beside (at) && id_of (&places[at].guid) <= id)
+                        ++at;
+                    first = at;
+                }
+            }
+        }
+        /* While every voucher's moment is the one its date gives, the
+         * vouchers of a span of dates are together in the order by
+         * date. */
+        if (!wanted.by_entry && registers.odd_dates == 0)
+        {
+            auto least {std::numeric_limits<int64_t>::min ()};
+            if (wanted.from)
+                first = std::max (
+                    first, index_of ({gdate_to_time64 (*wanted.from), least, none}));
+            if (wanted.to)
+                last = std::min (
+                    last,
+                    index_of ({gdate_to_time64 (*wanted.to) + 1, least, none}));
+        }
+
+        Selected page;
+        for (size_t n = first; n < last; ++n)
+        {
+            const auto& place {places[wanted.descending ? last - 1 - (n - first)
+                                                        : n]};
+            auto trans {xaccTransLookup (&place.guid, book)};
+            if (!trans || !is_voucher (trans) ||
+                xaccTransRetDatePosted (trans) != place.posted ||
+                gnc_se_trans_get_seq (trans) != place.seq)
+            {
+                if (checking)
+                    registers_differ ("A voucher's place in the list");
+                g_warning ("The register of vouchers does not agree with the "
+                           "books; it is built anew.");
+                registers.built = false;
+                return std::nullopt;
+            }
+            if (!passes (trans, wanted))
+                continue;
+            if (page.items.size () == wanted.limit)
+            {
+                page.next = cursor_of (
+                    key_of (page.items.back (), wanted.by_entry));
+                break;
+            }
+            page.items.push_back (trans);
+        }
+        return page;
+    }
+
+    Selected select (const Selection& wanted) const
+    {
+        std::optional<Selected> kept;
+        bool ready {registers_ready ()};
+        if (auto few {vouchers_of_small_account (wanted)})
+            kept = select_among (*few, wanted);
+        else if (ready)
+            kept = select_from_register (wanted);
+        if (kept && !checking)
+            return std::move (*kept);
+        auto worked_out {select_from_books (wanted)};
+        if (kept && (kept->items != worked_out.items ||
+                     kept->next != worked_out.next))
+            registers_differ ("A page of the list of vouchers");
+        return worked_out;
+    }
+
     /* Runs a command as one unit in the storage. */
     template <typename Work> auto run (Work&& work) -> decltype (work ())
     {
@@ -1712,6 +2505,10 @@ struct Company::Impl
             broken = true;
             return refuse ("storage.failed", "The change could not be stored.");
         }
+        /* What the command saved is filed now, by the one who waited for
+         * the command anyway. */
+        if (registers.built)
+            registers_ready ();
         return result;
     }
 
@@ -1906,6 +2703,13 @@ bool
 Company::needs_reload () const
 {
     return m->broken;
+}
+
+void
+Company::warm ()
+{
+    if (!m->broken)
+        m->registers_ready ();
 }
 
 Result<CompanyInfo>
@@ -2371,10 +3175,19 @@ Company::vouchers (const VoucherQuery& query) const
                       return text_found && amount_found;
                   }};
 
+    Impl::Selection wanted;
+    wanted.from = from;
+    wanted.to = to;
+    wanted.posted = query.posted;
+    wanted.series = query.series;
+    wanted.account = account;
+    if (wanted_number > 0 || !wanted_text.empty () || wanted_amount)
+        wanted.matches = matches;
+    wanted.descending = query.descending;
+    wanted.by_entry = query.by_entry;
+    wanted.limit = static_cast<size_t> (std::clamp (query.limit, 1, 1000));
     /* The cursor is the place of the last voucher of the page before:
      * its date, its place in the order of entry and its identity. */
-    using Key = std::tuple<time64, int64_t, std::string>;
-    std::optional<Key> after;
     if (!query.after.empty ())
     {
         long long posted = 0, sequence = 0;
@@ -2383,52 +3196,14 @@ Company::vouchers (const VoucherQuery& query) const
                          &sequence, id) != 3)
             return refuse ("cursor.invalid", "The cursor is not one of ours.",
                            "after");
-        after = Key {posted, sequence, id};
+        wanted.after = Impl::VoucherKey {posted, sequence, id};
     }
-    /* In the order of entry the date is no part of the place. */
-    auto key_of {[&query] (const Transaction* trans) {
-        return Key {query.by_entry ? 0 : xaccTransRetDatePosted (trans),
-                    gnc_se_trans_get_seq (trans),
-                    id_of (xaccTransGetGUID (trans))};
-    }};
 
-    std::vector<std::pair<Key, Transaction*>> selected;
-    for (auto trans : m->all_vouchers ())
-    {
-        auto posted {xaccTransGetDatePostedGDate (trans)};
-        if ((from && g_date_compare (&posted, &*from) < 0) ||
-            (to && g_date_compare (&posted, &*to) > 0))
-            continue;
-        if (query.posted &&
-            *query.posted != (gnc_se_trans_is_locked (trans) != 0))
-            continue;
-        if (!query.series.empty () && m->series_of (trans) != query.series)
-            continue;
-        if (account && !xaccTransFindSplitByAccount (trans, account))
-            continue;
-        if (!matches (trans))
-            continue;
-        auto key {key_of (trans)};
-        /* The page before ended at the cursor; this one goes on from
-         * there, in the direction that was asked for. */
-        if (after && (query.descending ? key >= *after : key <= *after))
-            continue;
-        selected.emplace_back (std::move (key), trans);
-    }
-    std::sort (selected.begin (), selected.end ());
-    if (query.descending)
-        std::reverse (selected.begin (), selected.end ());
-
-    auto limit {static_cast<size_t> (std::clamp (query.limit, 1, 1000))};
+    auto selected {m->select (wanted)};
     Page<Voucher> page;
-    for (size_t i = 0; i < selected.size () && i < limit; ++i)
-        page.items.push_back (m->to_voucher (selected[i].second));
-    if (selected.size () > limit)
-    {
-        const auto& last {selected[limit - 1].first};
-        page.next = std::to_string (std::get<0> (last)) + "." +
-            std::to_string (std::get<1> (last)) + "." + std::get<2> (last);
-    }
+    for (auto trans : selected.items)
+        page.items.push_back (m->to_voucher (trans));
+    page.next = std::move (selected.next);
     return page;
 }
 
@@ -2883,12 +3658,13 @@ Company::trial_balance (const std::string& from, const std::string& to,
                          {}, "", ""};
     auto total_debit {gnc_numeric_zero ()};
     auto total_credit {gnc_numeric_zero ()};
+    bool filed {m->registers_ready ()};
     auto list {gnc_account_get_descendants_sorted (m->root ())};
     for (auto node = list; node; node = node->next)
     {
         auto account {static_cast<::Account*> (node->data)};
-        auto sums {m->account_ledger (account, period->start, period->end,
-                                      period->year_start, posted_only, false)};
+        auto sums {m->account_sums (account, period->start, period->end,
+                                    period->year_start, posted_only, filed)};
         if (!sums.any)
             continue;
         total_debit = gnc_numeric_add_fixed (total_debit, sums.debit);

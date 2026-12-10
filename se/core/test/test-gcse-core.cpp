@@ -11,11 +11,21 @@
 
 #include <gcse-core.hpp>
 
+/* The engine, for the one test that changes the books behind the back of
+ * the command layer. */
+#include <gnc-se.hpp>
+
+#include <Transaction.h>
+#include <gnc-session.h>
+#include <guid.h>
+#include <qofsession.h>
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <iostream>
 #include <map>
+#include <random>
 #include <set>
 #include <string>
 #include <vector>
@@ -35,6 +45,10 @@ class ProcessEnvironment : public ::testing::Environment
 public:
     void SetUp () override
     {
+        /* Every answer that the registers give is worked out from the
+         * books as well, and the process ends if the two differ: every
+         * test here is thereby a test of the registers. */
+        g_setenv ("GCSE_CHECK_REGISTERS", "1", FALSE);
         EXPECT_EQ (init_process ({"tlh", "Europe/Stockholm"}).error ().code,
                    "process.language-unknown");
         EXPECT_EQ (init_process ({"sv", "Mars/Olympus_Mons"}).error ().code,
@@ -1273,6 +1287,471 @@ TEST_P (CoreTest, vouchers_are_listed_in_the_order_they_were_entered)
     EXPECT_EQ (texts (query), (Texts {"Andra ", "Tredje"}));
 }
 
+/* --- The registers ---------------------------------------------------- */
+
+/* The identities of the vouchers of a list, read to its end in pages of
+ * @a limit. */
+static std::vector<std::string>
+all_pages (Company& company, VoucherQuery query, int limit)
+{
+    query.limit = limit;
+    query.after.clear ();
+    std::vector<std::string> ids;
+    for (int pages = 0; pages < 100000; ++pages)
+    {
+        auto page {company.vouchers (query)};
+        if (!page)
+        {
+            ADD_FAILURE () << page.error ().code;
+            break;
+        }
+        EXPECT_LE (page->items.size (), static_cast<size_t> (limit));
+        for (const auto& item : page->items)
+            ids.push_back (item.id);
+        if (page->next.empty ())
+            break;
+        EXPECT_FALSE (page->items.empty ());
+        query.after = page->next;
+    }
+    return ids;
+}
+
+/* The ways a list is asked for: both orders, both directions, and what
+ * it may be narrowed to. */
+static std::vector<VoucherQuery>
+ways_to_list (const std::string& account)
+{
+    std::vector<VoucherQuery> ways;
+    for (bool by_entry : {false, true})
+        for (bool descending : {false, true})
+        {
+            VoucherQuery plain;
+            plain.by_entry = by_entry;
+            plain.descending = descending;
+            ways.push_back (plain);
+            auto spring {plain};
+            spring.from = "2025-02-10";
+            spring.to = "2025-04-20";
+            ways.push_back (spring);
+            auto early {plain};
+            early.to = "2025-01-31";
+            ways.push_back (early);
+            auto late {plain};
+            late.from = "2025-03-01";
+            ways.push_back (late);
+            auto posted {plain};
+            posted.posted = true;
+            ways.push_back (posted);
+            auto preliminary {plain};
+            preliminary.posted = false;
+            preliminary.from = "2025-02-01";
+            ways.push_back (preliminary);
+            auto on_account {plain};
+            on_account.account = account;
+            ways.push_back (on_account);
+        }
+    return ways;
+}
+
+/* A list read one voucher at a time is the list read in one piece, and
+ * read backwards it is the same list from the other end. */
+static void
+expect_whole_lists (Company& company, const std::string& account)
+{
+    for (const auto& way : ways_to_list (account))
+    {
+        auto whole {all_pages (company, way, 1000)};
+        EXPECT_EQ (all_pages (company, way, 1), whole);
+        EXPECT_EQ (all_pages (company, way, 3), whole);
+        auto other_way {way};
+        other_way.descending = !way.descending;
+        auto backwards {all_pages (company, other_way, 1000)};
+        std::reverse (backwards.begin (), backwards.end ());
+        EXPECT_EQ (backwards, whole);
+    }
+}
+
+TEST_P (CoreTest, a_list_read_in_small_pages_is_the_whole_list)
+{
+    /* Dated in another order than entered, several on one day. */
+    const char* dates[] {"2025-03-14", "2025-01-10", "2025-01-10", "2025-02-27",
+                         "2025-01-02", "2025-04-30", "2025-02-27", "2025-01-10",
+                         "2025-05-05", "2025-03-01", "2025-02-10", "2025-04-20"};
+    int number = 0;
+    for (auto date : dates)
+    {
+        auto on_sales {++number % 3 == 0};
+        ASSERT_TRUE (enter (date, "Nummer " + std::to_string (number), "10.00",
+                            on_sales ? "1930" : "5010",
+                            on_sales ? "3001" : "1930"));
+    }
+    expect_whole_lists (*m_company, m_accounts["3001"]);
+
+    /* The same when some of them are posted, and after the books have
+     * been read from the storage. */
+    ASSERT_TRUE (lock ("2025-02-28"));
+    expect_whole_lists (*m_company, m_accounts["3001"]);
+    reopen ();
+    expect_whole_lists (*m_company, m_accounts["3001"]);
+
+    /* By date, vouchers of one day are in the order they were entered. */
+    VoucherQuery january;
+    january.from = "2025-01-10";
+    january.to = "2025-01-10";
+    auto same_day {m_company->vouchers (january)};
+    ASSERT_TRUE (same_day.has_value ());
+    ASSERT_EQ (same_day->items.size (), 3u);
+    EXPECT_EQ (same_day->items[0].text, "Nummer 2");
+    EXPECT_EQ (same_day->items[1].text, "Nummer 3");
+    EXPECT_EQ (same_day->items[2].text, "Nummer 8");
+}
+
+TEST_P (CoreTest, a_list_goes_on_though_its_vouchers_change_between_the_pages)
+{
+    std::vector<Voucher> made;
+    for (int day = 1; day <= 6; ++day)
+    {
+        auto voucher {enter ("2025-01-1" + std::to_string (day),
+                             "Dag " + std::to_string (day), "10.00", "5010",
+                             "1930")};
+        ASSERT_TRUE (voucher.has_value ());
+        made.push_back (*voucher);
+    }
+    auto texts {[] (const Page<Voucher>& page)
+                {
+                    std::vector<std::string> result;
+                    for (const auto& item : page.items)
+                        result.push_back (item.text);
+                    return result;
+                }};
+    using Texts = std::vector<std::string>;
+
+    VoucherQuery query;
+    query.limit = 2;
+    auto first {m_company->vouchers (query)};
+    ASSERT_TRUE (first.has_value ());
+    EXPECT_EQ (texts (*first), (Texts {"Dag 1", "Dag 2"}));
+    query.after = first->next;
+
+    /* The voucher that the cursor is the place of is deleted: the place
+     * is still a place. */
+    ASSERT_TRUE (m_company->delete_voucher (made[1].id, made[1].etag));
+    auto second {m_company->vouchers (query)};
+    ASSERT_TRUE (second.has_value ());
+    EXPECT_EQ (texts (*second), (Texts {"Dag 3", "Dag 4"}));
+
+    /* One that was read is dated after the cursor and comes again, where
+     * it now is; one that was to come is dated before it and is passed. */
+    NewVoucher moved {"2025-01-25", "Dag 1, flyttad", "", made[0].lines};
+    ASSERT_TRUE (m_company->update_voucher (made[0].id, moved, made[0].etag));
+    NewVoucher earlier {"2025-01-05", "Dag 6, flyttad", "", made[5].lines};
+    ASSERT_TRUE (m_company->update_voucher (made[5].id, earlier, made[5].etag));
+    query.after = second->next;
+    auto third {m_company->vouchers (query)};
+    ASSERT_TRUE (third.has_value ());
+    EXPECT_EQ (texts (*third), (Texts {"Dag 5", "Dag 1, flyttad"}));
+    EXPECT_TRUE (third->next.empty ());
+
+    /* A change that is refused leaves the list as it was. */
+    auto day_three {m_company->voucher (made[2].id)};
+    ASSERT_TRUE (day_three.has_value ());
+    NewVoucher lopsided {"2025-02-20", "Går inte", "", day_three->lines};
+    lopsided.lines[0].amount = "11.00";
+    EXPECT_FALSE (m_company->update_voucher (made[2].id, lopsided,
+                                             day_three->etag));
+    EXPECT_FALSE (m_company->update_voucher (made[2].id, moved, "\"old\""));
+    VoucherQuery all;
+    auto listed {m_company->vouchers (all)};
+    ASSERT_TRUE (listed.has_value ());
+    EXPECT_EQ (texts (*listed), (Texts {"Dag 6, flyttad", "Dag 3", "Dag 4",
+                                        "Dag 5", "Dag 1, flyttad"}));
+    expect_whole_lists (*m_company, m_accounts["1930"]);
+}
+
+TEST_P (CoreTest, the_sums_follow_what_is_entered_posted_and_corrected)
+{
+    auto row {[this] (const std::string& from, const std::string& to,
+                      bool posted_only, const std::string& number)
+              -> std::string
+              {
+                  auto balance {m_company->trial_balance (from, to, posted_only)};
+                  if (!balance)
+                      return balance.error ().code;
+                  for (const auto& found : balance->rows)
+                      if (found.number == number)
+                          return found.opening + " " + found.debit + " " +
+                              found.credit + " " + found.closing;
+                  return "-";
+              }};
+    auto rent {enter ("2025-01-15", "Hyra", "8000.00", "5010", "1930")};
+    ASSERT_TRUE (rent.has_value ());
+    ASSERT_TRUE (enter ("2025-01-20", "Faktura", "12500.00", "1930", "3001"));
+    ASSERT_TRUE (enter ("2025-02-03", "Hyra", "8000.00", "5010", "1930"));
+
+    /* Nothing is posted yet. */
+    EXPECT_EQ (row ("2025-01-01", "2025-01-31", false, "1930"),
+               "0.00 12500.00 8000.00 4500.00");
+    EXPECT_EQ (row ("2025-01-01", "2025-01-31", true, "1930"), "-");
+    EXPECT_EQ (row ("2025-02-01", "2025-02-28", false, "1930"),
+               "4500.00 0.00 8000.00 -3500.00");
+    /* An expense account opens with what the year has come to. */
+    EXPECT_EQ (row ("2025-02-01", "2025-02-28", false, "5010"),
+               "8000.00 8000.00 0.00 16000.00");
+
+    /* January is posted: the same lines, now among the posted. */
+    ASSERT_TRUE (lock ("2025-01-31"));
+    EXPECT_EQ (row ("2025-01-01", "2025-01-31", true, "1930"),
+               "0.00 12500.00 8000.00 4500.00");
+    EXPECT_EQ (row ("2025-02-01", "2025-02-28", true, "1930"),
+               "4500.00 0.00 0.00 4500.00");
+    EXPECT_EQ (row ("2025-02-01", "2025-02-28", false, "1930"),
+               "4500.00 0.00 8000.00 -3500.00");
+
+    /* The rent of January is corrected, with a copy to put right: three
+     * vouchers have something to say about the account now. */
+    auto fixed {m_company->correct (rent->id, {"2025-02-10", "Fel belopp", true})};
+    ASSERT_TRUE (fixed.has_value ()) << fixed.error ().code;
+    ASSERT_TRUE (fixed->replacement.has_value ());
+    EXPECT_EQ (row ("2025-02-01", "2025-02-28", false, "1930"),
+               "4500.00 8000.00 16000.00 -3500.00");
+    /* The copy is put right, and what is not wanted is deleted. */
+    auto copy {*fixed->replacement};
+    NewVoucher right {copy.date, copy.text, "", copy.lines};
+    right.lines[0].amount = "8500.00";
+    right.lines[1].amount = "-8500.00";
+    ASSERT_TRUE (m_company->update_voucher (copy.id, right, copy.etag));
+    EXPECT_EQ (row ("2025-02-01", "2025-02-28", false, "1930"),
+               "4500.00 8000.00 16500.00 -4000.00");
+    auto changed {m_company->voucher (copy.id)};
+    ASSERT_TRUE (changed.has_value ());
+    ASSERT_TRUE (m_company->delete_voucher (copy.id, changed->etag));
+    EXPECT_EQ (row ("2025-02-01", "2025-02-28", false, "1930"),
+               "4500.00 8000.00 8000.00 4500.00");
+
+    /* And the same from the storage. */
+    reopen ();
+    EXPECT_EQ (row ("2025-02-01", "2025-02-28", false, "1930"),
+               "4500.00 8000.00 8000.00 4500.00");
+    EXPECT_EQ (row ("2025-02-01", "2025-02-28", true, "1930"),
+               "4500.00 0.00 0.00 4500.00");
+}
+
+/* Whatever is done to the books, and in whatever order, the registers
+ * answer as the books do. The process checks every answer both ways (see
+ * the environment above) and ends if they differ; what is asserted here
+ * besides is that the lists hang together. */
+TEST_P (CoreTest, the_registers_follow_whatever_is_done)
+{
+    std::mt19937 random {20261210};
+    auto pick {[&random] (int from, int to)
+               { return std::uniform_int_distribution<int> {from, to}(random); }};
+    const std::vector<std::string> numbers {"1930", "3001", "5010", "2099"};
+    auto a_date {[&] (int first_month)
+                 {
+                     char text[16];
+                     g_snprintf (text, sizeof text, "2025-%02d-%02d",
+                                 pick (first_month, 12), pick (1, 28));
+                     return std::string {text};
+                 }};
+    auto an_amount {[&] { return std::to_string (pick (1, 90000)) + ".00"; }};
+
+    std::vector<std::string> open;   /* Not posted. */
+    std::vector<std::string> posted; /* Posted and not corrected. */
+    int open_month = 1;              /* The first month that is not posted. */
+    int entered = 0;
+    auto ask {[&]
+              {
+                  /* A few questions of the kinds that the registers
+                   * answer, with whatever comes up. */
+                  VoucherQuery query;
+                  query.by_entry = pick (0, 1) == 1;
+                  query.descending = pick (0, 1) == 1;
+                  query.limit = pick (1, 7);
+                  if (pick (0, 2) == 0)
+                      query.from = a_date (1);
+                  if (pick (0, 2) == 0)
+                      query.to = a_date (1);
+                  if (pick (0, 3) == 0)
+                      query.posted = pick (0, 1) == 1;
+                  if (pick (0, 4) == 0)
+                      query.account = m_accounts[numbers[static_cast<size_t> (
+                          pick (0, 3))]];
+                  auto page {m_company->vouchers (query)};
+                  ASSERT_TRUE (page.has_value ()) << page.error ().code;
+                  if (!page->next.empty ())
+                  {
+                      query.after = page->next;
+                      ASSERT_TRUE (m_company->vouchers (query).has_value ());
+                  }
+                  auto from {a_date (1)};
+                  auto to {a_date (1)};
+                  if (to < from)
+                      std::swap (from, to);
+                  ASSERT_TRUE (m_company->trial_balance (from, to, pick (0, 1) == 1)
+                                   .has_value ());
+              }};
+
+    for (int step = 0; step < 160; ++step)
+    {
+        auto what {pick (1, 100)};
+        if (what <= 50 || open.empty ())
+        {
+            auto debit {numbers[static_cast<size_t> (pick (0, 3))]};
+            auto credit {numbers[static_cast<size_t> (pick (0, 3))]};
+            auto made {enter (a_date (open_month),
+                              "Steg " + std::to_string (++entered), an_amount (),
+                              debit, credit)};
+            ASSERT_TRUE (made.has_value ()) << made.error ().code;
+            open.push_back (made->id);
+        }
+        else if (what <= 70)
+        {
+            /* Another date, another amount. */
+            auto at {static_cast<size_t> (pick (0, static_cast<int> (open.size ()) - 1))};
+            auto was {m_company->voucher (open[at])};
+            ASSERT_TRUE (was.has_value ());
+            NewVoucher now {a_date (open_month), was->text + "*", "", was->lines};
+            auto amount {an_amount ()};
+            now.lines[0].amount = amount;
+            now.lines[1].amount = "-" + amount;
+            auto changed {m_company->update_voucher (was->id, now, was->etag)};
+            ASSERT_TRUE (changed.has_value ()) << changed.error ().code;
+        }
+        else if (what <= 82)
+        {
+            auto at {static_cast<size_t> (pick (0, static_cast<int> (open.size ()) - 1))};
+            auto was {m_company->voucher (open[at])};
+            ASSERT_TRUE (was.has_value ());
+            ASSERT_TRUE (m_company->delete_voucher (was->id, was->etag));
+            open.erase (open.begin () + static_cast<std::ptrdiff_t> (at));
+        }
+        else if (what <= 90 && open_month <= 10)
+        {
+            /* The first open month is posted. */
+            char date[16];
+            g_snprintf (date, sizeof date, "2025-%02d-28", open_month);
+            auto locked {lock (date)};
+            ASSERT_TRUE (locked.has_value ()) << locked.error ().code;
+            ++open_month;
+            std::vector<std::string> still_open;
+            for (const auto& id : open)
+            {
+                auto voucher {m_company->voucher (id)};
+                ASSERT_TRUE (voucher.has_value ());
+                (voucher->posted ? posted : still_open).push_back (id);
+            }
+            open = std::move (still_open);
+        }
+        else if (!posted.empty ())
+        {
+            auto at {static_cast<size_t> (pick (0, static_cast<int> (posted.size ()) - 1))};
+            auto fixed {m_company->correct (
+                posted[at], {a_date (open_month), "Fel", pick (0, 1) == 1})};
+            ASSERT_TRUE (fixed.has_value ()) << fixed.error ().code;
+            open.push_back (fixed->correction.id);
+            if (fixed->replacement)
+                open.push_back (fixed->replacement->id);
+            posted.erase (posted.begin () + static_cast<std::ptrdiff_t> (at));
+        }
+        ask ();
+        if (step == 80)
+        {
+            reopen ();
+            ask ();
+        }
+    }
+    EXPECT_GT (entered, 40);
+    EXPECT_GT (open_month, 2);
+    expect_whole_lists (*m_company, m_accounts["1930"]);
+}
+
+/* A change that the registers are not told of is one that the program
+ * got wrong. What can be seen is seen: a place in the list that is not
+ * the voucher's, and books with another number of transactions than the
+ * registers have. Then the books answer, and the registers are built
+ * anew; a process that checks its registers ends instead. */
+TEST_P (CoreTest, registers_that_were_not_told_are_found_out)
+{
+    auto one {enter ("2025-01-10", "Ett", "10.00", "5010", "1930")};
+    auto two {enter ("2025-01-11", "Två", "20.00", "5010", "1930")};
+    auto three {enter ("2025-01-12", "Tre", "30.00", "5010", "1930")};
+    ASSERT_TRUE (one && two && three);
+    auto texts {[this]
+                {
+                    std::vector<std::string> result;
+                    VoucherQuery all;
+                    auto page {m_company->vouchers (all)};
+                    if (!page)
+                        return std::vector<std::string> {page.error ().code};
+                    for (const auto& item : page->items)
+                        result.push_back (item.text);
+                    return result;
+                }};
+    using Texts = std::vector<std::string>;
+    ASSERT_EQ (texts (), (Texts {"Ett", "Två", "Tre"}));
+
+    /* Change a voucher with the engine, and take the note of it before
+     * the command layer does. */
+    auto book {qof_session_get_book (gnc_get_current_session ())};
+    auto behind_the_back {[book] (const std::string& id,
+                                  const std::function<void (Transaction*)>& change)
+                          {
+                              GncGUID guid;
+                              ASSERT_TRUE (string_to_guid (id.c_str (), &guid));
+                              auto trans {xaccTransLookup (&guid, book)};
+                              ASSERT_NE (trans, nullptr);
+                              xaccTransBeginEdit (trans);
+                              change (trans);
+                              xaccTransCommitEdit (trans);
+                              gnc_se_take_touched (book);
+                          }};
+    auto to_march {[] (Transaction* trans)
+                   {
+                       GDate date;
+                       g_date_clear (&date, 1);
+                       g_date_set_dmy (&date, 1, G_DATE_MARCH, 2025);
+                       xaccTransSetDatePostedGDate (trans, date);
+                   }};
+    auto to_april {[] (Transaction* trans)
+                   {
+                       GDate date;
+                       g_date_clear (&date, 1);
+                       g_date_set_dmy (&date, 1, G_DATE_APRIL, 2025);
+                       xaccTransSetDatePostedGDate (trans, date);
+                   }};
+    auto remove {[] (Transaction* trans) { xaccTransDestroy (trans); }};
+
+    /* A process that checks ends at the first answer that is wrong. */
+    behind_the_back (one->id, to_march);
+    g_setenv ("GCSE_CHECK_REGISTERS", "1", TRUE);
+    EXPECT_DEATH (texts (), "not the same");
+
+    /* One that does not check answers from the books. */
+    g_unsetenv ("GCSE_CHECK_REGISTERS");
+    EXPECT_EQ (texts (), (Texts {"Två", "Tre", "Ett"}));
+    /* The registers have been built anew, and are right again. */
+    g_setenv ("GCSE_CHECK_REGISTERS", "1", TRUE);
+    EXPECT_EQ (texts (), (Texts {"Två", "Tre", "Ett"}));
+    auto january {m_company->trial_balance ("2025-01-01", "2025-01-31")};
+    ASSERT_TRUE (january.has_value ());
+    EXPECT_EQ (january->debit, "50.00");
+
+    /* A voucher that is gone: the books have one transaction less. */
+    behind_the_back (two->id, remove);
+    EXPECT_DEATH (texts (), "not the same");
+    g_unsetenv ("GCSE_CHECK_REGISTERS");
+    january = m_company->trial_balance ("2025-01-01", "2025-01-31");
+    ASSERT_TRUE (january.has_value ());
+    EXPECT_EQ (january->debit, "30.00");
+    EXPECT_EQ (texts (), (Texts {"Tre", "Ett"}));
+
+    /* And so every time, not only the first. */
+    behind_the_back (three->id, to_april);
+    EXPECT_EQ (texts (), (Texts {"Ett", "Tre"}));
+    g_setenv ("GCSE_CHECK_REGISTERS", "1", TRUE);
+    EXPECT_EQ (texts (), (Texts {"Ett", "Tre"}));
+}
+
 TEST_P (CoreTest, a_fiscal_year_gets_its_result_and_is_closed)
 {
     ASSERT_TRUE (enter ("2025-03-10", "Hyra", "400.00", "5010", "1930"));
@@ -1693,7 +2172,7 @@ TEST_P (ChartTest, a_company_is_created_with_the_accounts_of_a_template)
     ASSERT_TRUE (accounts.has_value ());
     /* Twelve in the file; 3001 is there twice and read once. */
     ASSERT_EQ (accounts->size (), 11u);
-    std::map<std::string, Account> by_number;
+    std::map<std::string, gcse::Account> by_number;
     for (const auto& account : *accounts)
     {
         EXPECT_TRUE (by_number.emplace (account.number, account).second)

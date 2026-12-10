@@ -3,11 +3,15 @@
 
 set (test_gcse_core_INCLUDES
   ${CMAKE_SOURCE_DIR}/se/core
+  ${CMAKE_SOURCE_DIR}/libgnucash/se
+  ${CMAKE_SOURCE_DIR}/libgnucash/engine
   ${CMAKE_BINARY_DIR}/common # for config.h
+  ${CMAKE_SOURCE_DIR}/common # for platform.h
 )
 set (test_gcse_core_LIBS gcse-core gnc-engine PkgConfig::GLIB2 gtest)
 
-# The tests go through gcse::Company only, against books in SQLite and XML.
+# The tests go through gcse::Company, against books in SQLite and XML. One of
+# them also changes the books with the engine, to see that it is found out.
 if (WITH_SQL)
   gnc_add_test (test-gcse-core test-gcse-core.cpp
     test_gcse_core_INCLUDES test_gcse_core_LIBS)
