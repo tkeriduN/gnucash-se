@@ -9,6 +9,7 @@
 		"tests",
 		"playwright.config.ts",
 		"playwright.k1.config.ts",
+		"playwright.readme.config.ts",
 		"vite.config.ts",
 		"prettier.config.js",
 		"eslint.config.js"

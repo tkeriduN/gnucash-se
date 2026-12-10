@@ -1,7 +1,7 @@
 # GnuCash SE
 
 GnuCash SE är en fristående variant av [GnuCash](https://www.gnucash.org) för svenska aktiebolag (K2) och
-enskilda firmor (K1). SE står för Swedish Edition och Server Edition: ett serverprogram med webbklient, byggt
+enskilda firmor (K1). SE står för Server Edition: ett serverprogram med webbklient, byggt
 runt GnuCash bokföringsmotor, som körs som tjänst för flera samtidiga användare eller lokalt på en dator. Här
 byggs det som svensk lag kräver men som inte passar in i GnuCash själv:
 
