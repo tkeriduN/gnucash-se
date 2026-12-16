@@ -8,6 +8,7 @@ import ChartColumnIcon from '@lucide/svelte/icons/chart-column';
 import FilePlusIcon from '@lucide/svelte/icons/file-plus';
 import FileStackIcon from '@lucide/svelte/icons/file-stack';
 import HistoryIcon from '@lucide/svelte/icons/history';
+import InboxIcon from '@lucide/svelte/icons/inbox';
 import LandmarkIcon from '@lucide/svelte/icons/landmark';
 import LayoutDashboardIcon from '@lucide/svelte/icons/layout-dashboard';
 import ListTreeIcon from '@lucide/svelte/icons/list-tree';
@@ -59,6 +60,14 @@ export function destinations(company: string): Destination[] {
 			label: (t) => t.nav.vouchers,
 			href: resolve('/c/[company]/vouchers', { company }),
 			icon: BookOpenIcon,
+			permission: 'vouchers.read'
+		},
+		{
+			id: 'documents',
+			group: 'books',
+			label: (t) => t.nav.documents,
+			href: resolve('/c/[company]/documents', { company }),
+			icon: InboxIcon,
 			permission: 'vouchers.read'
 		},
 		{

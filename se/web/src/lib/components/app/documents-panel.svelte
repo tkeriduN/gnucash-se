@@ -3,9 +3,9 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 The supporting documents of a voucher: what there is, the one that is
-looked at, and where more are added. Used on a voucher that exists and on
-one that is being written; what can be done with each document is up to
-the page.
+looked at, and where more are added. Used on a voucher that exists, on one
+that is being written and in the inbox; what can be done with each document
+is up to the page.
 -->
 <script lang="ts">
 	import FileIcon from '@lucide/svelte/icons/file';
@@ -36,6 +36,16 @@ the page.
 		selected?: string;
 		/** What can be done with a document: buttons after its name. */
 		actions?: Snippet<[Listed]>;
+		/** More about a document, below its name. */
+		about?: Snippet<[Listed]>;
+		/** What is between the adding and the list. */
+		filter?: Snippet;
+		/** After the list: to read more of it. */
+		more?: Snippet;
+		/** The heading, if not "Supporting documents"; "" for none. */
+		heading?: string;
+		/** What to say when there are none. */
+		empty?: string;
 	};
 	let {
 		companyId,
@@ -43,7 +53,12 @@ the page.
 		uploads,
 		same = {},
 		selected = $bindable(''),
-		actions
+		actions,
+		about,
+		filter,
+		more,
+		heading,
+		empty
 	}: Props = $props();
 
 	const d = $derived(i18n.t.documents);
@@ -75,9 +90,9 @@ the page.
 />
 
 <section class="flex min-w-0 flex-col gap-3" aria-labelledby="documents-heading">
-	<h2 id="documents-heading" class="text-base font-semibold">
-		{d.title}
-		{#if documents.length > 0}
+	<h2 id="documents-heading" class={heading === '' ? 'sr-only' : 'text-base font-semibold'}>
+		{heading || d.title}
+		{#if documents.length > 0 && heading === undefined}
 			<span class="font-normal text-muted-foreground">({documents.length})</span>
 		{/if}
 	</h2>
@@ -87,12 +102,19 @@ the page.
 			limit={company.server?.max_document_size}
 			onfiles={(files: File[]) => uploads.add(files)}
 		/>
-	{:else if documents.length === 0}
-		<p class="text-sm text-muted-foreground">{d.none}</p>
+	{/if}
+	{@render filter?.()}
+	{#if documents.length === 0 && (empty || !uploads)}
+		<p class="text-sm text-muted-foreground">{empty ?? d.none}</p>
 	{/if}
 
 	{#if documents.length > 0}
-		<ul class="flex flex-col gap-1" aria-labelledby="documents-heading">
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<ul
+			class="flex flex-col gap-1 {documents.length > 8 ? 'max-h-80 overflow-y-auto' : ''}"
+			aria-labelledby="documents-heading"
+			tabindex={documents.length > 8 ? 0 : undefined}
+		>
 			{#each documents as one (one.id)}
 				{@const Icon = iconOf(one.kind)}
 				<li class="rounded-lg border {one.id === selected ? 'border-primary' : ''}">
@@ -113,6 +135,7 @@ the page.
 						</button>
 						{@render actions?.(one)}
 					</div>
+					{@render about?.(one)}
 					{#if one.struck}
 						<p class="px-3 pb-2 text-xs text-muted-foreground">
 							<span class="font-medium text-destructive">{d.struck}</span>
@@ -121,12 +144,12 @@ the page.
 						</p>
 					{/if}
 					{#if same[one.id]?.length}
-						<p class="flex flex-wrap gap-x-2 px-3 pb-2 text-xs">
+						<p class="flex flex-wrap items-center gap-x-2 px-3 pb-2 text-xs">
 							<span class="font-medium text-warning">{d.sameFile}</span>
 							{#each same[one.id] as other (other.document + (other.voucher ?? ''))}
 								{#if other.voucher}
 									<a
-										class="text-primary underline underline-offset-4"
+										class="inline-flex min-h-6 items-center text-primary underline underline-offset-4"
 										href={resolve('/c/[company]/vouchers/[voucher]', {
 											company: companyId,
 											voucher: other.voucher
@@ -143,6 +166,7 @@ the page.
 				</li>
 			{/each}
 		</ul>
+		{@render more?.()}
 	{/if}
 
 	{#if underWay.length > 0}

@@ -183,6 +183,20 @@ and `checkDocuments`. A voucher says which documents it has, and `listVouchers` 
 - The list of vouchers has the number of documents, without those that were the wrong ones, and a choice of the
   vouchers that have documents or have none.
 
+### 7.2 As built (`feat/web-inbox`)
+
+- **Documents** in the menu is the inbox: a pile of files is dropped there, and one after another is looked at on
+  the left and entered on the right. When the voucher is saved its document is put on it, the next document is
+  shown, and the focus is where the next voucher begins (the quick line or the date).
+- **The same form as for any new voucher** (`voucher-writer.svelte`, which the page for new vouchers uses too),
+  with the quick line and the templates. What is being written is kept for the inbox by itself.
+- **Several files that are one receipt** are marked *Include* and go on the same voucher.
+- **A voucher that exists already:** the latest vouchers without a document are there to choose among, and there
+  is a search with text, amount or number (`voucher-finder.svelte`).
+- **All documents** can be looked up by name and note, the latest first, with the vouchers that have them. The
+  name and the note can be changed; the file cannot.
+- The overview says how many documents wait in the inbox, with a link.
+
 ## 8. Branches
 
 1. `feat/large-bodies`: section 5.

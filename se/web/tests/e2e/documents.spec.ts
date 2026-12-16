@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
-import { chromium, type Locator, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { BookHost, expect, expectAccessible, picture, test } from './bookhost';
+import { documentsOf, drawInvoice, drawReceipt, drop } from './documents';
 
 /* The browser itself shows PDF files, which the smaller one that the other
  * tests run in cannot. */
@@ -19,22 +20,6 @@ type Document = { id: string; name: string; vouchers: { id: string }[] };
 const accounts: Record<string, string> = {};
 let receipt: Buffer;
 let invoice: Buffer;
-
-/** A receipt as a picture and an invoice as a PDF file, drawn here. */
-async function draw() {
-	const browser = await chromium.launch();
-	const page = await browser.newPage({ viewport: { width: 420, height: 560 } });
-	await page.setContent(`<body style="font:18px monospace;padding:24px">
-		<h1 style="font-size:24px">Kontorsbutiken</h1><p>2026-03-12 14:03</p>
-		<p>Papper A4 .......... 200,00<br>Pärmar ............. 120,00</p>
-		<p>Moms 25 % ........... 80,00</p><h2>Summa 400,00</h2></body>`);
-	receipt = await page.screenshot({ type: 'png' });
-	await page.setContent(`<body style="font:16px sans-serif">
-		<h1>Faktura 4711</h1><p>Fastighetsbolaget AB</p>
-		<p>Lokalhyra mars 2026</p><h2>Att betala: 12 000,00 kr</h2></body>`);
-	invoice = await page.pdf({ format: 'A4' });
-	await browser.close();
-}
 
 async function enter(host: BookHost, date: string, text: string, amount: string) {
 	return host.api<Voucher>('POST', `/companies/${host.company}/vouchers`, {
@@ -58,28 +43,11 @@ async function inboxOf(host: BookHost): Promise<Document[]> {
 	return page.items;
 }
 
-const panel = (page: Page): Locator => page.getByRole('region', { name: 'Underlag' });
-
-/** Let go of a file over the page, as from the desktop. */
-async function drop(page: Page, name: string, content: Buffer) {
-	await expect(panel(page).getByRole('button', { name: 'Välj filer' })).toBeVisible();
-	const data = await page.evaluateHandle(
-		([name, content]) => {
-			const transfer = new DataTransfer();
-			const bytes = Uint8Array.from(atob(content), (letter) => letter.charCodeAt(0));
-			transfer.items.add(new File([bytes], name));
-			return transfer;
-		},
-		[name, content.toString('base64')]
-	);
-	await page.dispatchEvent('body', 'dragenter', { dataTransfer: data });
-	await expect(page.locator('[data-dropping]')).toBeVisible();
-	await page.dispatchEvent('body', 'drop', { dataTransfer: data });
-	await expect(page.locator('[data-dropping]')).toHaveCount(0);
-}
+const panel = (page: Page) => documentsOf(page);
 
 test.beforeAll(async ({ host }) => {
-	await draw();
+	receipt = await drawReceipt('Kontorsbutiken', '400,00');
+	invoice = await drawInvoice();
 	for (const [number, name, type] of [
 		['1930', 'Företagskonto', 'bank'],
 		['5010', 'Lokalhyra', 'expense']
@@ -127,7 +95,7 @@ test('documents are put on a voucher and looked at beside it', async ({ signedIn
 		.poll(() => page.frames().some((one) => one.url().startsWith('chrome-extension:')))
 		.toBe(true);
 
-	await drop(page, 'kvitto.png', receipt);
+	await drop(page, { 'kvitto.png': receipt });
 	await expect(panel(page).getByRole('img', { name: 'kvitto.png' })).toBeVisible();
 	expect(
 		await panel(page)
@@ -182,7 +150,7 @@ test('a change by someone else is not written over because of a document', async
 		}
 	);
 	expect(changed.status).toBe(200);
-	await drop(page, 'sent.png', receipt);
+	await drop(page, { 'sent.png': receipt });
 	await expect(panel(page).getByRole('img', { name: 'sent.png' })).toBeVisible();
 	await page.getByRole('button', { name: 'Spara verifikationen' }).click();
 	await expect(page.getByRole('alert')).toBeVisible();
@@ -193,13 +161,13 @@ test('documents are added before the voucher is saved', async ({ signedIn: page,
 	await page.setViewportSize({ width: 1600, height: 900 });
 	await page.goto(host.companyPath('/vouchers/new'));
 	await expect(page.locator('#voucher-date')).toBeFocused();
-	await drop(page, 'kontorsmaterial.png', receipt);
+	await drop(page, { 'kontorsmaterial.png': receipt });
 	await expect(panel(page).getByRole('img', { name: 'kontorsmaterial.png' })).toBeVisible();
 	// The same receipt is there already, and that is said.
 	await expect(panel(page)).toContainText('Samma fil finns redan:');
 	await expect(panel(page).getByRole('link', { name: /Hyra mars 2026/ })).toBeVisible();
 
-	await drop(page, 'fel.png', receipt);
+	await drop(page, { 'fel.png': receipt });
 	await panel(page).getByRole('button', { name: 'Radera fel.png' }).click();
 	await expect(panel(page).getByRole('button', { name: /^fel\.png/ })).toHaveCount(0);
 
@@ -239,7 +207,7 @@ test('a file that is still on its way is put on the voucher that it was added to
 		await held;
 		await route.continue();
 	});
-	await drop(page, 'seg.png', receipt);
+	await drop(page, { 'seg.png': receipt });
 	await expect(page.getByRole('progressbar', { name: 'Uppladdning av seg.png' })).toBeVisible();
 	await expectAccessible(page);
 	await page.getByRole('textbox', { name: 'Text', exact: true }).fill('Seg uppladdning');
@@ -276,13 +244,13 @@ test('a file that is too large is not sent, and a failed one can be tried again'
 	});
 	await page.goto(host.companyPath(`/vouchers/${voucher.id}`));
 	await expect(panel(page)).toContainText('Högst 100 kB per fil.');
-	await drop(page, 'stor.bin', Buffer.alloc(101 * 1024, 1));
+	await drop(page, { 'stor.bin': Buffer.alloc(101 * 1024, 1) });
 	await expect(panel(page).getByRole('alert')).toContainText('för stor');
 	await expect(panel(page).getByRole('button', { name: /Försök igen/ })).toHaveCount(0);
 	await panel(page).getByRole('button', { name: 'Avbryt stor.bin' }).click();
 
 	await page.route('**/documents?name=*', (route) => route.abort(), { times: 1 });
-	await drop(page, 'kvitto.png', receipt);
+	await drop(page, { 'kvitto.png': receipt });
 	await expect(panel(page).getByRole('alert')).toBeVisible();
 	await expectAccessible(page);
 	await panel(page).getByRole('button', { name: 'Försök igen kvitto.png' }).click();
@@ -356,7 +324,7 @@ test('on a posted voucher the wrong document is struck out, with a reason', asyn
 	await page.setViewportSize({ width: 1600, height: 900 });
 	await page.goto(host.companyPath(`/vouchers/${found.items[0].id}`));
 	// What comes late can be added; nothing can be taken away.
-	await drop(page, 'sen.png', receipt);
+	await drop(page, { 'sen.png': receipt });
 	await expect(panel(page).getByRole('img', { name: 'sen.png' })).toBeVisible();
 	await expect(panel(page).getByRole('button', { name: /Koppla loss/ })).toHaveCount(0);
 
