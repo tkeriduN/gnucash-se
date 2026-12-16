@@ -5,6 +5,8 @@
 #   util/se/web-preview start      the gateway with two users and two companies
 #                                  (in the foreground; Ctrl-C stops it)
 #   util/se/web-preview links      new links for the users to choose a password with
+#   util/se/web-preview documents  add example documents: drawn for the latest
+#                                  vouchers, and some in the inbox
 #   util/se/web-preview stop       stop what is running
 #
 #   util/se/web-preview book-host  instead: a book host on its own, with one company
@@ -140,6 +142,20 @@ links)
             "$build/bin/gcse-gateway" user link "$user"
     done
     ;;
+documents)
+    # With a key that is made for this and good no more afterwards. It is
+    # never written out.
+    exec podman exec -e GCSE_GATEWAY_ALLOW_ROOT=yes \
+        -e GCSE_GATEWAY_CONFIG="$gateway/gateway.conf" "$name" sh -c '
+            set -e
+            build=$1 src=$2 port=$3
+            field() { printf "%s" "$made" | sed "s/.*\"$1\":\"\([^\"]*\)\".*/\1/"; }
+            made=$("$build/bin/gcse-gateway" key add anna --name example-documents --json)
+            id=$(field id)
+            trap "\"$build/bin/gcse-gateway\" key revoke anna $id > /dev/null" EXIT
+            GCSE_KEY=$(field token) "$src/util/se/example-documents" "http://127.0.0.1:$port"
+        ' sh "$build" "$src" "$port"
+    ;;
 book-host)
     built
     mkdir -p "$data"
@@ -173,7 +189,7 @@ stop)
     exec podman stop "$name"
     ;;
 *)
-    echo "web-preview: start, links, stop, book-host or url" >&2
+    echo "web-preview: start, links, documents, stop, book-host or url" >&2
     exit 2
     ;;
 esac

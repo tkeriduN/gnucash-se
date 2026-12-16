@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Page } from '@playwright/test';
 import { Gateway, type Company } from '../e2e/gateway';
 
 /**
@@ -81,6 +81,25 @@ async function books(gateway: Gateway, company: Company) {
 	await paid('2026-04-08', 1003, 51000);
 	await invoice('2026-04-14', 1004, 'Havsvik Marin', 28000);
 	return ids;
+}
+
+/** A receipt as somebody would photograph it: a shop, its rows and a sum. */
+async function receipt(browser: Browser, shop: string, rows: [string, string][], total: string) {
+	const page = await browser.newPage({
+		viewport: { width: 460, height: 600 },
+		deviceScaleFactor: 2
+	});
+	const lines = [...rows, ['Total SEK', total]]
+		.map(([what, amount]) => `<tr><td>${what}<td align=right>${amount}`)
+		.join('');
+	await page.setContent(`<body style="margin:0;padding:36px;font:17px monospace;background:#fdfcf8">
+		<h1 style="font-size:25px;margin:0 0 6px">${shop}</h1>
+		<p>2026-04-20 10:42<br>Receipt 11873</p><hr>
+		<table style="width:100%;border-spacing:0 10px">${lines}</table><hr>
+		<p>Card payment. Thank you!</p></body>`);
+	const drawn = await page.screenshot({ type: 'png' });
+	await page.close();
+	return drawn;
 }
 
 async function picture(page: Page, name: string) {
@@ -174,6 +193,42 @@ test('the pictures of the README', async ({ browser }) => {
 		await page.goto(`${at}/history`);
 		await table();
 		await picture(page, 'history');
+
+		// The inbox: a receipt to the left, the voucher it becomes to the right.
+		await page.setViewportSize({ width: 1600, height: 1000 });
+		await page.goto(`${at}/documents`);
+		const files = {
+			'Office supplies.png': await receipt(
+				browser,
+				'Pappershörnan',
+				[
+					['Paper A4, 5 boxes', '720.00'],
+					['Toner', '480.00'],
+					['VAT 25 %', '300.00']
+				],
+				'1 500.00'
+			),
+			'Train to Malmö.png': await receipt(browser, 'Södra Tåg', [['1 ticket', '612.00']], '612.00'),
+			'Lunch with Havsvik.png': await receipt(
+				browser,
+				'Bryggan',
+				[['Lunch, 2', '310.00']],
+				'310.00'
+			)
+		};
+		await page
+			.locator('input[type=file]')
+			.first()
+			.setInputFiles(
+				Object.entries(files).map(([name, buffer]) => ({ name, mimeType: 'image/png', buffer }))
+			);
+		await expect(page.getByRole('heading', { name: 'The inbox (3)' })).toBeVisible();
+		await expect(page.getByRole('img', { name: 'Office supplies.png' })).toBeVisible();
+		await page.locator('#quick-line').fill('2026-04-20 Office supplies 6110:1200 2641:300 1930:=');
+		await expect(page.locator('#quick-line-preview')).toBeVisible();
+		await expect(page.getByText('was added.')).toHaveCount(0);
+		await picture(page, 'inbox');
+		await page.setViewportSize({ width: 1280, height: 800 });
 
 		await page.goto('/admin/users');
 		await table();

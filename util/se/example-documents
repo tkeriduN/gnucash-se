@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+"""Give a company with example data supporting documents, for looking at.
+
+    GCSE_KEY=KEY util/se/example-documents http://127.0.0.1:8743
+
+The key is one to the gateway's API (gcse-gateway key add). In every company
+that its owner may enter vouchers in, the latest vouchers that have no
+document get one that is drawn from what they say, and the inbox gets three
+receipts and invoices that are in no voucher. A company whose inbox has
+something in it is left as it is. For example companies only: what is added
+to a posted voucher stays there. Only Python's standard library.
+"""
+
+import json
+import os
+import sys
+import urllib.parse
+import urllib.request
+
+VOUCHERS = 12
+
+# In no voucher yet: the name of the file, who it is from, and what is on it.
+INBOX = [
+    ("Kvitto Kafferosteriet.pdf", "Kafferosteriet på Hörnet", "Kvitto 20418",
+     [("Kaffe, bryggmalet 2 kg", "318,00"), ("Varav moms 12 %", "34,07")], "318,00"),
+    ("Faktura 88213 Elbolaget.pdf", "Elbolaget Norra AB", "Faktura 88213",
+     [("Elnät och förbrukning", "1 164,00"), ("Moms 25 %", "291,00")], "1 455,00"),
+    ("Taxi till kundmöte.pdf", "Stadens Taxi", "Kvitto 7-5521",
+     [("Resa 14 km", "312,74"), ("Moms 6 %", "18,76")], "331,50"),
+]
+
+
+def pdf(sender, title, date, rows, total):
+    """One page with a letterhead, rows and a sum: a PDF file written by hand,
+    in a font that every viewer has."""
+    def text(x, y, size, what, font="F1"):
+        shown = what.encode("cp1252", "replace")
+        for special in (b"\\", b"(", b")"):
+            shown = shown.replace(special, b"\\" + special)
+        return b"BT /%s %d Tf %d %d Td (%s) Tj ET\n" % (font.encode(), size, x, y, shown)
+
+    drawn = text(56, 770, 20, sender, "F2") + text(56, 738, 12, title) + text(56, 720, 12, date)
+    drawn += b"0.6 w 56 700 m 540 700 l S\n"
+    y = 672
+    for what, amount in rows:
+        drawn += text(56, y, 12, what) + text(440, y, 12, amount)
+        y -= 22
+    drawn += b"56 %d m 540 %d l S\n" % (y + 6, y + 6)
+    drawn += text(56, y - 20, 14, "Summa kr", "F2") + text(440, y - 20, 14, total, "F2")
+    drawn += text(56, 60, 9, "Exempel: inget riktigt underlag.")
+
+    font = b"<< /Type /Font /Subtype /Type1 /BaseFont /%s /Encoding /WinAnsiEncoding >>"
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R"
+        b" /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>",
+        b"<< /Length %d >>\nstream\n%sendstream" % (len(drawn), drawn),
+        font % b"Helvetica",
+        font % b"Helvetica-Bold",
+    ]
+    out = b"%PDF-1.4\n"
+    places = []
+    for number, content in enumerate(objects, 1):
+        places.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (number, content)
+    table = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    out += b"".join(b"%010d 00000 n \n" % place for place in places)
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, table)
+    return out
+
+
+def swedish(amount):
+    """An amount of the API as it is written on a Swedish invoice."""
+    whole, _, parts = amount.lstrip("-").partition(".")
+    return f"{int(whole):,}".replace(",", " ") + "," + (parts + "00")[:2]
+
+
+class Api:
+    def __init__(self, address, key):
+        self.address = address.rstrip("/") + "/api/v1"
+        self.key = key
+
+    def call(self, method, path, body=None, **query):
+        query = "?" + urllib.parse.urlencode(query) if query else ""
+        request = urllib.request.Request(self.address + path + query, data=body, method=method)
+        request.add_header("Authorization", "Bearer " + self.key)
+        if body is not None:
+            request.add_header("Content-Type", "application/octet-stream")
+        with urllib.request.urlopen(request, timeout=60) as answer:
+            return json.load(answer)
+
+
+def fill(api, company):
+    base = f"/companies/{company['id']}"
+    if api.call("GET", base + "/documents", inbox="true", limit=1)["items"]:
+        print(f"example-documents: {company['name']}: there is something in the inbox already")
+        return
+    added = 0
+    for voucher in api.call("GET", base + "/vouchers", documents="false", order="desc", limit=VOUCHERS)["items"]:
+        debits = [line for line in voucher["lines"] if not line["amount"].startswith("-")]
+        if not debits or voucher.get("corrects"):
+            continue
+        rows = [(f"{line['account_number']} {line['account_name']}", swedish(line["amount"])) for line in debits]
+        hundredths = sum(int(whole) * 100 + int((parts + "00")[:2])
+                         for whole, _, parts in (line["amount"].partition(".") for line in debits))
+        file = pdf("Exempelleverantören AB", voucher["text"], voucher["date"], rows,
+                   swedish(f"{hundredths // 100}.{hundredths % 100:02}"))
+        api.call("POST", base + "/documents", file, name=f"{voucher['date']} {voucher['text']}.pdf",
+                 voucher=voucher["id"])
+        added += 1
+    for name, sender, title, rows, total in INBOX:
+        api.call("POST", base + "/documents", pdf(sender, title, "2026-12-14", rows, total), name=name)
+    print(f"example-documents: {company['name']}: {added} on vouchers and {len(INBOX)} in the inbox")
+
+
+def main():
+    key = os.environ.get("GCSE_KEY")
+    if len(sys.argv) != 2 or not key:
+        sys.exit(__doc__)
+    api = Api(sys.argv[1], key)
+    for company in api.call("GET", "/companies")["items"]:
+        if "vouchers.write" in company.get("permissions", []):
+            fill(api, company)
+
+
+if __name__ == "__main__":
+    main()
