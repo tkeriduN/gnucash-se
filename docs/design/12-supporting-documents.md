@@ -197,7 +197,17 @@ and `checkDocuments`. A voucher says which documents it has, and `listVouchers` 
   name and the note can be changed; the file cannot.
 - The overview says how many documents wait in the inbox, with a link.
 
-## 8. Branches
+## 8. Operations, as built (`chore/document-operations`)
+
+- **Backup** ([`operations.md`](../operations.md), section 4): the files are in the data directory. While the
+  service runs, the database is copied first and the files after it, which is the order of section 2 the other
+  way round: every document that the copy of the books knows of has its file among those copied later.
+- **Taking in a company:** `gcse-gateway company adopt --documents DIRECTORY` copies the files. Without it,
+  `FILE.documents` is taken if it is there. Only files that are named as such files are, are taken, and no
+  links. `gcse-server info --documents DIRECTORY` then reads them through; a company that lacks some is taken in
+  and the command says how many, since the books are what they are and the file may turn up.
+
+## 9. Branches
 
 1. `feat/large-bodies`: section 5.
 2. `feat/document-store`: the tables, the files, the rules and the check, in the SE module and the command

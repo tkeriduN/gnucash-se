@@ -58,7 +58,8 @@ systemctl daemon-reload && systemctl enable --now gcse-gateway
 The unit file has been checked with `systemd-analyze verify`, but the service has not been test-run under
 systemd here, and the Caddy example has not been test-run (no Caddy in the build environment). What the
 proxy has to do is little: pass everything on to `127.0.0.1:8743` with `Host` unchanged (the gateway answers
-only on its public address), and not buffer the response to `/api/v1/companies/…/events` (the event stream).
+only on its public address), not buffer the response to `/api/v1/companies/…/events` (the event stream), and
+let through a request as large as the largest supporting document (section 7).
 
 ## 3. Where the books are kept
 
@@ -69,19 +70,32 @@ only on its public address), and not buffer the response to `/api/v1/companies/�
 | The role needs | – | `CREATEDB` |
 
 The choice applies to the companies that are created afterwards; a company stays where it was created.
-`<name>` is random and is shown by `gcse-gateway company list` (the field `directory`).
+`<name>` is random and is shown by `gcse-gateway company list --json` (the field `directory`).
+
+**The supporting documents** are files in `companies/<name>/documents/` in the data directory, also when the
+books are in PostgreSQL. A file is named by the SHA-256 of what is in it and is never changed. What it is
+called, who added it and which vouchers it belongs to is in the books. The largest file that is taken is 25 MB
+unless `[documents] max-size` in the settings says otherwise. There is no limit to how much a company may
+store: keep an eye on the disk.
 
 The data directory also holds `control.sqlite` (users, roles, keys, the register of companies and the log;
 no passwords in clear text and no bookkeeping) and `run/` (the book hosts' sockets).
 
 An existing GnuCash SE book is taken in with
 `gcse-gateway company adopt --file BOOK.gnucash --administrator anna` (the book is copied in) or
-`--database NAME` (a database that already exists on the server in `[postgres]`).
+`--database NAME` (a database that already exists on the server in `[postgres]`). Its supporting documents are
+copied from `--documents DIRECTORY`; without it, from `BOOK.gnucash.documents` if that is there, which is where
+a book host on its own keeps them. The command reads the files through and says if any are missing or are not
+what they were.
 
 ## 4. Backup
 
-What is to be saved is **the data directory** and, with PostgreSQL, **the companies' databases**. The
-settings file contains the password of the database and is saved separately.
+What is to be saved is **the data directory**, which has the supporting documents in it, and, with PostgreSQL,
+**the companies' databases**. The settings file contains the password of the database and is saved separately.
+
+Books and supporting documents are accounting records. They are to be kept through the seventh year after the
+end of the calendar year in which the fiscal year ended, and the backup is to be kept apart from what it is a
+copy of (BFL ch. 7 § 2, BFNAR 8.2; see [the requirements](swedish-requirements.md), A5).
 
 **Simplest and always correct: stop, copy, start.**
 
@@ -101,12 +115,36 @@ COPY"`, and of the PostgreSQL databases with `pg_dump`. An SQLite book that a bo
 other hand, must not be copied as a file while running: the copy may be taken in the middle of a write.
 Companies in SQLite are therefore backed up with the stop above (or with a snapshot of the file system).
 
+The supporting documents can be copied while running, **but after the database**:
+
+```sh
+pg_dump -Fc -f /backup/gcse_<name>-$(date +%F).dump gcse_<name>
+rsync -a /var/lib/gcse/companies/<name>/documents/ /backup/gcse_<name>-documents/
+```
+
+A file is put in place before the books know of it. If the database is taken first, every document that it
+knows of is therefore among the files that are copied afterwards; the other way round, the latest ones would be
+missing. The one exception is a document that somebody deletes between the two, which can only be one that is
+not on a posted voucher. Files that are on the disk already never change, so `rsync` only copies the new ones.
+
 **Restoring:** stop the service, put the data directory back (and the databases with `pg_restore`), start.
 The control database and the companies must be from the same point in time: a company that is in the
 register but has no book cannot be opened, and a book that is missing from the register is not seen until it
 is taken in with `company adopt`.
 
+The supporting documents may be from a later point in time than the books, but not from an earlier one. After a
+restore, have the files checked: `gcse document check` with a key to the company reads every one of them and
+says which are missing or changed, and how many files there are that the books do not know of. Those are
+documents that were added after the copy of the books was taken. They are never removed by the program, and can
+be added to the books again as any other files.
+
 Try the restore some time before it is needed.
+
+**Where the server is.** Accounting records are to be kept in Sweden. They may be kept in another country of the
+EU if the place is notified to Skatteverket, if Skatteverket and Tullverket can get immediate electronic access
+to them, and if they can be printed at once in Sweden (BFL ch. 7 § 3 a). It is the company that has to see to
+it, and it holds for the supporting documents as it does for the books. Find out where a rented server is
+before anybody's books are put there.
 
 ## 5. Upgrading
 
@@ -132,6 +170,16 @@ history.
   after ten failed attempts and computes at most two passwords at a time, but it does not see the sender's
   address behind the proxy, and every attempt with a made-up name costs one computation and one line in the
   log.
+- **Let the supporting documents through.** The largest request is a file of `[documents] max-size` (25 MB).
+  Caddy has no limit of its own. nginx has one of 1 MB, and answers 413 to anything larger:
+
+  ```nginx
+  client_max_body_size 26m;       # [documents] max-size and a little more
+  proxy_request_buffering off;    # the gateway refuses who may not send before the file is read
+  ```
+
+  The gateway itself takes a file only from somebody who may add it, at most 128 MB at a time in all, and gives
+  up on a sender that nothing more comes from.
 - No other way in: the gateway listens on `127.0.0.1`, and the firewall only needs to let in 443.
 
 ## 8. When something is wrong
@@ -142,5 +190,7 @@ history.
 | `listen.failed` | The port is taken, or another gateway is already running on the same data directory |
 | A company is shown as "Cannot be opened right now" | Its book host has given up after repeated failures: see the journal for the company's id; restart the service when the cause has been remedied |
 | `storage.locked` in the journal | Something else has the book open (an ordinary GnuCash that is inspecting it). The gateway only breaks locks that its own book hosts have left behind |
+| A supporting document cannot be opened, `document.file-*` | Its file is missing or is not what it was. *Processing history → Check the books* says which; put the file back from a backup, under the same name |
+| Supporting documents cannot be added, 413 | The file is larger than `[documents] max-size`, or than the proxy lets through (section 7) |
 | A user cannot get in | Disabled, or too many failed attempts (wait, at most a quarter of an hour). New link: Users in the web client or `gcse-gateway user link NAME` |
 | No administrator can get in | `gcse-gateway user link NAME` on the server gives a new link; `user set NAME --administrator yes` gives the role |
