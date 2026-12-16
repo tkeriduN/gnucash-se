@@ -1,0 +1,109 @@
+# Design 12 – supporting documents (step 7)
+
+Status: plan approved 2026-12-16 (step 7 in [the roadmap](../roadmap.md)); built branch by branch. What has
+been built is under "As built" in each section, and where that differs from the plan above it, "As built" is
+what holds. Builds on [design 06](06-engine-for-server.md) (how SE data is stored), [design 07](07-command-layer.md),
+[design 08](08-book-host-and-api.md) and [design 11](11-gateway.md).
+
+## 1. What the step builds
+
+A voucher is to refer to the documents it rests on: the receipt, the invoice, the agreement. They are
+accounting information (räkenskapsinformation) and are kept as they came, for seven years, easy to bring out
+([background](../swedish-requirements.md), sections A1 and A5: BFL ch. 5 §§ 6–7, ch. 7 §§ 1–2). Step 7 lets
+them be stored with the company, linked to its vouchers and looked at beside them.
+
+Isak's decisions 2026-12-16:
+
+- **An inbox.** A document can be uploaded before it is in the books, and is entered from there. That also
+  meets the rule that vouchers are put in order as they come in while the bookkeeping is postponed
+  (BFNAR 3.5).
+- **The wrong file on a posted voucher is struck out**, with a reason. It stays where it is.
+- **25 MB a file** unless the settings of the gateway say otherwise.
+
+Not in the step: documents by e-mail, reading receipts (OCR), quotas per company (step 16), a ZIP of a whole
+year, and attachments to invoices (step 11). Files are not searched for viruses; nothing in them is ever run
+on the server.
+
+## 2. The file and the row about it
+
+| What | Where |
+|---|---|
+| The file | `documents/<two characters>/<sha256>` in the company's directory, readable by its user alone. It is never changed |
+| Its name, kind, size, SHA-256, note, who uploaded it and when | `se_documents`, a table in the company's database |
+| Which vouchers it belongs to, and whether it is struck out there | `se_document_links`, likewise |
+
+The tables follow those of the processing history (`libgnucash/backend/sql/gnc-se-sql.cpp`) and are written
+in the same database transaction as the command. The rows are not kept as KVP of the book, since the engine
+writes all the values of the book again whenever one of them is changed. For a book in XML (tests and export)
+there is a fallback in KVP, as for the history.
+
+**In which order:** the file is written and made sure of on the disk first, and then the row is saved. Being
+interrupted between the two can leave a file without a row, which is cleared away at start, and never a row
+without its file. Removing goes the other way round.
+
+## 3. Rules
+
+| | In the inbox, or on a preliminary voucher | On a posted voucher |
+|---|---|---|
+| Link a document | yes | yes: what comes late is to be put there |
+| Unlink it | yes, and it is in the inbox again | no |
+| Strike it out, with a reason | – | yes; it is shown struck out, with who, when and why |
+| Delete the document | yes, if no posted voucher has it | no |
+
+- A document can belong to several vouchers (an invoice and its payment).
+- When a preliminary voucher is deleted its documents go back to the inbox. A correction with a copy to put
+  right gives the copy the documents of the original.
+- A file that is there already is taken again, and the answer says where it is: that catches a receipt that
+  is about to be entered twice.
+- Uploading, linking, striking out and deleting are written in the processing history. The entry of an upload
+  has the SHA-256 of the file, so the chain of the history also shows a file that has been exchanged.
+- The permissions are those of the vouchers (`vouchers.read`, `vouchers.write`); striking out needs
+  `posting.correct`.
+
+## 4. Kinds of files
+
+Every kind is taken, since a document is to be kept in the form it came. The kind is decided by what is in
+the file, not by its name. PDF, PNG, JPEG, GIF and WebP are shown in the browser; everything else, SVG, HTML
+and XML among it, is only given as a download. Every answer with a file has `nosniff` and a closed content
+policy of its own. Names are rid of paths and control characters.
+
+## 5. Large requests in the transport
+
+Until now the whole of a request was read, at most 1 MB in 30 seconds, before anybody knew who was asking. A
+file is 25 times that, and may come over a slow telephone line. So:
+
+- The headers are read first, and whoever handles the request asks for the body when it is known who the
+  caller is and that they may.
+- A large body may take as long as it gets further: it is the standstill that is limited. The same goes for a
+  large answer.
+- All large bodies that are held at one time have a limit together.
+- Everything else is as it was.
+
+### 5.1 As built (`feat/large-bodies`)
+
+In `se/common/transport.*`:
+
+- `Listener::leave_body (which)` says which requests are handed over with the body unread. They are then
+  `body_pending()`, and `Exchange::read_body (then)` reads it, or says why not: `NoLength` (the request does
+  not say how long it is), `TooLarge`, `Busy`. `take_body()` gives the body without copying it.
+- A request that is answered without its body having been read is the last one on its connection.
+- A client that asks with `Expect: 100-continue` is told to go on when the body is asked for, and not before.
+- `TransportLimits` has `large_body` (0: none), `large_bodies` (128 MB together), `stall` (30 s without
+  getting further) and `large` (30 minutes in all). An answer of more than 1 MB is written piece by piece
+  under the same two times.
+- The limit of 1 MB for other requests is held against the length in the headers, before anything is read,
+  and against what comes when the length is not said.
+
+Nothing uses it yet: the gateway and the book host do from the branch with the API, where there is a request
+to try it with. `test-gcse-common` tries the transport itself over the loopback with a client that sends at
+its own pace: 7 test cases.
+
+## 6. Branches
+
+1. `feat/large-bodies`: section 5.
+2. `feat/document-store`: the tables, the files, the rules and the check, in the SE module and the command
+   layer.
+3. `feat/document-api`: the API, the book host, the gateway and `gcse`.
+4. `feat/web-documents`: documents on the voucher.
+5. `feat/web-inbox`: the inbox.
+6. `chore/document-operations`: backup, adopting a company with its documents, the preview.

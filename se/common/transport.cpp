@@ -114,6 +114,7 @@ struct Listener::Impl
     asio::io_context& net;
     TransportLimits limits;
     Handler handler;
+    std::function<bool (const Request&)> leaves_body;
 
     tcp::acceptor tcp_acceptor {net};
     local::acceptor unix_acceptor {net};
@@ -125,6 +126,8 @@ struct Listener::Impl
     /* Touched on the network thread only. */
     std::set<std::shared_ptr<ConnectionBase>> connections;
     size_t streams = 0;
+    size_t held = 0; /* Bytes of large bodies, from when they are read
+                      * until their requests have been answered. */
     bool stopping = false;
     std::function<void ()> on_drained;
 
@@ -156,8 +159,8 @@ public:
 
     void stop () override
     {
-        if (m_state == State::Reading || m_state == State::Streaming ||
-            m_state == State::Lingering)
+        if (m_state == State::Reading || m_state == State::Receiving ||
+            m_state == State::Streaming || m_state == State::Lingering)
             shut ();
         /* Otherwise the answer under way is the last one. */
     }
@@ -173,6 +176,7 @@ public:
         m_stream.close ();
         if (streaming)
             --m_listener.streams;
+        let_go ();
         auto closed {std::move (m_on_closed)};
         m_on_closed = nullptr;
         /* Keeps this object alive until the end of the function. */
@@ -185,6 +189,45 @@ public:
     /* --- Exchange ------------------------------------------------------ */
 
     const Request& request () const override { return m_request; }
+
+    bool body_pending () const override { return m_body_pending; }
+
+    std::string take_body () override { return std::move (m_request.body); }
+
+    BodyRead read_body (std::function<void ()> then) override
+    {
+        auto length {m_parser->content_length ()};
+        if (!length)
+            return BodyRead::NoLength;
+        const auto& limits {m_listener.limits};
+        if (*length > limits.large_body)
+            return BodyRead::TooLarge;
+        if (m_listener.stopping || m_listener.held + *length > limits.large_bodies)
+            return BodyRead::Busy;
+        m_held = static_cast<size_t> (*length);
+        m_listener.held += m_held;
+        m_body_pending = false;
+        m_state = State::Receiving;
+        m_deadline = Clock::now () + limits.large;
+        m_then = std::move (then);
+        /* A client that asked before sending is told to go on. */
+        if (m_parser->get ().count (bhttp::field::expect))
+        {
+            static const std::string go_on {"HTTP/1.1 100 Continue\r\n\r\n"};
+            m_stream.expires_after (limits.stall);
+            asio::async_write (
+                m_stream, asio::buffer (go_on),
+                [self = this->shared_from_this ()] (beast::error_code failure, size_t)
+                {
+                    if (failure)
+                        return self->shut ();
+                    self->receive ();
+                });
+        }
+        else
+            receive ();
+        return BodyRead::Reading;
+    }
 
     void respond (Response response, Note note) override
     {
@@ -235,28 +278,67 @@ public:
     void close () override { shut (); }
 
 private:
-    enum class State { Reading, Working, Writing, Lingering, Streaming, Closed };
+    enum class State
+    {
+        Reading,   /* A request, or waiting for one. */
+        Receiving, /* The body that the handler asked for. */
+        Working,
+        Writing,
+        Lingering,
+        Streaming,
+        Closed
+    };
 
     void read ()
     {
         m_state = State::Reading;
         m_parser.emplace ();
         m_parser->header_limit (static_cast<std::uint32_t> (m_listener.limits.header));
-        m_parser->body_limit (m_listener.limits.body);
+        /* The limit of the body is held against its length when the
+         * headers have been read: which one it is depends on them. */
+        m_parser->body_limit (boost::none);
+        m_body_pending = false;
         m_stream.expires_after (m_listener.limits.read);
-        bhttp::async_read (
+        bhttp::async_read_header (
             m_stream, m_buffer, *m_parser,
             [self = this->shared_from_this ()] (beast::error_code failure, size_t)
-            { self->on_read (failure); });
+            { self->on_header (failure); });
     }
 
-    void on_read (beast::error_code failure)
+    void on_header (beast::error_code failure)
     {
         if (m_state == State::Closed)
             return;
         m_started = Clock::now ();
         m_note = {};
         m_request = {};
+        if (failure)
+            return on_read (failure);
+        if (!understand ())
+            return;
+        if (!m_parser->is_done () && m_listener.leaves_body &&
+            m_listener.leaves_body (m_request))
+        {
+            m_body_pending = true;
+            return hand_over ();
+        }
+        auto length {m_parser->content_length ()};
+        if (length && *length > m_listener.limits.body)
+            return on_read (bhttp::error::body_limit);
+        m_parser->body_limit (m_listener.limits.body);
+        if (m_parser->is_done ())
+            return on_read ({});
+        /* Within the time that the whole request has. */
+        bhttp::async_read (
+            m_stream, m_buffer, *m_parser,
+            [self = this->shared_from_this ()] (beast::error_code failed, size_t)
+            { self->on_read (failed); });
+    }
+
+    void on_read (beast::error_code failure)
+    {
+        if (m_state == State::Closed)
+            return;
         if (failure == bhttp::error::header_limit)
             return refuse (431, "request.too-large",
                            "The headers of the request are too large.");
@@ -275,7 +357,79 @@ private:
                                "The request is not HTTP that can be read.");
             return shut ();
         }
+        if (!whole ())
+            return;
+        hand_over ();
+    }
 
+    /* The body has been read with the request. */
+    bool whole ()
+    {
+        /* One request at a time: more bytes after the request are not
+         * a request that was asked for. */
+        if (m_buffer.size () > 0)
+        {
+            refuse (400, "request.invalid",
+                    "One request at a time is taken on a connection.");
+            return false;
+        }
+        m_request.body = std::move (m_parser->get ().body ());
+        return true;
+    }
+
+    /* From here it is for the handler to answer; however long it takes
+     * is its business. */
+    void hand_over ()
+    {
+        m_state = State::Working;
+        m_stream.expires_never ();
+        m_listener.handler (this->shared_from_this ());
+    }
+
+    /* A large body, piece by piece: each one resets the time. */
+    void receive ()
+    {
+        if (m_state != State::Receiving)
+            return;
+        if (m_parser->is_done ())
+        {
+            m_state = State::Working;
+            m_stream.expires_never ();
+            if (!whole ())
+                return;
+            auto then {std::move (m_then)};
+            m_then = nullptr;
+            return then ();
+        }
+        if (Clock::now () > m_deadline)
+            return shut ();
+        m_stream.expires_after (m_listener.limits.stall);
+        bhttp::async_read_some (
+            m_stream, m_buffer, *m_parser,
+            [self = this->shared_from_this ()] (beast::error_code failure, size_t)
+            {
+                if (failure)
+                    return self->shut ();
+                self->receive ();
+            });
+    }
+
+    void let_go ()
+    {
+        m_listener.held -= m_held;
+        m_held = 0;
+        m_then = nullptr;
+    }
+
+    /* The headers, as the handler gets them. False if they are refused,
+     * and then that has been answered. */
+    bool understand ()
+    {
+        auto not_taken {[this] (const char* why)
+                        {
+                            refuse (400, "request.invalid", why);
+                            return false;
+                        }};
         const auto& message {m_parser->get ()};
         m_keep_alive = message.keep_alive ();
         m_request.method = std::string {message.method_string ()};
@@ -283,29 +437,21 @@ private:
          * server may cut in two places. */
         if (message.count (bhttp::field::content_length) &&
             message.count (bhttp::field::transfer_encoding))
-            return refuse (400, "request.invalid",
-                           "Content-Length and Transfer-Encoding together are "
-                           "not taken.");
-        /* One request at a time: more bytes after the request are not
-         * a request that was asked for. */
-        if (m_buffer.size () > 0)
-            return refuse (400, "request.invalid",
-                           "One request at a time is taken on a connection.");
+            return not_taken ("Content-Length and Transfer-Encoding together are "
+                              "not taken.");
 
         m_request.local_socket = m_local;
         m_request.target = std::string {message.target ()};
         const auto& target {m_request.target};
         if (target.empty () || target.front () != '/')
-            return refuse (400, "request.invalid",
-                           "The address of the request is not a path.");
+            return not_taken ("The address of the request is not a path.");
         auto mark {target.find ('?')};
         m_request.path = target.substr (0, mark);
         if (mark != std::string::npos)
         {
             auto query {parse_query (target.substr (mark + 1))};
             if (!query)
-                return refuse (400, "request.invalid",
-                               "The query of the address cannot be read.");
+                return not_taken ("The query of the address cannot be read.");
             m_request.query = std::move (*query);
         }
         for (const auto& field : message)
@@ -319,17 +465,10 @@ private:
             if (added)
                 continue;
             if (only_once (name))
-                return refuse (400, "request.invalid",
-                               "A header that may be given once is given twice.");
+                return not_taken ("A header that may be given once is given twice.");
             place->second += ", " + value;
         }
-        m_request.body = message.body ();
-
-        /* From here it is for the handler to answer; however long it
-         * takes is its business. */
-        m_state = State::Working;
-        m_stream.expires_never ();
-        m_listener.handler (this->shared_from_this ());
+        return true;
     }
 
     /* An answer that the transport makes itself; the connection is
@@ -376,6 +515,12 @@ private:
     {
         if (m_state == State::Closed)
             return;
+        /* The client may be sending a body that nobody asked for. */
+        if (m_body_pending)
+        {
+            m_keep_alive = false;
+            m_linger = true;
+        }
         m_state = State::Writing;
         auto message {std::make_shared<bhttp::response<bhttp::string_body>> ()};
         message->version (11);
@@ -392,20 +537,54 @@ private:
             message->prepare_payload ();
         }
         log (response.status);
+        if (message->body ().size () > 1024 * 1024)
+        {
+            m_deadline = Clock::now () + m_listener.limits.large;
+            return write_some (
+                message,
+                std::make_shared<bhttp::response_serializer<bhttp::string_body>> (
+                    *message),
+                keep);
+        }
         m_stream.expires_after (m_listener.limits.write);
         bhttp::async_write (
             m_stream, *message,
             [self = this->shared_from_this (), message, keep] (
                 beast::error_code failure, size_t)
+            { self->written (failure, keep); });
+    }
+
+    /* A large answer, piece by piece: each one resets the time. */
+    void write_some (
+        std::shared_ptr<bhttp::response<bhttp::string_body>> message,
+        std::shared_ptr<bhttp::response_serializer<bhttp::string_body>> serializer,
+        bool keep)
+    {
+        m_stream.expires_after (m_listener.limits.stall);
+        bhttp::async_write_some (
+            m_stream, *serializer,
+            [self = this->shared_from_this (), message, serializer, keep] (
+                beast::error_code failure, size_t)
             {
-                if (self->m_state == State::Closed)
-                    return;
-                if (!failure && self->m_linger)
-                    return self->linger ();
-                if (failure || !keep || self->m_listener.stopping)
+                if (failure || serializer->is_done () ||
+                    self->m_state == State::Closed)
+                    return self->written (failure, keep);
+                if (Clock::now () > self->m_deadline)
                     return self->shut ();
-                self->read ();
+                self->write_some (message, serializer, keep);
             });
+    }
+
+    void written (beast::error_code failure, bool keep)
+    {
+        if (m_state == State::Closed)
+            return;
+        let_go ();
+        if (!failure && m_linger)
+            return linger ();
+        if (failure || !keep || m_listener.stopping)
+            return shut ();
+        read ();
     }
 
     void flush ()
@@ -468,6 +647,10 @@ private:
 
     /* The exchange under way, and what the log says of it. */
     Request m_request;
+    bool m_body_pending = false;
+    size_t m_held = 0;
+    std::function<void ()> m_then;
+    Clock::time_point m_deadline {};
     Note m_note;
     Clock::time_point m_started {Clock::now ()};
 
@@ -635,6 +818,12 @@ Listener::listen (const Listen& where)
         return std::unexpected (failure.message ());
     return "127.0.0.1:" +
         std::to_string (impl.tcp_acceptor.local_endpoint ().port ());
+}
+
+void
+Listener::leave_body (std::function<bool (const Request&)> which)
+{
+    m_impl->leaves_body = std::move (which);
 }
 
 void

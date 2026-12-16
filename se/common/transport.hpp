@@ -53,6 +53,16 @@ struct TransportLimits
     std::chrono::milliseconds read {30000};   ///< For a whole request.
     std::chrono::milliseconds write {30000};
     std::chrono::milliseconds drain {10000};  ///< For what is under way at a stop.
+    /** Bodies that are read when the handler asks for them (see
+     *  Listener::leave_body()): the most that one may be, and that all
+     *  of those held at one time may be together. */
+    size_t large_body = 0;
+    size_t large_bodies = 128 * 1024 * 1024;
+    /** What is large takes as long as the line is slow. It may take
+     *  this long to get any further, and this long in all; so also an
+     *  answer of more than a megabyte. */
+    std::chrono::milliseconds stall {30000};
+    std::chrono::milliseconds large {30 * 60 * 1000};
     bool log = true;            ///< A line of JSON per request on standard error.
 };
 
@@ -67,6 +77,15 @@ struct Note
     double engine = -1;
 };
 
+/** What came of asking for a body that was left unread. */
+enum class BodyRead
+{
+    Reading,  ///< It is being read.
+    NoLength, ///< The request does not say how long it is.
+    TooLarge, ///< It is longer than is taken.
+    Busy,     ///< Too much is being held already.
+};
+
 /** One request on a connection, from when it has been read until it is
  *  answered. */
 class Exchange
@@ -75,6 +94,20 @@ public:
     virtual ~Exchange () = default;
 
     virtual const Request& request () const = 0;
+
+    /** Whether the request has a body that has not been read: see
+     *  Listener::leave_body(). A request that is answered without it
+     *  having been read is the last one on its connection. */
+    virtual bool body_pending () const = 0;
+
+    /** Read the body that was left. @a then is called on the network
+     *  thread when request() has it, and never if the client goes away
+     *  or is too slow. With any other outcome than Reading nothing is
+     *  read and the request is still to be answered. Network thread. */
+    virtual BodyRead read_body (std::function<void ()> then) = 0;
+
+    /** The body, taken out of the request and not copied. */
+    virtual std::string take_body () = 0;
 
     /** Answer. Any thread; once, and not after stream(). */
     virtual void respond (Response response, Note note = {}) = 0;
@@ -115,6 +148,14 @@ public:
      *  why it could not be done. Nothing is accepted yet. Over a Unix
      *  socket only the user that this process runs as is let in. */
     std::expected<std::string, std::string> listen (const Listen& where);
+
+    /** Which requests are handed over as soon as their headers are read,
+     *  with the body left for the handler to ask for. It is for bodies
+     *  that are larger than others may be: who the caller is, and whether
+     *  they may, is then known before the first byte is taken. Asked on
+     *  the network thread, with a request without its body. Before
+     *  start(). */
+    void leave_body (std::function<bool (const Request&)> which);
 
     /** Begin to accept connections. Before the network thread runs, or
      *  on it. */
