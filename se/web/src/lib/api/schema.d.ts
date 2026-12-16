@@ -1151,7 +1151,7 @@ export interface components {
             items: components["schemas"]["BrowserSession"][];
         };
         ApiKey: {
-            /** @description The first part of the key */
+            /** @description The first part of the key, which names it. */
             id: string;
             name: string;
             /** @description The only company that the key reaches. */
@@ -1475,7 +1475,7 @@ export interface components {
             posted: boolean;
             /** @description The period of the series, once posted; e.g. `2026`. */
             period?: string;
-            /** @description The number in the series */
+            /** @description The number in the series, once posted. */
             number?: number;
             /** @description Series and number as they are written, e.g. `A 12`, once posted. */
             voucher?: string;
@@ -1518,7 +1518,7 @@ export interface components {
             name: string;
             /** @description Judged by what is in the file; e.g. `application/pdf`. */
             kind: string;
-            /** @description Whether a browser is given it to show */
+            /** @description Whether a browser is given it to show, or only to save. */
             shown: boolean;
             /** @description In bytes. */
             size: number;
@@ -1695,7 +1695,7 @@ export interface components {
             /** @description E.g. `lock`, `correction`, `account`, `settings`. */
             type: string;
             signature?: string;
-            /** @description In the company's language */
+            /** @description In the company's language, as it was written. */
             text: string;
         };
         HistoryPage: {
@@ -1785,7 +1785,7 @@ export interface components {
             /** @description E.g. `A 12`; absent for one that is not posted. */
             voucher?: string;
             series: components["schemas"]["SeriesCode"];
-            /** @description The number in the series */
+            /** @description The number in the series, once posted. */
             number?: number;
             /** @description The voucher's place in the order of entry. */
             sequence: number;
@@ -2828,7 +2828,7 @@ export interface operations {
                 /** @description The last date. */
                 to?: components["schemas"]["Date"];
                 series?: components["schemas"]["SeriesCode"];
-                /** @description Only posted vouchers */
+                /** @description Only posted vouchers, or only those that are not. */
                 posted?: boolean;
                 /** @description Only vouchers with a line on this account. */
                 account?: components["schemas"]["Id"];

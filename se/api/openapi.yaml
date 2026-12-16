@@ -794,7 +794,7 @@ paths:
         - { name: from, in: query, schema: { $ref: "#/components/schemas/Date" }, description: The first date. }
         - { name: to, in: query, schema: { $ref: "#/components/schemas/Date" }, description: The last date. }
         - { name: series, in: query, schema: { $ref: "#/components/schemas/SeriesCode" } }
-        - { name: posted, in: query, schema: { type: boolean }, description: Only posted vouchers, or only those that are not. }
+        - { name: posted, in: query, schema: { type: boolean }, description: "Only posted vouchers, or only those that are not." }
         - { name: account, in: query, schema: { $ref: "#/components/schemas/Id" }, description: Only vouchers with a line on this account. }
         - name: text
           in: query
@@ -1847,7 +1847,7 @@ components:
       required: [id, name, created_at, revoked]
       additionalProperties: false
       properties:
-        id: { type: string, description: The first part of the key, which names it. }
+        id: { type: string, description: "The first part of the key, which names it." }
         name: { type: string }
         company: { $ref: "#/components/schemas/Id", description: The only company that the key reaches. }
         role:
@@ -2329,7 +2329,7 @@ components:
         series: { $ref: "#/components/schemas/SeriesCode" }
         posted: { type: boolean, description: Numbered and fixed; cannot be changed. }
         period: { type: string, description: "The period of the series, once posted; e.g. `2026`." }
-        number: { type: integer, minimum: 1, description: The number in the series, once posted. }
+        number: { type: integer, minimum: 1, description: "The number in the series, once posted." }
         voucher: { type: string, description: "Series and number as they are written, e.g. `A 12`, once posted." }
         entered_at: { $ref: "#/components/schemas/Time" }
         sequence: { type: integer, description: Its place in the order of entry. }
@@ -2370,7 +2370,7 @@ components:
         number: { type: integer, minimum: 1, description: In the order they came in; never given twice. }
         name: { type: string }
         kind: { type: string, description: "Judged by what is in the file; e.g. `application/pdf`." }
-        shown: { type: boolean, description: Whether a browser is given it to show, or only to save. }
+        shown: { type: boolean, description: "Whether a browser is given it to show, or only to save." }
         size: { type: integer, minimum: 1, description: In bytes. }
         sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
         note: { type: string }
@@ -2658,7 +2658,7 @@ components:
         at: { $ref: "#/components/schemas/Time" }
         type: { type: string, description: "E.g. `lock`, `correction`, `account`, `settings`." }
         signature: { type: string }
-        text: { type: string, description: In the company's language, as it was written. }
+        text: { type: string, description: "In the company's language, as it was written." }
 
     HistoryPage:
       type: object
@@ -2810,7 +2810,7 @@ components:
         voucher_id: { $ref: "#/components/schemas/Id" }
         voucher: { type: string, description: "E.g. `A 12`; absent for one that is not posted." }
         series: { $ref: "#/components/schemas/SeriesCode" }
-        number: { type: integer, minimum: 1, description: The number in the series, once posted. }
+        number: { type: integer, minimum: 1, description: "The number in the series, once posted." }
         sequence: { type: integer, description: The voucher's place in the order of entry. }
         entered_at: { $ref: "#/components/schemas/Time" }
         posted: { type: boolean }

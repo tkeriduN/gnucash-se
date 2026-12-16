@@ -51,6 +51,19 @@ def references(node, path=""):
             yield from references(value, f"{path}/{index}")
 
 
+def cut_texts(node, path=""):
+    """Keys without a value: in "{ description: One, two }" the text ends at
+    the comma, and the rest of it has become a key."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if value is None:
+                yield path, key
+            yield from cut_texts(value, f"{path}/{key}")
+    elif isinstance(node, list):
+        for index, value in enumerate(node):
+            yield from cut_texts(value, f"{path}/{index}")
+
+
 def check(document):
     problems = []
 
@@ -59,6 +72,9 @@ def check(document):
 
     if not str(document.get("openapi", "")).startswith("3.1"):
         problem("openapi", "the description is written for OpenAPI 3.1")
+
+    for where, rest in cut_texts(document):
+        problem(where, f"a text with a comma needs quotation marks: {rest!r} was cut off")
 
     for where, reference in references(document):
         try:
