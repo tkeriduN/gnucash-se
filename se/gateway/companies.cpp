@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -29,6 +30,7 @@ namespace
 {
 
 const char* book_file {"book.gnucash"};
+const char* documents_directory {"documents"};
 
 /* How long gcse-server may take to make a company with a full chart of
  * accounts, or to open one to say what it is. */
@@ -167,6 +169,16 @@ drop_database (const Config& config, const std::string& name)
         server.execute ("DROP DATABASE IF EXISTS " + server.identifier (name));
 }
 
+Result<void>
+private_directory (const std::string& path)
+{
+    if (::mkdir (path.c_str (), 0700) != 0)
+        return std::unexpected (Failure {
+            "data-dir.failed", path + " cannot be made: " + std::strerror (errno),
+            ""});
+    return {};
+}
+
 /* Take away what was put in place for a company that could not be made. */
 void
 undo (const Config& config, const CompanyRecord& company)
@@ -181,11 +193,101 @@ undo (const Config& config, const CompanyRecord& company)
     ::rmdir (directory.c_str ());
 }
 
+/* Copy a file to a place where there is none, for its owner alone, and
+ * make sure of it on the disk. What is there if it fails is taken away. */
+bool
+copy_file (const std::string& source, const std::string& target)
+{
+    std::ifstream from {source, std::ios::binary};
+    if (!from)
+        return false;
+    auto descriptor {::open (target.c_str (),
+                             O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600)};
+    if (descriptor < 0)
+        return false;
+    bool copied = true;
+    char buffer[65536];
+    while (copied && from)
+    {
+        from.read (buffer, sizeof buffer);
+        auto count {from.gcount ()};
+        copied = count == 0 || ::write (descriptor, buffer,
+                                        static_cast<size_t> (count)) == count;
+    }
+    copied = copied && !from.bad ();
+    copied = (::fsync (descriptor) == 0) && copied;
+    ::close (descriptor);
+    if (!copied)
+        ::unlink (target.c_str ());
+    return copied;
+}
+
+/* Whether the name is one that the book host gives the file of a
+ * supporting document: 64 characters of 0-9 and a-f, on the shelf of the
+ * first two of them. */
+bool
+names_a_document (const std::string& shelf, const std::string& name)
+{
+    return name.size () == 64 && name.compare (0, 2, shelf) == 0 &&
+        name.find_first_not_of ("0123456789abcdef") == std::string::npos;
+}
+
+/* Copy the files of the supporting documents. Only files that have such a
+ * name are taken, and no links: what else is in the directory that was
+ * said is nothing to the company. What was copied is left for the caller
+ * to take away if this fails. */
+Result<void>
+copy_documents (const std::string& source, const std::string& target)
+{
+    namespace fs = std::filesystem;
+    auto failed {[] (const std::string& what)
+                 {
+                     return std::unexpected (Failure {
+                         "storage.failed",
+                         "The supporting documents could not be copied: " + what,
+                         "documents"});
+                 }};
+    std::error_code fault;
+    if (auto made {private_directory (target)}; !made)
+        return std::unexpected (made.error ());
+    for (fs::directory_iterator shelves {source, fault}, end;
+         !fault && shelves != end; shelves.increment (fault))
+    {
+        auto shelf {shelves->path ().filename ().string ()};
+        std::error_code unknown;
+        if (shelf.size () != 2 || shelves->is_symlink (unknown) ||
+            !shelves->is_directory (unknown))
+            continue;
+        std::error_code inner;
+        bool made = false;
+        for (fs::directory_iterator files {shelves->path (), inner};
+             !inner && files != end; files.increment (inner))
+        {
+            auto name {files->path ().filename ().string ()};
+            if (!names_a_document (shelf, name) || files->is_symlink (unknown) ||
+                !files->is_regular_file (unknown))
+                continue;
+            if (!made)
+                if (auto here {private_directory (target + "/" + shelf)}; !here)
+                    return std::unexpected (here.error ());
+            made = true;
+            if (!copy_file (files->path ().string (),
+                            target + "/" + shelf + "/" + name))
+                return failed (name);
+        }
+        if (inner)
+            return failed (inner.message ());
+    }
+    if (fault)
+        return failed (fault.message ());
+    return {};
+}
+
 /* Run gcse-server for a task on a company's books, and read the company
- * that it says it made or found. */
+ * that it says it made or found. With @a told, all that it said. */
 Result<CompanyRecord>
 ask_book_host (const Config& config, CompanyRecord company,
-               std::vector<std::string> arguments)
+               std::vector<std::string> arguments, json::object* told = nullptr)
 {
     Spawn what;
     what.program = config.server_binary;
@@ -228,17 +330,9 @@ ask_book_host (const Config& config, CompanyRecord company,
         company.name.empty ())
         return std::unexpected (Failure {
             "host.failed", "gcse-server did not say which company it is.", ""});
+    if (told)
+        *told = value.as_object ();
     return company;
-}
-
-Result<void>
-private_directory (const std::string& path)
-{
-    if (::mkdir (path.c_str (), 0700) != 0)
-        return std::unexpected (Failure {
-            "data-dir.failed", path + " cannot be made: " + std::strerror (errno),
-            ""});
-    return {};
 }
 
 bool
@@ -343,7 +437,7 @@ create_company (const Config& config, Store& store, const NewCompany& wanted,
     return added;
 }
 
-Result<CompanyRecord>
+Result<AdoptedCompany>
 adopt_company (const Config& config, Store& store, const ExistingCompany& existing,
                const Actor& actor)
 {
@@ -357,6 +451,15 @@ adopt_company (const Config& config, Store& store, const ExistingCompany& existi
     if (!existing.administrator.empty () && !store.user (existing.administrator))
         return std::unexpected (
             Failure {"user.not-found", "There is no such user.", "administrator"});
+    std::error_code unreadable;
+    auto documents {existing.documents};
+    if (documents.empty () && !existing.file.empty () &&
+        std::filesystem::is_directory (existing.file + ".documents", unreadable))
+        documents = existing.file + ".documents";
+    if (!documents.empty () && !std::filesystem::is_directory (documents, unreadable))
+        return std::unexpected (Failure {
+            "storage.missing", documents + " is not a directory that can be read.",
+            "documents"});
 
     CompanyRecord company;
     company.slug = random_hex (6);
@@ -382,35 +485,15 @@ adopt_company (const Config& config, Store& store, const ExistingCompany& existi
     {
         /* The book is copied: the gateway keeps its companies in its own
          * directory, and what it was given stays as it was. */
-        std::ifstream from {existing.file, std::ios::binary};
-        if (!from)
+        if (!std::ifstream {existing.file, std::ios::binary})
             return std::unexpected (Failure {
                 "storage.missing", existing.file + " cannot be read.", "file"});
         company.storage_kind = "sqlite";
         company.storage_name = book_file;
         if (auto made {private_directory (directory)}; !made)
             return std::unexpected (made.error ());
-        auto target {directory + "/" + book_file};
-        auto descriptor {::open (target.c_str (),
-                                 O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600)};
-        bool copied {descriptor >= 0};
-        char buffer[65536];
-        while (copied && from)
+        if (!copy_file (existing.file, directory + "/" + book_file))
         {
-            from.read (buffer, sizeof buffer);
-            auto count {from.gcount ()};
-            copied = count == 0 || ::write (descriptor, buffer,
-                                            static_cast<size_t> (count)) == count;
-        }
-        copied = copied && !from.bad ();
-        if (descriptor >= 0)
-        {
-            copied = (::fsync (descriptor) == 0) && copied;
-            ::close (descriptor);
-        }
-        if (!copied)
-        {
-            ::unlink (target.c_str ());
             ::rmdir (directory.c_str ());
             return std::unexpected (Failure {
                 "storage.failed", "The book could not be copied.", "file"});
@@ -419,14 +502,24 @@ adopt_company (const Config& config, Store& store, const ExistingCompany& existi
 
     /* Only what is taken away on failure is what was put here: a
      * database that was there before is not the gateway's to remove. */
+    auto files {directory + "/" + documents_directory};
     auto forget {[&]
                  {
+                     std::error_code ignored;
+                     std::filesystem::remove_all (files, ignored);
                      if (company.storage_kind == "sqlite")
                          undo (config, company);
                      else
                          ::rmdir (directory.c_str ());
                  }};
-    auto found {ask_book_host (config, company, {"info"})};
+    if (!documents.empty ())
+        if (auto copied {copy_documents (documents, files)}; !copied)
+        {
+            forget ();
+            return std::unexpected (copied.error ());
+        }
+    json::object told;
+    auto found {ask_book_host (config, company, {"info", "--documents", files}, &told)};
     if (!found)
     {
         forget ();
@@ -440,8 +533,24 @@ adopt_company (const Config& config, Store& store, const ExistingCompany& existi
     }
     auto added {store.add_company (*found, "", existing.administrator, actor)};
     if (!added)
+    {
         forget ();
-    return added;
+        return std::unexpected (added.error ());
+    }
+    AdoptedCompany adopted;
+    adopted.company = *added;
+    if (auto about {told.if_contains ("documents")}; about && about->is_object ())
+    {
+        auto number {[&] (const char* key) -> int64_t
+                     {
+                         auto value {about->as_object ().if_contains (key)};
+                         return value && value->is_int64 () ? value->as_int64 () : 0;
+                     }};
+        adopted.files = number ("files");
+        adopted.missing = number ("missing");
+        adopted.changed = number ("changed");
+    }
+    return adopted;
 }
 
 Result<std::string>

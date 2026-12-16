@@ -12,6 +12,7 @@ real one. Only Python's standard library.
 """
 
 import fcntl
+import hashlib
 import json
 import os
 import signal
@@ -26,7 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "..", "server", "test"))
 from gateway import Gateway  # noqa: E402
-from bookhost import LANGUAGE, Answer, UnixConnection, psql  # noqa: E402
+from bookhost import LANGUAGE, Answer, BookHost, UnixConnection, psql  # noqa: E402
 
 BINARY = ""
 BOOK_HOST = ""
@@ -467,6 +468,73 @@ class WithTheBookHost(unittest.TestCase):
         gateway.start()
         gateway.wait_state(company["id"], "ready", timeout=120)
         self.assertEqual(self.call(company, "GET", "").json["name"], "Gamla bolaget AB")
+        self.assertEqual(gateway.stop(), 0)
+
+    def test_the_supporting_documents_come_along_with_the_books(self):
+        gateway = self.gateway
+        receipts = [b"%PDF-1.4 the receipt\n", b"a note about the lunch\n", b"a picture that is lost\n"]
+        names = [hashlib.sha256(receipt).hexdigest() for receipt in receipts]
+        host = BookHost(BOOK_HOST)
+        self.addCleanup(host.close)
+        host.create("Gamla bolaget AB")
+        host.start()
+        for number, receipt in enumerate(receipts):
+            self.assertEqual(host.request("POST", f"/documents?name=receipt-{number}", body=receipt).status, 201)
+        self.assertEqual(host.stop(), 0)
+        book = host.storage[len("sqlite3://"):]
+        beside = book + ".documents"
+        self.assertEqual(sorted(name for _, _, files in os.walk(beside) for name in files), sorted(names))
+
+        # What is no document's file is left behind, also when its name is
+        # like one, and a link is not followed.
+        shelf = os.path.join(beside, names[0][:2])
+        secret = os.path.join(gateway.directory, "secret")
+        for path in (secret, os.path.join(beside, "notes.txt"), os.path.join(shelf, "f" * 63),
+                     os.path.join(beside, "draft-1-1")):
+            with open(path, "w") as file:
+                file.write("not a document\n")
+        os.symlink(secret, os.path.join(shelf, names[0][:2] + "0" * 62))
+        os.unlink(os.path.join(beside, names[2][:2], names[2]))
+
+        companies = os.path.join(gateway.data, "companies")
+
+        def adopt(*arguments):
+            return gateway.run("company", "adopt", "--file", book, "--language", LANGUAGE, *arguments)
+
+        # A directory that is not there is a mistake, and leaves nothing.
+        code, _, error = adopt("--documents", os.path.join(gateway.directory, "none"))
+        self.assertEqual(code, 1)
+        self.assertIn("storage.missing", error)
+        self.assertEqual(os.listdir(companies), [])
+        self.assertEqual(gateway.run("company", "add", "--name", "X", "--documents", beside)[0], 2)
+
+        # Without being told, the directory beside the book is taken.
+        code, out, error = adopt("--json")
+        self.assertEqual(code, 0, error)
+        company = json.loads(out)
+        self.assertEqual(company["documents"], {"files": 3, "missing": 1, "changed": 0})
+        self.assertIn("1 are not there", error)
+        kept = os.path.join(gateway.company_directory(company), "documents")
+        self.assertEqual(sorted(name for _, _, files in os.walk(kept) for name in files), sorted(names[:2]))
+        for directory, _, files in os.walk(kept):
+            self.assertEqual(os.stat(directory).st_mode & 0o777, 0o700, directory)
+            for name in files:
+                self.assertEqual(os.stat(os.path.join(directory, name)).st_mode & 0o777, 0o600, name)
+        # What was given is as it was.
+        self.assertTrue(os.path.exists(os.path.join(shelf, names[0])))
+
+        # Taken in again it is refused, and the files that were copied for it go.
+        code, _, error = adopt()
+        self.assertEqual(code, 1)
+        self.assertIn("company.exists", error)
+        self.assertEqual(os.listdir(companies), [company["directory"]])
+
+        gateway.start()
+        gateway.wait_state(company["id"], "ready", timeout=120)
+        listed = self.call(company, "GET", "/documents").json["items"]
+        first = next(one for one in listed if one["name"] == "receipt-0")
+        content = self.call(company, "GET", f"/documents/{first['id']}/content")
+        self.assertEqual((content.status, content.body), (200, receipts[0]))
         self.assertEqual(gateway.stop(), 0)
 
     @unittest.skipUnless(os.environ.get("GCSE_PG_URL"), "only where a PostgreSQL server is at hand")

@@ -321,7 +321,8 @@ command_company (int argc, char** argv)
         ("timezone", po::value<std::string> ()->default_value ("Europe/Stockholm"), "")
         ("administrator", po::value<std::string> (), "")
         ("file", po::value<std::string> (), "")
-        ("database", po::value<std::string> (), "");
+        ("database", po::value<std::string> (), "")
+        ("documents", po::value<std::string> (), "");
     std::string problem;
     auto given {parse (argc, argv, options, {"action"}, problem)};
     if (!given)
@@ -337,6 +338,8 @@ command_company (int argc, char** argv)
     if (action == "adopt" && given->count ("file") == given->count ("database"))
         return wrong_use ("company adopt takes the books from --file FILE or "
                           "--database NAME.");
+    if (action != "adopt" && given->count ("documents"))
+        return wrong_use ("--documents is for company adopt.");
     auto config {settings (*given)};
     if (!config)
         return failed (config.error ());
@@ -364,6 +367,7 @@ command_company (int argc, char** argv)
     }
 
     Result<CompanyRecord> made {std::unexpected (Failure {})};
+    std::optional<AdoptedCompany> adopted;
     if (action == "add")
     {
         NewCompany wanted;
@@ -382,20 +386,42 @@ command_company (int argc, char** argv)
         ExistingCompany existing;
         existing.file = text_option (*given, "file");
         existing.database = text_option (*given, "database");
+        existing.documents = text_option (*given, "documents");
         existing.language = text_option (*given, "language");
         existing.timezone = text_option (*given, "timezone");
         existing.administrator = text_option (*given, "administrator");
-        made = adopt_company (*config, store, existing, operator_of_the_server ());
+        auto taken {adopt_company (*config, store, existing, operator_of_the_server ())};
+        if (!taken)
+            return failed (taken.error ());
+        adopted = *taken;
+        made = taken->company;
     }
     if (!made)
         return failed (made.error ());
     if (as_json)
-        std::cout << json::serialize (company_json (*made)) << std::endl;
+    {
+        auto out {company_json (*made)};
+        if (adopted)
+            out["documents"] = json::object {{"files", adopted->files},
+                                             {"missing", adopted->missing},
+                                             {"changed", adopted->changed}};
+        std::cout << json::serialize (out) << std::endl;
+    }
     else
         std::cout << (action == "add" ? "Made the company " : "Took in the company ")
                   << made->name << " (" << made->id << ").\n"
                   << "A gateway that is running starts its book host the next "
                      "time it is started.\n";
+    /* Supporting documents are accounting records: that some did not come
+     * along is said also to one who reads only what went wrong. */
+    if (adopted && (adopted->missing || adopted->changed))
+        std::cerr << "gcse-gateway: of " << adopted->files
+                  << " files of supporting documents, " << adopted->missing
+                  << " are not there and " << adopted->changed
+                  << " are not what they were. Put the right ones in "
+                  << config->data_dir << "/companies/" << made->slug
+                  << "/documents, each on the shelf of the first two characters "
+                     "of its name.\n";
     return exit_ok;
 }
 
