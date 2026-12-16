@@ -4,17 +4,22 @@ SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 One voucher. One that is not posted is changed or removed here; a posted
 one is shown as it stands, since it can only be corrected: with a
-correcting entry, made from here.
+correcting entry, made from here. Its supporting documents are beside it;
+they can be added to a posted voucher too, but not taken from it.
 -->
 <script lang="ts">
+	import BanIcon from '@lucide/svelte/icons/ban';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import UndoIcon from '@lucide/svelte/icons/undo-2';
+	import UnlinkIcon from '@lucide/svelte/icons/unlink';
 	import { toast } from 'svelte-sonner';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
 	import CorrectionDialog from '#lib/components/app/correction-dialog.svelte';
+	import DocumentsPanel from '#lib/components/app/documents-panel.svelte';
+	import StrikeDialog from '#lib/components/app/strike-dialog.svelte';
 	import VoucherEditor from '#lib/components/app/voucher-editor.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -23,6 +28,9 @@ correcting entry, made from here.
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { localMoment } from '#lib/dates.js';
+	import type { Listed } from '#lib/documents/files.js';
+	import { sameFiles, type SameFile } from '#lib/documents/same-file.js';
+	import { Uploads } from '#lib/documents/uploads.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import { formatAmount, fromApi, zero } from '#lib/money.js';
 	import { loadBooks, type Books } from '#lib/vouchers/books.js';
@@ -71,6 +79,8 @@ correcting entry, made from here.
 			books = loaded;
 			voucher = found;
 			failure = '';
+			if (selected === '' || !found.documents?.some((one) => one.id === selected))
+				selected = found.documents?.find((one) => !one.struck)?.id ?? '';
 		} catch (error) {
 			failure = describeFailure(error).message;
 		}
@@ -79,9 +89,75 @@ correcting entry, made from here.
 	$effect(() => {
 		if (company.info && loadedFor !== params.voucher) {
 			loadedFor = params.voucher;
+			same = {};
+			selected = '';
+			uploads = uploadsTo(params.company, params.voucher);
 			void load(params.voucher);
 		}
 	});
+
+	/* --- Its supporting documents -------------------------------------- */
+
+	let selected = $state('');
+	let same = $state<Record<string, SameFile[]>>({});
+	let uploads = $state.raw<Uploads>();
+	let strikeDialog = $state<{ openWith: (which: Listed) => void }>();
+
+	const uploadsTo = (companyId: string, voucherId: string) =>
+		new Uploads({
+			company: companyId,
+			voucher: voucherId,
+			limit: () => company.server?.max_document_size,
+			ondone: async (document) => {
+				toast.success(t.documents.added(document.name));
+				// The page may show another voucher by now.
+				if (voucher?.id !== voucherId) return;
+				const places = await sameFiles(companyId, document);
+				if (places.length > 0) same[document.id] = places;
+				try {
+					takeDocuments(await read(voucherId));
+					selected = document.id;
+				} catch {
+					// Shown when the page is opened the next time.
+				}
+			}
+		});
+
+	/** What the voucher says apart from its documents. */
+	const written = (one: Voucher) =>
+		JSON.stringify({ ...one, documents: undefined, etag: undefined });
+
+	/**
+	 * Show the documents that the voucher has now. They are part of what
+	 * its version is made of, so the draft is given the new version, or it
+	 * could not be saved; but not if someone else has changed the rest of
+	 * the voucher too: that is to be found out when it is saved.
+	 */
+	function takeDocuments(now: Voucher) {
+		if (!voucher || now.id !== voucher.id) return;
+		const onlyDocuments = written(now) === written(voucher);
+		if (onlyDocuments) draft.etag = now.etag;
+		voucher = onlyDocuments ? now : { ...voucher, documents: now.documents };
+	}
+
+	async function unlink(document: Listed) {
+		if (!voucher) return;
+		try {
+			takeDocuments(
+				await unwrap(
+					api.DELETE('/companies/{company}/vouchers/{voucher}/documents/{document}', {
+						params: {
+							path: { company: params.company, voucher: voucher.id, document: document.id }
+						}
+					})
+				)
+			);
+			if (selected === document.id) selected = '';
+			toast.success(t.documents.unlinked(document.name));
+		} catch (error) {
+			toast.error(describeFailure(error).message);
+		}
+	}
 
 	const pointers = $derived(
 		voucher
@@ -143,7 +219,7 @@ correcting entry, made from here.
 
 <svelte:head><title>{title} – {company.info?.name ?? t.app.name}</title></svelte:head>
 
-<div class="mx-auto flex max-w-6xl flex-col gap-4">
+<div class="mx-auto flex flex-col gap-4 {selected ? 'max-w-[110rem]' : 'max-w-6xl'}">
 	<div class="flex flex-wrap items-center gap-3">
 		<h1 class="text-xl font-semibold">{title}</h1>
 		{#if voucher}
@@ -164,7 +240,54 @@ correcting entry, made from here.
 		</p>
 	{:else if !voucher || !books}
 		<p class="text-sm text-muted-foreground" role="status">{t.app.loading}</p>
-	{:else if voucher.posted || !mayWrite}
+	{:else}
+		<div class="@container">
+			<div
+				class="grid gap-6 {selected ? '@min-[68rem]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : ''}"
+			>
+				<div class="flex min-w-0 flex-col gap-4">
+					{@render whole(voucher, books)}
+				</div>
+				<DocumentsPanel
+					companyId={params.company}
+					documents={voucher.documents ?? []}
+					uploads={mayWrite ? uploads : undefined}
+					{same}
+					bind:selected
+				>
+					{#snippet actions(document: Listed)}
+						{#if voucher?.posted && mayCorrect && !document.struck}
+							<Button
+								type="button"
+								variant="ghost"
+								size="icon-sm"
+								title={t.documents.strike}
+								aria-label={t.documents.strikeOne(document.name)}
+								onclick={() => strikeDialog?.openWith(document)}
+							>
+								<BanIcon aria-hidden="true" />
+							</Button>
+						{:else if voucher && !voucher.posted && mayWrite}
+							<Button
+								type="button"
+								variant="ghost"
+								size="icon-sm"
+								title={t.documents.unlink}
+								aria-label={t.documents.unlinkOne(document.name)}
+								onclick={() => unlink(document)}
+							>
+								<UnlinkIcon aria-hidden="true" />
+							</Button>
+						{/if}
+					{/snippet}
+				</DocumentsPanel>
+			</div>
+		</div>
+	{/if}
+</div>
+
+{#snippet whole(voucher: Voucher, books: Books)}
+	{#if voucher.posted || !mayWrite}
 		{#if voucher.posted}
 			<p class="text-sm text-muted-foreground">{v.postedNote}</p>
 		{/if}
@@ -245,7 +368,7 @@ correcting entry, made from here.
 			{/snippet}
 		</VoucherEditor>
 	{/if}
-</div>
+{/snippet}
 
 {#snippet pointing()}
 	{#if voucher}
@@ -275,6 +398,15 @@ correcting entry, made from here.
 {/snippet}
 
 {#if voucher?.posted}
+	<StrikeDialog
+		bind:this={strikeDialog}
+		companyId={params.company}
+		voucherId={voucher.id}
+		onstruck={(now: Voucher) => {
+			takeDocuments(now);
+			toast.success(t.documents.struckDone);
+		}}
+	/>
 	<CorrectionDialog
 		bind:open={correctOpen}
 		companyId={params.company}
