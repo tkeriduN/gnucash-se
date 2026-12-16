@@ -38,8 +38,9 @@ writes all the values of the book again whenever one of them is changed. For a b
 there is a fallback in KVP, as for the history.
 
 **In which order:** the file is written and made sure of on the disk first, and then the row is saved. Being
-interrupted between the two can leave a file without a row, which is cleared away at start, and never a row
-without its file. Removing goes the other way round.
+interrupted between the two can leave a file without a row, and never a row without its file. Removing goes
+the other way round. Half-written files are removed at start. A whole file that no row knows is left, and the
+check tells of it: after a restore with an older database those files are the latest documents.
 
 ## 3. Rules
 
