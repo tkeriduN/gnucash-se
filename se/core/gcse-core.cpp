@@ -407,6 +407,11 @@ issue_code (GncSeIssueType type)
     case GncSeIssueType::CORRECTION_WITHOUT_ORIGINAL: return "correction-without-original";
     case GncSeIssueType::HISTORY_CHANGED: return "history-changed";
     case GncSeIssueType::PERIOD_MISMATCH: return "period-mismatch";
+    case GncSeIssueType::DOCUMENT_CHANGED: return "document-changed";
+    case GncSeIssueType::DOCUMENT_MISSING: return "document-missing";
+    case GncSeIssueType::DOCUMENT_LINK_BROKEN: return "document-link-broken";
+    case GncSeIssueType::DOCUMENT_FILE_MISSING: return "document-file-missing";
+    case GncSeIssueType::DOCUMENT_FILE_CHANGED: return "document-file-changed";
     }
     return "unknown";
 }

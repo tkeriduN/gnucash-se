@@ -32554,3 +32554,42 @@ msgstr "Inte inlästa, eftersom numren redan var använda: %s."
 
 msgid "Other accounts"
 msgstr "Övriga konton"
+
+#. Translators: a transaction without a voucher number, as its date and its description.
+#, c-format
+msgid "%s %s (not posted)"
+msgstr "%s %s (inte bokförd)"
+
+#. Translators: the first %s is the name of a file, the second a checksum of what is in it. The checksum has to come last.
+#, c-format
+msgid "The document \"%s\" was added. SHA-256 %s"
+msgstr "Underlaget ”%s” lades till. SHA-256 %s"
+
+#, c-format
+msgid "The note on the document \"%s\" was changed."
+msgstr "Anteckningen på underlaget ”%s” ändrades."
+
+#. Translators: the first %s is the new name of a document, the second the name it had.
+#, c-format
+msgid "The document \"%s\" got its name; it was called \"%s\"."
+msgstr "Underlaget ”%s” fick sitt namn; det hette ”%s”."
+
+#. Translators: the first %s is the name of a file, the second a checksum of what is in it. The checksum has to come last.
+#, c-format
+msgid "The document \"%s\" was removed. SHA-256 %s"
+msgstr "Underlaget ”%s” raderades. SHA-256 %s"
+
+#. Translators: the name of a document, then a voucher.
+#, c-format
+msgid "The document \"%s\" was put on the voucher %s."
+msgstr "Underlaget ”%s” kopplades till verifikationen %s."
+
+#. Translators: the name of a document, then a voucher.
+#, c-format
+msgid "The document \"%s\" was taken off the voucher %s."
+msgstr "Underlaget ”%s” kopplades loss från verifikationen %s."
+
+#. Translators: the name of a document, a voucher, and why.
+#, c-format
+msgid "The document \"%s\" on the voucher %s was struck out as wrong. Reason: %s"
+msgstr "Underlaget ”%s” på verifikationen %s markerades som felaktigt. Orsak: %s"

@@ -23,6 +23,7 @@
 #include <glib/gstdio.h>
 
 #include <gnc-se.hpp>
+#include <gnc-se-documents.hpp>
 
 #include <Account.h>
 #include <Account.hpp>
@@ -1915,6 +1916,147 @@ TEST_F (SeTest, an_account_keeps_its_lines_in_order)
     }
 }
 
+/* --- Supporting documents (design 12) --------------------------------- */
+
+static GncSeDocument
+receipt (const char* name, char what)
+{
+    GncSeDocument document;
+    document.name = name;
+    document.kind = "application/pdf";
+    document.size = 1234;
+    document.sha256 = std::string (64, what);
+    return document;
+}
+
+static std::vector<std::string>
+documents_of (const QofBook* book, const Transaction* trans)
+{
+    const auto& store {gnc_se_book_get_documents (book)};
+    std::vector<std::string> names;
+    char id[GUID_ENCODING_LENGTH + 1];
+    guid_to_string_buff (xaccTransGetGUID (trans), id);
+    for (auto link : store.links_of_trans (id))
+        names.push_back (store.document (link->document)->name +
+                         (link->struck ? " (struck)" : ""));
+    return names;
+}
+using Names = std::vector<std::string>;
+
+TEST_F (SeTest, documents_follow_the_rules_of_what_is_posted)
+{
+    add_january ();
+    gnc_se_set_actor ("anna");
+    EXPECT_FALSE (gnc_se_document_add (m_book, receipt ("  ", 'a')));
+    auto a {gnc_se_document_add (m_book, receipt ("a.pdf", 'a'))};
+    auto b {gnc_se_document_add (m_book, receipt ("b.pdf", 'b'))};
+    ASSERT_TRUE (a && b);
+    EXPECT_EQ (a->number, 1);
+    EXPECT_EQ (b->number, 2);
+    EXPECT_EQ (a->added_by, "anna");
+    using Fault = GncSeDocumentFault;
+
+    /* While nothing is posted, documents come and go. */
+    EXPECT_EQ (gnc_se_document_link (a->id, m_first), Fault::NONE);
+    EXPECT_EQ (gnc_se_document_link (a->id, m_first), Fault::LINKED_ALREADY);
+    EXPECT_EQ (gnc_se_document_link (a->id, m_second), Fault::NONE);
+    EXPECT_EQ (gnc_se_document_link (b->id, m_first), Fault::NONE);
+    EXPECT_EQ (gnc_se_document_link ("nowhere", m_first), Fault::UNKNOWN);
+    EXPECT_EQ (documents_of (m_book, m_first), (Names {"a.pdf", "b.pdf"}));
+    EXPECT_EQ (gnc_se_document_strike (b->id, m_first, "Wrong"), Fault::NOT_POSTED);
+    EXPECT_EQ (gnc_se_document_unlink (b->id, m_first), Fault::NONE);
+    EXPECT_EQ (gnc_se_document_unlink (b->id, m_first), Fault::UNKNOWN);
+    EXPECT_EQ (documents_of (m_book, m_first), Names {"a.pdf"});
+
+    ASSERT_EQ (lock (date (2025, 1, 31)).locked, 3);
+
+    /* On a posted one they stay, and more can be put there. */
+    EXPECT_EQ (gnc_se_document_unlink (a->id, m_first), Fault::POSTED);
+    EXPECT_EQ (gnc_se_document_remove (m_book, a->id), Fault::POSTED);
+    EXPECT_EQ (gnc_se_document_link (b->id, m_first), Fault::NONE);
+    EXPECT_EQ (gnc_se_document_strike (a->id, m_first, " "), Fault::REASON_MISSING);
+    EXPECT_EQ (gnc_se_document_strike (a->id, m_first, "Someone else's"), Fault::NONE);
+    EXPECT_EQ (gnc_se_document_strike (a->id, m_first, "Again"), Fault::STRUCK_ALREADY);
+    EXPECT_EQ (gnc_se_document_link (a->id, m_first), Fault::LINKED_ALREADY);
+    EXPECT_EQ (documents_of (m_book, m_first), (Names {"a.pdf (struck)", "b.pdf"}));
+    EXPECT_EQ (documents_of (m_book, m_second), Names {"a.pdf"});
+    /* Documents are no part of what is posted: the chain is whole. */
+    EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+
+    /* The copy of a corrected one has what is not struck out. */
+    auto fixed {gnc_se_correct (m_first, date (2025, 2, 10), "anna", "Wrong", true)};
+    ASSERT_TRUE (fixed.ok) << fixed.error;
+    gnc_se_trans_share_documents (m_first, fixed.replacement);
+    EXPECT_EQ (documents_of (m_book, fixed.replacement), Names {"b.pdf"});
+    /* One that is to be deleted lets go of them. */
+    gnc_se_trans_drop_documents (fixed.replacement);
+    EXPECT_TRUE (documents_of (m_book, fixed.replacement).empty ());
+    gnc_se_trans_drop_documents (m_first);
+    EXPECT_EQ (documents_of (m_book, m_first).size (), 2u);
+
+    /* A number is not given twice, though the last one is gone. */
+    auto c {gnc_se_document_add (m_book, receipt ("c.pdf", 'a'))};
+    ASSERT_TRUE (c);
+    EXPECT_EQ (gnc_se_document_remove (m_book, c->id), Fault::NONE);
+    auto d {gnc_se_document_add (m_book, receipt ("d.pdf", 'd'))};
+    ASSERT_TRUE (d);
+    EXPECT_EQ (d->number, 4);
+    EXPECT_EQ (gnc_se_document_change (m_book, d->id, "", "x"), Fault::NAME_MISSING);
+    EXPECT_EQ (gnc_se_document_change (m_book, d->id, "e.pdf", "From Beta"), Fault::NONE);
+    EXPECT_EQ (gnc_se_book_get_documents (m_book).document (d->id)->note, "From Beta");
+
+    /* All of it is in the history, by the one who did it. */
+    auto history {gnc_se_book_get_history (m_book)};
+    auto of_type {[&history] (const std::string& type)
+                  {
+                      return std::count_if (history.begin (), history.end (),
+                                            [&type] (const GncSeEvent& event)
+                                            {
+                                                return event.type == type &&
+                                                    event.signature == "anna";
+                                            });
+                  }};
+    EXPECT_EQ (of_type ("document"), 4);
+    EXPECT_EQ (of_type ("document-removed"), 1);
+    EXPECT_EQ (of_type ("document-link"), 9);
+    EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+    gnc_se_set_actor ("");
+}
+
+TEST_F (SeTest, documents_that_do_not_agree_with_the_history_are_found)
+{
+    add_january ();
+    auto a {gnc_se_document_add (m_book, receipt ("a.pdf", 'a'))};
+    auto b {gnc_se_document_add (m_book, receipt ("b.pdf", 'b'))};
+    ASSERT_TRUE (a && b);
+    ASSERT_EQ (gnc_se_document_link (a->id, m_first), GncSeDocumentFault::NONE);
+    EXPECT_TRUE (issue_types ().empty ());
+    auto store {gnc_se_book_get_document_store (m_book)};
+    using Types = std::vector<GncSeIssueType>;
+
+    /* A document that has become another one. */
+    auto other {*b};
+    other.sha256 = std::string (64, 'c');
+    store->put (other);
+    EXPECT_EQ (issue_types (), (Types {GncSeIssueType::DOCUMENT_CHANGED,
+                                       GncSeIssueType::DOCUMENT_MISSING}));
+    store->put (*b);
+    EXPECT_TRUE (issue_types ().empty ());
+
+    /* One that is gone without a word, and what pointed at it. */
+    store->remove_document (a->id);
+    EXPECT_EQ (issue_types (), (Types {GncSeIssueType::DOCUMENT_MISSING,
+                                       GncSeIssueType::DOCUMENT_LINK_BROKEN}));
+    store->put (*a);
+    EXPECT_TRUE (issue_types ().empty ());
+
+    /* A transaction that was deleted with its documents on it. */
+    xaccTransBeginEdit (m_first);
+    xaccTransDestroy (m_first);
+    xaccTransCommitEdit (m_first);
+    EXPECT_EQ (issue_types (), Types {GncSeIssueType::DOCUMENT_LINK_BROKEN});
+}
+
 /* Design 06: whoever is acting signs what has no signature of its own. */
 TEST_F (SeTest, the_actor_signs_entries_without_a_signature)
 {
@@ -2260,6 +2402,64 @@ TEST_P (SeFileTest, a_command_is_stored_as_a_whole_or_not_at_all)
 
     /* XML stores nothing until the whole file is saved. */
     EXPECT_EQ (count (), sql ? 5u : 3u);
+}
+
+/* Design 12: in tables of their own where the backend has them, and in
+ * the book where not. */
+TEST_P (SeFileTest, documents_survive_save_and_load)
+{
+    add_january ();
+    gnc_se_set_actor ("åsa");
+    auto a {gnc_se_document_add (m_book, receipt ("Kvitto 'ö' \"1\"; 12:3.pdf", 'a'))};
+    ASSERT_TRUE (a);
+    ASSERT_EQ (gnc_se_document_change (m_book, a->id, a->name, "Rad 1\nRad 2"),
+               GncSeDocumentFault::NONE);
+    ASSERT_EQ (gnc_se_document_link (a->id, m_first), GncSeDocumentFault::NONE);
+    ASSERT_EQ (lock (date (2025, 1, 31)).locked, 3);
+    auto first {*xaccTransGetGUID (m_first)};
+    ASSERT_NO_FATAL_FAILURE (save_and_reopen ());
+
+    auto trans {xaccTransLookup (&first, m_book)};
+    ASSERT_NE (trans, nullptr);
+    auto read {gnc_se_book_get_documents (m_book).document (a->id)};
+    ASSERT_NE (read, nullptr);
+    EXPECT_EQ (read->name, a->name);
+    EXPECT_EQ (read->note, "Rad 1\nRad 2");
+    EXPECT_EQ (read->number, 1);
+    EXPECT_EQ (read->size, 1234);
+    EXPECT_EQ (read->kind, "application/pdf");
+    EXPECT_EQ (read->sha256, a->sha256);
+    EXPECT_EQ (read->added, a->added);
+    EXPECT_EQ (read->added_by, "åsa");
+    EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+
+    /* What is changed in the book as it was opened is stored too. */
+    ASSERT_EQ (gnc_se_document_strike (a->id, trans, "Fel kvitto"),
+               GncSeDocumentFault::NONE);
+    auto b {gnc_se_document_add (m_book, receipt ("b.pdf", 'b'))};
+    auto c {gnc_se_document_add (m_book, receipt ("c.pdf", 'c'))};
+    ASSERT_TRUE (b && c);
+    ASSERT_EQ (gnc_se_document_remove (m_book, b->id), GncSeDocumentFault::NONE);
+    ASSERT_NO_FATAL_FAILURE (reopen ());
+    const auto& store {gnc_se_book_get_documents (m_book)};
+    EXPECT_EQ (store.documents ().size (), 2u);
+    ASSERT_EQ (store.links ().size (), 1u);
+    auto link {store.links ().begin ()->second};
+    EXPECT_NE (link.struck, 0);
+    EXPECT_EQ (link.struck_by, "åsa");
+    EXPECT_EQ (link.reason, "Fel kvitto");
+    EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+
+    /* The slots hold them only where there are no tables. */
+    bool in_slots {qof_instance_has_path_slot (
+        QOF_INSTANCE (m_book), {"se-document:" + a->id})};
+    EXPECT_EQ (in_slots, std::string {GetParam ()} == "xml");
+    /* And they can be put back there, to be saved as another kind. */
+    gnc_se_documents_to_book (m_book);
+    EXPECT_TRUE (qof_instance_has_path_slot (QOF_INSTANCE (m_book),
+                                             {"se-document:" + a->id}));
+    EXPECT_EQ (gnc_se_book_get_documents (m_book).documents ().size (), 2u);
+    gnc_se_set_actor ("");
 }
 
 /* A template is one slot of the book: as long as a slot gets, with
