@@ -21,6 +21,9 @@
 #include <boost/beast/http.hpp>
 #include <boost/json.hpp>
 
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -823,6 +826,12 @@ Listener::listen (const Listen& where)
 void
 Listener::leave_body (std::function<bool (const Request&)> which)
 {
+#ifdef __GLIBC__
+    /* Memory for a large body is to go back to the system when the body is
+     * done with. By itself the library learns from the first one that such
+     * blocks are common, and keeps them from then on. */
+    ::mallopt (M_MMAP_THRESHOLD, 1024 * 1024);
+#endif
     m_impl->leaves_body = std::move (which);
 }
 

@@ -215,7 +215,30 @@ and `checkDocuments`. A voucher says which documents it has, and `listVouchers` 
   links. `gcse-server info --documents DIRECTORY` then reads them through; a company that lacks some is taken in
   and the command says how many, since the books are what they are and the file may turn up.
 
-## 9. Branches
+## 9. Measured (2026-12-16)
+
+A book of 50,000 vouchers in an optimised build, through the gateway, with the 20 users of scenario S1 (design 05,
+section 7). In S4 four others at the same time send, fetch and delete files of 25 MB without a pause, for two
+minutes. None of the about 130 files was refused. The limit for the wait for the engine is 100 ms.
+
+| 95th percentile unless stated otherwise | SQLite, S1 | SQLite, S4 | PostgreSQL, S1 | PostgreSQL, S4 |
+|---|---|---|---|---|
+| Wait for the engine, all the users | 3.3 ms | 10.4 ms | 0.5 ms | 5.4 ms |
+| Answer, all the users | 24 ms | 32 ms | 19 ms | 30 ms |
+| Sending a file | – | 1.5 s | – | 1.5 s |
+| Fetching a file | – | 0.9 s | – | 0.9 s |
+| Memory of the book host afterwards | 535 MB | 535 MB | 462 MB | 613 MB, see below |
+| Memory at most | 538 MB | 634 MB | 469 MB | 662 MB, see below |
+
+In the first measurement the book host did not give the memory of the files back: with SQLite it was left with
+662 MB, after 736 MB at most. The C library learns from the first large block that is freed that such blocks are
+common, and keeps them from then on. `Listener::leave_body()` sets the limit instead (`M_MMAP_THRESHOLD`, 1 MB),
+and the SQLite columns are measured with that. The PostgreSQL columns are from before it and have not been
+measured again.
+
+`util/se/k1-measure --scenarios "S1 S4" --uploads 4` makes the measurement.
+
+## 10. Branches
 
 1. `feat/large-bodies`: section 5.
 2. `feat/document-store`: the tables, the files, the rules and the check, in the SE module and the command
