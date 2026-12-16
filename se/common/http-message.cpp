@@ -140,6 +140,54 @@ finish_response (Response& response, const std::string& request_id)
 
 /* --- Addresses -------------------------------------------------------- */
 
+bool
+valid_utf8 (const std::string& text)
+{
+    auto byte {[&text] (size_t at) -> unsigned
+               { return at < text.size () ? static_cast<unsigned char> (text[at]) : 0; }};
+    for (size_t i = 0; i < text.size ();)
+    {
+        auto first {byte (i)};
+        if (first < 0x80)
+        {
+            ++i;
+            continue;
+        }
+        /* How many bytes follow, and between what the first of them is:
+         * that is where the forms that are not taken are told apart. */
+        size_t more = 0;
+        unsigned lowest = 0x80;
+        unsigned highest = 0xbf;
+        if (first >= 0xc2 && first <= 0xdf)
+            more = 1;
+        else if (first >= 0xe0 && first <= 0xef)
+        {
+            more = 2;
+            if (first == 0xe0)
+                lowest = 0xa0;
+            if (first == 0xed)
+                highest = 0x9f;
+        }
+        else if (first >= 0xf0 && first <= 0xf4)
+        {
+            more = 3;
+            if (first == 0xf0)
+                lowest = 0x90;
+            if (first == 0xf4)
+                highest = 0x8f;
+        }
+        else
+            return false;
+        if (byte (i + 1) < lowest || byte (i + 1) > highest)
+            return false;
+        for (size_t next = 2; next <= more; ++next)
+            if (byte (i + next) < 0x80 || byte (i + next) > 0xbf)
+                return false;
+        i += more + 1;
+    }
+    return true;
+}
+
 std::optional<std::string>
 url_decode (const std::string& text)
 {
@@ -169,6 +217,8 @@ url_decode (const std::string& text)
         else
             decoded += text[i];
     }
+    if (!valid_utf8 (decoded))
+        return std::nullopt;
     return decoded;
 }
 

@@ -152,6 +152,14 @@ and `checkDocuments`. A voucher says which documents it has, and `listVouchers` 
 - `checkDocuments` reads every file. The gateway waits two minutes for an answer, so for a company with very
   many files it is run with `gcse` against the book host.
 - The log has neither the names nor the notes of documents, nor the address's query.
+- **After the security review** (2026-12-16, nothing above its bar): an address that is not UTF-8 is refused,
+  since PostgreSQL refuses such a text and JSON cannot carry it; a note in the address has the limit of the
+  description, and control characters in notes are left out; who the caller is, and whether the company is
+  theirs, is asked again when the file has come, because that can be half an hour later; a file is taken away
+  after a request that came to nothing only if that request put it there; and the history has the note that was
+  changed, not only that it was.
+- The content of a file may be kept by the browser that fetched it (`private, no-cache`), and is asked for again
+  each time, so that a document of 25 MB is not sent each time it is looked at. Other answers are `no-store`.
 - `gcse document add|list|show|get|set|link|unlink|strike|rm|check`. A document is named by its number or its
   id. `get` writes over nothing.
 

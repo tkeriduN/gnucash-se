@@ -80,8 +80,13 @@ std::optional<std::string> cookie_value (const Request& request,
 void finish_response (Response& response, const std::string& request_id);
 void drop_body (Response& response);
 
+/** Whether the text is UTF-8 as it is to be: no code point written longer
+ *  than it has to be, none of the surrogates, none above U+10FFFF. */
+bool valid_utf8 (const std::string& text);
+
 /** Percent-decoding and the splitting of a query. Nothing, for what
- *  cannot be read or holds a NUL. */
+ *  cannot be read, holds a NUL or is not UTF-8: the databases and those
+ *  who read JSON take nothing else. */
 std::optional<std::string> url_decode (const std::string& text);
 std::optional<std::map<std::string, std::string>>
 parse_query (const std::string& query);

@@ -32566,8 +32566,13 @@ msgid "The document \"%s\" was added. SHA-256 %s"
 msgstr "Underlaget ”%s” lades till. SHA-256 %s"
 
 #, c-format
-msgid "The note on the document \"%s\" was changed."
-msgstr "Anteckningen på underlaget ”%s” ändrades."
+msgid "The document \"%s\" got a note."
+msgstr "Underlaget ”%s” fick en anteckning."
+
+#. Translators: the first %s is the name of a document, the second the note that it had.
+#, c-format
+msgid "The note on the document \"%s\" was changed; it was \"%s\"."
+msgstr "Anteckningen på underlaget ”%s” ändrades; den var ”%s”."
 
 #. Translators: the first %s is the new name of a document, the second the name it had.
 #, c-format

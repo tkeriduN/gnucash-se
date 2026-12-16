@@ -210,6 +210,14 @@ TEST (Messages, an_address_is_decoded_or_refused)
     EXPECT_FALSE (url_decode ("%zz"));
     /* A NUL would end the text for some of those who read it. */
     EXPECT_FALSE (url_decode ("a%00b"));
+    /* What is not UTF-8 is no text: a byte that begins nothing, one that is
+     * left hanging, "/" written with two bytes, half of a pair of UTF-16,
+     * and what is beyond the last character there is. */
+    for (const char* wrong : {"%FF", "a%C3", "%E2%82", "%C0%AF", "%E0%80%AF",
+                              "%ED%A0%80", "%F4%90%80%80", "%80"})
+        EXPECT_FALSE (url_decode (wrong)) << wrong;
+    EXPECT_EQ (url_decode ("%E2%82%AC%F0%9F%A7%BE"), "\xe2\x82\xac\xf0\x9f\xa7\xbe");
+    EXPECT_FALSE (parse_query ("note=%FF"));
 
     auto query {parse_query ("from=2026-01-01&text=hyra+jan&empty=&flag")};
     ASSERT_TRUE (query);

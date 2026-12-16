@@ -2004,6 +2004,10 @@ TEST_F (SeTest, documents_follow_the_rules_of_what_is_posted)
     EXPECT_EQ (gnc_se_document_change (m_book, d->id, "", "x"), Fault::NAME_MISSING);
     EXPECT_EQ (gnc_se_document_change (m_book, d->id, "e.pdf", "From Beta"), Fault::NONE);
     EXPECT_EQ (gnc_se_book_get_documents (m_book).document (d->id)->note, "From Beta");
+    /* A note that is changed is in the history as it was. */
+    EXPECT_EQ (gnc_se_document_change (m_book, d->id, "e.pdf", "From Gamma"), Fault::NONE);
+    EXPECT_NE (gnc_se_book_get_history (m_book).back ().text.find ("From Beta"),
+               std::string::npos);
 
     /* All of it is in the history, by the one who did it. */
     auto history {gnc_se_book_get_history (m_book)};
@@ -2018,7 +2022,7 @@ TEST_F (SeTest, documents_follow_the_rules_of_what_is_posted)
                   }};
     EXPECT_EQ (of_type ("document"), 4);
     EXPECT_EQ (of_type ("document-removed"), 1);
-    EXPECT_EQ (of_type ("document-link"), 9);
+    EXPECT_EQ (of_type ("document-link"), 11);
     EXPECT_TRUE (gnc_se_verify (m_book).empty ());
     gnc_se_set_actor ("");
 }

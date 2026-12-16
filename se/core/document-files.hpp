@@ -33,6 +33,8 @@ struct StoredFile
     int64_t size = 0;
     /** What it is, judged by what is in it: "application/pdf". */
     std::string kind;
+    /** It was not there before: store() put it there. */
+    bool added = false;
 };
 
 enum class FileFault
@@ -55,6 +57,10 @@ bool is_shown_by_browsers (const std::string& kind);
  *  path before it and without control characters, at most 200 bytes, and
  *  valid UTF-8. Empty if nothing is left. */
 std::string clean_file_name (const std::string& name);
+
+/** A note as it is kept: lines of text. Control characters are left out,
+ *  so that it can be shown anywhere, also in a terminal. */
+std::string clean_note (const std::string& note);
 
 class DocumentFiles
 {

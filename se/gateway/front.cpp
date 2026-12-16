@@ -312,6 +312,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         Note note;
         Steady::time_point began {Steady::now ()};
         bool head = false;
+        bool file_read = false; ///< A file came with it, and has been read.
     };
     using TurnPtr = std::shared_ptr<Turn>;
 
@@ -402,6 +403,15 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         turn->note.request_id = random_hex (8);
         const auto& request {turn->exchange->request ()};
         turn->head = request.method == "HEAD";
+        take_up (turn);
+    }
+
+    /* Settle what is asked, by whom, and whether it is theirs to ask. For
+     * a file this is done twice: before it is read, and when it has come,
+     * since the caller may have lost what they had meanwhile. */
+    void take_up (const TurnPtr& turn)
+    {
+        const auto& request {turn->exchange->request ()};
 
         /* Who the caller is, the book host is told by the gateway and by
          * nobody else. A caller that tries to say it is refused, not
@@ -410,7 +420,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             if (name.rfind ("x-gcse-", 0) == 0 && name != "x-gcse-csrf")
                 return refuse (turn, 400, "request.invalid",
                                "The header " + name + " is not for a caller to send.");
-        if (request.header ("expect") && !turn->exchange->body_pending ())
+        if (request.header ("expect") && !turn->exchange->body_pending () &&
+            !turn->file_read)
             return refuse (turn, 417, "request.invalid", "Expect is not taken.");
         if (auto coding {request.header ("transfer-encoding")};
             coding && lower (*coding) != "chunked")
@@ -1410,8 +1421,11 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                 return refuse (turn, 403, "auth.forbidden",
                                "The caller's role does not allow this.");
             switch (turn->exchange->read_body (
-                [self = shared_from_this (), turn, caller, reach]
-                { self->pass_on (turn, caller, reach); }))
+                [self = shared_from_this (), turn]
+                {
+                    turn->file_read = true;
+                    self->take_up (turn);
+                }))
             {
             case gcse::http::BodyRead::Reading: return;
             case gcse::http::BodyRead::NoLength:
