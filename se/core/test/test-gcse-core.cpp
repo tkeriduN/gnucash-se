@@ -11,10 +11,11 @@
 
 #include <gcse-core.hpp>
 
-/* The engine, for the one test that changes the books behind the back of
- * the command layer. */
+/* The engine, for the tests that change the books behind the back of the
+ * command layer or look at what it has told the engine. */
 #include <gnc-se.hpp>
 
+#include <Account.h>
 #include <Transaction.h>
 #include <gnc-session.h>
 #include <guid.h>
@@ -2235,6 +2236,40 @@ TEST_P (ChartTest, a_company_is_created_with_the_accounts_of_a_template)
     /* A chart is read into a company that has none. */
     EXPECT_EQ (code (m_company->load_chart (test_chart)), "chart.not-empty");
     EXPECT_TRUE (m_company->verify ()->empty ());
+}
+
+/* The engine is told not to keep running balances, which nothing here
+ * reads and which cost more the more lines an account has. An account that
+ * is not told makes every voucher on it slower, and nothing else shows it. */
+TEST_P (ChartTest, no_account_keeps_running_balances)
+{
+    auto kept {[]
+               {
+                   auto book {qof_session_get_book (gnc_get_current_session ())};
+                   auto list {gnc_account_get_descendants (
+                       gnc_book_get_root_account (book))};
+                   size_t accounts = 0, with_balances = 0;
+                   for (auto node = list; node; node = node->next, ++accounts)
+                       if (!gnc_account_get_defer_bal_computation (
+                               static_cast<::Account*> (node->data)))
+                           ++with_balances;
+                   g_list_free (list);
+                   EXPECT_GT (accounts, 0u);
+                   return with_balances;
+               }};
+    /* As the company was created and read from its storage. */
+    EXPECT_EQ (kept (), 0u);
+    /* Those of a chart that is read into a company without accounts, and
+     * one that is added by itself. */
+    m_company.reset ();
+    auto created {Company::create (another_store ("later"),
+                                   {"Senare AB", "", "SEK", 1, 1, test_language})};
+    ASSERT_TRUE (created.has_value ()) << code (created);
+    m_company = std::move (*created);
+    ASSERT_TRUE (m_company->load_chart (test_chart));
+    EXPECT_EQ (kept (), 0u);
+    add_account ("1950", "Sparkonto", "bank");
+    EXPECT_EQ (kept (), 0u);
 }
 
 TEST_P (ChartTest, a_template_that_cannot_be_used_changes_nothing)

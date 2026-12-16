@@ -217,8 +217,9 @@ passing the guard, and the check mode is what would show it if something did.
   preliminary ones read from the oldest end): every voucher is looked at until the page is full, though
   without being put in order;
 - the general ledger of an account goes through all the lines of the account, whatever the period;
-- the engine itself puts all the lines of an account in order again whenever the account gets a new line
-  (design 05, section 7.2). That is outside the command layer.
+- the engine goes through the lines of an account whenever the account gets a new one, to see that they are in
+  order. It no longer sorts them all nor works out running balances, which nothing here reads: every account
+  is told to put them off (`without_running_balances()`; design 05, section 7.3).
 
 **Tests** (`test-gcse-core`): a list read one voucher at a time is the list read in one piece, in both orders
 and both directions and narrowed in seven ways, also after posting and after the books have been read again;

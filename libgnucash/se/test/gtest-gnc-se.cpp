@@ -25,6 +25,7 @@
 #include <gnc-se.hpp>
 
 #include <Account.h>
+#include <Account.hpp>
 #include <Split.h>
 #include <Transaction.h>
 #include <TransLog.h>
@@ -47,6 +48,7 @@
 #pragma GCC diagnostic pop
 
 #include <algorithm>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -1871,6 +1873,46 @@ TEST_F (SeTest, what_is_saved_is_noted_for_the_one_who_asks)
     touched = gnc_se_take_touched (m_book);
     EXPECT_TRUE (touched.all);
     EXPECT_FALSE (gnc_se_take_touched (m_book).all);
+}
+
+/* An account that gets a line puts it in its place among the others and
+ * does not sort them all again (the hook in gnc_account_insert_split()).
+ * The lines must lie as if it had, also when what they are ordered by has
+ * been changed in between. */
+TEST_F (SeTest, an_account_keeps_its_lines_in_order)
+{
+    auto before {[] (const Split* a, const Split* b)
+                 { return xaccSplitOrder (a, b) < 0; }};
+    auto expect_in_order {[&] (size_t lines)
+                          {
+                              auto kept {xaccAccountGetSplits (m_bank)};
+                              ASSERT_EQ (kept.size (), lines);
+                              auto sorted {kept};
+                              std::sort (sorted.begin (), sorted.end (), before);
+                              EXPECT_EQ (kept, sorted);
+                          }};
+    std::mt19937 random {20261216};
+    auto pick {[&random] (int from, int to)
+               { return std::uniform_int_distribution<int> {from, to}(random); }};
+    std::vector<Transaction*> made;
+    for (int i = 0; i < 120; ++i)
+    {
+        /* Few days, so that many lines have the same date and the rest of
+         * the order decides; entered in another order than made. */
+        made.push_back (add (date (2025, pick (1, 2), pick (1, 6)),
+                             pick (1, 50), i % 3 ? "Text" : "Another text",
+                             pick (100, 900), m_bank, m_sales));
+        expect_in_order (static_cast<size_t> (i + 1));
+        if (i % 10 != 9)
+            continue;
+        /* One of them is dated to another day and gets a number, which
+         * moves it; the next line that is added has to put both right. */
+        auto moved {made[static_cast<size_t> (pick (0, i))]};
+        xaccTransBeginEdit (moved);
+        xaccTransSetDatePostedGDate (moved, date (2025, 1, pick (1, 28)));
+        xaccTransSetNum (moved, std::to_string (pick (1, 99)).c_str ());
+        xaccTransCommitEdit (moved);
+    }
 }
 
 /* Design 06: whoever is acting signs what has no signature of its own. */

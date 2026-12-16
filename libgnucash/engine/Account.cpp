@@ -1955,7 +1955,17 @@ gnc_account_insert_split (Account *acc, Split *s)
     priv->splits.push_back (s);
 
     if (qof_instance_get_editlevel(acc) == 0)
-        std::sort (priv->splits.begin(), priv->splits.end(), split_cmp_less);
+    {
+        /* GnuCash SE: the splits are most often in order already, and then
+         * the new one is moved to its place instead of sorting them all. */
+        auto last = priv->splits.end() - 1;
+        if (std::is_sorted (priv->splits.begin(), last, split_cmp_less))
+            std::rotate (std::upper_bound (priv->splits.begin(), last, s,
+                                           split_cmp_less),
+                         last, priv->splits.end());
+        else
+            std::sort (priv->splits.begin(), priv->splits.end(), split_cmp_less);
+    }
     else
         priv->sort_dirty = true;
 
