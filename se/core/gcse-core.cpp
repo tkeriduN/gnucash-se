@@ -1028,6 +1028,17 @@ struct Company::Impl
         return format_amount (value, fraction);
     }
 
+    /* The engine keeps a running balance on every line of an account and
+     * works them all out again, from the first line on, each time the
+     * account gets a line: on an account with many lines that is most of
+     * what a new voucher costs. Nothing here or in the SE module reads
+     * them; what the accounts come to is worked out from the values of
+     * the lines. So every account is told to put it off, for good. */
+    static void without_running_balances (::Account* account)
+    {
+        gnc_account_set_defer_bal_computation (account, TRUE);
+    }
+
     ::Account* find_account (const std::string& id) const
     {
         auto guid {parse_id (id)};
@@ -1458,6 +1469,7 @@ struct Company::Impl
                  * are the company's. */
                 xaccAccountSetCommodity (account, currency);
                 gnc_account_append_child (parent, account);
+                without_running_balances (account);
                 xaccAccountCommitEdit (account);
                 made[one.from] = account;
             }
@@ -2685,6 +2697,10 @@ Company::open (const std::string& uri, const OpenOptions& options)
         return refuse ("company.language-mismatch",
                        "The process runs in another language than the "
                        "company's (" + language + ").");
+    auto accounts {gnc_account_get_descendants (impl->root ())};
+    for (auto node = accounts; node; node = node->next)
+        Impl::without_running_balances (static_cast<::Account*> (node->data));
+    g_list_free (accounts);
     /* A new version of the program, and what has changed elsewhere, go
      * into the processing history. */
     gnc_se_command_begin (impl->book);
@@ -2935,6 +2951,7 @@ Company::create_account (const NewAccount& account)
         xaccAccountSetDescription (created, account.description.c_str ());
         xaccAccountSetPlaceholder (created, account.placeholder);
         gnc_account_append_child (parent, created);
+        Impl::without_running_balances (created);
         xaccAccountCommitEdit (created);
         return m->to_account (created);
     });
