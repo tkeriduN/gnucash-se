@@ -4,14 +4,17 @@
 /** @file gcse-bench.cpp
  *  @brief Generate a book of a given size and measure what the engine
  *  costs with it: load time, memory, the time of single writes and of
- *  the reads that the reports need.
+ *  the reads that the reports need; and what the command layer costs on
+ *  top of it, for what its callers ask most.
  *
  *  The numbers decide whether the engine stays behind the API (design
  *  05). The same program is run against XML, SQLite and PostgreSQL.
  *
  *      gcse-bench generate URI [--accounts=N] [--years=N] [--per-year=N]
- *                               [--no-lock]
+ *                               [--no-lock] [--bank-share=PERCENT]
+ *                               [--language=sv|en]
  *      gcse-bench measure URI [--ops=N] [--load-only]
+ *      gcse-bench queries URI [--ops=N] [--language=sv|en]
  *      gcse-bench selftest
  *
  *  Run from the build tree with GNC_UNINSTALLED=YES and
@@ -23,6 +26,7 @@
 #include <glib.h>
 #include <glib/gstdio.h>
 
+#include <gcse-core.hpp>
 #include <gnc-se.hpp>
 
 #include <Account.h>
@@ -81,6 +85,10 @@ struct Options
     int per_year = 10000;  /* Transactions per fiscal year. */
     int ops = 50;          /* Repetitions of each timed write. */
     bool lock = true;      /* Lock each month as GnuCash SE would. */
+    int bank_share = 0;    /* Per cent of the transactions with a line on
+                            * one and the same account. */
+    std::string language = "sv"; /* Of the company, and of the process
+                                  * that opens it with "queries". */
     bool load_only = false;
 };
 
@@ -192,11 +200,29 @@ make_accounts (QofBook* book, gnc_commodity* currency, int count)
     return accounts;
 }
 
-/* A balanced transaction with two to four splits on random accounts. */
+/* The number of the account that stands for the bank account, in a book
+ * that is made here: the first one from 1930 on. Real books have most of
+ * their lines on a few accounts, and what costs per line of an account
+ * does not show in a book whose lines are spread evenly. */
+const int BANK_FROM = 1930;
+
+Account*
+bank_account (const std::vector<Account*>& accounts)
+{
+    for (auto account : accounts)
+        if (std::atoi (xaccAccountGetCode (account)) >= BANK_FROM)
+            return account;
+    return accounts.front ();
+}
+
+/* A balanced transaction with two to four splits on random accounts. With
+ * @a bank, that share (in per cent) of them have their first split on
+ * it. */
 Transaction*
 add_transaction (QofBook* book, gnc_commodity* currency,
                  const std::vector<Account*>& accounts, std::mt19937_64& random,
-                 const GDate& posted, time64 entered, const std::string& text)
+                 const GDate& posted, time64 entered, const std::string& text,
+                 Account* bank = nullptr, int bank_share = 0)
 {
     std::uniform_int_distribution<size_t> pick_account {0, accounts.size () - 1};
     std::uniform_int_distribution<int> pick_splits {2, 4};
@@ -209,6 +235,11 @@ add_transaction (QofBook* book, gnc_commodity* currency,
     xaccTransSetDateEnteredSecs (trans, entered);
     xaccTransSetDescription (trans, text.c_str ());
     auto splits {pick_splits (random)};
+    /* Nothing more is drawn without a bank account, so that the books
+     * without one are the same as they have always been. */
+    bool on_bank {bank && bank_share > 0 &&
+                  std::uniform_int_distribution<int> {1, 100}(random) <=
+                      bank_share};
     int64_t sum = 0;
     for (int i = 0; i < splits; ++i)
     {
@@ -216,7 +247,8 @@ add_transaction (QofBook* book, gnc_commodity* currency,
         sum += ore;
         auto split {xaccMallocSplit (book)};
         xaccSplitSetParent (split, trans);
-        xaccSplitSetAccount (split, accounts[pick_account (random)]);
+        auto account {accounts[pick_account (random)]};
+        xaccSplitSetAccount (split, on_bank && i == 0 ? bank : account);
         xaccSplitSetAmount (split, gnc_numeric_create (ore, 100));
         xaccSplitSetValue (split, gnc_numeric_create (ore, 100));
     }
@@ -241,11 +273,12 @@ generate (const Options& options)
     auto start {Clock::now ()};
     std::mt19937_64 random {20261127};
     auto accounts {make_accounts (book, currency, options.accounts)};
+    auto bank {options.bank_share > 0 ? bank_account (accounts) : nullptr};
     /* What makes the book a company that a book host opens: the load on
      * the API (K1) is measured on the same books as the engine alone. */
     gnc_se_book_set_setting (book, "company-name", "Mätbolaget AB");
     gnc_se_book_set_setting (book, "currency", "SEK");
-    gnc_se_book_set_setting (book, "language", "sv");
+    gnc_se_book_set_setting (book, "language", options.language.c_str ());
 
     /* Whole calendar years, the last one being last year, so that every
      * date is in the past. The last two months are left open: that is
@@ -280,7 +313,8 @@ generate (const Options& options)
                               (++sequence % 43000)};
                 add_transaction (book, currency, accounts, random,
                                  make_date (year, month, day), entered,
-                                 "Verifikation " + std::to_string (sequence));
+                                 "Verifikation " + std::to_string (sequence),
+                                 bank, options.bank_share);
             }
             if (!options.lock || (year == last_year && month > 10))
                 continue;
@@ -325,6 +359,11 @@ generate (const Options& options)
                  "%d fiscal years, %d locks, %zu history events\n",
                  options.accounts, transactions, splits, options.years, locks,
                  gnc_se_book_get_history (book).size ());
+    if (bank)
+        std::printf ("account %s has a line of %d%% of the transactions: %zu "
+                     "lines\n",
+                     xaccAccountGetCode (bank), options.bank_share,
+                     xaccAccountGetSplits (bank).size ());
     std::printf ("built in memory in %.1f s, saved in %.1f s, peak memory "
                  "%.0f MB\n",
                  built, saved, memory ().peak_mb);
@@ -601,6 +640,205 @@ measure (const Options& options)
     return issues == 0 ? 0 : 1;
 }
 
+/* --- queries ---------------------------------------------------------- */
+
+/* What the command layer takes for what its callers ask most, on a book
+ * that is opened as a book host opens it. The book gets --ops new
+ * vouchers in the months that "generate" left open. */
+int
+queries (const Options& options)
+{
+    /* A company is opened by a process in its own language. */
+    if (auto ready {gcse::init_process ({options.language, "Europe/Stockholm"})};
+        !ready)
+    {
+        std::fprintf (stderr, "gcse-bench: %s\n", ready.error ().message.c_str ());
+        return 1;
+    }
+    auto start {Clock::now ()};
+    auto opened {gcse::Company::open (options.uri)};
+    if (!opened)
+    {
+        std::fprintf (stderr, "gcse-bench: %s: %s\n", opened.error ().code.c_str (),
+                      opened.error ().message.c_str ());
+        return 1;
+    }
+    auto& company {**opened};
+    company.set_actor ("bench");
+    std::printf ("opened in %.2f s, memory %.0f MB\n", seconds_since (start),
+                 memory ().now_mb);
+
+    auto accounts {company.accounts ()};
+    if (!accounts || accounts->size () < 3)
+    {
+        std::fprintf (stderr, "gcse-bench: the book has no chart of accounts\n");
+        return 1;
+    }
+    const gcse::Account* bank = nullptr;
+    for (const auto& account : *accounts)
+        if (!bank && std::atoi (account.number.c_str ()) >= BANK_FROM)
+            bank = &account;
+    if (!bank)
+        bank = &accounts->front ();
+    const auto& other {bank == &accounts->back () ? accounts->front ()
+                                                  : accounts->back ()};
+
+    auto year {this_year () - 1};
+    auto first_day {std::to_string (year) + "-01-01"};
+    auto last_day {std::to_string (year) + "-12-31"};
+    int failures = 0;
+    auto must {[&failures] (const char* what, bool ok, const gcse::Error* error)
+               {
+                   if (ok)
+                       return;
+                   if (failures++ == 0)
+                       std::fprintf (stderr, "gcse-bench: %s: %s\n", what,
+                                     error ? error->message.c_str () : "");
+               }};
+    std::vector<Timing> timings;
+    auto timed {[&] (const char* name, int times,
+                     const std::function<void ()>& work)
+                {
+                    Timing timing {name, {}};
+                    for (int i = 0; i < times; ++i)
+                        timing.ms.push_back (time_ms (work));
+                    timings.push_back (std::move (timing));
+                }};
+    auto list {[&] (const char* what, gcse::VoucherQuery query)
+               {
+                   auto page {company.vouchers (query)};
+                   must (what, page.has_value (), page ? nullptr : &page.error ());
+                   return page ? page->next : std::string {};
+               }};
+
+    /* The very first of each kind, which builds whatever is kept. */
+    gcse::VoucherQuery latest;
+    latest.limit = 50;
+    latest.descending = true;
+    timed ("first list of vouchers", 1, [&] { list ("vouchers", latest); });
+    timed ("first trial balance", 1, [&] {
+        auto balance {company.trial_balance (first_day, last_day)};
+        must ("trial balance", balance.has_value (),
+              balance ? nullptr : &balance.error ());
+    });
+
+    std::string second_page;
+    timed ("vouchers, the latest 50", options.ops,
+           [&] { second_page = list ("vouchers", latest); });
+    timed ("vouchers, the page after", options.ops, [&] {
+        auto query {latest};
+        query.after = second_page;
+        list ("vouchers, next page", query);
+    });
+    timed ("vouchers, in the order of entry", options.ops, [&] {
+        auto query {latest};
+        query.by_entry = true;
+        list ("vouchers by entry", query);
+    });
+    timed ("vouchers, one month", options.ops, [&] {
+        auto query {latest};
+        query.from = std::to_string (year) + "-06-01";
+        query.to = std::to_string (year) + "-06-30";
+        list ("vouchers of a month", query);
+    });
+    timed ("vouchers, not posted", options.ops, [&] {
+        auto query {latest};
+        query.posted = false;
+        list ("vouchers not posted", query);
+    });
+    timed ("vouchers, of the bank account", options.ops, [&] {
+        auto query {latest};
+        query.account = bank->id;
+        list ("vouchers of an account", query);
+    });
+    timed ("vouchers, searched by text", options.ops, [&] {
+        auto query {latest};
+        query.text = "verifikation 77";
+        list ("vouchers by text", query);
+    });
+    timed ("trial balance, the year", options.ops, [&] {
+        auto balance {company.trial_balance (first_day, last_day)};
+        must ("trial balance", balance.has_value (),
+              balance ? nullptr : &balance.error ());
+    });
+    timed ("trial balance, posted only", options.ops, [&] {
+        auto balance {company.trial_balance (first_day, last_day, true)};
+        must ("trial balance", balance.has_value (),
+              balance ? nullptr : &balance.error ());
+    });
+    timed ("ledger, the bank account, a year", options.ops, [&] {
+        gcse::LedgerQuery query;
+        query.account = bank->id;
+        query.from = first_day;
+        query.to = last_day;
+        auto ledger {company.ledger (query)};
+        must ("ledger", ledger.has_value (), ledger ? nullptr : &ledger.error ());
+    });
+    timed ("ledger, another account, a year", options.ops, [&] {
+        gcse::LedgerQuery query;
+        query.account = other.id;
+        query.from = first_day;
+        query.to = last_day;
+        auto ledger {company.ledger (query)};
+        must ("ledger", ledger.has_value (), ledger ? nullptr : &ledger.error ());
+    });
+
+    /* Writes, each one a command of its own that is saved, and the
+     * reads that follow a write. */
+    std::vector<std::string> made;
+    int number = 0;
+    auto new_voucher {[&] (const gcse::Account& debit, const gcse::Account& credit)
+                      {
+                          gcse::NewVoucher voucher;
+                          voucher.date = std::to_string (year) + "-12-" +
+                              (number % 28 < 9 ? "0" : "") +
+                              std::to_string (number % 28 + 1);
+                          voucher.text = "Bench " + std::to_string (++number);
+                          voucher.lines = {{debit.id, "125.50", "", "", "", ""},
+                                           {credit.id, "-125.50", "", "", "", ""}};
+                          auto created {company.create_voucher (voucher)};
+                          must ("new voucher", created.has_value (),
+                                created ? nullptr : &created.error ());
+                          if (created)
+                              made.push_back (created->id);
+                      }};
+    timed ("new voucher on the bank account", options.ops,
+           [&] { new_voucher (other, *bank); });
+    timed ("new voucher on other accounts", options.ops,
+           [&] { new_voucher (other, (*accounts)[accounts->size () / 2]); });
+    timed ("new voucher, then the latest 50", options.ops, [&] {
+        new_voucher (other, *bank);
+        list ("vouchers", latest);
+    });
+    timed ("new voucher, then trial balance", options.ops, [&] {
+        new_voucher (other, *bank);
+        auto balance {company.trial_balance (first_day, last_day)};
+        must ("trial balance", balance.has_value (),
+              balance ? nullptr : &balance.error ());
+    });
+    size_t next = 0;
+    timed ("one voucher by its id", options.ops, [&] {
+        if (made.empty ())
+            return;
+        auto voucher {company.voucher (made[next++ % made.size ()])};
+        must ("voucher", voucher.has_value (),
+              voucher ? nullptr : &voucher.error ());
+    });
+
+    std::printf ("the bank account is %s; milliseconds per call\n",
+                 bank->number.c_str ());
+    std::printf ("| %-34s | %4s | %10s | %10s | %10s |\n", "", "n", "median",
+                 "p95", "max");
+    std::printf ("|%s|%s|%s|%s|%s|\n", std::string (36, '-').c_str (),
+                 std::string (6, '-').c_str (), std::string (12, '-').c_str (),
+                 std::string (12, '-').c_str (), std::string (12, '-').c_str ());
+    for (const auto& timing : timings)
+        print_timing (timing);
+    std::printf ("memory %.0f MB, peak %.0f MB\n", memory ().now_mb,
+                 memory ().peak_mb);
+    return failures == 0 ? 0 : 1;
+}
+
 /* --- selftest --------------------------------------------------------- */
 
 /* A small book in SQLite in a temporary directory: generated in a child
@@ -635,7 +873,11 @@ selftest (const char* program)
     }};
     if (run ({"generate", uri, "--accounts=40", "--years=2",
               "--per-year=240"}) &&
-        run ({"measure", uri, "--ops=5"}))
+        run ({"measure", uri, "--ops=5"}) &&
+        /* In English, which every system has. */
+        run ({"generate", uri, "--accounts=40", "--years=2", "--per-year=240",
+              "--bank-share=60", "--language=en"}) &&
+        run ({"queries", uri, "--ops=3", "--language=en"}))
         status = 0;
 
     g_unlink (path);
@@ -662,13 +904,20 @@ usage ()
         stderr,
         "usage: gcse-bench generate URI [--accounts=N] [--years=N] "
         "[--per-year=N] [--no-lock]\n"
+        "                           [--bank-share=PERCENT] [--language=sv|en]\n"
         "       gcse-bench measure URI [--ops=N] [--load-only]\n"
+        "       gcse-bench queries URI [--ops=N] [--language=sv|en]\n"
         "       gcse-bench selftest\n"
         "URI is e.g. xml:///tmp/b.gnucash, sqlite3:///tmp/b.gnucash or\n"
         "postgres://user:password@host/database. \"generate\" replaces what\n"
         "is there; \"measure\" adds transactions to the book and locks them.\n"
         "--no-lock makes a book as plain GnuCash would, without locks, series\n"
-        "and history; such a book can only be measured with --load-only.\n");
+        "and history; such a book can only be measured with --load-only.\n"
+        "--bank-share puts a line of that share of the transactions on one\n"
+        "account, as a bank account has in real books. \"queries\" opens the\n"
+        "book as a book host does and times what is asked of it most; it\n"
+        "adds vouchers to the book, and has to be given the language that the\n"
+        "book was generated with (sv unless told otherwise).\n");
     return 2;
 }
 
@@ -691,14 +940,21 @@ main (int argc, char** argv)
             options.lock = false;
         else if (std::strcmp (argv[i], "--load-only") == 0)
             options.load_only = true;
+        else if (std::strncmp (argv[i], "--language=", 11) == 0)
+            options.language = argv[i] + 11;
         else if (!parse_number (argv[i], "--accounts", options.accounts) &&
             !parse_number (argv[i], "--years", options.years) &&
             !parse_number (argv[i], "--per-year", options.per_year) &&
-            !parse_number (argv[i], "--ops", options.ops))
+            !parse_number (argv[i], "--ops", options.ops) &&
+            !parse_number (argv[i], "--bank-share", options.bank_share))
             return usage ();
+    if (options.bank_share > 100)
+        return usage ();
     if (options.command == "generate")
         return generate (options);
     if (options.command == "measure")
         return measure (options);
+    if (options.command == "queries")
+        return queries (options);
     return usage ();
 }

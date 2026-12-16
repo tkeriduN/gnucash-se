@@ -627,6 +627,12 @@ public:
 
     bool needs_reload () const;
 
+    /** Build what is kept in memory beside the books (the registers of
+     *  the list of vouchers and of what the accounts come to) now, and
+     *  not when the first one asks. For a book host, before it says that
+     *  it is ready. */
+    void warm ();
+
     /** Who the commands that follow are made by; signs what they do. */
     void set_actor (const std::string& actor);
 

@@ -545,6 +545,8 @@ serve (int argc, char** argv)
     auto info {(*opened)->info ()};
     if (!info)
         return fail (info.error ());
+    /* What the first caller would otherwise wait for. */
+    (*opened)->warm ();
     app->set_company (info->id);
     /* For whoever started the book host: it is ready. Never the token. */
     std::cout << json::serialize (json::object {

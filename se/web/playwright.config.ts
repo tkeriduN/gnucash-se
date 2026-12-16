@@ -8,6 +8,11 @@ import { defineConfig, devices } from '@playwright/test';
  * starts a gcse-server of its own with a new company and the built client
  * (tests/e2e/bookhost.ts). Build first: npm run build.
  */
+
+// The book hosts check their registers against the books at every answer,
+// and end if the two differ (se/core/gcse-core.cpp).
+process.env.GCSE_CHECK_REGISTERS ??= '1';
+
 export default defineConfig({
 	testDir: 'tests/e2e',
 	outputDir: 'test-results',

@@ -18,6 +18,10 @@ import tempfile
 import threading
 import time
 
+# The book hosts that the tests start check their registers against the
+# books at every answer, and end if the two differ (se/core/gcse-core.cpp).
+os.environ.setdefault("GCSE_CHECK_REGISTERS", "1")
+
 
 def test_language():
     """Swedish where the system has it, as in the tests of the layers below."""

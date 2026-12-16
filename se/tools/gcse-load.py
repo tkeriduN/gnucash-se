@@ -118,6 +118,14 @@ def user(number, arguments, results):
         results.put((number, measured, "the company could not be read"))
         return
     postable = [account["id"] for account in accounts["items"] if not account.get("placeholder")]
+    # The account that stands for the bank account in a book that gcse-bench
+    # made with --bank-share: the first one from 1930 on.
+    bank = next((account["id"] for account in accounts["items"]
+                 if not account.get("placeholder") and account.get("number", "").isdigit()
+                 and int(account["number"]) >= 1930), postable[0])
+
+    def on_bank():
+        return chance.uniform(0, 100) < arguments.bank_share
     year, month, _ = (int(part) for part in lock["lock_date"].split("-"))
     # The first month that is open; the one after it if somebody is about
     # to post that month while the others work.
@@ -143,6 +151,8 @@ def user(number, arguments, results):
             call(kind, "GET", "/accounts")
         elif kind == "write: new voucher":
             debit, credit = chance.sample(postable, 2)
+            if on_bank() and debit != bank:
+                credit = bank
             amount = f"{chance.randint(100, 5000000) / 100:.2f}"
             call(kind, "POST", "/vouchers",
                  {"date": f"{year}-{month:02}-{chance.randint(1, 28):02}", "text": f"Mätning {number}",
@@ -151,7 +161,8 @@ def user(number, arguments, results):
         elif kind == "report: trial balance":
             call(kind, "GET", f"/reports/trial-balance?from={year}-01-01&to={year}-12-31")
         elif kind == "report: ledger of an account":
-            call(kind, "GET", f"/reports/ledger?account={chance.choice(postable)}&from={year}-01-01&to={year}-12-31")
+            account = bank if on_bank() else chance.choice(postable)
+            call(kind, "GET", f"/reports/ledger?account={account}&from={year}-01-01&to={year}-12-31")
         else:
             call(kind, "GET", f"/lock/plan?date={year}-{month:02}-28")
         if arguments.think:
@@ -218,6 +229,8 @@ def main():
     parser.add_argument("--seconds", type=float, default=120)
     parser.add_argument("--think", type=float, default=2.0, help="the mean pause between requests, in seconds")
     parser.add_argument("--heavy", action="store_true")
+    parser.add_argument("--bank-share", type=float, default=0,
+                        help="per cent of the new vouchers, and of the ledgers asked for, that are on the bank account")
     parser.add_argument("--seed", type=int, default=20261209)
     parser.add_argument("--json", help="write the result here as JSON too")
     arguments = parser.parse_args()

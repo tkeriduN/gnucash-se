@@ -1,7 +1,8 @@
 # Design 05 – server architecture and measurement
 
 Status: **written 2026-11-27** (step 1 of the [roadmap](../roadmap.md)), supplemented the same day with the
-measurement after step 2 (section 2.6) and 2026-12-09 with the measurement at checkpoint K1 (section 7.1).
+measurement after step 2 (section 2.6), 2026-12-09 with the measurement at checkpoint K1 (section 7.1) and
+2026-12-10 with the measurement after the registers (section 7.2).
 The architecture has since been built, in steps 2 to 6 (designs 06 to 11); where it was built otherwise than
 is said here, those designs say so. The limits in section 7 were proposals; what was decided is in sections
 7 and 7.1.
@@ -536,6 +537,88 @@ large book. The proposal that the decision follows:
 - The writes in the measurement are new vouchers. Changes, corrections and year-end closing were not measured
   under load.
 
+### 7.2 After the registers (2026-12-10)
+
+The two scans were replaced by registers in the command layer ([design 07](07-command-layer.md), section 9),
+and the measurement was made again on the book with 50,000 vouchers. Two things were added to the
+measurement first, since the books of section 2 hide what costs per line of an account:
+
+- `gcse-bench generate --bank-share=50` makes a book in which half of the vouchers have a line on one and the
+  same account, as a bank account has in real books. With 50,000 vouchers that account has 25,000 lines; in
+  the even book no account has more than about 150.
+- `gcse-bench queries` opens a book through the command layer and times single calls, without a server.
+
+**Single calls** (optimised build, SQLite, median in milliseconds; before is `future` at `dad0099f88`):
+
+| Call | 10,000 before | 10,000 after | 50,000 before | 50,000 after |
+|---|---|---|---|---|
+| Voucher list, the latest 50 | 42 | 0.6 | 277 | 0.7 |
+| Voucher list, the page after | 41 | 0.6 | 291 | 0.7 |
+| Voucher list, in the order of entry | 43 | 0.6 | 268 | 0.8 |
+| Voucher list, one month | 32 | 0.7 | 199 | 0.9 |
+| Voucher list, not posted | 39 | 0.6 | 238 | 0.9 |
+| Voucher list, of one account | 37 | 0.3 | 226 | 0.9 |
+| Voucher list, searched by text | 41 | 3.5 | 242 | 114 |
+| Trial balance for a year | 38 | 4.2 | 281 | 5.1 |
+| Trial balance, posted only | 61 | 4.0 | 396 | 5.3 |
+| New voucher, then the list | 66 | 12 | 303 | 12 |
+| New voucher, then the trial balance | 67 | 17 | 284 | 16 |
+
+Building the registers takes 0.07 s at 10,000 vouchers and 0.36–0.40 s at 50,000; the book host does it
+before it says that it is ready. The memory of the process was the same before and after (118 MB and
+531 MB): what the registers take, about 20 MB at 50,000 vouchers, is less than what the scans left behind
+them in the heap.
+
+**Through the gateway, S1 on 50,000 vouchers** (`util/se/k1-measure --sizes full`, as in 7.1; 50th / 95th /
+99th percentile in milliseconds):
+
+| Storage | | Calls per second | Wait | Queue | Engine |
+|---|---|---|---|---|---|
+| PostgreSQL | before | 7.9 | 284 / 995 / 1,405 | 200 / 858 / 1,265 | 9 / 275 / 297 |
+| | after | 9.5 | 3.5 / 18 / 27 | 0 / 0.2 / 7 | 1.6 / 13 / 24 |
+| SQLite | before | 7.6 | 390 / 1,162 / 1,523 | 254 / 1,022 / 1,411 | 14 / 299 / 337 |
+| | after | 9.4 | 4.2 / 21 / 31 | 0 / 2.5 / 13 | 2.1 / 16 / 24 |
+
+**The queue wait with 20 users is 0.2 ms (PostgreSQL) and 2.5 ms (SQLite) at the 95th percentile, against the
+limit of 100 ms: passes.** Without a pause (S2) the server answered 201 calls a second with PostgreSQL and
+165 with SQLite, against 11 before. In S3 the others still wait while the books are checked (2.0–2.3 s) or a
+month is posted (1.2–2.3 s): the 99th percentile of the queue there is 1.2–1.4 s, as before. The other
+limits are as in 7.1: loading 6.5 s (PostgreSQL) and 8.6 s (SQLite) with the registers built, memory 462 MB
+and 536 MB (SQLite still over the 500).
+
+**A book with a bank account does not pass, and the cause is in the engine.** The same measurement on the
+book with 25,000 lines on one account (SQLite), with half of the users' new vouchers and of the ledgers they
+ask for on that account (`k1-measure --books … --bank-share 50`):
+
+| | Wait | Queue | Engine |
+|---|---|---|---|
+| All calls, S1 | 10 / 196 / 328 | 0 / **150** / 260 | 2.4 / 174 / 194 |
+| New voucher | 144 / 281 / 425 | 0 / 149 / 203 | 24 / **194** / 258 |
+| General ledger of an account | 73 / 180 / 258 | 0 / 105 / 256 | 70 / 84 / 99 |
+
+The queue wait is 150 ms against the limit of 100, and a new voucher takes 194 ms in the engine against the
+limit of 150 for a write. Single calls on that book (median): a new voucher with a line on the bank account
+197 ms, against 9 ms on other accounts; at 5,000 lines on the account (the book with 10,000 vouchers) 31 ms.
+The general ledger of the bank account for a year 68 ms, against 0.2 ms for another account.
+
+- **The engine puts all the lines of an account in order again for each line that the account gets**
+  (`gnc_account_insert_split()` in `Account.cpp`: `std::sort` of the whole account), and goes through them
+  all again to work out the running balances. Neither the command layer nor the registers have any part in
+  it. Making the book itself showed the same thing: 52 minutes for the book with a bank account against one
+  minute for the even one. A trial in which the new line was put in its place instead of the account being
+  sorted (not committed) took a new voucher from 169 to 101 ms: the sort is less than half of it, and the
+  rest is not found yet.
+- **The general ledger of an account** goes through all the lines of the account whatever the period is
+  (the command layer; design 07, section 9).
+
+Nothing is decided about these two. The same vouchers spread over accounts with fewer lines cost nothing
+extra, so what matters is the number of lines on the largest account, not the size of the book: at 5,000
+lines a new voucher takes 31 ms, which passes.
+
+**What is uncertain:** one run per scenario, on a shared server, with the load generator on the same machine.
+The single calls are 30 repetitions each. The share of 50% on one account is a guess at what a real book
+looks like, not a measurement of one.
+
 ## 8. Known limitations of the measurement
 
 - One run per size, on a shared server. No confidence intervals. Two runs of the same measurement have
@@ -543,7 +626,8 @@ large book. The proposal that the decision follows:
 - The chart of accounts is flat and the vouchers are randomised evenly over all accounts. In real books most
   of the lines are on a few accounts (bank, VAT, accounts receivable), and the engine recalculates the
   balances of an account when it gets a new line. The write times for a real book may therefore be higher
-  than here; that is measured in step 2 with a skewed distribution.
+  than here. That was measured 2026-12-10 with a book in which half of the vouchers have a line on one
+  account, and they are (section 7.2).
 - Building the book without locks took 85 s for 50,000 vouchers, that is 1.7 ms per voucher in memory. Why so
   much has not been investigated.
 - No invoices, customers or supporting documents in the book.
