@@ -5,14 +5,16 @@
 
     gcse-load.py --url http://127.0.0.1:8743 --company ID --keys FILE
                  [--users 20] [--seconds 120] [--think 2.0] [--heavy]
-                 [--json FILE]
+                 [--uploads 0] [--upload-mb 25] [--json FILE]
 
 Every simulated user is a process of its own, with a key of its own (one
 on each line of FILE), so that what is measured is the server and not this
 program. A user reads most of the time, writes now and then and asks for a
 report once in a while, with a pause between as a person has; --think 0 is
 no pause at all. With --heavy somebody else has the whole of the books
-verified and a month posted meanwhile.
+verified and a month posted meanwhile. With --uploads that many more send
+supporting documents of --upload-mb megabytes meanwhile, one after another
+with the same pause between: each is sent, fetched again, and deleted.
 
 What is reported for each kind of request, and for all of them: how many,
 how many were refused, and the 50th, 95th and 99th percentile of
@@ -68,7 +70,10 @@ class Caller:
         """(status, JSON or None, seconds, {name: milliseconds})."""
         sent = {"Authorization": "Bearer " + self.key} if self.key else {}
         data = None
-        if body is not None:
+        if isinstance(body, bytes):
+            data = body
+            sent["Content-Type"] = "application/octet-stream"
+        elif body is not None:
             data = json.dumps(body).encode()
             sent["Content-Type"] = "application/json"
         sent.update(headers or {})
@@ -193,6 +198,38 @@ def heavy(arguments, results):
     results.put((-1, measured, ""))
 
 
+def uploader(number, arguments, results):
+    """Somebody sends large supporting documents while the others work."""
+    caller = Caller(arguments.url, arguments.keys[number % len(arguments.keys)])
+    chance = random.Random(arguments.seed - 1 - number)
+    documents = f"/companies/{arguments.company}/documents"
+    measured = []
+
+    def call(kind, method, path, body=None, headers=None):
+        status, parsed, spent, timing = caller.call(method, path, body, headers)
+        measured.append((kind, status, spent, timing.get("queue"), timing.get("engine"), timing.get("gateway")))
+        return status, parsed
+
+    # Every file is another one, so that each is written to the disk.
+    file = bytearray(chance.randbytes(int(arguments.upload_mb * 1024 * 1024)))
+    deadline = time.monotonic() + arguments.seconds
+    count = 0
+    problem = ""
+    while time.monotonic() < deadline:
+        count += 1
+        file[:16] = uuid.uuid4().bytes
+        status, made = call("document: send", "POST", f"{documents}?name=load-{number}-{count}.bin", bytes(file),
+                            {"Idempotency-Key": uuid.uuid4().hex})
+        if status == 201:
+            call("document: fetch", "GET", f"{documents}/{made['id']}/content")
+            call("document: delete", "DELETE", f"{documents}/{made['id']}", headers={"If-Match": made["etag"]})
+        else:
+            problem = f"a document was answered with {status}"
+        if arguments.think:
+            time.sleep(chance.expovariate(1 / arguments.think))
+    results.put((-2, measured, problem))
+
+
 def percentile(values, percent):
     if not values:
         return None
@@ -229,6 +266,8 @@ def main():
     parser.add_argument("--seconds", type=float, default=120)
     parser.add_argument("--think", type=float, default=2.0, help="the mean pause between requests, in seconds")
     parser.add_argument("--heavy", action="store_true")
+    parser.add_argument("--uploads", type=int, default=0, help="how many send supporting documents meanwhile")
+    parser.add_argument("--upload-mb", type=float, default=25, help="how large each of them is")
     parser.add_argument("--bank-share", type=float, default=0,
                         help="per cent of the new vouchers, and of the ledgers asked for, that are on the bank account")
     parser.add_argument("--seed", type=int, default=20261209)
@@ -240,12 +279,14 @@ def main():
         parser.error("the file has no keys")
 
     result = {"users": arguments.users, "seconds": arguments.seconds, "think": arguments.think,
-              "heavy": arguments.heavy, "calibration": calibrate(arguments)}
+              "heavy": arguments.heavy, "uploads": arguments.uploads, "calibration": calibrate(arguments)}
     results = multiprocessing.Queue()
     workers = [multiprocessing.Process(target=user, args=(number, arguments, results))
                for number in range(arguments.users)]
     if arguments.heavy:
         workers.append(multiprocessing.Process(target=heavy, args=(arguments, results)))
+    workers += [multiprocessing.Process(target=uploader, args=(number, arguments, results))
+                for number in range(arguments.uploads)]
     began = time.monotonic()
     for worker in workers:
         worker.start()
@@ -262,7 +303,7 @@ def main():
     result["lasted"] = round(lasted, 1)
     result["per_second"] = round(len(rows) / lasted, 1)
     result["problems"] = problems
-    result["all"] = summary([row for row in rows if not row[0].startswith("heavy")])
+    result["all"] = summary([row for row in rows if not row[0].startswith(("heavy", "document"))])
     result["kinds"] = {kind: summary([row for row in rows if row[0] == kind])
                        for kind in sorted({row[0] for row in rows})}
     if arguments.json:
@@ -278,13 +319,14 @@ def main():
 
     print(f"{arguments.users} users, {arguments.think} s mean pause, {lasted:.0f} s, "
           f"{result['per_second']} requests a second" + (", with verification and posting meanwhile"
-                                                         if arguments.heavy else ""))
+                                                         if arguments.heavy else "")
+          + (f", with {arguments.uploads} who send files of {arguments.upload_mb:g} MB" if arguments.uploads else ""))
     print(f"{'':34} {'number':>6} {'ref.':>4}   {'wait p50/95/99 ms':>22} {'queue p50/95/99 ms':>20} "
           f"{'engine p50/95/99 ms':>20}")
     line("calibration (no engine)", result["calibration"])
     for kind, said in result["kinds"].items():
         line(kind, said)
-    line("all but the heavy ones", result["all"])
+    line("all the users", result["all"])
     for problem in problems:
         print("problem:", problem, file=sys.stderr)
     return 1 if problems else 0
