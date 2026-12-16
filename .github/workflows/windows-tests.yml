@@ -17,7 +17,7 @@ jobs:
           with:
             msystem: UCRT64
             update: true
-            install: git
+            install: git perl
             pacboy: toolchain:p cmake:p ninja:p
 
         - name: Add our repo
