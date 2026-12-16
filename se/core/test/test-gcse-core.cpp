@@ -23,7 +23,10 @@
 
 #include <gtest/gtest.h>
 
+#include <unistd.h>
+
 #include <algorithm>
+#include <cstdlib>
 #include <iostream>
 #include <map>
 #include <random>
@@ -2155,6 +2158,404 @@ static std::vector<const char*> storages ();
 static const ChartSource test_chart {"se-test", "se-test/chart-test.gnucash-xea",
                                      "by-type"};
 
+/* --- Supporting documents (design 12) --------------------------------- */
+
+TEST (DocumentFilesTest, a_file_is_named_after_what_is_in_it_and_never_changed)
+{
+    auto parent {g_dir_make_tmp ("gcse-files-XXXXXX", nullptr)};
+    ASSERT_NE (parent, nullptr);
+    std::string directory {std::string {parent} + "/documents"};
+    DocumentFiles files {directory};
+    EXPECT_EQ (files.size (std::string (64, 'a')), -1);
+    auto stored {files.store ("hello")};
+    ASSERT_TRUE (stored.has_value ());
+    EXPECT_EQ (stored->sha256,
+               "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
+    EXPECT_EQ (stored->size, 5);
+    EXPECT_EQ (stored->kind, "text/plain");
+    auto path {directory + "/2c/" + stored->sha256};
+    GStatBuf status {};
+    ASSERT_EQ (g_stat (path.c_str (), &status), 0);
+    EXPECT_EQ (status.st_mode & 0777, 0600u);
+    EXPECT_EQ (files.read (stored->sha256).value_or (""), "hello");
+    EXPECT_TRUE (files.check (stored->sha256).has_value ());
+    EXPECT_EQ (files.size (stored->sha256), 5);
+
+    /* One that has been changed is found, of the same length or not, and
+     * is put right when the same file comes again. */
+    for (const char* changed : {"jello", "hell", ""})
+    {
+        ASSERT_TRUE (g_file_set_contents (path.c_str (), changed, -1, nullptr));
+        EXPECT_EQ (files.read (stored->sha256).error (), FileFault::Changed);
+        EXPECT_EQ (files.check (stored->sha256).error (), FileFault::Changed);
+        ASSERT_TRUE (files.store ("hello").has_value ());
+        EXPECT_EQ (files.read (stored->sha256).value_or (""), "hello");
+    }
+    /* Names that are no checksums lead nowhere. */
+    for (const char* name : {"", "..", "../../etc/passwd", "2cf24", "/etc/passwd"})
+    {
+        EXPECT_EQ (files.read (name).error (), FileFault::Missing) << name;
+        EXPECT_EQ (files.size (name), -1) << name;
+        EXPECT_FALSE (files.remove (name)) << name;
+    }
+
+    /* What was being written when a process ended is cleared away; a whole
+     * file that nobody knows of is told of and left. */
+    auto half {directory + "/new-1-1"};
+    ASSERT_TRUE (g_file_set_contents (half.c_str (), "ha", -1, nullptr));
+    files.remove_drafts ();
+    EXPECT_NE (g_access (half.c_str (), F_OK), 0);
+    EXPECT_EQ (files.unknown ({}), std::vector<std::string> {stored->sha256});
+    EXPECT_TRUE (files.unknown ({stored->sha256}).empty ());
+    EXPECT_EQ (files.size (stored->sha256), 5);
+
+    EXPECT_TRUE (files.remove (stored->sha256));
+    EXPECT_EQ (files.read (stored->sha256).error (), FileFault::Missing);
+    g_rmdir ((directory + "/2c").c_str ());
+    g_rmdir (directory.c_str ());
+    g_rmdir (parent);
+    g_free (parent);
+}
+
+TEST (DocumentFilesTest, the_kind_is_what_is_in_the_file_and_not_its_name)
+{
+    using namespace std::string_literals;
+    const std::vector<std::pair<std::string, std::string>> files {
+        {"%PDF-1.7\n...", "application/pdf"},
+        {"\x89PNG\r\n\x1a\n....", "image/png"},
+        {"\xff\xd8\xff\xe0....", "image/jpeg"},
+        {"GIF89a..", "image/gif"},
+        {"RIFF....WEBPVP8 ", "image/webp"},
+        {"\0\0\0\x18" "ftypheic"s, "image/heic"},
+        {"II*\0...."s, "image/tiff"},
+        {"PK\x03\x04....", "application/zip"},
+        {"Datum;Belopp\n2025-01-01;Åäö\n", "text/plain"},
+        {"<html><script>alert(1)</script>", "text/plain"},
+        {"<svg xmlns='http://www.w3.org/2000/svg'/>", "text/plain"},
+        {"MZ\x90\0\x03"s, "application/octet-stream"},
+        {"\xc3\x28 not text", "application/octet-stream"},
+        {"", "application/octet-stream"}};
+    std::set<std::string> shown;
+    for (const auto& [bytes, kind] : files)
+    {
+        EXPECT_EQ (kind_of_file (bytes), kind) << bytes;
+        if (is_shown_by_browsers (kind))
+            shown.insert (kind);
+    }
+    EXPECT_EQ (shown, (std::set<std::string> {"application/pdf", "image/png",
+                                              "image/jpeg", "image/gif",
+                                              "image/webp"}));
+}
+
+TEST (DocumentFilesTest, names_are_made_fit_to_keep)
+{
+    using namespace std::string_literals;
+    EXPECT_EQ (clean_file_name ("Kvitto åäö.pdf"), "Kvitto åäö.pdf");
+    EXPECT_EQ (clean_file_name ("../../etc/passwd"), "passwd");
+    EXPECT_EQ (clean_file_name ("C:\\Users\\anna\\kvitto.pdf"), "kvitto.pdf");
+    EXPECT_EQ (clean_file_name ("a\r\nSet-Cookie: x\tb"), "aSet-Cookie: xb");
+    EXPECT_EQ (clean_file_name ("a\0.pdf"s).find ('\0'), std::string::npos);
+    EXPECT_EQ (clean_file_name ("  kvitto.pdf "), "kvitto.pdf");
+    /* Letters that turn the direction of writing hide what a name ends
+     * with. */
+    EXPECT_EQ (clean_file_name ("faktura\u202efdp.exe"), "fakturafdp.exe");
+    for (const char* nothing : {"", "  ", ".", "..", "a/", "\n"})
+        EXPECT_EQ (clean_file_name (nothing), "") << nothing;
+    std::string cut {clean_file_name ("\xff\xfe.pdf")};
+    EXPECT_TRUE (g_utf8_validate (cut.c_str (), -1, nullptr));
+    std::string longest;
+    for (int i = 0; i < 300; ++i)
+        longest += "å";
+    auto kept {clean_file_name (longest)};
+    EXPECT_EQ (kept.size (), 200u);
+    EXPECT_TRUE (g_utf8_validate (kept.c_str (), -1, nullptr));
+}
+
+class DocumentTest : public CoreTest
+{
+protected:
+    void SetUp () override
+    {
+        ASSERT_NO_FATAL_FAILURE (CoreTest::SetUp ());
+        auto made {g_dir_make_tmp ("gcse-docs-XXXXXX", nullptr)};
+        ASSERT_NE (made, nullptr);
+        m_parent = made;
+        g_free (made);
+        ASSERT_NO_FATAL_FAILURE (open_with_documents ());
+    }
+    void TearDown () override
+    {
+        CoreTest::TearDown ();
+        if (!m_parent.empty ())
+        {
+            EXPECT_EQ (std::system (("rm -rf '" + m_parent + "'").c_str ()), 0);
+        }
+    }
+    void open_with_documents ()
+    {
+        /* The engine names the copy that it makes of an XML file after
+         * the second, and does not save twice in one. */
+        if (std::string {GetParam ()} == "xml")
+            g_usleep (1100000);
+        m_company.reset ();
+        OpenOptions options;
+        options.documents = m_parent + "/documents";
+        auto opened {Company::open (m_uri, options)};
+        ASSERT_TRUE (opened.has_value ()) << opened.error ().code;
+        m_company = std::move (*opened);
+        m_company->set_actor ("anna");
+    }
+    Result<Document> add (const std::string& name, const std::string& bytes,
+                          const std::string& note = "")
+    {
+        auto stored {m_company->document_files ()->store (bytes)};
+        EXPECT_TRUE (stored.has_value ());
+        return m_company->add_document ({name, note, *stored});
+    }
+    std::vector<std::string> names (const DocumentQuery& query)
+    {
+        std::vector<std::string> result;
+        auto page {m_company->documents (query)};
+        EXPECT_TRUE (page.has_value ());
+        if (page)
+            for (const auto& item : page->items)
+                result.push_back (item.name);
+        return result;
+    }
+    std::vector<std::string> inbox ()
+    {
+        DocumentQuery query;
+        query.inbox = true;
+        return names (query);
+    }
+    std::vector<std::string> found ()
+    {
+        std::vector<std::string> codes;
+        auto issues {m_company->verify ()};
+        EXPECT_TRUE (issues.has_value ());
+        if (issues)
+            for (const auto& issue : *issues)
+                codes.push_back (issue.code + " " + issue.document);
+        return codes;
+    }
+    std::string m_parent;
+};
+using Strings = std::vector<std::string>;
+
+TEST_P (DocumentTest, a_document_goes_from_the_inbox_to_a_posted_voucher)
+{
+    auto receipt {add ("../kvitto.pdf", "%PDF-1 a", "Från Beta")};
+    auto other {add ("annat.png", "\x89PNG\r\n\x1a\n b")};
+    ASSERT_TRUE (receipt && other) << code (receipt) << code (other);
+    EXPECT_EQ (receipt->name, "kvitto.pdf");
+    EXPECT_EQ (receipt->kind, "application/pdf");
+    EXPECT_EQ (receipt->size, 8);
+    EXPECT_EQ (receipt->added_by, "anna");
+    EXPECT_EQ (receipt->note, "Från Beta");
+    EXPECT_TRUE (receipt->vouchers.empty ());
+    EXPECT_EQ (inbox (), (Strings {"kvitto.pdf", "annat.png"}));
+
+    auto rent {enter ("2025-01-15", "Hyra", "8000.00", "5010", "1930")};
+    ASSERT_TRUE (rent.has_value ());
+    EXPECT_TRUE (rent->documents.empty ());
+    auto with {m_company->link_document (receipt->id, rent->id)};
+    ASSERT_TRUE (with.has_value ()) << code (with);
+    ASSERT_EQ (with->documents.size (), 1u);
+    EXPECT_EQ (with->documents[0].name, "kvitto.pdf");
+    EXPECT_FALSE (with->documents[0].struck);
+    EXPECT_NE (with->etag, rent->etag);
+    EXPECT_EQ (inbox (), Strings {"annat.png"});
+    EXPECT_EQ (code (m_company->link_document (receipt->id, rent->id)),
+               "document.linked");
+    EXPECT_EQ (code (m_company->link_document (other->id, receipt->id)),
+               "voucher.not-found");
+    EXPECT_EQ (code (m_company->link_document (rent->id, rent->id)),
+               "document.not-found");
+    EXPECT_EQ (code (m_company->strike_document (receipt->id, rent->id, "Fel")),
+               "document.not-posted");
+
+    /* Taken off again, and put on two vouchers. */
+    ASSERT_TRUE (m_company->unlink_document (receipt->id, rent->id));
+    EXPECT_EQ (code (m_company->unlink_document (receipt->id, rent->id)),
+               "document.not-linked");
+    EXPECT_EQ (inbox ().size (), 2u);
+    auto payment {enter ("2025-02-01", "Betalning", "8000.00", "5010", "1930")};
+    ASSERT_TRUE (payment.has_value ());
+    ASSERT_TRUE (m_company->link_document (receipt->id, rent->id));
+    ASSERT_TRUE (m_company->link_document (receipt->id, payment->id));
+    ASSERT_TRUE (lock ("2025-01-31"));
+
+    auto read {m_company->document (receipt->id)};
+    ASSERT_TRUE (read.has_value ());
+    ASSERT_EQ (read->vouchers.size (), 2u);
+    EXPECT_EQ (read->vouchers[0].voucher, "A 1");
+    EXPECT_TRUE (read->vouchers[0].posted);
+    EXPECT_EQ (read->vouchers[1].text, "Betalning");
+    EXPECT_FALSE (read->vouchers[1].posted);
+
+    /* From the posted one it is not taken, but struck out. */
+    EXPECT_EQ (code (m_company->unlink_document (receipt->id, rent->id)),
+               "document.posted");
+    EXPECT_EQ (code (m_company->delete_document (receipt->id, read->etag)),
+               "document.posted");
+    EXPECT_EQ (code (m_company->strike_document (receipt->id, rent->id, " ")),
+               "document.reason-missing");
+    auto struck {m_company->strike_document (receipt->id, rent->id, "Annan månad")};
+    ASSERT_TRUE (struck.has_value ()) << code (struck);
+    ASSERT_EQ (struck->documents.size (), 1u);
+    EXPECT_TRUE (struck->documents[0].struck);
+    EXPECT_EQ (struck->documents[0].reason, "Annan månad");
+    EXPECT_EQ (struck->documents[0].struck_by, "anna");
+    EXPECT_EQ (code (m_company->strike_document (receipt->id, rent->id, "Igen")),
+               "document.struck");
+    /* And the right one is put there, though it is posted. */
+    ASSERT_TRUE (m_company->link_document (other->id, rent->id));
+    EXPECT_TRUE (found ().empty ());
+
+    /* Which vouchers have documents, where a struck one does not count. */
+    VoucherQuery with_documents;
+    with_documents.documents = true;
+    EXPECT_EQ (m_company->vouchers (with_documents)->items.size (), 2u);
+    auto bare {enter ("2025-02-03", "Utan", "1.00", "5010", "1930")};
+    ASSERT_TRUE (bare.has_value ());
+    with_documents.documents = false;
+    auto without {m_company->vouchers (with_documents)};
+    ASSERT_EQ (without->items.size (), 1u);
+    EXPECT_EQ (without->items[0].text, "Utan");
+
+    /* A correction with a copy: the copy has what is not struck out. */
+    auto fixed {m_company->correct (rent->id, {"2025-02-10", "Fel belopp", true})};
+    ASSERT_TRUE (fixed.has_value ()) << code (fixed);
+    EXPECT_TRUE (fixed->correction.documents.empty ());
+    ASSERT_EQ (fixed->replacement->documents.size (), 1u);
+    EXPECT_EQ (fixed->replacement->documents[0].name, "annat.png");
+
+    /* A voucher that is deleted leaves its documents. */
+    auto again {m_company->voucher (payment->id)};
+    ASSERT_TRUE (m_company->delete_voucher (payment->id, again->etag));
+    EXPECT_EQ (m_company->document (receipt->id)->vouchers.size (), 1u);
+
+    /* All of it as it is stored. */
+    ASSERT_NO_FATAL_FAILURE (open_with_documents ());
+    auto stored {m_company->voucher (rent->id)};
+    ASSERT_TRUE (stored.has_value ());
+    ASSERT_EQ (stored->documents.size (), 2u);
+    EXPECT_EQ (stored->documents[0].reason, "Annan månad");
+    EXPECT_EQ (stored->documents[1].name, "annat.png");
+    EXPECT_TRUE (found ().empty ());
+}
+
+TEST_P (DocumentTest, the_file_stays_for_as_long_as_a_document_has_it)
+{
+    auto first {add ("a.pdf", "%PDF-1 same")};
+    auto second {add ("b.pdf", "%PDF-1 same")};
+    ASSERT_TRUE (first && second);
+    /* The same file twice is said to be that. */
+    EXPECT_EQ (second->same_file, Strings {first->id});
+    EXPECT_EQ (m_company->document_list ()->size (), 1u);
+    auto files {m_company->document_files ()};
+
+    EXPECT_EQ (code (m_company->delete_document (second->id, "old")), "conflict");
+    ASSERT_TRUE (m_company->delete_document (second->id, second->etag));
+    EXPECT_EQ (code (m_company->document (second->id)), "document.not-found");
+    EXPECT_EQ (files->size (first->sha256), 11);
+    auto left {m_company->document (first->id)};
+    ASSERT_TRUE (left.has_value ());
+    EXPECT_TRUE (left->same_file.empty ());
+    ASSERT_TRUE (m_company->delete_document (first->id, left->etag));
+    EXPECT_EQ (files->size (first->sha256), -1);
+
+    /* A row is never made without its file. */
+    EXPECT_EQ (code (m_company->add_document (
+                   {"c.pdf", "", {first->sha256, 11, "application/pdf"}})),
+               "document.file-missing");
+    EXPECT_EQ (code (add ("../", "%PDF-1 c")), "document.name-missing");
+    EXPECT_TRUE (inbox ().empty ());
+    EXPECT_TRUE (found ().empty ());
+}
+
+TEST_P (DocumentTest, documents_are_listed_searched_and_renamed)
+{
+    for (const char* name : {"Alfa.pdf", "beta.pdf", "Gamma.pdf", "delta.pdf"})
+        ASSERT_TRUE (add (name, std::string {"%PDF-1 "} + name,
+                          name[0] == 'G' ? "Hyran för ALFA" : ""));
+    DocumentQuery query;
+    query.limit = 3;
+    EXPECT_EQ (names (query), (Strings {"Alfa.pdf", "beta.pdf", "Gamma.pdf"}));
+    query.after = m_company->documents (query)->next;
+    EXPECT_EQ (names (query), Strings {"delta.pdf"});
+    EXPECT_EQ (m_company->documents (query)->next, "");
+    query = {};
+    query.descending = true;
+    query.limit = 2;
+    EXPECT_EQ (names (query), (Strings {"delta.pdf", "Gamma.pdf"}));
+    query.after = m_company->documents (query)->next;
+    EXPECT_EQ (names (query), (Strings {"beta.pdf", "Alfa.pdf"}));
+    query = {};
+    query.text = "alfa";
+    EXPECT_EQ (names (query), (Strings {"Alfa.pdf", "Gamma.pdf"}));
+    query.after = "x";
+    EXPECT_EQ (code (m_company->documents (query)), "cursor.invalid");
+
+    query = {};
+    auto alfa {m_company->documents (query)->items[0]};
+    auto changed {m_company->update_document (
+        alfa.id, {"mapp/Faktura 12.pdf", std::nullopt}, alfa.etag)};
+    ASSERT_TRUE (changed.has_value ()) << code (changed);
+    EXPECT_EQ (changed->name, "Faktura 12.pdf");
+    EXPECT_EQ (changed->sha256, alfa.sha256);
+    EXPECT_EQ (code (m_company->update_document (alfa.id, {"x", "y"}, alfa.etag)),
+               "conflict");
+    EXPECT_EQ (code (m_company->update_document (alfa.id, {"", "y"}, changed->etag)),
+               "document.name-missing");
+    changed = m_company->update_document (alfa.id, {std::nullopt, "Betald"},
+                                          changed->etag);
+    ASSERT_TRUE (changed.has_value ());
+    EXPECT_EQ (changed->note, "Betald");
+    EXPECT_EQ (changed->name, "Faktura 12.pdf");
+}
+
+TEST_P (DocumentTest, files_that_are_gone_or_cut_short_are_found)
+{
+    auto a {add ("a.pdf", "%PDF-1 aaaa")};
+    auto b {add ("b.pdf", "%PDF-1 bbbb")};
+    ASSERT_TRUE (a && b);
+    EXPECT_TRUE (found ().empty ());
+    auto path {[this] (const Document& document)
+               {
+                   return m_parent + "/documents/" + document.sha256.substr (0, 2) +
+                       "/" + document.sha256;
+               }};
+    ASSERT_EQ (g_unlink (path (*a).c_str ()), 0);
+    ASSERT_TRUE (g_file_set_contents (path (*b).c_str (), "%PDF", -1, nullptr));
+    EXPECT_EQ (found (), (Strings {"document-file-missing " + a->id,
+                                   "document-file-changed " + b->id}));
+    /* It is in the history that they were found. */
+    auto latest {m_company->history (1, "", true)};
+    ASSERT_TRUE (latest.has_value ());
+    EXPECT_EQ (latest->items[0].type, "check");
+    EXPECT_NE (latest->items[0].text.find ("document-file-missing"),
+               std::string::npos);
+}
+
+/* Without a directory the documents can be read about and no more. */
+TEST_P (DocumentTest, a_company_without_a_directory_takes_no_documents)
+{
+    auto a {add ("a.pdf", "%PDF-1 a")};
+    ASSERT_TRUE (a.has_value ());
+    if (std::string {GetParam ()} == "xml")
+        g_usleep (1100000); /* As in open_with_documents(). */
+    ASSERT_NO_FATAL_FAILURE (reopen ());
+    EXPECT_EQ (m_company->document_files (), nullptr);
+    auto read {m_company->document (a->id)};
+    ASSERT_TRUE (read.has_value ());
+    EXPECT_EQ (code (m_company->add_document ({"b.pdf", "", {a->sha256, 8, ""}})),
+               "documents.unavailable");
+    EXPECT_EQ (code (m_company->delete_document (a->id, read->etag)),
+               "documents.unavailable");
+    EXPECT_TRUE (found ().empty ());
+}
+
 /* A company in euro, created with the small chart of the tests. */
 class ChartTest : public CoreTest
 {
@@ -2379,3 +2780,4 @@ storages ()
 }
 
 INSTANTIATE_TEST_SUITE_P (Storage, CoreTest, ::testing::ValuesIn (storages ()));
+INSTANTIATE_TEST_SUITE_P (Storage, DocumentTest, ::testing::ValuesIn (storages ()));

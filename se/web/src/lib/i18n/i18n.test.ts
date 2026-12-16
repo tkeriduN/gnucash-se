@@ -73,6 +73,8 @@ function serverCodes(): string[] {
 		'report-layout',
 		'voucher',
 		'template',
+		'document',
+		'documents',
 		'series',
 		'lock',
 		'correction',
