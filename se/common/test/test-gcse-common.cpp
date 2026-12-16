@@ -243,6 +243,26 @@ TEST (Messages, keys_and_ids_are_short_and_plain)
     EXPECT_EQ (rfc3339 (1796601600), "2026-12-07T00:00:00Z");
 }
 
+TEST (Messages, only_one_address_takes_files)
+{
+    auto upload {[] (const char* method, const char* path)
+                 {
+                     Request request;
+                     request.method = method;
+                     request.path = path;
+                     return is_upload (request);
+                 }};
+    EXPECT_TRUE (upload ("POST", "/api/v1/companies/abc/documents"));
+    for (const char* path :
+         {"/api/v1/companies/abc/documents/", "/api/v1/companies/abc/documents/check",
+          "/api/v1/companies/abc/x/documents", "/api/v1/companies//documents",
+          "/api/v1/companies/documents", "/api/v1/documents", "/documents",
+          "/api/v1/companies/abc/vouchers", "/API/v1/companies/abc/documents", ""})
+        EXPECT_FALSE (upload ("POST", path)) << path;
+    EXPECT_FALSE (upload ("PUT", "/api/v1/companies/abc/documents"));
+    EXPECT_FALSE (upload ("GET", "/api/v1/companies/abc/documents"));
+}
+
 TEST (Listening, is_on_this_machine_only)
 {
     auto socket {parse_listen ("unix:/run/gcse/a.sock")};

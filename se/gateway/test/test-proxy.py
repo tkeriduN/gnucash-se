@@ -289,6 +289,71 @@ class PassedOn(Served):
         self.assertEqual((missing.status, missing.code), (404, "company.not-found"))
         self.assertEqual(missing.json["detail"], self.call("GET", "", key="bob", company=self.b).json["detail"])
 
+    def upload(self, content, key="anna", company=None, name="a.pdf", headers=None):
+        company = company or self.a
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        try:
+            connection.request("POST", f"/api/v1/companies/{company['id']}/documents?name={name}", body=content,
+                               headers={"Authorization": "Bearer " + self.keys[key], **(headers or {})})
+            response = connection.getresponse()
+            return Answer(response.status, response.getheaders(), response.read())
+        finally:
+            connection.close()
+
+    def test_a_file_goes_through_and_comes_back(self):
+        content = b"%PDF-1 " + os.urandom(20 * 1024 * 1024)
+        self.assertEqual(self.call("GET", "/server", key=None).json["max_document_size"], 25 * 1024 * 1024)
+        made = self.upload(content)
+        self.assertEqual(made.status, 201, made)
+        self.assertEqual(made.json["added_by"], "anna")
+        self.assertEqual(made.headers["location"], f"/api/v1/companies/{self.a['id']}/documents/{made.json['id']}")
+        path = f"/documents/{made.json['id']}/content"
+        back = self.call("GET", path, company=self.a, key="bob")
+        self.assertEqual(back.body, content)
+        self.assertEqual(back.headers["content-type"], "application/pdf")
+        self.assertEqual(back.headers["content-disposition"], "inline; filename*=UTF-8''a.pdf")
+        self.assertIn("default-src 'none'", back.headers["content-security-policy"])
+        self.assertEqual(back.headers["x-content-type-options"], "nosniff")
+        head = self.call("HEAD", path, company=self.a)
+        self.assertEqual(head.headers["content-length"], str(len(content)))
+        self.assertEqual(self.call("GET", path, company=self.a, headers={"If-None-Match": back.headers["etag"]}).status,
+                         304)
+        # It is kept with the company, also where the books are in a database.
+        self.assertTrue(os.path.exists(os.path.join(
+            self.gateway.data, "companies", self.a["directory"], "documents", made.json["sha256"][:2],
+            made.json["sha256"])))
+        # Nobody of another company gets at it, nor by its name in their own.
+        self.assertEqual(self.call("GET", path, company=self.a, key="cia").status, 404)
+        self.assertEqual(self.call("GET", path, company=self.b, key="cia").status, 404)
+
+    def test_who_may_not_send_a_file_is_told_before_it_is_sent(self):
+        def head(key, company, length=20 * 1024 * 1024, more=""):
+            authorization = f"Authorization: Bearer {self.keys.get(key, key)}\r\n" if key else ""
+            return self.raw(f"POST /api/v1/companies/{company['id']}/documents?name=a.pdf HTTP/1.1\r\n"
+                            f"Host: 127.0.0.1:{self.port}\r\n{authorization}{more}"
+                            f"Content-Length: {length}\r\n\r\n".encode()).split(b"\r\n")[0]
+
+        # Not a byte of the file has been sent in any of these.
+        self.assertIn(b" 401 ", head(None, self.a))
+        self.assertIn(b" 401 ", head("gcse_0_none", self.a))
+        self.assertIn(b" 403 ", head("bob", self.a))     # A reader.
+        self.assertIn(b" 403 ", head("narrow", self.a))  # A key that only reads.
+        self.assertIn(b" 404 ", head("cia", self.a))     # No role in the company.
+        self.assertIn(b" 404 ", head("narrow", self.b))  # A key for another company.
+        self.assertIn(b" 413 ", head("anna", self.a, length=25 * 1024 * 1024 + 1))
+        self.assertIn(b" 403 ", head("anna", self.a, more="Origin: https://example.com\r\n"))
+        # And one that may, who asks first, is told to go on.
+        sock = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+        with sock:
+            sock.sendall(f"POST /api/v1/companies/{self.b['id']}/documents?name=a.txt HTTP/1.1\r\n"
+                         f"Host: 127.0.0.1:{self.port}\r\nAuthorization: Bearer {self.keys['cia']}\r\n"
+                         "Expect: 100-continue\r\nContent-Length: 5\r\n\r\n".encode())
+            self.assertTrue(sock.recv(1000).startswith(b"HTTP/1.1 100 "))
+            sock.sendall(b"hello")
+            self.assertTrue(sock.recv(1000).startswith(b"HTTP/1.1 201 "))
+        # Other requests take no more than they did.
+        self.assertEqual(self.call("POST", "/vouchers", {"text": "x" * (2 * 1024 * 1024)}, company=self.a).status, 413)
+
     def test_an_address_that_can_be_read_in_two_ways_is_not_passed_on(self):
         a, b = self.a["id"], self.b["id"]
         for path in (f"/api/v1/companies/{a.upper()}/accounts", f"/api/v1/companies/{a}0/accounts",

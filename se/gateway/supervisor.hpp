@@ -72,6 +72,7 @@ struct SupervisorSettings
     std::string server_binary = "gcse-server";
     std::string companies_dir; ///< DATA/companies: a directory for each slug.
     std::string run_dir;       ///< DATA/run: the sockets.
+    size_t max_document = 25 * 1024 * 1024; ///< Told to the book hosts.
     size_t loading_at_once = 2;
     std::chrono::milliseconds start_timeout {120000};
     std::chrono::milliseconds stop_timeout {20000};

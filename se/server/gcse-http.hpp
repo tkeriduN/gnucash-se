@@ -129,6 +129,11 @@ struct Config
     /** The language of the process, "sv" or "en": the company's. Texts
      *  that the server has in several languages are given in it. */
     std::string language = "sv";
+    /** Where the files of the supporting documents are: the directory
+     *  that the company is opened with. None: no documents are taken. */
+    std::shared_ptr<const gcse::DocumentFiles> documents;
+    /** The most that one file may be, in bytes. */
+    size_t max_document = 25 * 1024 * 1024;
 };
 
 /** What a request comes to before the engine is asked: an answer, or a
@@ -144,6 +149,10 @@ public:
     std::string idempotency_key;  ///< Empty: not a request to remember.
     std::string fingerprint;      ///< Of the request, with the key.
     std::string if_none_match;    ///< The ETag that the caller already has.
+    /** The request brings a file: its body is to be given to
+     *  App::take_file() before the work is done. */
+    bool wants_file = false;
+    std::shared_ptr<gcse::StoredFile> file; ///< Where the work finds it.
     bool head = false;            ///< Answer without the body.
 };
 
@@ -175,10 +184,21 @@ public:
      *  permission, parsing. Any thread, one call at a time. */
     Prepared prepare (const Request& request) const;
 
-    /** Do the work, on the engine thread, and nowhere else. */
+    /** Put the file that a request brings in its place. Any thread, but
+     *  not one that others wait for: it is written to the disk. An
+     *  answer if that could not be done. */
+    std::optional<Response> take_file (Prepared& prepared,
+                                       const std::string& bytes) const;
+
+    /** Do the work, on the engine thread, and nowhere else. The answer
+     *  may have something left to do: Response::later. */
     Response run (Prepared& prepared, gcse::Company& company);
 
-    /** prepare() and run() in one: for tests and simple callers. */
+    /** What is left to do for an answer from run(), if anything: on a
+     *  thread for files. */
+    void do_later (Response& response, const std::string& request_id) const;
+
+    /** All of it in one: for tests and simple callers. */
     Response handle (const Request& request, gcse::Company& company);
 
     ChangeJournal& journal () { return m_journal; }
@@ -187,6 +207,8 @@ public:
     static std::vector<RouteInfo> routes ();
 
 private:
+    Response carry_out (Prepared& prepared, gcse::Company& company);
+
     struct Remembered
     {
         std::string fingerprint;

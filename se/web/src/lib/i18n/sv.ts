@@ -874,6 +874,7 @@ export const sv = {
 		'request.invalid': 'Begäran gick inte att tolka.',
 		'request.host': 'Begäran är inte ställd till den här servern.',
 		'request.origin': 'Begäran kommer inte från GnuCash SE:s egen sida.',
+		'request.length-required': 'Filens storlek saknas i anropet.',
 		'request.too-large': 'Det som skickades är för stort.',
 		'request.media-type': 'Servern tar bara emot JSON.',
 		'cursor.invalid': 'Listan har ändrats; börja om från början.',
@@ -958,6 +959,7 @@ export const sv = {
 		'document.not-found': 'Underlaget finns inte.',
 		'document.name-missing': 'Underlaget behöver ett namn.',
 		'document.file-missing': 'Filen kom inte på plats. Försök ladda upp den igen.',
+		'document.file-unreadable': 'Filen går inte att läsa, eller är inte vad den var.',
 		'document.linked': 'Underlaget hör redan till verifikationen.',
 		'document.not-linked': 'Underlaget hör inte till den verifikationen.',
 		'document.posted':

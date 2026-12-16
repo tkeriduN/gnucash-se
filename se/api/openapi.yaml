@@ -44,6 +44,7 @@ tags:
   - name: company
   - name: accounts
   - name: vouchers
+  - name: documents
   - name: posting
   - name: fiscal years
   - name: history
@@ -812,6 +813,12 @@ paths:
           in: query
           description: Only vouchers with a line of this amount, debit or credit.
           schema: { $ref: "#/components/schemas/Amount" }
+        - name: documents
+          in: query
+          description: >
+            Only vouchers that have a supporting document that is not struck
+            out, or only those that have none.
+          schema: { type: boolean }
         - $ref: "#/components/parameters/limit"
         - $ref: "#/components/parameters/after"
       responses:
@@ -924,6 +931,237 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Correction" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/documents:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [documents]
+      operationId: listDocuments
+      summary: The supporting documents, in the order they came in
+      parameters:
+        - name: inbox
+          in: query
+          description: >
+            Only the documents that are on no voucher, or only those that
+            are. One that was struck out on its voucher is not in the inbox.
+          schema: { type: boolean }
+        - name: text
+          in: query
+          description: Only documents with this in their name or note, whatever the case of the letters.
+          schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: order
+          in: query
+          description: "`asc` (the default) is the first that came in first, `desc` the latest first."
+          schema: { enum: [asc, desc] }
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/after"
+      responses:
+        "200":
+          description: One page of documents.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DocumentPage" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [documents]
+      operationId: uploadDocument
+      summary: Add a supporting document
+      description: >
+        The body is the file itself, as it is, and not a form. Every kind is
+        taken and kept as it came; what kind it is, is judged by what is in
+        it. `Content-Length` is needed, and the most that is taken is
+        `max_document_size` of `GET /server`. Who the caller is, and whether
+        they may, is settled before the file is read. A file that is there
+        already is taken again, and `same_file` says where it is.
+      parameters:
+        - name: name
+          in: query
+          required: true
+          description: The name of the file. A path before it is left out.
+          schema: { type: string, minLength: 1, maxLength: 1000 }
+        - { name: note, in: query, schema: { type: string, maxLength: 1000 } }
+        - { name: voucher, in: query, schema: { $ref: "#/components/schemas/Id" }, description: Put it on this voucher at once. }
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "201":
+          description: The document.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Location: { $ref: "#/components/headers/Location" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Document" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/documents/check:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    post:
+      tags: [documents]
+      operationId: checkDocuments
+      summary: Read every file through and hold it against what it was
+      description: >
+        `verify` sees that the files are there and as long as they were; this
+        reads all of them. It can take a while, but other requests are not
+        kept waiting for it. Nothing is changed.
+      responses:
+        "200":
+          description: What was found.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DocumentCheck" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/documents/{document}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/document"
+    get:
+      tags: [documents]
+      operationId: getDocument
+      summary: What is known of a document
+      parameters:
+        - $ref: "#/components/parameters/ifNoneMatch"
+      responses:
+        "200":
+          description: The document.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Document" }
+        "304": { description: The document is as the client has it. }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      tags: [documents]
+      operationId: updateDocument
+      summary: Change the name or the note of a document
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DocumentChange" }
+      responses:
+        "200":
+          description: The document as it is now.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Document" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [documents]
+      operationId: deleteDocument
+      summary: Delete a document that is on no posted voucher
+      description: Its file goes too, unless another document has the same.
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      responses:
+        "204": { description: The document is gone. }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/documents/{document}/content:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/document"
+    get:
+      tags: [documents]
+      operationId: getDocumentContent
+      summary: The file
+      description: >
+        PDF, PNG, JPEG, GIF and WebP come as what they are, to be shown.
+        Everything else comes as bytes to be saved, whatever is in it. The
+        file is held against its SHA-256 before it is given.
+      parameters:
+        - name: download
+          in: query
+          description: To be saved, also if it could be shown.
+          schema: { type: boolean }
+        - $ref: "#/components/parameters/ifNoneMatch"
+      responses:
+        "200":
+          description: The file, as it came.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Content-Disposition: { $ref: "#/components/headers/Content-Disposition" }
+            Content-Security-Policy: { $ref: "#/components/headers/Content-Security-Policy" }
+          content:
+            application/pdf: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/gif: { schema: { type: string, format: binary } }
+            image/webp: { schema: { type: string, format: binary } }
+            application/octet-stream: { schema: { type: string, format: binary } }
+        "304": { description: The client has the file already. }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/vouchers/{voucher}/documents/{document}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/voucher"
+      - $ref: "#/components/parameters/document"
+    put:
+      tags: [documents]
+      operationId: linkDocument
+      x-gcse-no-version: The link is made or it is not; nothing that anybody else did is written over.
+      summary: Put a document on a voucher, posted or not
+      responses:
+        "200":
+          description: The voucher as it is now.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Voucher" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [documents]
+      operationId: unlinkDocument
+      x-gcse-no-version: The link is made or it is not; nothing that anybody else did is written over.
+      summary: Take a document off a voucher that is not posted
+      responses:
+        "200":
+          description: The voucher as it is now.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Voucher" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/vouchers/{voucher}/documents/{document}/strike:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/voucher"
+      - $ref: "#/components/parameters/document"
+    post:
+      tags: [documents]
+      operationId: strikeDocument
+      summary: Strike out a document that is the wrong one on a posted voucher
+      description: It stays there, struck out, with who did it, when and why.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StrikeRequest" }
+      responses:
+        "200":
+          description: The voucher as it is now.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Voucher" }
         default: { $ref: "#/components/responses/Problem" }
 
   /companies/{company}/voucher-templates:
@@ -1386,6 +1624,11 @@ components:
       in: path
       required: true
       schema: { $ref: "#/components/schemas/Id" }
+    document:
+      name: document
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/Id" }
     template:
       name: template
       in: path
@@ -1453,6 +1696,12 @@ components:
       schema: { type: string, minLength: 8, maxLength: 128, pattern: "^[A-Za-z0-9._~-]+$" }
 
   headers:
+    Content-Disposition:
+      description: Whether the file is to be shown or saved, and its name (RFC 6266).
+      schema: { type: string, pattern: "^(inline|attachment); filename\\*=UTF-8''" }
+    Content-Security-Policy:
+      description: Nothing in the file gets to load or run anything.
+      schema: { type: string }
     ETag:
       description: The version of the resource, to send back in `If-Match`.
       schema: { type: string }
@@ -1802,13 +2051,14 @@ components:
 
     ServerInfo:
       type: object
-      required: [name, version, license, source, sign_in]
+      required: [name, version, license, source, max_document_size, sign_in]
       additionalProperties: false
       properties:
         name: { type: string }
         version: { type: string }
         license: { type: string }
         source: { type: string, description: Where the source code of this very program is offered. }
+        max_document_size: { type: integer, minimum: 1, description: "The most that one supporting document may be, in bytes." }
         sign_in:
           type: array
           description: >
@@ -2091,7 +2341,113 @@ components:
         replaces: { $ref: "#/components/schemas/Id", description: The voucher that this one replaces. }
         signature: { type: string, description: Who made the correction. }
         reason: { type: string, description: Why the correction was made. }
+        documents:
+          type: array
+          description: The supporting documents, in the order they were put there. Absent if there are none.
+          items: { $ref: "#/components/schemas/VoucherDocument" }
         etag: { $ref: "#/components/schemas/ETagValue" }
+
+    VoucherDocument:
+      type: object
+      required: [id, name, kind, size, struck]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        name: { type: string }
+        kind: { type: string, description: "E.g. `application/pdf`." }
+        size: { type: integer, minimum: 1, description: In bytes. }
+        struck: { type: boolean, description: It was the wrong one here. }
+        struck_by: { type: string }
+        struck_at: { $ref: "#/components/schemas/Time" }
+        reason: { type: string, description: Why it was struck out. }
+
+    Document:
+      type: object
+      required: [id, number, name, kind, shown, size, sha256, added_at, vouchers, etag]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        number: { type: integer, minimum: 1, description: In the order they came in; never given twice. }
+        name: { type: string }
+        kind: { type: string, description: "Judged by what is in the file; e.g. `application/pdf`." }
+        shown: { type: boolean, description: Whether a browser is given it to show, or only to save. }
+        size: { type: integer, minimum: 1, description: In bytes. }
+        sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+        note: { type: string }
+        added_at: { $ref: "#/components/schemas/Time" }
+        added_by: { type: string }
+        vouchers:
+          type: array
+          description: The vouchers that it is on. Empty in the inbox.
+          items: { $ref: "#/components/schemas/DocumentVoucher" }
+        same_file:
+          type: array
+          description: Other documents with the very same file. Absent if there are none.
+          items: { $ref: "#/components/schemas/Id" }
+        etag: { $ref: "#/components/schemas/ETagValue" }
+
+    DocumentVoucher:
+      type: object
+      required: [id, date, text, posted, struck]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        voucher: { type: string, description: "E.g. `A 12`, once posted." }
+        date: { $ref: "#/components/schemas/Date" }
+        text: { type: string }
+        posted: { type: boolean }
+        struck: { type: boolean }
+        struck_by: { type: string }
+        struck_at: { $ref: "#/components/schemas/Time" }
+        reason: { type: string }
+
+    DocumentPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Document" }
+        next: { type: string, description: For `after`; absent on the last page. }
+
+    DocumentChange:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        note: { type: string, maxLength: 1000 }
+
+    StrikeRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 1000 }
+
+    DocumentCheck:
+      type: object
+      required: [files, faults, unknown]
+      additionalProperties: false
+      properties:
+        files: { type: integer, minimum: 0, description: How many files were read. }
+        faults:
+          type: array
+          items:
+            type: object
+            required: [document, fault]
+            additionalProperties: false
+            properties:
+              document: { $ref: "#/components/schemas/Id" }
+              fault: { enum: [missing, changed, unreadable] }
+        unknown:
+          type: integer
+          minimum: 0
+          description: >
+            How many files there are that no document has. They are left
+            alone: after a restore with an older database they are the
+            latest documents.
 
     VoucherPage:
       type: object
@@ -2324,6 +2680,7 @@ components:
         period: { type: string }
         number: { type: integer }
         voucher: { $ref: "#/components/schemas/Id" }
+        document: { $ref: "#/components/schemas/Id" }
 
     VerifyResult:
       type: object

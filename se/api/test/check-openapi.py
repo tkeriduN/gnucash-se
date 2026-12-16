@@ -143,7 +143,11 @@ def check(document):
             in_the_books = path.startswith("/companies/") and "book-host" in served_by
             if in_the_books and "201" in responses and "Idempotency-Key" not in names:
                 problem(where, "creates something but takes no Idempotency-Key")
-            if in_the_books and method in ("put", "patch", "delete") and "If-Match" not in names:
+            # Unless it says why it needs no version.
+            no_version = operation.get("x-gcse-no-version")
+            if no_version is not None and (not isinstance(no_version, str) or len(no_version) < 20):
+                problem(where, "x-gcse-no-version says why no version is needed")
+            if in_the_books and method in ("put", "patch", "delete") and "If-Match" not in names and not no_version:
                 problem(where, "changes a resource but takes no If-Match")
     return problems, len(seen), len(schemas)
 

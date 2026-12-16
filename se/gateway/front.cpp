@@ -187,7 +187,9 @@ access_json (const CompanyRecord& company, const std::string& role, const char* 
  * every answer carries is put on by the gateway itself. */
 const std::set<std::string> answer_headers {
     "content-type", "etag", "location", "retry-after", "allow",
-    "idempotent-replay", "cache-control"};
+    "idempotent-replay", "cache-control",
+    /* Only a file has these: see content_answer() of the book host. */
+    "content-disposition", "content-security-policy"};
 
 /* What of a request is the book host's to know. Who the caller is, it is
  * told by the gateway; what the caller showed the gateway stays here. */
@@ -408,7 +410,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             if (name.rfind ("x-gcse-", 0) == 0 && name != "x-gcse-csrf")
                 return refuse (turn, 400, "request.invalid",
                                "The header " + name + " is not for a caller to send.");
-        if (request.header ("expect"))
+        if (request.header ("expect") && !turn->exchange->body_pending ())
             return refuse (turn, 417, "request.invalid", "Expect is not taken.");
         if (auto coding {request.header ("transfer-encoding")};
             coding && lower (*coding) != "chunked")
@@ -472,6 +474,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                                                   {"version", settings.version},
                                                   {"license", "AGPL-3.0-or-later"},
                                                   {"source", settings.source_url},
+                                                  {"max_document_size",
+                                                   settings.config.max_document},
                                                   {"sign_in", json::array {"password"}}}));
             std::ifstream file {settings.openapi_file, std::ios::binary};
             if (!file)
@@ -1395,6 +1399,32 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         if (in_flight[id] >= settings.requests_per_company)
             return refuse (turn, 503, "server.busy",
                            "The server has too much to do right now.");
+        /* A file is read now that it is known who sends it and that they
+         * reach the company. The book host judges what they may do there,
+         * but one who may not is not let send it. */
+        if (turn->exchange->body_pending ())
+        {
+            auto role {gcse::http::parse_role (effective_role (reach, caller.key))};
+            if (!role || !gcse::http::role_has (
+                             *role, gcse::http::Permission::VouchersWrite))
+                return refuse (turn, 403, "auth.forbidden",
+                               "The caller's role does not allow this.");
+            switch (turn->exchange->read_body (
+                [self = shared_from_this (), turn, caller, reach]
+                { self->pass_on (turn, caller, reach); }))
+            {
+            case gcse::http::BodyRead::Reading: return;
+            case gcse::http::BodyRead::NoLength:
+                return refuse (turn, 411, "request.length-required",
+                               "Content-Length is needed with a file.");
+            case gcse::http::BodyRead::TooLarge:
+                return refuse (turn, 413, "request.too-large",
+                               "The file is too large.");
+            case gcse::http::BodyRead::Busy:
+                return refuse (turn, 503, "server.busy",
+                               "Too many files are being received right now.", 5);
+            }
+        }
         ++in_flight[id];
 
         UpstreamRequest upstream;
@@ -1408,7 +1438,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         upstream.headers.emplace_back ("X-GCSE-User", caller.user.username);
         upstream.headers.emplace_back ("X-GCSE-Role", effective_role (reach, caller.key));
         upstream.headers.emplace_back ("X-GCSE-Request-Id", turn->note.request_id);
-        upstream.body = request.body;
+        upstream.body = turn->exchange->take_body ();
         bool changes {request.method != "GET" && request.method != "HEAD"};
         Listening listening {caller.user.username,
                              caller.session ? caller.session->handle : std::string {},
@@ -1504,7 +1534,9 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             {"retry-after", "Retry-After"},
             {"allow", "Allow"},
             {"idempotent-replay", "Idempotent-Replay"},
-            {"cache-control", "Cache-Control"}};
+            {"cache-control", "Cache-Control"},
+            {"content-disposition", "Content-Disposition"},
+            {"content-security-policy", "Content-Security-Policy"}};
         auto found {names.find (name)};
         return found == names.end () ? name : found->second;
     }

@@ -63,6 +63,10 @@ struct Config
     };
     BookHosts book_hosts;
 
+    /** The most that one supporting document may be, in bytes
+     *  ([documents] max-size, in megabytes). */
+    size_t max_document = 25 * 1024 * 1024;
+
     std::string control_database () const { return data_dir + "/control.sqlite"; }
     /** Whether the public address is one that cookies are marked Secure
      *  for. */

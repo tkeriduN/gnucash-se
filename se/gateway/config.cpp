@@ -145,7 +145,7 @@ load_config (const std::string& path)
         {
             if (line == "[postgres]")
                 has_postgres = true;
-            else if (line != "[book-hosts]")
+            else if (line != "[book-hosts]" && line != "[documents]")
                 return std::unexpected (wrong (path, number, "there is no section " + line));
             section = line.substr (1, line.size () - 2);
             continue;
@@ -209,6 +209,15 @@ load_config (const std::string& path)
                 config.book_hosts.stop_timeout = amount;
             else
                 config.book_hosts.first_backoff = amount;
+        }
+        else if (full == "documents.max-size")
+        {
+            if (value.size () > 4 ||
+                value.find_first_not_of ("0123456789") != std::string::npos ||
+                std::stoi (value) < 1 || std::stoi (value) > 1024)
+                return std::unexpected (wrong (
+                    path, number, name + " is a number of megabytes from 1 to 1024"));
+            config.max_document = static_cast<size_t> (std::stoi (value)) * 1024 * 1024;
         }
         else
             return std::unexpected (wrong (path, number, "there is no setting " + full));

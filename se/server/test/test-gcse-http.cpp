@@ -369,7 +369,7 @@ TEST (Http, Journal)
 TEST (Http, RouteTable)
 {
     auto routes {App::routes ()};
-    EXPECT_EQ (routes.size (), 46U);
+    EXPECT_EQ (routes.size (), 56U);
     std::set<std::string> operations;
     for (const auto& route : routes)
     {
@@ -383,7 +383,10 @@ TEST (Http, RouteTable)
             (route.method == "PATCH" || route.method == "PUT" ||
              route.method == "DELETE"))
         {
-            EXPECT_TRUE (route.if_match) << route.operation;
+            /* A link is made or it is not: there is nothing to write over. */
+            bool link {route.operation == "linkDocument" ||
+                       route.operation == "unlinkDocument"};
+            EXPECT_EQ (route.if_match, !link) << route.operation;
         }
         if (route.method == "GET")
         {
@@ -662,6 +665,11 @@ TEST_F (HttpTest, RoleMatrix)
         {"listVouchers", "arcl"},    {"createVoucher", "arc"},
         {"getVoucher", "arcl"},      {"replaceVoucher", "arc"},
         {"deleteVoucher", "arc"},    {"createCorrection", "ar"},
+        {"listDocuments", "arcl"},   {"uploadDocument", "arc"},
+        {"getDocument", "arcl"},     {"updateDocument", "arc"},
+        {"deleteDocument", "arc"},   {"getDocumentContent", "arcl"},
+        {"linkDocument", "arc"},     {"unlinkDocument", "arc"},
+        {"strikeDocument", "ar"},    {"checkDocuments", "ar"},
         {"listVoucherTemplates", "arcl"}, {"createVoucherTemplate", "ar"},
         {"getVoucherTemplate", "arcl"},   {"replaceVoucherTemplate", "ar"},
         {"deleteVoucherTemplate", "ar"},

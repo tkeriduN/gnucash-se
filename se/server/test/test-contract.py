@@ -126,9 +126,12 @@ class Contract:
                     problem(f"taken without the required parameter {parameter['name']}")
             described = operation.get("requestBody")
             if described and (body is not None or described.get("required")):
-                schema = described["content"]["application/json"]["schema"]
-                for error in self.errors(schema, body):
-                    problem(f"the server took a body that is not as described: {error}")
+                if "application/json" in described["content"]:
+                    schema = described["content"]["application/json"]["schema"]
+                    for error in self.errors(schema, body):
+                        problem(f"the server took a body that is not as described: {error}")
+                elif not isinstance(body, bytes):
+                    problem("the server took a body that is not a file")
             elif body not in (None, {}):
                 problem("the server took a body where none is described")
 
@@ -397,6 +400,61 @@ def books(host, client):
     call("DELETE", f"/voucher-templates/{spare.json['id']}", headers={"If-Match": spare.json["etag"]},
          expect=204)
 
+    # Supporting documents: in the inbox, and on a voucher that is not
+    # posted yet.
+    def upload(name, content, more="", **arguments):
+        return post(f"/documents?name={name}{more}", content,
+                    **{"headers": {"Content-Type": "application/octet-stream"}, **arguments})
+
+    pdf = b"%PDF-1.7 kvitto"
+    receipt = upload("Kvitto%20%C3%A5.pdf", pdf, "&note=Hyran",
+                     headers={"Content-Type": "application/pdf", "Idempotency-Key": "document-0001"})
+    again = upload("Kvitto%20%C3%A5.pdf", pdf, "&note=Hyran",
+                   headers={"Content-Type": "application/pdf", "Idempotency-Key": "document-0001"})
+    assert again.json["id"] == receipt.json["id"]
+    upload("Kvitto%20%C3%A5.pdf", pdf + b" 2", "&note=Hyran", expect=422,
+           headers={"Content-Type": "application/pdf", "Idempotency-Key": "document-0001"})
+    assert (receipt.json["name"], receipt.json["kind"], receipt.json["shown"]) == (
+        "Kvitto å.pdf", "application/pdf", True), receipt.json
+    page_one = upload("sida.html", b"<script>alert(1)</script>", f"&voucher={first.json['id']}")
+    assert page_one.json["vouchers"][0]["id"] == first.json["id"]
+    twice = upload("samma.pdf", pdf)
+    assert twice.json["same_file"] == [receipt.json["id"]]
+    upload("tom.pdf", b"", expect=400)
+    upload("", pdf, expect=422)
+    assert len(get("/documents").json["items"]) == 3
+    inbox = get("/documents?inbox=true&limit=1")
+    assert inbox.json["items"][0]["number"] == 1
+    assert get(f"/documents?inbox=true&limit=1&after={inbox.json['next']}").json["items"][0]["id"] == twice.json["id"]
+    assert get("/documents?order=desc&text=SAMMA").json["items"][0]["id"] == twice.json["id"]
+    get("/documents?inbox=perhaps", expect=400)
+    document = get(f"/documents/{receipt.json['id']}")
+    get(f"/documents/{receipt.json['id']}", expect=304, headers={"If-None-Match": document.headers["etag"]})
+    call("PATCH", f"/documents/{receipt.json['id']}", {"name": "Hyra januari.pdf", "note": ""},
+         headers={"If-Match": document.headers["etag"]}, expect=200)
+    call("DELETE", f"/documents/{twice.json['id']}",
+         headers={"If-Match": get(f"/documents/{twice.json['id']}").headers["etag"]}, expect=204)
+    # What can be shown comes as what it is, the rest to be saved.
+    content = get(f"/documents/{receipt.json['id']}/content")
+    assert content.body == pdf
+    assert content.headers["content-type"] == "application/pdf"
+    assert content.headers["content-disposition"] == "inline; filename*=UTF-8''Hyra%20januari.pdf"
+    get(f"/documents/{receipt.json['id']}/content", expect=304, headers={"If-None-Match": content.headers["etag"]})
+    saved = get(f"/documents/{receipt.json['id']}/content?download=true")
+    assert saved.headers["content-disposition"].startswith("attachment; ")
+    page = get(f"/documents/{page_one.json['id']}/content")
+    assert page.headers["content-type"] == "application/octet-stream"
+    assert page.headers["content-disposition"].startswith("attachment; ")
+    on_voucher = f"/vouchers/{first.json['id']}/documents/{receipt.json['id']}"
+    linked = call("PUT", on_voucher, expect=200)
+    assert [one["name"] for one in linked.json["documents"]] == ["sida.html", "Hyra januari.pdf"]
+    call("PUT", on_voucher, expect=409)
+    call("POST", on_voucher + "/strike", {"reason": "Fel"}, expect=409)
+    call("DELETE", on_voucher, expect=200)
+    call("DELETE", on_voucher, expect=404)
+    call("PUT", on_voucher, expect=200)
+    assert [one["id"] for one in get("/vouchers?documents=true").json["items"]] == [first.json["id"]]
+
     # Posting, and correcting what is posted.
     get("/lock")
     plan = get("/lock/plan?date=2025-01-31")
@@ -405,6 +463,15 @@ def books(host, client):
     assert get("/lock").json["lock_date"] == "2025-01-31"
     assert get(f"/vouchers/{first.json['id']}").json["voucher"] == "A 1"
     assert len(get("/vouchers?posted=true").json["items"]) == 3
+    # A document stays on a posted voucher, and is struck out there.
+    call("DELETE", on_voucher, expect=409)
+    call("DELETE", f"/documents/{receipt.json['id']}",
+         headers={"If-Match": get(f"/documents/{receipt.json['id']}").headers["etag"]}, expect=409)
+    struck = call("POST", on_voucher + "/strike", {"reason": "Annan månad"}, expect=200)
+    assert struck.json["documents"][1]["reason"] == "Annan månad", struck.json
+    assert get(f"/documents/{receipt.json['id']}").json["vouchers"][0]["struck"]
+    checked = call("POST", "/documents/check", expect=200)
+    assert checked.json == {"files": 2, "faults": [], "unknown": 0}, checked.json
     corrected = post(f"/vouchers/{first.json['id']}/correction",
                      {"date": "2025-02-01", "reason": "Fel belopp", "with_replacement": True},
                      headers={"Idempotency-Key": "correction-0001"})
@@ -538,6 +605,7 @@ def main():
             host.start("--role", "reader")
             client.get("/accounts")
             client.post("/accounts", {"name": "Kassa", "type": "cash"}, expect=403)
+            client.post("/documents?name=a.pdf", b"%PDF-1", expect=403)
             assert host.stop() == 0
         finally:
             log = host.read_log() if os.path.exists(host.log_file) else ""

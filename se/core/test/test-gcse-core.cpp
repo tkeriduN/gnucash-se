@@ -2306,11 +2306,12 @@ protected:
         m_company->set_actor ("anna");
     }
     Result<Document> add (const std::string& name, const std::string& bytes,
-                          const std::string& note = "")
+                          const std::string& note = "",
+                          const std::string& voucher = "")
     {
         auto stored {m_company->document_files ()->store (bytes)};
         EXPECT_TRUE (stored.has_value ());
-        return m_company->add_document ({name, note, *stored});
+        return m_company->add_document ({name, note, *stored, voucher});
     }
     std::vector<std::string> names (const DocumentQuery& query)
     {
@@ -2373,6 +2374,14 @@ TEST_P (DocumentTest, a_document_goes_from_the_inbox_to_a_posted_voucher)
                "document.not-found");
     EXPECT_EQ (code (m_company->strike_document (receipt->id, rent->id, "Fel")),
                "document.not-posted");
+
+    /* Added and put there in one. */
+    auto both {add ("bilaga.txt", "Bilaga", "", rent->id)};
+    ASSERT_TRUE (both.has_value ()) << code (both);
+    EXPECT_EQ (both->vouchers.size (), 1u);
+    EXPECT_EQ (code (add ("x.txt", "x", "", both->id)), "voucher.not-found");
+    EXPECT_EQ (names ({}).size (), 3u);
+    ASSERT_TRUE (m_company->delete_document (both->id, both->etag));
 
     /* Taken off again, and put on two vouchers. */
     ASSERT_TRUE (m_company->unlink_document (receipt->id, rent->id));
@@ -2467,7 +2476,7 @@ TEST_P (DocumentTest, the_file_stays_for_as_long_as_a_document_has_it)
 
     /* A row is never made without its file. */
     EXPECT_EQ (code (m_company->add_document (
-                   {"c.pdf", "", {first->sha256, 11, "application/pdf"}})),
+                   {"c.pdf", "", {first->sha256, 11, "application/pdf"}, ""})),
                "document.file-missing");
     EXPECT_EQ (code (add ("../", "%PDF-1 c")), "document.name-missing");
     EXPECT_TRUE (inbox ().empty ());
@@ -2549,7 +2558,7 @@ TEST_P (DocumentTest, a_company_without_a_directory_takes_no_documents)
     EXPECT_EQ (m_company->document_files (), nullptr);
     auto read {m_company->document (a->id)};
     ASSERT_TRUE (read.has_value ());
-    EXPECT_EQ (code (m_company->add_document ({"b.pdf", "", {a->sha256, 8, ""}})),
+    EXPECT_EQ (code (m_company->add_document ({"b.pdf", "", {a->sha256, 8, ""}, ""})),
                "documents.unavailable");
     EXPECT_EQ (code (m_company->delete_document (a->id, read->etag)),
                "documents.unavailable");

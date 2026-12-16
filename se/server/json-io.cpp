@@ -260,6 +260,16 @@ to_json (const gcse::Account& account)
     return object;
 }
 
+/* Who struck a document out, when and why. */
+static void
+put_strike (json::object& object, const std::string& by, int64_t at,
+            const std::string& reason)
+{
+    put (object, "struck_by", by);
+    object["struck_at"] = rfc3339 (at);
+    put (object, "reason", reason);
+}
+
 json::object
 to_json (const gcse::Voucher& voucher)
 {
@@ -287,6 +297,57 @@ to_json (const gcse::Voucher& voucher)
     put (object, "replaces", voucher.replaces);
     put (object, "signature", voucher.signature);
     put (object, "reason", voucher.reason);
+    if (!voucher.documents.empty ())
+    {
+        json::array documents;
+        for (const auto& document : voucher.documents)
+        {
+            json::object one {{"id", document.id},
+                              {"name", document.name},
+                              {"kind", document.kind},
+                              {"size", document.size},
+                              {"struck", document.struck}};
+            if (document.struck)
+                put_strike (one, document.struck_by, document.struck_at,
+                            document.reason);
+            documents.push_back (std::move (one));
+        }
+        object["documents"] = std::move (documents);
+    }
+    return object;
+}
+
+json::object
+to_json (const gcse::Document& document)
+{
+    json::object object {{"id", document.id},
+                         {"number", document.number},
+                         {"name", document.name},
+                         {"kind", document.kind},
+                         {"shown", gcse::is_shown_by_browsers (document.kind)},
+                         {"size", document.size},
+                         {"sha256", document.sha256},
+                         {"added_at", rfc3339 (document.added)},
+                         {"etag", document.etag}};
+    put (object, "note", document.note);
+    put (object, "added_by", document.added_by);
+    json::array vouchers;
+    for (const auto& voucher : document.vouchers)
+    {
+        json::object one {{"id", voucher.id},
+                          {"date", voucher.date},
+                          {"text", voucher.text},
+                          {"posted", voucher.posted},
+                          {"struck", voucher.struck}};
+        put (one, "voucher", voucher.voucher);
+        if (voucher.struck)
+            put_strike (one, voucher.struck_by, voucher.struck_at, voucher.reason);
+        vouchers.push_back (std::move (one));
+    }
+    object["vouchers"] = std::move (vouchers);
+    if (!document.same_file.empty ())
+        object["same_file"] = json::array (document.same_file.begin (),
+                                           document.same_file.end ());
     return object;
 }
 
@@ -394,6 +455,7 @@ to_json (const gcse::Issue& issue)
     if (issue.number != 0)
         object["number"] = issue.number;
     put (object, "voucher", issue.voucher);
+    put (object, "document", issue.document);
     return object;
 }
 
@@ -684,6 +746,27 @@ read_correction_request (const std::string& body)
             out.with_replacement =
                 in.optional_bool ("with_replacement").value_or (false);
         });
+}
+
+Read<gcse::DocumentChange>
+read_document_change (const std::string& body)
+{
+    return read<gcse::DocumentChange> (
+        body, [] (ObjectReader& in, gcse::DocumentChange& out)
+        {
+            out.name = in.optional_string ("name", 200);
+            out.note = in.optional_string ("note", 1000);
+            in.no_others ();
+            if (!out.name && !out.note)
+                in.fail ("", "There is nothing to change.");
+        });
+}
+
+Read<std::string>
+read_strike_request (const std::string& body)
+{
+    return read<std::string> (body, [] (ObjectReader& in, std::string& out)
+                              { out = in.string ("reason", true, 1000); });
 }
 
 Read<ChartRequest>

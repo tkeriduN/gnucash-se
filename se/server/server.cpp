@@ -16,6 +16,7 @@
 #include <boost/asio/post.hpp>
 #include <boost/asio/signal_set.hpp>
 #include <boost/asio/steady_timer.hpp>
+#include <boost/asio/thread_pool.hpp>
 #include <boost/json.hpp>
 
 #include <atomic>
@@ -60,6 +61,8 @@ struct Server::Impl
     std::optional<asio::executor_work_guard<asio::io_context::executor_type>>
         engine_work;
     std::thread thread;
+    /* Reading and writing files: slow next to everything else here. */
+    asio::thread_pool files {2};
     App* app = nullptr;
     gcse::Company* company = nullptr;
 
@@ -75,6 +78,8 @@ struct Server::Impl
     std::atomic<int> exit_code {0};
 
     void handle (std::shared_ptr<Exchange> exchange);
+    void receive (std::shared_ptr<Exchange> exchange, Prepared prepared, Note note);
+    void work (std::shared_ptr<Exchange> exchange, Prepared prepared, Note note);
     void stream (const std::shared_ptr<Exchange>& exchange, const Note& note);
     void push (const std::shared_ptr<Exchange>& exchange, std::string& position);
     void push_all ();
@@ -99,7 +104,63 @@ Server::Impl::handle (std::shared_ptr<Exchange> exchange)
         return exchange->respond (std::move (response), std::move (note));
     }
 
-    /* Work for the engine thread. */
+    if (prepared.wants_file)
+        return receive (std::move (exchange), std::move (prepared),
+                        std::move (note));
+    work (std::move (exchange), std::move (prepared), std::move (note));
+}
+
+/* On the network thread: the caller may send the file, so it is read, put
+ * in its place by a thread for files, and then the rest is done. */
+void
+Server::Impl::receive (std::shared_ptr<Exchange> exchange, Prepared prepared,
+                       Note note)
+{
+    auto refuse {[exchange, note] (int status, const char* code, const char* detail)
+                 {
+                     auto response {problem (status, code, detail, "",
+                                             note.request_id)};
+                     finish_response (response, note.request_id);
+                     exchange->respond (std::move (response), note);
+                 }};
+    auto held {std::make_shared<Prepared> (std::move (prepared))};
+    auto store {[this, exchange, held, note] ()
+                {
+                    asio::post (files, [this, exchange, held, note] () mutable
+                                {
+                                    auto refused {app->take_file (
+                                        *held, exchange->take_body ())};
+                                    if (refused)
+                                        return exchange->respond (
+                                            std::move (*refused), std::move (note));
+                                    asio::post (net, [this, exchange, held, note] ()
+                                                {
+                                                    work (exchange,
+                                                          std::move (*held), note);
+                                                });
+                                });
+                }};
+    if (!exchange->body_pending ())
+        return store (); /* Read already: it was empty. */
+    switch (exchange->read_body (store))
+    {
+    case BodyRead::Reading: return;
+    case BodyRead::NoLength:
+        return refuse (411, "request.length-required",
+                       "Content-Length is needed with a file.");
+    case BodyRead::TooLarge:
+        return refuse (413, "request.too-large", "The file is too large.");
+    case BodyRead::Busy:
+        return refuse (503, "server.busy",
+                       "Too many files are being received right now.");
+    }
+}
+
+/* On the network thread: work for the engine thread. */
+void
+Server::Impl::work (std::shared_ptr<Exchange> exchange, Prepared prepared,
+                    Note note)
+{
     if (queued >= limits.queue || !engine_work)
     {
         auto response {problem (503, "server.busy",
@@ -124,7 +185,17 @@ Server::Impl::handle (std::shared_ptr<Exchange> exchange)
                 "Server-Timing", "queue;dur=" + one_decimal (note.queue) +
                                      ", engine;dur=" + one_decimal (note.engine));
             bool broken {app->broken ()};
-            exchange->respond (std::move (response), std::move (note));
+            if (response.later)
+                /* A file is to be read: the engine does not wait for it. */
+                asio::post (files, [this, exchange, response = std::move (response),
+                                    note] () mutable
+                            {
+                                app->do_later (response, note.request_id);
+                                exchange->respond (std::move (response),
+                                                   std::move (note));
+                            });
+            else
+                exchange->respond (std::move (response), std::move (note));
             if (broken)
             {
                 /* What is in memory is no longer what is stored: whoever
@@ -255,6 +326,7 @@ Server::Server (Limits limits) : m_impl {std::make_unique<Impl> (limits)} {}
 
 Server::~Server ()
 {
+    m_impl->files.join ();
     m_impl->net.stop ();
     if (m_impl->thread.joinable ())
         m_impl->thread.join ();
@@ -286,6 +358,7 @@ Server::start (App& app, bool handle_signals)
      * calls on the engine thread, the connections live on this one. */
     app.journal ().on_append (
         [&impl] { asio::post (impl.net, [&impl] { impl.push_all (); }); });
+    impl.listener.leave_body (is_upload);
     impl.listener.start (
         [&impl] (std::shared_ptr<Exchange> exchange)
         { impl.handle (std::move (exchange)); });
@@ -301,6 +374,7 @@ Server::run (gcse::Company& company)
     impl.engine.run ();
     /* The engine has nothing left to do and nothing more can come. */
     impl.app->journal ().on_append (nullptr);
+    impl.files.join ();
     impl.net.stop ();
     if (impl.thread.joinable ())
         impl.thread.join ();

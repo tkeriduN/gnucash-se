@@ -151,7 +151,15 @@ command_serve (int argc, char** argv)
     /* A browser keeps a connection for the next request. */
     limits.read = std::chrono::seconds {75};
     limits.log = !quiet;
+    limits.large_body = config->max_document;
+    limits.large_bodies = std::max (limits.large_bodies, config->max_document);
+    /* A file that is asked for comes back through here whole. */
+    front_settings.upstream.body =
+        std::max (front_settings.upstream.body, config->max_document + 1024 * 1024);
     gcse::http::Listener listener {net, limits};
+    /* Who sends a file, and whether they may, is settled before it is
+     * read (front.cpp). */
+    listener.leave_body (gcse::http::is_upload);
     auto address {listener.listen (*where)};
     if (!address)
         return stopped_by ({"listen.failed", address.error (), ""}, exit_listen);
@@ -168,6 +176,7 @@ command_serve (int argc, char** argv)
     settings.server_binary = config->server_binary;
     settings.companies_dir = companies_dir;
     settings.run_dir = run_dir;
+    settings.max_document = config->max_document;
     settings.loading_at_once = static_cast<size_t> (config->book_hosts.loading_at_once);
     settings.start_timeout = std::chrono::milliseconds {config->book_hosts.start_timeout};
     settings.stop_timeout = std::chrono::milliseconds {config->book_hosts.stop_timeout};

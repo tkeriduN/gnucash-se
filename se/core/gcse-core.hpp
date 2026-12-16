@@ -351,6 +351,14 @@ struct NewDocument
     std::string name;
     std::string note;
     StoredFile file;
+    std::string voucher;     ///< Put it on this voucher too; empty for none.
+};
+
+/** A file that there is to be, and the documents that it belongs to. */
+struct DocumentFile
+{
+    StoredFile file;
+    std::vector<std::string> documents;
 };
 
 struct DocumentChange
@@ -757,6 +765,9 @@ public:
     Result<Page<Document>> documents (const DocumentQuery& query) const;
     Result<Document> document (const std::string& id) const;
     Result<Document> add_document (const NewDocument& document);
+    /** A file was put in place for a document that did not come to be:
+     *  remove it, unless a document has it. */
+    void drop_file (const std::string& sha256);
     Result<Document> update_document (const std::string& id,
                                       const DocumentChange& change,
                                       const std::string& etag);
@@ -773,7 +784,7 @@ public:
                                      const std::string& reason);
     /** The files that there are to be, each once: for reading them all
      *  through, which is not for the engine's thread. */
-    Result<std::vector<StoredFile>> document_list () const;
+    Result<std::vector<DocumentFile>> document_list () const;
 
     static constexpr size_t most_template_lines = 40;
 
