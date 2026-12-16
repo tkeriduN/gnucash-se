@@ -2,7 +2,8 @@
 
 Status: **written 2026-11-27** (step 1 of the [roadmap](../roadmap.md)), supplemented the same day with the
 measurement after step 2 (section 2.6), 2026-12-09 with the measurement at checkpoint K1 (section 7.1) and
-2026-12-10 with the measurement after the registers (section 7.2).
+2026-12-10 with the measurement after the registers (section 7.2) and 2026-12-16 with what an account with
+many lines costs (section 7.3).
 The architecture has since been built, in steps 2 to 6 (designs 06 to 11); where it was built otherwise than
 is said here, those designs say so. The limits in section 7 were proposals; what was decided is in sections
 7 and 7.1.
@@ -606,18 +607,85 @@ The general ledger of the bank account for a year 68 ms, against 0.2 ms for anot
   all again to work out the running balances. Neither the command layer nor the registers have any part in
   it. Making the book itself showed the same thing: 52 minutes for the book with a bank account against one
   minute for the even one. A trial in which the new line was put in its place instead of the account being
-  sorted (not committed) took a new voucher from 169 to 101 ms: the sort is less than half of it, and the
-  rest is not found yet.
+  sorted (not committed) took a new voucher from 169 to 101 ms: the sort is less than half of it. The rest
+  is found in section 7.3.
 - **The general ledger of an account** goes through all the lines of the account whatever the period is
   (the command layer; design 07, section 9).
 
-Nothing is decided about these two. The same vouchers spread over accounts with fewer lines cost nothing
+The first of these was looked into and dealt with 2026-12-16, see section 7.3. The same vouchers spread over accounts with fewer lines cost nothing
 extra, so what matters is the number of lines on the largest account, not the size of the book: at 5,000
 lines a new voucher takes 31 ms, which passes.
 
 **What is uncertain:** one run per scenario, on a shared server, with the load generator on the same machine.
 The single calls are 30 repetitions each. The share of 50% on one account is a guess at what a real book
 looks like, not a measurement of one.
+
+### 7.3 What an account with many lines costs in the engine (2026-12-16)
+
+Section 7.2 left open why a new voucher with a line on an account with 25,000 lines takes about 200 ms. A
+profile of `Company::create_voucher()` (callgrind, the book with 5,000 lines on one account) showed two
+causes, of about the same size:
+
+1. **The sort:** `gnc_account_insert_split()` sorts all the lines of the account for each new one, 44% of the
+   instructions. Comparing two lines of the same day is dear: it looks up whether the voucher is a closing
+   entry, reads the numbers as text and compares them as the language orders letters.
+2. **The running balances:** `xaccAccountRecomputeBalance()` works out four running balances anew for every
+   line of the account, 51%. Nearly all of that is addition of fractions in 128 bits.
+
+**Nothing in the command layer or the SE module reads the running balances.** What the accounts come to is
+worked out from the values of the lines. The engine has a setting that puts them off,
+`gnc_account_set_defer_bal_computation()`.
+
+What was done:
+
+- **The balances are put off** for every account of an open company (`gcse-core.cpp`). No change in the
+  engine.
+- **A new line is put in its place** (`Account.cpp`, about ten lines): if the other lines are in order, which
+  is looked at, the new one is moved to its place; if not, they are all sorted as before. The lines lie
+  exactly as they would have. The look is needed: a voucher that has been dated to another day leaves the
+  lines out of order until the next sort.
+
+**Each by itself and both together**, all in one run (optimised build, SQLite, 50,000 vouchers with 25,000
+lines on one account; median of 60 new vouchers with a line on that account, two rounds):
+
+| | New voucher | Instructions (5,000 lines) |
+|---|---|---|
+| As before | 208, 226 ms | 890 million |
+| The balances put off | 159, 148 ms | |
+| The line put in its place | 129, 126 ms | |
+| Both | 62, 56 ms | 183 million |
+
+On other accounts a new voucher took 12–15 ms throughout. Most of what remains on the large account is the
+look at whether the lines are in order.
+
+**Through the gateway** (as the last table of 7.2: SQLite, half of the new vouchers and ledgers on the large
+account; S1, 50th / 95th / 99th percentile in milliseconds):
+
+| | Before | After | Limit (95th) |
+|---|---|---|---|
+| Queue wait, all calls | 0 / 150 / 260 | 0.1 / **26** / 56 | 100: passes |
+| New voucher, engine | 24 / 194 / 258 | 21 / **70** / 84 | 150: passes |
+| General ledger of an account, engine | 70 / 84 / 99 | 76 / 106 / 113 | 500: passes |
+
+Without a pause (S2) the server answered 69 calls a second on this book. The general ledger of the large
+account is as before; that is in the command layer and is not changed here.
+
+**Making a whole book** with 25,000 lines on one account in memory took 52 minutes before and 9 minutes
+after. It still grows with the square of the number of lines. If the accounts are held in an edit while the
+book is filled (`xaccAccountBeginEdit()` on each, and commit at the end), the engine sorts each account once:
+**9 seconds**. That was an experiment in `gcse-bench` and is not in the code; it is how an import of a whole
+book should be written (SIE, step 9).
+
+**Ruled out:**
+
+- Holding the accounts in an edit all the time, which would need no change in the engine: what the engine
+  itself changes on an account would then not be stored until the edit ends.
+- Trusting the engine's mark for lines that are out of order instead of looking: every saved line sets it,
+  also when nothing is out of order, so it says nothing.
+
+**What is uncertain:** the server was more loaded than in 7.2 (loading the same book took 11 s against 8 s),
+so times from the two sections are not to be compared with each other; the table of the four variants is from
+one run.
 
 ## 8. Known limitations of the measurement
 
