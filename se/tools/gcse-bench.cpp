@@ -194,6 +194,8 @@ make_accounts (QofBook* book, gnc_commodity* currency, int count)
         xaccAccountSetType (account, type_for_code (code));
         xaccAccountSetCommodity (account, currency);
         gnc_account_append_child (root, account);
+        /* As the command layer has it: no running balances. */
+        gnc_account_set_defer_bal_computation (account, TRUE);
         xaccAccountCommitEdit (account);
         accounts.push_back (account);
     }
