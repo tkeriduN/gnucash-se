@@ -38,6 +38,12 @@ export function setCsrfToken(token: string) {
 	csrfToken = token;
 }
 
+/** The header that a request which changes something has to have when the
+ *  browser is let in by a cookie; for what is not sent through `api`. */
+export function csrfHeader(): Record<string, string> {
+	return csrfToken ? { 'X-GCSE-CSRF': csrfToken } : {};
+}
+
 /** Called when the server says that the session is over. */
 let onSessionEnded: () => void = () => {};
 export function whenSessionEnds(handler: () => void) {
@@ -76,12 +82,14 @@ export async function unwrap<T>(call: Promise<Outcome<T>>): Promise<T> {
 	}
 	const { data, error, response } = outcome;
 	if (response.ok) return data as T;
-	const failure = new ApiError(
-		response.status,
-		typeof error === 'object' && error !== null ? error : {}
-	);
+	throw refusal(response.status, error);
+}
+
+/** What an answer that is not a success is thrown as. */
+export function refusal(status: number, body: unknown): ApiError {
+	const failure = new ApiError(status, typeof body === 'object' && body !== null ? body : {});
 	if (failure.code === 'session.ended') onSessionEnded();
-	throw failure;
+	return failure;
 }
 
 /** A key for a request that creates something, so that asking again after

@@ -5,12 +5,18 @@ SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 A new voucher. When it is saved the next one is begun, with the same date
 and series, so that a pile of vouchers is entered without leaving the
 keyboard. What is being written is kept in the browser until it is saved.
+
+Supporting documents can be added before the voucher is saved. They are
+sent at once and are then in the inbox; when the voucher is saved they are
+put on it.
 -->
 <script lang="ts">
+	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import { tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import type { Schemas } from '#lib/api/client.js';
+	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
+	import DocumentsPanel from '#lib/components/app/documents-panel.svelte';
 	import QuickLine from '#lib/components/app/quick-line.svelte';
 	import TemplateDialog from '#lib/components/app/template-dialog.svelte';
 	import TemplatePicker from '#lib/components/app/template-picker.svelte';
@@ -19,6 +25,9 @@ keyboard. What is being written is kept in the browser until it is saved.
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { today } from '#lib/dates.js';
+	import type { Listed } from '#lib/documents/files.js';
+	import { sameFiles, type SameFile } from '#lib/documents/same-file.js';
+	import { Uploads } from '#lib/documents/uploads.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import { loadBooks, type Books } from '#lib/vouchers/books.js';
 	import { emptyDraft, emptyLine, isEmptyLine, type Draft } from '#lib/vouchers/draft.js';
@@ -87,6 +96,7 @@ keyboard. What is being written is kept in the browser until it is saved.
 			draft = kept ?? emptyDraft(today(), loaded.defaultSeries);
 			if (!loaded.series.some((one) => one.code === draft.series))
 				draft.series = loaded.defaultSeries;
+			await readDocuments();
 			restored = kept !== null;
 			books = loaded;
 			await focusDate();
@@ -109,6 +119,121 @@ keyboard. What is being written is kept in the browser until it is saved.
 		}
 	});
 
+	/* --- Supporting documents ------------------------------------------ */
+
+	type Document = Schemas['Document'];
+	const documentsKey = $derived(`gcse-draft-documents-${params.company}`);
+	let attached = $state<Document[]>([]);
+	let selected = $state('');
+	let same = $state<Record<string, SameFile[]>>({});
+	let uploads = $state.raw<Uploads>();
+
+	function startUploads() {
+		const companyId = params.company;
+		const mine = new Uploads({
+			company: companyId,
+			limit: () => company.server?.max_document_size,
+			ondone: async (document) => {
+				// Of a voucher that is saved by now: seen to by putOn().
+				if (uploads !== mine) return;
+				attached.push(document);
+				selected = document.id;
+				toast.success(t.documents.added(document.name));
+				const places = await sameFiles(companyId, document);
+				if (places.length > 0) same[document.id] = places;
+			}
+		});
+		uploads = mine;
+	}
+
+	/** Those that were added before the page was left, if they are still
+	 *  in the inbox. */
+	async function readDocuments() {
+		startUploads();
+		let kept: unknown;
+		try {
+			kept = JSON.parse(sessionStorage.getItem(documentsKey) ?? '[]');
+		} catch {
+			kept = [];
+		}
+		if (!Array.isArray(kept)) return;
+		for (const id of kept) {
+			try {
+				const document = await unwrap(
+					api.GET('/companies/{company}/documents/{document}', {
+						params: { path: { company: params.company, document: String(id) } }
+					})
+				);
+				if (document.vouchers.length === 0) attached.push(document);
+			} catch {
+				// No longer there.
+			}
+		}
+		selected = attached[0]?.id ?? '';
+	}
+
+	$effect(() => {
+		if (!books) return;
+		try {
+			sessionStorage.setItem(documentsKey, JSON.stringify(attached.map((one) => one.id)));
+		} catch {
+			// Not kept, then: they are in the inbox.
+		}
+	});
+
+	/** Put what was added on the voucher, also what is still being sent;
+	 *  that is waited for without keeping the next voucher waiting. */
+	async function putOn(voucher: string) {
+		const companyId = params.company;
+		const link = async (document: Document) => {
+			try {
+				await unwrap(
+					api.PUT('/companies/{company}/vouchers/{voucher}/documents/{document}', {
+						params: { path: { company: companyId, voucher, document: document.id } }
+					})
+				);
+			} catch (error) {
+				toast.error(`${t.documents.notLinked(document.name)} ${describeFailure(error).message}`);
+			}
+		};
+		const there = attached;
+		const coming = [...(uploads?.under ?? [])];
+		clearDocuments();
+		for (const document of there) await link(document);
+		for (const upload of coming) {
+			if (upload.state === 'failed') toast.error(t.documents.notLinked(upload.file.name));
+			else void upload.finished.then((document) => (document ? link(document) : undefined));
+		}
+	}
+
+	/** Begin without any. Those that were added are in the inbox. */
+	function clearDocuments() {
+		attached = [];
+		selected = '';
+		same = {};
+		startUploads();
+	}
+
+	async function removeDocument(document: Listed) {
+		const found = attached.find((one) => one.id === document.id);
+		if (!found) return;
+		try {
+			await unwrap(
+				api.DELETE('/companies/{company}/documents/{document}', {
+					params: {
+						path: { company: params.company, document: found.id },
+						header: { 'If-Match': `"${found.etag}"` }
+					}
+				})
+			);
+			attached = attached.filter((one) => one.id !== found.id);
+			if (selected === found.id) selected = attached[0]?.id ?? '';
+			toast.success(t.documents.removed(found.name));
+		} catch (error) {
+			toast.error(describeFailure(error).message);
+		}
+	}
+
 	/** Start in the date, with what it holds marked: typing replaces it. */
 	async function focusDate() {
 		await tick();
@@ -128,6 +253,7 @@ keyboard. What is being written is kept in the browser until it is saved.
 	let fromQuickLine = false;
 
 	async function saved(voucher: Schemas['Voucher']) {
+		await putOn(voucher.id);
 		toast.success(v.saved);
 		// The lock may have moved; the next voucher is checked against what holds now.
 		void company.open(params.company);
@@ -139,7 +265,7 @@ keyboard. What is being written is kept in the browser until it is saved.
 
 <svelte:head><title>{v.newTitle} – {company.info?.name ?? t.app.name}</title></svelte:head>
 
-<div class="mx-auto flex max-w-6xl flex-col gap-4">
+<div class="mx-auto flex flex-col gap-4 {selected ? 'max-w-[110rem]' : 'max-w-6xl'}">
 	<h1 class="text-xl font-semibold">{v.newTitle}</h1>
 	{#if failure}
 		<Alert.Root variant="destructive">
@@ -183,33 +309,62 @@ keyboard. What is being written is kept in the browser until it is saved.
 				}}
 			/>
 		{/if}
-		<VoucherEditor
-			bind:this={editor}
-			companyId={params.company}
-			bind:draft
-			context={{ ...books.context, lockDate: company.info?.lock_date ?? '' }}
-			series={books.series}
-			onsaved={saved}
-		>
-			{#snippet actions()}
-				<Button
-					type="button"
-					variant="ghost"
-					onclick={() => begin(today(), books?.defaultSeries ?? '')}
+		<div class="@container">
+			<div
+				class="grid gap-6 {selected ? '@min-[68rem]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : ''}"
+			>
+				<VoucherEditor
+					bind:this={editor}
+					companyId={params.company}
+					bind:draft
+					context={{ ...books.context, lockDate: company.info?.lock_date ?? '' }}
+					series={books.series}
+					onsaved={saved}
 				>
-					{v.clear}
-				</Button>
-				{#if company.can('templates.write')}
-					<Button
-						type="button"
-						variant="ghost"
-						onclick={() => templateDialog?.openWith(null, formOfDraft(draft))}
-					>
-						{t.templates.saveAs}
-					</Button>
-				{/if}
-			{/snippet}
-		</VoucherEditor>
+					{#snippet actions()}
+						<Button
+							type="button"
+							variant="ghost"
+							onclick={() => {
+								clearDocuments();
+								void begin(today(), books?.defaultSeries ?? '');
+							}}
+						>
+							{v.clear}
+						</Button>
+						{#if company.can('templates.write')}
+							<Button
+								type="button"
+								variant="ghost"
+								onclick={() => templateDialog?.openWith(null, formOfDraft(draft))}
+							>
+								{t.templates.saveAs}
+							</Button>
+						{/if}
+					{/snippet}
+				</VoucherEditor>
+				<DocumentsPanel
+					companyId={params.company}
+					documents={attached}
+					{uploads}
+					{same}
+					bind:selected
+				>
+					{#snippet actions(document: Listed)}
+						<Button
+							type="button"
+							variant="ghost"
+							size="icon-sm"
+							title={t.common.remove}
+							aria-label={t.documents.removeOne(document.name)}
+							onclick={() => removeDocument(document)}
+						>
+							<Trash2Icon aria-hidden="true" />
+						</Button>
+					{/snippet}
+				</DocumentsPanel>
+			</div>
+		</div>
 		<TemplateDialog
 			bind:this={templateDialog}
 			companyId={params.company}

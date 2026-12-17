@@ -5,6 +5,7 @@ SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 The vouchers, the latest first, a page at a time.
 -->
 <script lang="ts">
+	import PaperclipIcon from '@lucide/svelte/icons/paperclip';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import { untrack } from 'svelte';
 	import { resolve } from '$app/paths';
@@ -33,6 +34,7 @@ The vouchers, the latest first, a page at a time.
 	const t = $derived(i18n.t);
 	const v = $derived(t.vouchers);
 	const l = $derived(v.list);
+	const d = $derived(t.documents);
 	const pageSize = 50;
 
 	let books = $state<Books | null>(null);
@@ -48,11 +50,12 @@ The vouchers, the latest first, a page at a time.
 	let series = $state('');
 	let status = $state<'' | 'draft' | 'posted'>('');
 	let account = $state('');
+	let documents = $state<'' | 'with' | 'without'>('');
 	/* The search is asked for when it has been typed, not at every key. */
 	let search = $state('');
 	let typing = $state('');
 	const filtered = $derived(
-		from !== '' || to !== '' || series !== '' || status !== '' || account !== '' || search !== ''
+		[from, to, series, status, account, documents, search].some((one) => one !== '')
 	);
 	const searched = $derived(
 		parseSearch(
@@ -82,6 +85,10 @@ The vouchers, the latest first, a page at a time.
 		return sum(voucher.lines.map((line) => fromApi(line.amount)).filter((amount) => amount > zero));
 	}
 
+	/** How many documents it has, without those that were the wrong ones. */
+	const documentsOn = (voucher: Voucher) =>
+		(voucher.documents ?? []).filter((one) => !one.struck).length;
+
 	function settleDate(value: string): string {
 		return value.trim() === '' ? '' : (parseDateInput(value, today()) ?? value);
 	}
@@ -108,6 +115,7 @@ The vouchers, the latest first, a page at a time.
 							...(series ? { series } : {}),
 							...(status ? { posted: status === 'posted' } : {}),
 							...(account ? { account } : {}),
+							...(documents ? { documents: documents === 'with' } : {}),
 							...searched,
 							...(more && next ? { after: next } : {})
 						}
@@ -138,7 +146,7 @@ The vouchers, the latest first, a page at a time.
 	/* Asked again whenever the selection changes (and for nothing else
 	 * that the asking itself reads or writes). */
 	$effect(() => {
-		void [from, to, series, status, account, search];
+		void [from, to, series, status, account, documents, search];
 		untrack(() => void load(false));
 	});
 
@@ -239,6 +247,14 @@ The vouchers, the latest first, a page at a time.
 				bind:value={account}
 			/>
 		</div>
+		<div class="flex flex-col gap-1.5">
+			<Label for="list-documents">{d.filter}</Label>
+			<NativeSelect id="list-documents" class="w-40" bind:value={documents}>
+				<option value="">{d.filterAll}</option>
+				<option value="with">{d.filterWith}</option>
+				<option value="without">{d.filterWithout}</option>
+			</NativeSelect>
+		</div>
 		<p class="ml-auto text-sm text-muted-foreground" aria-live="polite">
 			{loaded ? l.shown(vouchers.length) : ''}
 		</p>
@@ -270,6 +286,7 @@ The vouchers, the latest first, a page at a time.
 						<Table.Head scope="col" class="w-28">{v.date}</Table.Head>
 						<Table.Head scope="col" class="w-32">{l.number}</Table.Head>
 						<Table.Head scope="col">{v.text}</Table.Head>
+						<Table.Head scope="col" class="w-14"><span class="sr-only">{d.title}</span></Table.Head>
 						<Table.Head scope="col" class="amount w-40">{l.amount}</Table.Head>
 					</Table.Row>
 				</Table.Header>
@@ -292,6 +309,19 @@ The vouchers, the latest first, a page at a time.
 								>
 									{voucher.text || '–'}
 								</a>
+							</Table.Cell>
+							<Table.Cell>
+								{@const count = documentsOn(voucher)}
+								{#if count > 0}
+									<span
+										class="inline-flex items-center gap-1 text-xs text-muted-foreground"
+										title={d.count(count)}
+									>
+										<PaperclipIcon class="size-3.5" aria-hidden="true" />
+										<span aria-hidden="true">{count}</span>
+										<span class="sr-only">{d.count(count)}</span>
+									</span>
+								{/if}
 							</Table.Cell>
 							<Table.Cell class="amount">
 								{formatAmount(amountOf(voucher), { language: i18n.language })}

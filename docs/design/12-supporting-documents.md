@@ -155,7 +155,35 @@ and `checkDocuments`. A voucher says which documents it has, and `listVouchers` 
 - `gcse document add|list|show|get|set|link|unlink|strike|rm|check`. A document is named by its number or its
   id. `get` writes over nothing.
 
-## 7. Branches
+## 7. The web client
+
+### 7.1 As built (`feat/web-documents`)
+
+- **Beside the voucher** (`documents-panel.svelte`): the list, the document that is looked at, and where more
+  are added. On a wide screen it is a column of its own, as soon as there is a document to look at; otherwise
+  it is below the voucher. It is the same on a voucher that exists and on one that is being written.
+- **Added** by dropping files anywhere on the page, by pasting, with a button, and on a phone with the camera
+  (`document-adder.svelte`). What is pasted is taken as files only if there is no text with it: a cell that was
+  copied in a spreadsheet comes both as text and as a picture.
+- **Sent one after another**, with `XMLHttpRequest`, because `fetch` does not say how much has been sent
+  (`src/lib/documents/`). A file that is larger than `max_document_size` is not sent at all. One that failed is
+  sent again with the same `Idempotency-Key`. The browser asks before the client is left while files are sent.
+- **Shown by the browser itself:** pictures, and PDF files in a frame. The page's own policy and that of the
+  file let Chromium's viewer in, which a test sees to, so no PDF library was needed. A browser that shows no PDF
+  file in a page (`navigator.pdfViewerEnabled`, phones) gets a link to open it.
+- **A voucher that is not saved yet:** what is added is sent at once and is in the inbox, and is put on the
+  voucher when it is saved. A file that is still being sent then is put on the voucher that it was added to, and
+  the next voucher does not wait for it. What was added is remembered with the rest of the draft.
+- **The version of a voucher covers its documents.** A change that is being written is therefore moved to the
+  version that a document made; but not if anything else in the voucher has changed, so that what somebody else
+  did is never written over.
+- **The same file again:** the answer's `same_file` is looked up, and the voucher that has it is named with a
+  link.
+- On a posted voucher there is only *Mark as wrong*, with a reason; on one that is not, *Take off*.
+- The list of vouchers has the number of documents, without those that were the wrong ones, and a choice of the
+  vouchers that have documents or have none.
+
+## 8. Branches
 
 1. `feat/large-bodies`: section 5.
 2. `feat/document-store`: the tables, the files, the rules and the check, in the SE module and the command
