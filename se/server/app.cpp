@@ -140,6 +140,7 @@ status_for (const gcse::Error& error)
         {"voucher.already-corrected", 409},
         {"voucher.date-locked", 409},
         {"voucher.refused", 409},
+        {"voucher.of-vat-return", 409},
         {"lock.refused", 409},
         {"correction.refused", 409},
         {"fiscal-year.refused", 409},

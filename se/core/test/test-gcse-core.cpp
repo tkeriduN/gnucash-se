@@ -3064,7 +3064,7 @@ TEST_P (VatTest, the_company_chooses_how_it_reports_vat)
                   }};
     EXPECT_EQ (refused ([] (auto& c) { c.vat_period = "week"; }),
                "company.vat-period-unknown vat_period");
-    for (auto start : {"2025-01-15", "2025-13-01", "", "nu"})
+    for (auto start : {"2025-01-15", "2025-13-01", "1969-01-01", "", "nu"})
         EXPECT_EQ (refused ([&] (auto& c) { c.vat_start = start; }),
                    "company.vat-start-invalid vat_start") << start;
     EXPECT_EQ (refused ([] (auto& c) { c.vat_settlement_account = "x"; }),
@@ -3322,6 +3322,15 @@ TEST_P (VatTest, a_period_is_reported)
     EXPECT_EQ (code (m_company->file_vat_return ("202503", report.filing->etag)),
                "conflict");
     ASSERT_TRUE (m_company->delete_voucher (more.id, more.etag));
+    more = enter_lines ("2025-03-31", {{"5010", "1.00"}, {"1930", "-1.00"}});
+    report = *m_company->vat_report ("202503", false);
+    EXPECT_EQ (report.filing->to_post, 5);
+    ASSERT_TRUE (m_company->delete_voucher (more.id, more.etag));
+    more = enter_lines ("2025-03-31", {{"5010", "2.00"}, {"1930", "-2.00"}});
+    EXPECT_EQ (code (m_company->file_vat_return ("202503", report.filing->etag)),
+               "conflict");
+    ASSERT_TRUE (m_company->delete_voucher (more.id, more.etag));
+    report = *m_company->vat_report ("202503", false);
     auto filed {m_company->file_vat_return ("202503", report.filing->etag)};
     ASSERT_TRUE (filed.has_value ()) << code (filed);
     EXPECT_EQ (filed->posted, 5);
@@ -3366,6 +3375,23 @@ TEST_P (VatTest, a_period_is_reported)
     EXPECT_TRUE (event.text.ends_with (filed->made.sha256)) << event.text;
     ASSERT_NO_FATAL_FAILURE (reopen ());
     look ();
+
+    /* A correcting entry of the transfer is one too, until something else
+     * is written in it. */
+    auto back {m_company->correct (filed->transfer->id,
+                                   {"2025-04-02", "Fel konto"})};
+    ASSERT_TRUE (back.has_value ()) << code (back);
+    EXPECT_EQ (back->correction.vat_transfer, "202503");
+    auto sale {m_company->update_voucher (
+        back->correction.id,
+        made_of ("2025-04-02", {{"1930", "125.00"}, {"3001", "-100.00"},
+                                {"2611", "-25.00"}}),
+        back->correction.etag)};
+    ASSERT_TRUE (sale.has_value ()) << code (sale);
+    EXPECT_EQ (sale->vat_transfer, "");
+    EXPECT_EQ (declared (*m_company->vat_report ("202506", false)),
+               "05=200 10=50 49=50");
+    ASSERT_TRUE (m_company->delete_voucher (sale->id, sale->etag));
 
     /* Not twice, and from the same day as before. */
     report = *m_company->vat_report ("202503", false);
@@ -3425,6 +3451,15 @@ TEST_P (VatTest, a_reported_period_is_put_right)
     for (const auto& line : second->transfer->lines)
         lines += line.account_number + " " + line.amount + " ";
     EXPECT_EQ (lines, "2611 100.00 2650 -100.00 ");
+    /* It goes with the return, although it is not posted yet. */
+    auto other {made_of ("2025-05-01", {{"1930", "125.00"}, {"3001", "-100.00"},
+                                        {"2611", "-25.00"}})};
+    EXPECT_EQ (code (m_company->update_voucher (second->transfer->id, other,
+                                                second->transfer->etag)),
+               "voucher.of-vat-return");
+    EXPECT_EQ (code (m_company->delete_voucher (second->transfer->id,
+                                                second->transfer->etag)),
+               "voucher.of-vat-return");
     report = *m_company->vat_report ("202503");
     EXPECT_EQ (report.period.state, "reported");
     EXPECT_EQ (report.period.returns.size (), 2u);
@@ -3437,7 +3472,8 @@ TEST_P (VatTest, a_reported_period_is_put_right)
     CorrectionRequest request {"2025-05-02", "Fel kund", true, "202506"};
     EXPECT_EQ (code (m_company->correct (made->id, request)),
                "voucher.vat-period-not-reported");
-    request.vat_period = "202503";
+    /* Unless it is told otherwise, it is that of what it corrects. */
+    request.vat_period.reset ();
     auto corrected {m_company->correct (made->id, request)};
     ASSERT_TRUE (corrected.has_value ()) << code (corrected);
     EXPECT_EQ (corrected->correction.vat_period, "202503");
@@ -3477,6 +3513,10 @@ TEST_P (VatTest, what_keeps_a_period_from_being_reported)
 
     /* Without an account for it the VAT can stay where it is. */
     auto account {*m_company->account (m_accounts["2650"])};
+    AccountChange heading;
+    heading.placeholder = true;
+    account = *m_company->update_account (account.id, heading, account.etag);
+    EXPECT_EQ (hindrances ("202501"), "vat.settlement-account-missing");
     ASSERT_TRUE (m_company->delete_account (account.id, account.etag));
     EXPECT_EQ (hindrances ("202501"), "vat.settlement-account-missing");
     EXPECT_EQ (code (file ("202501")), "vat.settlement-account-missing");

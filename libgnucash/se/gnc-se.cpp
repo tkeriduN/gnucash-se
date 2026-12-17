@@ -1069,7 +1069,7 @@ gnc_se_trans_get_vat_period (const Transaction* trans)
 bool
 gnc_se_trans_mark_vat_transfer (Transaction* trans, const std::string& period)
 {
-    return !period.empty () && set_vat_slot (trans, "vat-transfer", period);
+    return set_vat_slot (trans, "vat-transfer", period);
 }
 
 std::string

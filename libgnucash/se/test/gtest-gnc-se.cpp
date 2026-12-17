@@ -1787,13 +1787,15 @@ TEST_F (SeTest, what_a_transaction_says_of_vat_is_posted_with_it)
     EXPECT_EQ (gnc_se_trans_get_vat_period (trans), "");
     for (auto wrong : {"2024", "202413", "202400", "2024-1", "000001", "2024123"})
         EXPECT_FALSE (gnc_se_trans_set_vat_period (trans, wrong)) << wrong;
-    EXPECT_FALSE (gnc_se_trans_mark_vat_transfer (trans, ""));
     EXPECT_TRUE (gnc_se_trans_set_vat_period (trans, "202411"));
     EXPECT_TRUE (gnc_se_trans_set_vat_period (trans, ""));
     EXPECT_EQ (gnc_se_trans_get_vat_period (trans), "");
     EXPECT_TRUE (gnc_se_trans_set_vat_period (trans, "202412"));
     auto transfer {add (date (2025, 1, 31), 2000, "Transfer", 10000, m_bank,
                         m_sales)};
+    EXPECT_TRUE (gnc_se_trans_mark_vat_transfer (transfer, "202501"));
+    EXPECT_TRUE (gnc_se_trans_mark_vat_transfer (transfer, ""));
+    EXPECT_EQ (gnc_se_trans_get_vat_transfer (transfer), "");
     EXPECT_TRUE (gnc_se_trans_mark_vat_transfer (transfer, "202501"));
     ASSERT_TRUE (lock (date (2025, 1, 31)).ok);
     EXPECT_TRUE (gnc_se_verify (m_book).empty ());
@@ -1802,6 +1804,7 @@ TEST_F (SeTest, what_a_transaction_says_of_vat_is_posted_with_it)
     EXPECT_FALSE (gnc_se_trans_set_vat_period (trans, "202501"));
     EXPECT_FALSE (gnc_se_trans_set_vat_period (trans, ""));
     EXPECT_FALSE (gnc_se_trans_mark_vat_transfer (trans, "202501"));
+    EXPECT_FALSE (gnc_se_trans_mark_vat_transfer (transfer, ""));
     auto overwrite {[] (Transaction* what, const char* key, const char* with)
                     {
                         xaccTransBeginEdit (what);

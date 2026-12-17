@@ -639,7 +639,8 @@ std::string gnc_se_trans_get_vat_period (const Transaction* trans);
 
 /** The period whose VAT the transaction moves to the settlement account.
  *  Such a transaction is no part of any return. Empty for all others. A
- *  correcting entry of one, and its replacement, are marked the same. */
+ *  correcting entry of one, and its replacement, are marked the same. An
+ *  empty @a period takes the mark away. */
 bool gnc_se_trans_mark_vat_transfer (Transaction* trans,
                                      const std::string& period);
 std::string gnc_se_trans_get_vat_transfer (const Transaction* trans);

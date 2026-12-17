@@ -1812,8 +1812,8 @@ export interface components {
             reason: string;
             /** @default false */
             with_replacement?: boolean;
-            /** @description As in a new voucher; also for the replacement. */
-            vat_period?: components["schemas"]["VatPeriodKey"];
+            /** @description As in a new voucher; also for the replacement. Without it they belong to the period that the voucher was said to belong to, if it was. Empty for the one of their date. */
+            vat_period?: string;
         };
         Correction: {
             correction: components["schemas"]["Voucher"];

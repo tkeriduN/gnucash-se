@@ -147,6 +147,14 @@ transfer of the difference. The vouchers it takes in are to be posted first. Ear
   enters an event of the type `vat` in the processing history, whose text ends with the SHA-256 of the file.
   What is in a return is the command layer's: the kind and the days of the period, when and by whom, the
   organisation number, the voucher that moved the VAT, and the amounts. A return is at most 3,500 bytes.
+- The voucher that a return made cannot be changed or deleted while it is preliminary (it is when the period was
+  posted already); it is posted as it is, and corrected after that. Any other voucher with the mark loses it when
+  it is changed: its lines say whether it still moves VAT. If a transfer has been taken back by a correction, the
+  VAT is moved by hand, since the period has nothing new to report.
+- A correction of a voucher that was said to belong to a period belongs to the same one, unless it is told
+  otherwise.
+- The etag of the `filing` covers the amounts, the transfer and which vouchers would be posted. If the posting
+  stops on the way, nothing of the command is kept and the books are read again from the storage.
 - `Company::vat_report()` with the preliminary vouchers has a `filing`: the transfer that would be made, its
   date, how many vouchers would be posted, what stands in the way, and an etag. `Company::file_vat_return()`
   makes the same report again and refuses with `conflict` if the etag is not the same.

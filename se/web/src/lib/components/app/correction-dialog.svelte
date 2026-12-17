@@ -97,7 +97,7 @@ with the reason, and if wanted a copy of the voucher to put right.
 						date,
 						reason: reason.trim(),
 						with_replacement: withReplacement,
-						...(vatPeriod ? { vat_period: vatPeriod } : {})
+						...(vatPeriods.length > 0 ? { vat_period: vatPeriod } : {})
 					}
 				})
 			);

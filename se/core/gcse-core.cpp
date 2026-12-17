@@ -1330,6 +1330,24 @@ struct Company::Impl
                       "vat_period"};
     }
 
+    /* The voucher that a VAT return made goes with the return. It may be
+     * preliminary for a while, when the period was posted before it was
+     * reported. */
+    std::optional<Error> goes_with_vat_return (const Transaction* trans) const
+    {
+        if (gnc_se_trans_get_vat_transfer (trans).empty ())
+            return std::nullopt;
+        auto id {id_of (xaccTransGetGUID (trans))};
+        for (const auto& period : reported_periods ())
+            for (const auto& made : period.returns)
+                if (made.voucher == id)
+                    return Error {"voucher.of-vat-return",
+                                  "The voucher moves the VAT of a period that "
+                                  "has been reported. It is posted as it is; a "
+                                  "posted one can be corrected.", ""};
+        return std::nullopt;
+    }
+
     Result<Checked> check (const NewVoucher& voucher) const
     {
         Checked checked {};
@@ -1834,14 +1852,23 @@ struct Company::Impl
 
     /* The account for the VAT to pay, or for what the dropping of the öre
      * leaves: the one that was chosen, or the one with the number that BAS
-     * has for it. */
+     * has for it. None if it cannot be used for that: accounts change after
+     * they were chosen. */
     ::Account* vat_account (const char* setting, const char* number) const
     {
+        ::Account* account = nullptr;
         if (auto chosen {gnc_se_book_get_setting (book, setting)};
             !chosen.empty ())
-            if (auto account {find_account (chosen)})
-                return account;
-        return gnc_account_lookup_by_code (root (), number);
+            account = find_account (chosen);
+        if (!account)
+            account = gnc_account_lookup_by_code (root (), number);
+        return account && takes_vat (account) ? account : nullptr;
+    }
+    bool takes_vat (const ::Account* account) const
+    {
+        return !xaccAccountGetPlaceholder (account) &&
+            gnc_commodity_equal (xaccAccountGetCommodity (account), currency) &&
+            gnc_se_account_get_vat_box (account).empty ();
     }
     ::Account* settlement_account () const
     {
@@ -1892,9 +1919,12 @@ struct Company::Impl
         if (change.vat_start)
         {
             auto start {vat::parse_date (*change.vat_start)};
-            if (!start || start->day () != std::chrono::day {1})
+            /* A period for every month since then is gone through. */
+            if (!start || start->day () != std::chrono::day {1} ||
+                start->year () < std::chrono::year {1970})
                 return refuse ("company.vat-start-invalid",
-                               "VAT is reported from the first day of a month.",
+                               "VAT is reported from the first day of a month, "
+                               "in 1970 at the earliest.",
                                "vat_start");
             if (*change.vat_start != result.start && !reported_periods ().empty ())
                 return refuse ("company.vat-start-fixed",
@@ -1926,10 +1956,7 @@ struct Company::Impl
                           if (!found)
                               return refuse ("account.not-found",
                                              "There is no such account.", field);
-                          if (xaccAccountGetPlaceholder (found) ||
-                              !gnc_commodity_equal (
-                                  xaccAccountGetCommodity (found), currency) ||
-                              !gnc_se_account_get_vat_box (found).empty () ||
+                          if (!takes_vat (found) ||
                               (of_balance &&
                                is_result_type (xaccAccountGetType (found))))
                               return refuse (
@@ -2896,6 +2923,16 @@ struct Company::Impl
         }
         digest.add (result.transfer_date);
         digest.add (std::to_string (result.to_post));
+        /* Which they are: one may have come instead of another. */
+        if (result.to_post > 0)
+        {
+            Selection drafts;
+            drafts.to = end;
+            drafts.posted = false;
+            drafts.limit = std::numeric_limits<size_t>::max ();
+            for (auto trans : select (drafts).items)
+                digest.add (id_of (xaccTransGetGUID (trans)));
+        }
         for (const auto& hindrance : result.hindrances)
             digest.add (hindrance.code);
         result.etag = digest.etag ();
@@ -3507,6 +3544,13 @@ struct Company::Impl
         }
         auto result {work ()};
         gnc_se_set_actor ("");
+        if (broken)
+        {
+            /* It stopped halfway. Nothing of it is kept in the storage, and
+             * what is in memory is read again from there. */
+            gnc_se_command_rollback (book);
+            return result;
+        }
         auto error {qof_session_pop_error (session)};
         if (error != ERR_BACKEND_NO_ERR)
         {
@@ -4354,12 +4398,17 @@ Company::update_voucher (const std::string& id, const NewVoucher& voucher,
     if (m->to_voucher (found).etag != etag)
         return refuse ("conflict", "The voucher has been changed by someone "
                                    "else.");
+    if (auto kept {m->goes_with_vat_return (found)})
+        return std::unexpected (*kept);
     auto checked {m->check (voucher)};
     if (!checked)
         return std::unexpected (checked.error ());
 
     return m->run ([&] () -> Result<Voucher> {
         xaccTransBeginEdit (found);
+        /* What is written now is what it is. If it still moves VAT, its
+         * lines say so; otherwise it is not to be kept out of the report. */
+        gnc_se_trans_mark_vat_transfer (found, "");
         std::vector<Split*> old;
         for (auto node = xaccTransGetSplitList (found); node; node = node->next)
             old.push_back (GNC_SPLIT (node->data));
@@ -4393,6 +4442,8 @@ Company::delete_voucher (const std::string& id, const std::string& etag)
     if (m->to_voucher (found).etag != etag)
         return refuse ("conflict", "The voucher has been changed by someone "
                                    "else.");
+    if (auto kept {m->goes_with_vat_return (found)})
+        return std::unexpected (*kept);
 
     return m->run ([&] () -> Result<void> {
         /* Its documents are in the inbox again. */
@@ -4797,7 +4848,10 @@ Company::correct (const std::string& id, const CorrectionRequest& request)
     if (gnc_se_date_is_locked (m->book, *date))
         return refuse ("voucher.date-locked",
                        "The date is in a period that is posted.", "date");
-    if (auto wrong {m->wrong_vat_period (request.vat_period)})
+    auto vat_period {request.vat_period
+                         ? *request.vat_period
+                         : gnc_se_trans_get_vat_period (found)};
+    if (auto wrong {m->wrong_vat_period (vat_period)})
         return std::unexpected (*wrong);
 
     return m->run ([&] () -> Result<Correction> {
@@ -4809,8 +4863,8 @@ Company::correct (const std::string& id, const CorrectionRequest& request)
         if (made.replacement)
             gnc_se_trans_share_documents (found, made.replacement);
         for (auto trans : {made.correction, made.replacement})
-            if (trans && !request.vat_period.empty ())
-                gnc_se_trans_set_vat_period (trans, request.vat_period);
+            if (trans && !vat_period.empty ())
+                gnc_se_trans_set_vat_period (trans, vat_period);
         Correction result {m->to_voucher (made.correction), std::nullopt};
         if (made.replacement)
             result.replacement = m->to_voucher (made.replacement);
@@ -5322,8 +5376,8 @@ Company::file_vat_return (const std::string& period, const std::string& etag,
             auto locked {gnc_se_lock_through (m->book, end, m->actor)};
             if (!locked.ok)
             {
-                if (trans)
-                    xaccTransDestroy (trans);
+                /* The plan was sound, so it stopped on the way. */
+                m->broken = true;
                 return refuse ("vat.posting-refused", locked.error);
             }
             result.posted = locked.locked;
@@ -5345,7 +5399,7 @@ Company::file_vat_return (const std::string& period, const std::string& etag,
         if (number != made.number)
         {
             /* Cannot be: nothing in it is the caller's but the name of who
-             * made it. What was posted stays posted. */
+             * made it. */
             m->broken = true;
             return refuse ("storage.failed", "The return could not be kept.");
         }

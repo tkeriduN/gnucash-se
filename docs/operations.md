@@ -154,7 +154,7 @@ database of a newer one. Take a backup first.
 
 **Companies from before there was VAT in the program** open as they are, and nothing in their books is changed
 by it. Until somebody chooses how often VAT is reported, they have no VAT periods. The company's administrator
-or accountant then does two things in the web client:
+then does two things in the web client (an accountant can do the first one):
 
 1. *Chart of accounts → VAT boxes*: look at the boxes that the account numbers suggest, and accept them.
    Companies that are set up with a BAS chart from now on have them from the start.

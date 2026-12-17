@@ -86,7 +86,9 @@ test('how VAT is reported is chosen in the settings', async ({ signedIn: page, h
 	// Only the first day of a month will do; the server's word is in the field.
 	await start.fill(`${year}-01-02`);
 	await start.press('Enter');
-	await expect(page.getByText('Momsen redovisas från den första dagen i en månad.')).toBeVisible();
+	await expect(
+		page.getByText('Momsen redovisas från den första dagen i en månad, tidigast 1970.')
+	).toBeVisible();
 	await expect(start).toBeFocused();
 	await expect(start).toHaveAttribute('aria-invalid', 'true');
 	// Something that is no account is not taken for nothing.
