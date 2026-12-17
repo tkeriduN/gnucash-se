@@ -13,15 +13,25 @@
 #include <secret.hpp>
 #include <transport.hpp>
 
+#include <boost/asio/io_context.hpp>
+#include <boost/asio/post.hpp>
 #include <boost/json.hpp>
 
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <memory>
 #include <set>
+#include <string>
+#include <thread>
+#include <vector>
 
 using namespace gcse::http;
 
@@ -253,4 +263,301 @@ TEST (Listening, is_on_this_machine_only)
     /* A path has to fit in the address of a socket. */
     EXPECT_TRUE (parse_listen ("unix:" + std::string (100, 'a')));
     EXPECT_FALSE (parse_listen ("unix:" + std::string (101, 'a')));
+}
+
+/* --- Bodies that are left for the handler to ask for ------------------- */
+
+namespace
+{
+
+/* A listener on the loopback, with a network thread of its own. */
+class Served
+{
+public:
+    Served (TransportLimits limits, Listener::Handler handler)
+        : m_listener {m_net, [&limits] { limits.log = false; return limits; } ()}
+    {
+        Listen where;
+        auto listening {m_listener.listen (where)};
+        EXPECT_TRUE (listening.has_value ());
+        m_port = std::stoi (listening->substr (listening->rfind (':') + 1));
+        m_listener.leave_body ([] (const Request& request)
+                               {
+                                   EXPECT_TRUE (request.body.empty ());
+                                   return request.path == "/large";
+                               });
+        m_listener.start (std::move (handler));
+        m_thread = std::thread {[this] { m_net.run (); }};
+    }
+    ~Served ()
+    {
+        boost::asio::post (m_net, [this] { m_listener.stop ([] {}); });
+        m_thread.join ();
+    }
+    int port () const { return m_port; }
+
+private:
+    boost::asio::io_context m_net;
+    Listener m_listener;
+    std::thread m_thread;
+    int m_port = 0;
+};
+
+/* A client that says exactly what it is told to, at its own pace. */
+class Client
+{
+public:
+    explicit Client (int port) : m_socket {::socket (AF_INET, SOCK_STREAM, 0)}
+    {
+        sockaddr_in where {};
+        where.sin_family = AF_INET;
+        where.sin_port = htons (static_cast<uint16_t> (port));
+        where.sin_addr.s_addr = htonl (INADDR_LOOPBACK);
+        EXPECT_EQ (::connect (m_socket, reinterpret_cast<sockaddr*> (&where),
+                              sizeof where), 0);
+        timeval patience {10, 0};
+        ::setsockopt (m_socket, SOL_SOCKET, SO_RCVTIMEO, &patience, sizeof patience);
+    }
+    ~Client () { ::close (m_socket); }
+    Client (const Client&) = delete;
+    Client& operator= (const Client&) = delete;
+
+    /* False if the server has closed the connection. */
+    bool say (const std::string& text)
+    {
+        size_t said = 0;
+        while (said < text.size ())
+        {
+            auto count {::send (m_socket, text.data () + said, text.size () - said,
+                                MSG_NOSIGNAL)};
+            if (count <= 0)
+                return false;
+            said += static_cast<size_t> (count);
+        }
+        return true;
+    }
+
+    /* What comes until @a mark has come, or until the connection closes. */
+    std::string hear (const std::string& mark = "", size_t at_a_time = 65536)
+    {
+        std::string heard;
+        std::vector<char> piece (at_a_time);
+        while (mark.empty () || heard.find (mark) == std::string::npos)
+        {
+            auto count {::recv (m_socket, piece.data (), piece.size (), 0)};
+            if (count <= 0)
+                break;
+            heard.append (piece.data (), static_cast<size_t> (count));
+        }
+        return heard;
+    }
+
+private:
+    int m_socket;
+};
+
+std::string
+post (const std::string& path, size_t length, const std::string& more = "")
+{
+    return "POST " + path + " HTTP/1.1\r\nHost: x\r\nContent-Length: " +
+        std::to_string (length) + "\r\n" + more + "\r\n";
+}
+
+Response
+saying (int status, std::string body)
+{
+    Response response;
+    response.status = status;
+    response.body = std::move (body);
+    return response;
+}
+
+/* Asks for the body, and says how long it was and what it ends with. */
+void
+read_and_say (std::shared_ptr<Exchange> exchange)
+{
+    if (!exchange->body_pending ())
+        return exchange->respond (saying (
+            200, "whole " + std::to_string (exchange->take_body ().size ()) + "!"));
+    switch (exchange->read_body ([exchange]
+                                 {
+                                     auto body {exchange->take_body ()};
+                                     exchange->respond (saying (
+                                         200, "left " + std::to_string (body.size ()) +
+                                             body.substr (body.size () - 1) + "!"));
+                                 }))
+    {
+    case BodyRead::Reading: return;
+    case BodyRead::NoLength: return exchange->respond (saying (411, "no length!"));
+    case BodyRead::TooLarge: return exchange->respond (saying (413, "too large!"));
+    case BodyRead::Busy: return exchange->respond (saying (503, "busy!"));
+    }
+}
+
+TransportLimits
+for_files ()
+{
+    TransportLimits limits;
+    limits.large_body = 5 * 1024 * 1024;
+    limits.large_bodies = 8 * 1024 * 1024;
+    return limits;
+}
+
+} // namespace
+
+TEST (LargeBodies, are_read_when_the_handler_asks)
+{
+    Served served {for_files (), read_and_say};
+    Client client {served.port ()};
+    std::string body (4 * 1024 * 1024, 'a');
+    body.back () = 'z';
+    ASSERT_TRUE (client.say (post ("/large", body.size ()) + body));
+    auto heard {client.hear ("!")};
+    EXPECT_NE (heard.find ("200 OK"), std::string::npos) << heard;
+    EXPECT_NE (heard.find ("left 4194304z!"), std::string::npos) << heard;
+
+    /* The connection goes on: with a request of the usual kind, and with
+     * one that was to be left but has no body. */
+    ASSERT_TRUE (client.say (post ("/other", 5) + "hello"));
+    EXPECT_NE (client.hear ("!").find ("whole 5!"), std::string::npos);
+    ASSERT_TRUE (client.say (post ("/large", 0)));
+    EXPECT_NE (client.hear ("!").find ("whole 0!"), std::string::npos);
+}
+
+TEST (LargeBodies, the_handler_can_answer_before_anything_is_sent)
+{
+    Served served {for_files (), [] (std::shared_ptr<Exchange> exchange)
+                                 {
+                                     EXPECT_TRUE (exchange->body_pending ());
+                                     exchange->respond (saying (401, "who are you!"));
+                                 }};
+    Client client {served.port ()};
+    /* Only the headers: the answer does not wait for the body, and is the
+     * last thing on the connection. */
+    ASSERT_TRUE (client.say (post ("/large", 4 * 1024 * 1024)));
+    auto heard {client.hear ()};
+    EXPECT_NE (heard.find ("401"), std::string::npos) << heard;
+    EXPECT_NE (heard.find ("Connection: close"), std::string::npos) << heard;
+
+    /* A client that sends without looking gets the answer too. */
+    Client eager {served.port ()};
+    eager.say (post ("/large", 2 * 1024 * 1024) + std::string (2 * 1024 * 1024, 'a'));
+    EXPECT_NE (eager.hear ().find ("401"), std::string::npos);
+}
+
+TEST (LargeBodies, have_limits_of_their_own)
+{
+    Served served {for_files (), read_and_say};
+    {
+        Client client {served.port ()};
+        ASSERT_TRUE (client.say (post ("/large", 5 * 1024 * 1024 + 1)));
+        EXPECT_NE (client.hear ().find ("413"), std::string::npos);
+    }
+    {
+        Client client {served.port ()};
+        ASSERT_TRUE (client.say ("POST /large HTTP/1.1\r\nHost: x\r\n"
+                                 "Transfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n"));
+        EXPECT_NE (client.hear ().find ("411"), std::string::npos);
+    }
+    /* Other requests take no more than they did, however it is sent. */
+    {
+        Client client {served.port ()};
+        client.say (post ("/other", 1024 * 1024 + 1));
+        EXPECT_NE (client.hear ().find ("413"), std::string::npos);
+    }
+    {
+        Client client {served.port ()};
+        ASSERT_TRUE (client.say ("POST /other HTTP/1.1\r\nHost: x\r\n"
+                                 "Transfer-Encoding: chunked\r\n\r\n180000\r\n"));
+        client.say (std::string (0x180000, 'a') + "\r\n0\r\n\r\n");
+        EXPECT_NE (client.hear ().find ("413"), std::string::npos);
+    }
+}
+
+TEST (LargeBodies, are_held_up_to_a_sum)
+{
+    Served served {for_files (), read_and_say};
+    const size_t half {4 * 1024 * 1024};
+    Client first {served.port ()};
+    Client second {served.port ()};
+    ASSERT_TRUE (first.say (post ("/large", half) + "a"));
+    ASSERT_TRUE (second.say (post ("/large", half) + "a"));
+    /* Both are on their way in, and there is no room for a third. The two
+     * are counted when their headers are read, which may take a moment. */
+    std::string heard;
+    for (int i = 0; i < 100 && heard.find ("503") == std::string::npos; ++i)
+    {
+        Client third {served.port ()};
+        ASSERT_TRUE (third.say (post ("/large", 100) + std::string (100, 'a')));
+        heard = third.hear ("!");
+    }
+    EXPECT_NE (heard.find ("busy!"), std::string::npos) << heard;
+    /* One that is finished, and one that goes away, leave their room. */
+    ASSERT_TRUE (first.say (std::string (half - 1, 'b')));
+    EXPECT_NE (first.hear ("!").find ("left 4194304b!"), std::string::npos);
+    Client fourth {served.port ()};
+    ASSERT_TRUE (fourth.say (post ("/large", half) + std::string (half, 'c')));
+    EXPECT_NE (fourth.hear ("!").find ("left 4194304c!"), std::string::npos);
+}
+
+TEST (LargeBodies, a_client_may_ask_before_it_sends)
+{
+    Served served {for_files (), read_and_say};
+    Client client {served.port ()};
+    ASSERT_TRUE (client.say (post ("/large", 3, "Expect: 100-continue\r\n")));
+    EXPECT_NE (client.hear ("\r\n\r\n").find ("100 Continue"), std::string::npos);
+    ASSERT_TRUE (client.say ("abc"));
+    EXPECT_NE (client.hear ("!").find ("left 3c!"), std::string::npos);
+}
+
+TEST (LargeBodies, take_as_long_as_they_get_further)
+{
+    auto limits {for_files ()};
+    limits.read = std::chrono::milliseconds {300};
+    limits.stall = std::chrono::milliseconds {400};
+    Served served {limits, read_and_say};
+    {
+        /* Slower in all than a request may be, but never at a stop. */
+        Client client {served.port ()};
+        ASSERT_TRUE (client.say (post ("/large", 10)));
+        for (int i = 0; i < 10; ++i)
+        {
+            std::this_thread::sleep_for (std::chrono::milliseconds {100});
+            ASSERT_TRUE (client.say (std::string (1, static_cast<char> ('a' + i))));
+        }
+        EXPECT_NE (client.hear ("!").find ("left 10j!"), std::string::npos);
+    }
+    {
+        /* One that stops is not waited for. */
+        Client client {served.port ()};
+        ASSERT_TRUE (client.say (post ("/large", 10) + "abc"));
+        auto begun {std::chrono::steady_clock::now ()};
+        EXPECT_EQ (client.hear (), "");
+        EXPECT_LT (std::chrono::steady_clock::now () - begun,
+                   std::chrono::seconds {5});
+    }
+}
+
+TEST (LargeAnswers, are_sent_as_fast_as_they_are_read)
+{
+    auto limits {for_files ()};
+    limits.write = std::chrono::milliseconds {300};
+    limits.stall = std::chrono::milliseconds {2000};
+    const size_t size {24 * 1024 * 1024};
+    Served served {limits, [size] (std::shared_ptr<Exchange> exchange)
+                           {
+                               exchange->respond (saying (
+                                   200, std::string (size, 'a') + "!"));
+                           }};
+    Client client {served.port ()};
+    ASSERT_TRUE (client.say ("GET /file HTTP/1.1\r\nHost: x\r\n\r\n"));
+    /* Longer than an answer may otherwise take, before anything is read. */
+    std::this_thread::sleep_for (std::chrono::milliseconds {700});
+    auto heard {client.hear ("!", 256 * 1024)};
+    auto head {heard.find ("\r\n\r\n")};
+    ASSERT_NE (head, std::string::npos);
+    EXPECT_EQ (heard.size () - head - 4, size + 1);
+    /* And the connection goes on. */
+    ASSERT_TRUE (client.say ("GET /file HTTP/1.1\r\nHost: x\r\n\r\n"));
+    EXPECT_GT (client.hear ("!", 256 * 1024).size (), size);
 }
