@@ -827,6 +827,60 @@ queries (const Options& options)
               voucher ? nullptr : &voucher.error ());
     });
 
+    /* VAT, reported by the month for five years: boxes for the accounts
+     * where a chart has VAT and sales, and then the overview of the periods
+     * and the report of one. */
+    gcse::VatSuggestions boxes {"bench", {}};
+    for (const auto& account : *accounts)
+    {
+        auto code {std::atoi (account.number.c_str ())};
+        if (code >= 2600 && code < 2640)
+            boxes.boxes[account.number] = "10";
+        else if (code >= 2640 && code < 2700)
+            boxes.boxes[account.number] = "48";
+        else if (code >= 3000 && code < 3700)
+            boxes.boxes[account.number] = "05";
+    }
+    if (auto found {company.vat_box_suggestions (boxes)}; found)
+    {
+        std::vector<std::string> all;
+        for (const auto& item : found->items)
+            all.push_back (item.account);
+        auto changed {all.empty ()
+                          ? gcse::Result<int> {0}
+                          : company.accept_vat_boxes (boxes, all, found->etag)};
+        must ("VAT boxes", changed.has_value (),
+              changed ? nullptr : &changed.error ());
+        std::printf ("%zu accounts have a box of the VAT return\n",
+                     boxes.boxes.size ());
+    }
+    else
+        must ("VAT boxes", false, &found.error ());
+    if (auto info {company.info ()}; info)
+    {
+        gcse::CompanyChange change;
+        change.vat_period = "month";
+        change.vat_start = std::to_string (year - 4) + "-01-01";
+        auto changed {company.update_company (change, info->etag)};
+        must ("VAT period", changed.has_value (),
+              changed ? nullptr : &changed.error ());
+    }
+    auto periods {[&] {
+        auto all {company.vat_periods ()};
+        must ("VAT periods", all.has_value (), all ? nullptr : &all.error ());
+    }};
+    timed ("first overview of the VAT periods", 1, periods);
+    timed ("VAT periods, five years of months", options.ops, periods);
+    timed ("VAT report, one month", options.ops, [&] {
+        auto report {company.vat_report (std::to_string (year) + "06")};
+        must ("VAT report", report.has_value (),
+              report ? nullptr : &report.error ());
+    });
+    timed ("new voucher, then the VAT periods", options.ops, [&] {
+        new_voucher (other, *bank);
+        periods ();
+    });
+
     std::printf ("the bank account is %s; milliseconds per call\n",
                  bank->number.c_str ());
     std::printf ("| %-34s | %4s | %10s | %10s | %10s |\n", "", "n", "median",
