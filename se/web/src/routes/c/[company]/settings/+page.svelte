@@ -11,6 +11,7 @@ language, the start of the fiscal year) is shown and cannot be changed.
 	import { toast } from 'svelte-sonner';
 	import { api, idempotencyKey, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
+	import AccountCombobox from '#lib/components/app/account-combobox.svelte';
 	import NativeSelect from '#lib/components/app/native-select.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -19,6 +20,7 @@ language, the start of the fiscal year) is shown and cannot be changed.
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { company } from '#lib/company.svelte.js';
+	import { isDate, parseDateInput, today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import type { PageProps } from './$types';
 
@@ -32,16 +34,19 @@ language, the start of the fiscal year) is shown and cannot be changed.
 
 	let series = $state<Schemas['Series'][]>([]);
 	let layouts = $state<Schemas['ReportLayout'][]>([]);
+	let accounts = $state<Schemas['Account'][]>([]);
 	let failure = $state('');
 
 	async function load() {
 		try {
-			const [readSeries, readLayouts] = await Promise.all([
+			const [readSeries, readLayouts, readAccounts] = await Promise.all([
 				unwrap(api.GET('/companies/{company}/series', path)),
-				unwrap(api.GET('/report-layouts'))
+				unwrap(api.GET('/report-layouts')),
+				unwrap(api.GET('/companies/{company}/accounts', path))
 			]);
 			series = readSeries.items;
 			layouts = readLayouts.items;
+			accounts = readAccounts.items;
 			failure = '';
 		} catch (error) {
 			failure = describeFailure(error).message;
@@ -66,6 +71,13 @@ language, the start of the fiscal year) is shown and cannot be changed.
 	let deferral = $state('month');
 	let layout = $state('');
 	let nameProblem = $state('');
+	let vatPeriod = $state('');
+	let vatStart = $state('');
+	let vatAbove = $state(false);
+	let vatSettlement = $state('');
+	let vatRounding = $state('');
+	/** What is wrong with the fields for VAT, by the API's name for them. */
+	let vatProblems = $state<Record<string, string>>({});
 	let detailsFailure = $state('');
 	let saving = $state(false);
 
@@ -76,6 +88,12 @@ language, the start of the fiscal year) is shown and cannot be changed.
 		deferral = from.deferral;
 		layout = from.report_layout ?? '';
 		nameProblem = '';
+		vatPeriod = from.vat_period ?? '';
+		vatStart = from.vat_start ?? '';
+		vatAbove = from.vat_above_40_million ?? false;
+		vatSettlement = from.vat_settlement_account ?? '';
+		vatRounding = from.vat_rounding_account ?? '';
+		vatProblems = {};
 	}
 
 	/* The form shows the company as it was read; it is filled again when
@@ -100,9 +118,38 @@ language, the start of the fiscal year) is shown and cannot be changed.
 				: {}),
 			...(defaultSeries !== info.default_series ? { default_series: defaultSeries } : {}),
 			...(deferral !== info.deferral ? { deferral: deferral as 'month' | 'quarter' } : {}),
-			...(layout !== (info.report_layout ?? '') && layout ? { report_layout: layout } : {})
+			...(layout !== (info.report_layout ?? '') && layout ? { report_layout: layout } : {}),
+			...(vatPeriod && vatPeriod !== (info.vat_period ?? '')
+				? { vat_period: vatPeriod as NonNullable<Schemas['CompanyChange']['vat_period']> }
+				: {}),
+			...(vatStart.trim() && vatStart.trim() !== (info.vat_start ?? '')
+				? { vat_start: vatStart.trim() }
+				: {}),
+			...(vatAbove !== (info.vat_above_40_million ?? false)
+				? { vat_above_40_million: vatAbove }
+				: {}),
+			...(vatSettlement !== (info.vat_settlement_account ?? '')
+				? { vat_settlement_account: vatSettlement }
+				: {}),
+			...(vatRounding !== (info.vat_rounding_account ?? '')
+				? { vat_rounding_account: vatRounding }
+				: {})
 		};
 	});
+	const reportsVat = $derived(vatPeriod !== '' && vatPeriod !== 'none');
+	/* The accounts that the VAT can be moved to: they take entries, in the
+	 * company's currency. The server says the rest. */
+	const selectable = $derived(
+		accounts
+			.filter((account) => !account.placeholder && account.currency === info?.currency)
+			.sort((x, y) => x.number.localeCompare(y.number, 'sv', { numeric: true }))
+	);
+	const vatFields: Record<string, string> = {
+		vat_period: 'company-vat-period',
+		vat_start: 'company-vat-start',
+		vat_settlement_account: 'company-vat-settlement',
+		vat_rounding_account: 'company-vat-rounding'
+	};
 	const changed = $derived(Object.keys(change).length > 0);
 
 	async function save(event: SubmitEvent) {
@@ -111,6 +158,23 @@ language, the start of the fiscal year) is shown and cannot be changed.
 		detailsFailure = '';
 		nameProblem = name.trim() ? '' : i18n.error('company.name-missing');
 		if (nameProblem) return focus('company-name');
+		vatProblems = {};
+		if (vatStart.trim()) vatStart = parseDateInput(vatStart, today()) ?? vatStart.trim();
+		if (vatStart && !isDate(vatStart)) {
+			vatProblems = { vat_start: t.posting.dateInvalid };
+			return focus('company-vat-start');
+		}
+		// What was typed and is no account is not the same as nothing typed.
+		for (const [field, chosen] of [
+			['vat_settlement_account', vatSettlement],
+			['vat_rounding_account', vatRounding]
+		]) {
+			const input = document.getElementById(vatFields[field]);
+			if (!chosen && input instanceof HTMLInputElement && input.value.trim()) {
+				vatProblems = { [field]: t.vouchers.problems['line.account-unknown'] };
+				return focus(vatFields[field]);
+			}
+		}
 		if (!changed) return;
 		saving = true;
 		try {
@@ -135,6 +199,9 @@ language, the start of the fiscal year) is shown and cannot be changed.
 			} else if (problem.field === 'name') {
 				nameProblem = problem.message;
 				await focus('company-name');
+			} else if (problem.field in vatFields) {
+				vatProblems = { [problem.field]: problem.message };
+				await focus(vatFields[problem.field]);
 			} else detailsFailure = problem.message;
 		} finally {
 			saving = false;
@@ -293,6 +360,7 @@ language, the start of the fiscal year) is shown and cannot be changed.
 						</NativeSelect>
 						<p id="company-layout-help" class="text-xs text-muted-foreground">{s.layoutHelp}</p>
 					</div>
+					{@render vatForm()}
 					{#if detailsFailure}
 						<Alert.Root variant="destructive" role="alert">
 							<Alert.Description>{detailsFailure}</Alert.Description>
@@ -329,6 +397,12 @@ language, the start of the fiscal year) is shown and cannot be changed.
 					<dd>{info.deferral === 'quarter' ? s.deferralQuarter : s.deferralMonth}</dd>
 					<dt class="text-muted-foreground">{s.layout}</dt>
 					<dd>{layoutTitle(info.report_layout)}</dd>
+					<dt id="settings-vat" class="text-muted-foreground">{s.vatPeriod}</dt>
+					<dd>{info.vat_period ? s.vatPeriods[info.vat_period] : s.vatNotChosen}</dd>
+					{#if info.vat_start}
+						<dt class="text-muted-foreground">{s.vatStart}</dt>
+						<dd class="font-mono">{info.vat_start}</dd>
+					{/if}
 				</dl>
 				<p class="text-sm text-muted-foreground">{s.readOnly}</p>
 			{/if}
@@ -390,6 +464,115 @@ language, the start of the fiscal year) is shown and cannot be changed.
 		</section>
 	</div>
 {/if}
+
+{#snippet vatForm()}
+	<fieldset
+		class="flex flex-col gap-4 rounded-lg border p-4"
+		oninput={() => {
+			// What was wrong is looked at again when it is saved.
+			vatProblems = {};
+		}}
+	>
+		<legend id="settings-vat" class="px-1 text-sm font-semibold">{s.vatTitle}</legend>
+		<div class="flex flex-col gap-1.5">
+			<Label for="company-vat-period">{s.vatPeriod}</Label>
+			<NativeSelect
+				id="company-vat-period"
+				name="vat_period"
+				class="w-64"
+				aria-invalid={vatProblems.vat_period ? 'true' : undefined}
+				aria-describedby={vatProblems.vat_period ? 'company-vat-period-error' : undefined}
+				bind:value={vatPeriod}
+			>
+				{#if !info?.vat_period}
+					<option value="">{s.vatNotChosen}</option>
+				{/if}
+				{#each ['month', 'quarter', 'year', 'none'] as const as period (period)}
+					<option value={period}>{s.vatPeriods[period]}</option>
+				{/each}
+			</NativeSelect>
+			{@render vatProblem('vat_period')}
+		</div>
+		{#if reportsVat}
+			<div class="flex flex-col gap-1.5">
+				<Label for="company-vat-start">{s.vatStart}</Label>
+				<Input
+					id="company-vat-start"
+					name="vat_start"
+					class="w-36 font-mono"
+					autocomplete="off"
+					spellcheck="false"
+					aria-invalid={vatProblems.vat_start ? 'true' : undefined}
+					aria-describedby={vatProblems.vat_start
+						? 'company-vat-start-error'
+						: 'company-vat-start-help'}
+					bind:value={vatStart}
+				/>
+				{@render vatProblem('vat_start')}
+				<p id="company-vat-start-help" class="text-xs text-muted-foreground">{s.vatStartHelp}</p>
+			</div>
+			<div class="flex flex-col gap-1">
+				<label class="flex items-center gap-2 text-sm font-medium">
+					<input
+						type="checkbox"
+						name="vat_above_40_million"
+						class="size-4"
+						aria-describedby="company-vat-above-help"
+						bind:checked={vatAbove}
+					/>
+					{s.vatAbove40Million}
+				</label>
+				<p id="company-vat-above-help" class="text-xs text-muted-foreground">
+					{s.vatAbove40MillionHelp}
+				</p>
+			</div>
+			<div class="flex flex-col gap-1.5">
+				<Label for="company-vat-settlement">{s.vatSettlementAccount}</Label>
+				<div class="w-64">
+					<AccountCombobox
+						id="company-vat-settlement"
+						accounts={selectable}
+						emptyText={t.vouchers.noAccount}
+						describedby={vatProblems.vat_settlement_account
+							? 'company-vat-settlement-error'
+							: 'company-vat-settlement-help'}
+						invalid={!!vatProblems.vat_settlement_account}
+						bind:value={vatSettlement}
+					/>
+				</div>
+				{@render vatProblem('vat_settlement_account')}
+				<p id="company-vat-settlement-help" class="text-xs text-muted-foreground">
+					{s.vatAccountDefault('2650')}
+				</p>
+			</div>
+			<div class="flex flex-col gap-1.5">
+				<Label for="company-vat-rounding">{s.vatRoundingAccount}</Label>
+				<div class="w-64">
+					<AccountCombobox
+						id="company-vat-rounding"
+						accounts={selectable}
+						emptyText={t.vouchers.noAccount}
+						describedby={vatProblems.vat_rounding_account
+							? 'company-vat-rounding-error'
+							: 'company-vat-rounding-help'}
+						invalid={!!vatProblems.vat_rounding_account}
+						bind:value={vatRounding}
+					/>
+				</div>
+				{@render vatProblem('vat_rounding_account')}
+				<p id="company-vat-rounding-help" class="text-xs text-muted-foreground">
+					{s.vatAccountDefault('3740')}
+				</p>
+			</div>
+		{/if}
+	</fieldset>
+{/snippet}
+
+{#snippet vatProblem(field: string)}
+	{#if vatProblems[field]}
+		<p id="{vatFields[field]}-error" class="text-xs text-destructive">{vatProblems[field]}</p>
+	{/if}
+{/snippet}
 
 <Dialog.Root bind:open={seriesOpen}>
 	<Dialog.Content class="sm:max-w-md">

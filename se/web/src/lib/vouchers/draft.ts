@@ -29,13 +29,16 @@ export type Draft = {
 	date: string;
 	series: string;
 	text: string;
+	/** The VAT period that the voucher belongs to, where that is another
+	 *  than the one of its date; absent or "" where it is not. */
+	vatPeriod?: string;
 	lines: DraftLine[];
 };
 
 /** What has to be known about an account to write a voucher on it. */
 export type DraftAccount = Pick<
 	Schemas['Account'],
-	'id' | 'number' | 'name' | 'currency' | 'placeholder' | 'hidden'
+	'id' | 'number' | 'name' | 'currency' | 'placeholder' | 'hidden' | 'vat_box'
 >;
 
 export type DraftContext = {
@@ -222,6 +225,7 @@ export function toNewVoucher(
 	const voucher: Schemas['NewVoucher'] = { date: draft.date, lines };
 	if (draft.text.trim()) voucher.text = draft.text.trim();
 	if (draft.series) voucher.series = draft.series;
+	if (draft.vatPeriod) voucher.vat_period = draft.vatPeriod;
 	return { voucher, keys };
 }
 
@@ -233,6 +237,7 @@ export function fromVoucher(voucher: Schemas['Voucher']): Draft {
 		date: voucher.date,
 		series: voucher.series,
 		text: voucher.text,
+		vatPeriod: voucher.vat_period ?? '',
 		lines: voucher.lines.map((line) => {
 			const amount = fromApi(line.amount);
 			const foreign = line.foreign_amount ? fromApi(line.foreign_amount) : null;
@@ -254,7 +259,7 @@ export function fromVoucher(voucher: Schemas['Voucher']): Draft {
  */
 export function fieldOfServer(field: string, draft: Draft, keys: readonly number[]): string {
 	const match = /^lines\[(\d+)\](?:\.(\w+))?$/.exec(field);
-	if (!match) return field === 'text' || field === 'series' || field === 'date' ? field : 'lines';
+	if (!match) return ['text', 'series', 'date', 'vat_period'].includes(field) ? field : 'lines';
 	const key = keys[Number(match[1])];
 	const line = draft.lines.find((candidate) => candidate.key === key);
 	if (!line) return 'lines';

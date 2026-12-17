@@ -22,7 +22,9 @@ const withDetail = new Set([
 	'lock.refused',
 	'correction.refused',
 	'fiscal-year.refused',
-	'voucher.refused'
+	'voucher.refused',
+	'vat.posting-refused',
+	'vat.check-failed'
 ]);
 
 export function describeFailure(error: unknown): Failure {

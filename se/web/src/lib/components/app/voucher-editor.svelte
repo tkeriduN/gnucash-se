@@ -30,6 +30,7 @@ writing: every cell is always written in.
 	import { parseDateInput, today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import { formatAmount, zero } from '#lib/money.js';
+	import type { VatPeriod } from '#lib/vat/periods.js';
 	import {
 		emptyLine,
 		fieldOfServer,
@@ -45,12 +46,14 @@ writing: every cell is always written in.
 	} from '#lib/vouchers/draft.js';
 	import AccountCombobox from './account-combobox.svelte';
 	import NativeSelect from './native-select.svelte';
+	import VatPeriodSelect from './vat-period-select.svelte';
 
 	let {
 		companyId,
 		draft = $bindable(),
 		context,
 		series,
+		vatPeriods = [],
 		onsaved,
 		actions
 	}: {
@@ -58,6 +61,8 @@ writing: every cell is always written in.
 		draft: Draft;
 		context: DraftContext;
 		series: readonly Schemas['Series'][];
+		/** The VAT periods that have been reported, the latest first. */
+		vatPeriods?: readonly VatPeriod[];
 		/** Called with the voucher as the server has it, once it is saved. */
 		onsaved: (voucher: Schemas['Voucher']) => void | Promise<void>;
 		/** More buttons beside "save". */
@@ -542,6 +547,16 @@ writing: every cell is always written in.
 			</tfoot>
 		</table>
 	</div>
+
+	{#if vatPeriods.length > 0 || draft.vatPeriod}
+		<VatPeriodSelect
+			id="voucher-vat-period"
+			data-field="vat_period"
+			periods={vatPeriods}
+			problem={invalid('vat_period') ? serverMessages.vat_period : ''}
+			bind:value={() => draft.vatPeriod ?? '', (period) => (draft.vatPeriod = period)}
+		/>
+	{/if}
 
 	<div class="flex flex-wrap items-center gap-3">
 		<Button type="submit" disabled={saving}>{v.save}</Button>

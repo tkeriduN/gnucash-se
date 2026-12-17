@@ -18,14 +18,27 @@ with the reason, and if wanted a copy of the voucher to put right.
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { isDate, parseDateInput, today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import type { VatPeriod } from '#lib/vat/periods.js';
+	import VatPeriodSelect from './vat-period-select.svelte';
 
 	type Props = {
 		open: boolean;
 		companyId: string;
 		voucher: Schemas['Voucher'];
+		/** The VAT periods that have been reported, the latest first. */
+		vatPeriods?: readonly VatPeriod[];
+		/** The one of them that the correction is suggested to belong to. */
+		suggestedVatPeriod?: string;
 		oncorrected: (made: Schemas['Correction']) => void;
 	};
-	let { open = $bindable(), companyId, voucher, oncorrected }: Props = $props();
+	let {
+		open = $bindable(),
+		companyId,
+		voucher,
+		vatPeriods = [],
+		suggestedVatPeriod = '',
+		oncorrected
+	}: Props = $props();
 
 	const t = $derived(i18n.t);
 	const p = $derived(t.posting);
@@ -33,6 +46,8 @@ with the reason, and if wanted a copy of the voucher to put right.
 	let date = $state('');
 	let reason = $state('');
 	let withReplacement = $state(false);
+	let vatPeriod = $state('');
+	let vatPeriodProblem = $state('');
 	let dateProblem = $state('');
 	let reasonProblem = $state('');
 	let failure = $state('');
@@ -45,6 +60,8 @@ with the reason, and if wanted a copy of the voucher to put right.
 			date = today();
 			reason = '';
 			withReplacement = false;
+			vatPeriod = suggestedVatPeriod;
+			vatPeriodProblem = '';
 			dateProblem = '';
 			reasonProblem = '';
 			failure = '';
@@ -61,6 +78,7 @@ with the reason, and if wanted a copy of the voucher to put right.
 		event.preventDefault();
 		if (saving) return;
 		failure = '';
+		vatPeriodProblem = '';
 		date = parseDateInput(date, today()) ?? date;
 		dateProblem = isDate(date) ? '' : p.dateInvalid;
 		reasonProblem = reason.trim() ? '' : p.reasonMissing;
@@ -75,7 +93,12 @@ with the reason, and if wanted a copy of the voucher to put right.
 						path: { company: companyId, voucher: voucher.id },
 						header: { 'Idempotency-Key': idempotencyKey() }
 					},
-					body: { date, reason: reason.trim(), with_replacement: withReplacement }
+					body: {
+						date,
+						reason: reason.trim(),
+						with_replacement: withReplacement,
+						...(vatPeriod ? { vat_period: vatPeriod } : {})
+					}
 				})
 			);
 			open = false;
@@ -88,6 +111,9 @@ with the reason, and if wanted a copy of the voucher to put right.
 			} else if (problem.field === 'reason') {
 				reasonProblem = problem.message;
 				await focus('correction-reason');
+			} else if (problem.field === 'vat_period') {
+				vatPeriodProblem = problem.message;
+				await focus('correction-vat-period');
 			} else failure = problem.message;
 		} finally {
 			saving = false;
@@ -141,6 +167,14 @@ with the reason, and if wanted a copy of the voucher to put right.
 					<p id="correction-reason-error" class="text-xs text-destructive">{reasonProblem}</p>
 				{/if}
 			</div>
+			{#if vatPeriods.length > 0}
+				<VatPeriodSelect
+					id="correction-vat-period"
+					periods={vatPeriods}
+					problem={vatPeriodProblem}
+					bind:value={vatPeriod}
+				/>
+			{/if}
 			<div class="flex items-center gap-2">
 				<Checkbox id="correction-replacement" bind:checked={withReplacement} />
 				<Label for="correction-replacement" class="font-normal">{p.withReplacement}</Label>

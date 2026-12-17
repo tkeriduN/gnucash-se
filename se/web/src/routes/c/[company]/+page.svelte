@@ -13,6 +13,7 @@ waiting past its time limit or in the inbox, and the ways to what is done most.
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { nextPeriod, periodName, type VatPeriod } from '#lib/vat/periods.js';
 	import type { PageProps } from './$types';
 
 	let { params }: PageProps = $props();
@@ -24,6 +25,8 @@ waiting past its time limit or in the inbox, and the ways to what is done most.
 	let status = $state<Schemas['LockStatus'] | null>(null);
 	/** How many documents are not on a voucher: "3", or "100+". */
 	let waiting = $state('');
+	/** The VAT period to take care of next. */
+	let vatPeriod = $state<VatPeriod | undefined>();
 	const overdue = $derived(status ? status.overdue.cash + status.overdue.other : 0);
 
 	/* Read once for the company shown; without it the page is still whole. */
@@ -36,6 +39,18 @@ waiting past its time limit or in the inbox, and the ways to what is done most.
 			(read) => (status = read),
 			() => (status = null)
 		);
+		vatPeriod = undefined;
+		if (
+			company.can('reports.read') &&
+			company.info.vat_period &&
+			company.info.vat_period !== 'none'
+		)
+			unwrap(
+				api.GET('/companies/{company}/vat/periods', { params: { path: { company: id } } })
+			).then(
+				(read) => (vatPeriod = nextPeriod(read.items)),
+				() => {}
+			);
 		waiting = '';
 		if (company.can('vouchers.read'))
 			unwrap(
@@ -78,6 +93,17 @@ waiting past its time limit or in the inbox, and the ways to what is done most.
 					<dd>{info.default_series}</dd>
 					<dt class="text-muted-foreground">{t.company.postedThrough}</dt>
 					<dd>{info.lock_date ?? t.company.nothingPosted}</dd>
+					{#if vatPeriod}
+						<dt class="text-muted-foreground">{t.vat.next}</dt>
+						<dd>
+							<a
+								class="text-primary underline underline-offset-4"
+								href={resolve('/c/[company]/vat/[period]', { ...to, period: vatPeriod.key })}
+							>
+								{t.vat.nextOpen(periodName(vatPeriod, i18n.language), vatPeriod.due ?? '')}
+							</a>
+						</dd>
+					{/if}
 					{#if waiting}
 						<dt class="text-muted-foreground">{t.documents.waiting}</dt>
 						<dd>

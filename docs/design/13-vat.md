@@ -193,3 +193,27 @@ Seven operations, 80 in all. They are under `/companies/{company}/vat`:
   `vat_transfer` of a voucher, `vat_period` of a new voucher and of a correction.
 - `gcse vat periods|report|file|return|suggest`. `gcse vat return` shows what would be done and asks before it
   does it, unless it is given `--yes`, as `gcse lock run` does.
+
+## 9. The web client as built (`feat/web-vat`)
+
+| View | What it does |
+|---|---|
+| **Moms** (`/vat`) | The periods, the latest first: when each is due, how it stands, what it comes to. Says what is missing: the choice of a period, boxes that are suggested and not set |
+| A period (`/vat/{period}`) | The boxes under the parts of the form, with their accounts and links to the general ledger; remarks, transfers, vouchers moved here; reporting; the returns and their files |
+| **Momsrutor** (`/accounts/vat-boxes`) | The suggestions beside what the accounts have. Accounts without a box are ticked from the start, those that were given another one are not. Below are the accounts that get no suggestion, with the reason |
+| Chart of accounts | Box and reporting code, as columns and in the form |
+| Settings | How often VAT is reported and from when, and the accounts for the transfer |
+| A new voucher, a correction | "Belongs to the VAT period", only when a period has been reported |
+| Overview | The period to take care of next, and when it is due |
+
+- The report shows what is posted, with a switch for preliminary vouchers, like the other reports. What would
+  be reported counts them always. The page therefore reads the report twice, and the part about reporting goes
+  by the one with everything in it.
+- A correction of a voucher that has anything in a box, dated in a period that has been reported, suggests
+  that period. It can be taken away.
+- The dialog says what is to be paid, how many vouchers are posted, through which day the books are locked, and
+  the lines of the transfer. The focus is on "Cancel".
+- That the return is filed only when the file has been uploaded and signed at Skatteverket is said in the
+  dialog, after it is done, and under the list of returns.
+- The holidays that move a due date are not worked out; the page says so.
+- The voucher without a transfer (`without_transfer`) is in the API and `gcse` only.

@@ -33,6 +33,7 @@ they can be added to a posted voucher too, but not taken from it.
 	import { Uploads } from '#lib/documents/uploads.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import { formatAmount, fromApi, zero } from '#lib/money.js';
+	import { periodName } from '#lib/vat/periods.js';
 	import { loadBooks, type Books } from '#lib/vouchers/books.js';
 	import { emptyDraft, fromVoucher, type Draft } from '#lib/vouchers/draft.js';
 	import type { PageProps } from './$types';
@@ -159,6 +160,11 @@ they can be added to a posted voucher too, but not taken from it.
 		}
 	}
 
+	const vatPeriodName = (key: string) => {
+		const period = books?.vatPeriods.find((one) => one.key === key);
+		return period ? periodName(period, i18n.language) : `${key.slice(0, 4)}-${key.slice(4)}`;
+	};
+
 	const pointers = $derived(
 		voucher
 			? (
@@ -170,6 +176,22 @@ they can be added to a posted voucher too, but not taken from it.
 				).flatMap(([label, id]) => (id && related[id] ? [{ label, other: related[id] }] : []))
 			: []
 	);
+
+	/* The reported VAT period that a correction of the voucher belongs to:
+	 * the voucher's own, if it has anything that is counted in a box. */
+	const vatPeriodOf = $derived.by(() => {
+		if (!voucher || !books) return '';
+		const of = voucher;
+		const accounts = books.context.accounts;
+		if (!of.lines.some((line) => accounts.get(line.account)?.vat_box)) return '';
+		return (
+			books.vatPeriods.find((period) =>
+				of.vat_period
+					? period.key === of.vat_period
+					: period.start <= of.date && of.date <= period.end
+			)?.key ?? ''
+		);
+	});
 
 	let correctOpen = $state(false);
 
@@ -351,6 +373,7 @@ they can be added to a posted voucher too, but not taken from it.
 			bind:draft
 			context={books.context}
 			series={books.series}
+			vatPeriods={books.vatPeriods}
 			onsaved={saved}
 		>
 			{#snippet actions()}
@@ -386,6 +409,19 @@ they can be added to a posted voucher too, but not taken from it.
 				</a>
 			</dd>
 		{/each}
+		{#each [[t.vat.belongsTo, voucher.vat_period], [t.vat.movesVatOf, voucher.vat_transfer]] as const as [label, key] (label)}
+			{#if key}
+				<dt class="text-muted-foreground">{label}</dt>
+				<dd>
+					<a
+						class="text-primary underline underline-offset-4"
+						href={resolve('/c/[company]/vat/[period]', { company: params.company, period: key })}
+					>
+						{vatPeriodName(key)}
+					</a>
+				</dd>
+			{/if}
+		{/each}
 		{#if voucher.reason}
 			<dt class="text-muted-foreground">{t.posting.reason}</dt>
 			<dd>{voucher.reason}</dd>
@@ -411,6 +447,8 @@ they can be added to a posted voucher too, but not taken from it.
 		bind:open={correctOpen}
 		companyId={params.company}
 		{voucher}
+		vatPeriods={books?.vatPeriods}
+		suggestedVatPeriod={vatPeriodOf}
 		oncorrected={corrected}
 	/>
 {/if}

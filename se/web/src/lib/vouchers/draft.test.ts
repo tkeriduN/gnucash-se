@@ -248,6 +248,7 @@ describe('to and from the API', () => {
 			`lines[${made.lines[3].key}].account`
 		);
 		expect(fieldOfServer('date', made, keys)).toBe('date');
+		expect(fieldOfServer('vat_period', made, keys)).toBe('vat_period');
 		expect(fieldOfServer('lines', made, keys)).toBe('lines');
 		expect(fieldOfServer('lines[9].amount', made, keys)).toBe('lines');
 	});
@@ -262,6 +263,7 @@ describe('to and from the API', () => {
 			posted: false,
 			entered_at: '2026-02-15T10:00:00Z',
 			sequence: 7,
+			vat_period: '202601',
 			lines: [
 				{
 					account: 'euro',
@@ -297,6 +299,7 @@ describe('to and from the API', () => {
 		expect(toNewVoucher(made, context).voucher).toEqual({
 			date: '2026-02-15',
 			text: 'Växling',
+			vat_period: '202601',
 			series: 'B',
 			lines: [
 				{ account: 'euro', amount: '1150.00', foreign_amount: '100.00' },
