@@ -26,6 +26,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <iostream>
 #include <map>
@@ -2925,7 +2926,353 @@ TEST_P (ChartTest, the_charts_of_bas_2026_are_read)
     }
 }
 
+/* --- VAT -------------------------------------------------------------- */
+
+/* A company with the accounts that VAT needs, in their boxes. */
+class VatTest : public CoreTest
+{
+protected:
+    void SetUp () override
+    {
+        ASSERT_NO_FATAL_FAILURE (CoreTest::SetUp ());
+        for (const auto& [number, type, box] :
+             std::vector<std::array<std::string, 3>> {
+                 {"1930", "bank", ""}, {"2099", "equity", ""},
+                 {"2611", "liability", "10"}, {"2614", "liability", "30"},
+                 {"2618", "liability", ""}, {"2641", "liability", "48"},
+                 {"2645", "liability", "48"}, {"2650", "liability", ""},
+                 {"2659", "liability", ""}, {"3001", "income", "05"},
+                 {"3740", "expense", ""}, {"4535", "expense", "21"},
+                 {"5010", "expense", ""}})
+        {
+            NewAccount account {number, "Konto " + number, type};
+            account.vat_box = box;
+            auto made {m_company->create_account (account)};
+            ASSERT_TRUE (made.has_value ()) << number << code (made);
+            m_accounts[number] = made->id;
+        }
+    }
+    bool with_accounts () const override { return false; }
+
+    using Lines = std::vector<std::pair<std::string, std::string>>;
+    NewVoucher made_of (const std::string& date, const Lines& lines)
+    {
+        NewVoucher voucher {date, "Verifikation " + date, "", {}};
+        for (const auto& [number, amount] : lines)
+            voucher.lines.push_back ({m_accounts[number], amount, "", "", "", ""});
+        return voucher;
+    }
+    Voucher enter_lines (const std::string& date, const Lines& lines)
+    {
+        auto made {m_company->create_voucher (made_of (date, lines))};
+        EXPECT_TRUE (made.has_value ()) << date << " " << code (made);
+        return made ? *made : Voucher {};
+    }
+
+    Result<CompanyInfo> choose (const CompanyChange& change)
+    {
+        return m_company->update_company (change, m_company->info ()->etag);
+    }
+    void report_by (const std::string& period, const std::string& start)
+    {
+        CompanyChange change;
+        change.vat_period = period;
+        change.vat_start = start;
+        auto changed {choose (change)};
+        ASSERT_TRUE (changed.has_value ()) << code (changed);
+    }
+
+    /* The first quarter of 2025: a sale, some of it taken back, a purchase
+     * and a service from another EU country. */
+    void enter_a_quarter ()
+    {
+        enter_lines ("2025-01-15", {{"1930", "1250.50"}, {"3001", "-1000.40"},
+                                    {"2611", "-250.10"}});
+        enter_lines ("2025-02-01", {{"3001", "100.00"}, {"2611", "25.00"},
+                                    {"1930", "-125.00"}});
+        enter_lines ("2025-02-10", {{"5010", "400.60"}, {"2641", "100.15"},
+                                    {"1930", "-500.75"}});
+        enter_lines ("2025-03-31", {{"4535", "200.00"}, {"1930", "-200.00"},
+                                    {"2614", "-50.00"}, {"2645", "50.00"}});
+    }
+
+    /* What is declared, as "05=900 10=225", without what is nothing. */
+    static std::string declared (const VatReport& report)
+    {
+        std::string result;
+        for (const auto& box : report.boxes)
+            if (box.declared != 0)
+                result += (result.empty () ? "" : " ") + box.number + "=" +
+                    std::to_string (box.declared);
+        return result;
+    }
+    static std::string remarks (const VatReport& report)
+    {
+        std::string result;
+        for (const auto& remark : report.remarks)
+        {
+            EXPECT_NE (remark.text, "") << remark.code;
+            result += (result.empty () ? "" : " ") + remark.code;
+        }
+        return result;
+    }
+    static const VatBox& box (const VatReport& report, const std::string& number)
+    {
+        static const VatBox none {};
+        for (const auto& one : report.boxes)
+            if (one.number == number)
+                return one;
+        ADD_FAILURE () << "no box " << number;
+        return none;
+    }
+};
+
+TEST_P (VatTest, the_company_chooses_how_it_reports_vat)
+{
+    auto info {*m_company->info ()};
+    EXPECT_EQ (info.vat.period, "");
+    EXPECT_TRUE (m_company->vat_periods ()->empty ());
+    EXPECT_EQ (code (m_company->vat_report ("202503")), "vat.period-not-found");
+
+    auto refused {[this] (auto&& set)
+                  {
+                      CompanyChange change;
+                      set (change);
+                      auto result {choose (change)};
+                      return result ? "" : result.error ().code + " " +
+                          result.error ().field;
+                  }};
+    EXPECT_EQ (refused ([] (auto& c) { c.vat_period = "week"; }),
+               "company.vat-period-unknown vat_period");
+    for (auto start : {"2025-01-15", "2025-13-01", "", "nu"})
+        EXPECT_EQ (refused ([&] (auto& c) { c.vat_start = start; }),
+                   "company.vat-start-invalid vat_start") << start;
+    EXPECT_EQ (refused ([] (auto& c) { c.vat_settlement_account = "x"; }),
+               "account.not-found vat_settlement_account");
+    EXPECT_EQ (refused ([&] (auto& c)
+                        { c.vat_settlement_account = m_accounts["3001"]; }),
+               "company.vat-account-invalid vat_settlement_account");
+    EXPECT_EQ (refused ([&] (auto& c)
+                        { c.vat_settlement_account = m_accounts["2611"]; }),
+               "company.vat-account-invalid vat_settlement_account");
+    EXPECT_EQ (refused ([&] (auto& c)
+                        {
+                            c.vat_settlement_account = m_accounts["2659"];
+                            c.vat_rounding_account = m_accounts["2659"];
+                        }),
+               "company.vat-account-invalid vat_rounding_account");
+    EXPECT_EQ (m_company->info ()->etag, info.etag);
+
+    /* Without a start: the fiscal year that it is today. */
+    CompanyChange change;
+    change.vat_period = "month";
+    auto changed {choose (change)};
+    ASSERT_TRUE (changed.has_value ()) << code (changed);
+    EXPECT_EQ (changed->vat.start.substr (4), "-01-01");
+    EXPECT_NE (changed->etag, info.etag);
+    auto periods {*m_company->vat_periods ()};
+    ASSERT_FALSE (periods.empty ());
+    EXPECT_FALSE (periods.back ().ended);
+
+    /* Quarters, of which the first is cut off by the start. */
+    ASSERT_NO_FATAL_FAILURE (report_by ("quarter", "2025-02-01"));
+    periods = *m_company->vat_periods ();
+    ASSERT_GE (periods.size (), 4u);
+    EXPECT_EQ (periods[0].key, "202503");
+    EXPECT_EQ (periods[0].start, "2025-02-01");
+    EXPECT_EQ (periods[0].end, "2025-03-31");
+    EXPECT_EQ (periods[0].due, "2025-05-12");
+    EXPECT_TRUE (periods[0].ended);
+    EXPECT_EQ (periods[1].start, "2025-04-01");
+    EXPECT_EQ (periods[1].due, "2025-08-17");
+
+    change = {};
+    change.vat_period = "month";
+    change.vat_above_40_million = true;
+    ASSERT_TRUE (choose (change).has_value ());
+    periods = *m_company->vat_periods ();
+    EXPECT_EQ (periods[0].key, "202502");
+    EXPECT_EQ (periods[0].due, "2025-03-26");
+
+    /* The fiscal year, whatever months it has. */
+    ASSERT_NO_FATAL_FAILURE (report_by ("year", "2025-01-01"));
+    ASSERT_TRUE (m_company->define_fiscal_year ("2025-01-01", "2025-08-31"));
+    periods = *m_company->vat_periods ();
+    EXPECT_EQ (periods[0].key, "202508");
+    EXPECT_EQ (periods[0].due, "");
+    EXPECT_EQ (periods[1].start, "2025-09-01");
+
+    ASSERT_NO_FATAL_FAILURE (reopen ());
+    EXPECT_EQ (m_company->info ()->vat.period, "year");
+    EXPECT_EQ (m_company->info ()->vat.start, "2025-01-01");
+    EXPECT_TRUE (m_company->info ()->vat.above_40_million);
+    change = {};
+    change.vat_period = "none";
+    ASSERT_TRUE (choose (change).has_value ());
+    EXPECT_TRUE (m_company->vat_periods ()->empty ());
+}
+
+TEST_P (VatTest, the_report_sums_the_boxes_and_drops_the_ore)
+{
+    ASSERT_NO_FATAL_FAILURE (report_by ("quarter", "2025-01-01"));
+    enter_a_quarter ();
+    enter_lines ("2025-04-01", {{"1930", "125.00"}, {"3001", "-100.00"},
+                                {"2611", "-25.00"}});
+
+    /* Nothing is posted yet, and the report says so. */
+    auto report {*m_company->vat_report ("202503")};
+    EXPECT_EQ (declared (report), "");
+    EXPECT_EQ (remarks (report), "preliminary");
+    EXPECT_EQ (report.remarks[0].count, 4);
+    EXPECT_FALSE (report.remarks[0].stops);
+
+    report = *m_company->vat_report ("202503", false);
+    EXPECT_EQ (declared (report), "05=900 10=225 21=200 30=50 48=150 49=125");
+    EXPECT_EQ (report.boxes.size (), 29u);
+    EXPECT_EQ (box (report, "05").amount, "900.40");
+    EXPECT_EQ (box (report, "10").amount, "225.10");
+    EXPECT_EQ (box (report, "48").amount, "150.15");
+    /* What is to be paid follows from what is declared. */
+    EXPECT_EQ (box (report, "49").amount, "124.95");
+    ASSERT_EQ (box (report, "48").accounts.size (), 2u);
+    EXPECT_EQ (box (report, "48").accounts[0].number, "2641");
+    EXPECT_EQ (box (report, "48").accounts[0].amount, "100.15");
+    EXPECT_EQ (box (report, "48").accounts[1].amount, "50.00");
+    EXPECT_EQ (box (report, "10").title, test_language == std::string {"en"}
+               ? "Output VAT 25%" : "Utgående moms 25 %");
+
+    ASSERT_TRUE (lock ("2025-03-31").has_value ());
+    report = *m_company->vat_report ("202503");
+    EXPECT_EQ (declared (report), "05=900 10=225 21=200 30=50 48=150 49=125");
+    EXPECT_EQ (remarks (report), "");
+    EXPECT_EQ (declared (*m_company->vat_report ("202506")), "");
+    EXPECT_EQ (declared (*m_company->vat_report ("202506", false)),
+               "05=100 10=25 49=25");
+}
+
+TEST_P (VatTest, a_negative_amount_is_declared_as_one)
+{
+    ASSERT_NO_FATAL_FAILURE (report_by ("month", "2025-01-01"));
+    enter_lines ("2025-01-10", {{"3001", "1000.90"}, {"2611", "250.90"},
+                                {"1930", "-1251.80"}});
+    enter_lines ("2025-01-11", {{"2641", "-10.99"}, {"5010", "-43.96"},
+                                {"1930", "54.95"}});
+    auto report {*m_company->vat_report ("202501", false)};
+    EXPECT_EQ (declared (report), "05=-1000 10=-250 48=-10 49=-240");
+    EXPECT_EQ (box (report, "49").amount, "-239.91");
+}
+
+/* A voucher that moves the VAT to the settlement account is no part of the
+ * return, whoever made it. */
+TEST_P (VatTest, transfers_of_vat_are_left_out)
+{
+    ASSERT_NO_FATAL_FAILURE (report_by ("quarter", "2025-01-01"));
+    enter_a_quarter ();
+    const std::string expected {"05=900 10=225 21=200 30=50 48=150 49=125"};
+    auto transfer {enter_lines (
+        "2025-03-31", {{"2611", "225.10"}, {"2614", "50.00"}, {"2641", "-100.15"},
+                       {"2645", "-50.00"}, {"2650", "-125.00"},
+                       {"3740", "0.05"}})};
+    auto report {*m_company->vat_report ("202503", false)};
+    EXPECT_EQ (declared (report), expected);
+    ASSERT_EQ (report.transfers.size (), 1u);
+    EXPECT_EQ (report.transfers[0].id, transfer.id);
+    EXPECT_FALSE (report.transfers[0].posted);
+    /* It is still on the accounts. */
+    auto balance {*m_company->trial_balance ("2025-01-01", "2025-03-31")};
+    for (const auto& row : balance.rows)
+    {
+        auto expected {row.number == "2611" ? "0.00"
+                       : row.number == "2650" ? "-125.00" : row.closing};
+        EXPECT_EQ (row.closing, expected) << row.number;
+    }
+
+    /* VAT that is paid, or that has something else with it, is not one. */
+    enter_lines ("2025-03-31", {{"2650", "125.00"}, {"1930", "-125.00"}});
+    enter_lines ("2025-03-31", {{"2641", "10.00"}, {"2650", "-9.00"},
+                                {"5010", "-1.00"}});
+    report = *m_company->vat_report ("202503", false);
+    EXPECT_EQ (report.transfers.size (), 1u);
+    EXPECT_EQ (box (report, "48").amount, "160.15");
+
+    /* One to an account of the company's own is one when that account is
+     * chosen, and not before. */
+    enter_lines ("2025-02-28", {{"2611", "1.00"}, {"2659", "-1.00"}});
+    report = *m_company->vat_report ("202503", false);
+    EXPECT_EQ (report.transfers.size (), 1u);
+    EXPECT_EQ (box (report, "10").amount, "224.10");
+    CompanyChange change;
+    change.vat_settlement_account = m_accounts["2659"];
+    ASSERT_TRUE (choose (change).has_value ());
+    report = *m_company->vat_report ("202503", false);
+    EXPECT_EQ (report.transfers.size (), 2u);
+    EXPECT_EQ (box (report, "10").amount, "225.10");
+
+    /* And what an account is, is looked at again when it changes. */
+    AccountChange no_box;
+    no_box.vat_box = "";
+    auto account {*m_company->account (m_accounts["2611"])};
+    ASSERT_TRUE (m_company->update_account (account.id, no_box, account.etag));
+    report = *m_company->vat_report ("202503", false);
+    EXPECT_TRUE (report.transfers.empty ());
+    EXPECT_EQ (box (report, "10").amount, "0.00");
+}
+
+TEST_P (VatTest, a_voucher_is_counted_in_the_period_it_belongs_to)
+{
+    ASSERT_NO_FATAL_FAILURE (report_by ("quarter", "2025-01-01"));
+    enter_a_quarter ();
+    auto late {enter_lines ("2025-05-05", {{"1930", "500.00"},
+                                           {"3001", "-400.00"},
+                                           {"2611", "-100.00"}})};
+    EXPECT_EQ (declared (*m_company->vat_report ("202506", false)),
+               "05=400 10=100 49=100");
+    auto book {qof_session_get_book (gnc_get_current_session ())};
+    GncGUID guid;
+    ASSERT_TRUE (string_to_guid (late.id.c_str (), &guid));
+    ASSERT_TRUE (gnc_se_trans_set_vat_period (xaccTransLookup (&guid, book),
+                                              "202503"));
+    auto report {*m_company->vat_report ("202503", false)};
+    EXPECT_EQ (declared (report), "05=1300 10=325 21=200 30=50 48=150 49=225");
+    ASSERT_EQ (report.moved.size (), 1u);
+    EXPECT_EQ (report.moved[0].id, late.id);
+    EXPECT_EQ (report.moved[0].date, "2025-05-05");
+    EXPECT_EQ (declared (*m_company->vat_report ("202506", false)), "");
+    EXPECT_TRUE (m_company->vat_report ("202506", false)->moved.empty ());
+}
+
+TEST_P (VatTest, the_report_says_what_to_look_at)
+{
+    ASSERT_NO_FATAL_FAILURE (report_by ("month", "2025-01-01"));
+    for (const auto& [number, type] :
+         {std::pair {"2621", "liability"}, {"3004", "income"}, {"3960", "income"}})
+    {
+        auto made {m_company->create_account ({number, number, type})};
+        ASSERT_TRUE (made.has_value ());
+        m_accounts[number] = made->id;
+    }
+    /* Deferred VAT and a gain on currency are not sales or VAT to report. */
+    enter_lines ("2025-01-10", {{"1930", "112.00"}, {"3004", "-100.00"},
+                                {"2621", "-12.00"}});
+    enter_lines ("2025-01-11", {{"1930", "15.00"}, {"3960", "-10.00"},
+                                {"2618", "-5.00"}});
+    auto report {*m_company->vat_report ("202501", false)};
+    EXPECT_EQ (remarks (report), "tax-without-box sales-without-box preliminary");
+    ASSERT_EQ (report.remarks[0].accounts.size (), 1u);
+    EXPECT_EQ (report.remarks[0].accounts[0].number, "2621");
+    EXPECT_EQ (report.remarks[0].accounts[0].amount, "-12.00");
+    ASSERT_EQ (report.remarks[1].accounts.size (), 1u);
+    EXPECT_EQ (report.remarks[1].accounts[0].number, "3004");
+
+    /* Sales without VAT: Skatteverket would not let it be signed. */
+    enter_lines ("2025-02-10", {{"1930", "100.00"}, {"3001", "-100.00"}});
+    report = *m_company->vat_report ("202502", false);
+    EXPECT_EQ (remarks (report), "FK001 preliminary");
+    EXPECT_TRUE (report.remarks[0].stops);
+}
+
 INSTANTIATE_TEST_SUITE_P (Storage, ChartTest, ::testing::ValuesIn (storages ()));
+INSTANTIATE_TEST_SUITE_P (Storage, VatTest, ::testing::ValuesIn (storages ()));
 
 static std::vector<const char*>
 storages ()

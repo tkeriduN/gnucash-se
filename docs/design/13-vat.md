@@ -84,6 +84,24 @@ the same. Box 49 is worked out from the amounts to declare: 10–12, 30–32 and
 The report takes its sums from the registers of design 07 section 9, where these two are kinds of their own
 beside "posted" and "carries the year's result".
 
+### 4.1 As built (`feat/vat-report`)
+
+- `se/core/vat.*` has the rules: boxes, periods, due dates, dropping the öre, Skatteverket's checks and the
+  file. It knows nothing of the engine or of a company, and is tested by itself with the examples on
+  Skatteverket's page (`test-gcse-vat`).
+- The SE module has the two marks on a voucher, `se-vat-transfer` and `se-vat-period`, each with a period as
+  its value ("202603"). They are set while the voucher is preliminary. Once it is posted the guard protects
+  them, and the checksum of the voucher covers them; it does so only where they are set, so that the checksums
+  of all other vouchers are what they were. A correcting entry of a transfer is marked as one too.
+- The registers have two kinds more, and a set with the vouchers of those kinds. What an account is to a
+  transfer (VAT, settlement, rounding) is looked up once. When a box, the number of an account or a chosen
+  account changes that, the registers are built anew.
+- The settings are part of the company's details (`CompanyInfo::vat`): period, start, whether the taxable
+  amount is above 40 million, and the two accounts. If a period is chosen without a start, it is the first
+  month of the fiscal year that it is today.
+- Remarks of our own are `tax-without-box` (accounts 261–264 except the deferred ones, whose fourth digit is
+  8), `sales-without-box` (income accounts in class 3 except 37, 38, 396 and 397) and `preliminary`.
+
 ## 5. Checks
 
 Skatteverket checks a return in two ways (service description of the VAT return API, section 4.1.1.5). The

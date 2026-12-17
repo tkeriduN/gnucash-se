@@ -1016,6 +1016,11 @@ export const sv = {
 		'company.name-missing': 'Företaget behöver ett namn.',
 		'company.currency-missing': 'Företaget behöver en valuta.',
 		'company.deferral-unknown': 'Anståndsregeln finns inte.',
+		'company.vat-period-unknown':
+			'Momsen redovisas per månad, kvartal eller räkenskapsår, eller inte alls.',
+		'company.vat-start-invalid': 'Momsen redovisas från den första dagen i en månad.',
+		'company.vat-account-invalid':
+			'Kontot går inte att använda här: det är en rubrik, förs i en annan valuta, hör själv till en momsruta eller är inget balanskonto.',
 		'company.language-unknown': 'Språket finns inte.',
 		'company.language-mismatch': 'Servern kör ett annat språk än företagets.',
 		'company.not-gnucash-se': 'Boken är inte en GnuCash SE-bok.',
@@ -1032,6 +1037,7 @@ export const sv = {
 		'account.reporting-code-invalid':
 			'En redovisningskod består av bokstäver och siffror, med ett mellanslag mellan två koder.',
 		'vat.nothing-chosen': 'Inget konto är valt.',
+		'vat.period-not-found': 'Momsen redovisas inte för den perioden här.',
 		'report-layout.unknown': 'Rapportuppställningen finns inte.',
 		'report-layout.invalid': 'Rapportuppställningen går inte att använda.',
 		'report-layout.missing': 'Servern saknar rapportuppställningar.',

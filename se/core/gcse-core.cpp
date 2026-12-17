@@ -45,6 +45,7 @@
 #include <set>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace gcse
@@ -807,7 +808,12 @@ enum : uint8_t
 {
     KIND_POSTED = 1,   /* Posted; else preliminary. */
     KIND_TRANSFER = 2, /* Carries a year's result to equity. */
+    KIND_VAT_TRANSFER = 4, /* Moves VAT to the settlement account. */
+    KIND_VAT_MOVED = 8, /* Belongs to another VAT period than its date. */
 };
+
+/* Those that the VAT report does not count by their date. */
+constexpr uint8_t KINDS_OF_VAT {KIND_VAT_TRANSFER | KIND_VAT_MOVED};
 
 /* What an account has at one moment from transactions of one kind, in
  * the smallest unit of the company's currency. */
@@ -857,6 +863,9 @@ struct Registers
     /* The list of vouchers, in its two orders. */
     std::vector<Place> by_date;
     std::vector<Place> by_entry;
+    /* Those of KINDS_OF_VAT: there are few, and the VAT report looks at
+     * each of them. */
+    std::unordered_set<GncGUID, GuidHash, GuidEqual> vat_vouchers;
     /* Vouchers whose moment is not the one their date gives. While there
      * are none, the vouchers of a span of dates are next to each other
      * in the order by date. */
@@ -950,6 +959,13 @@ struct Registers
             else if (!what.voided)
                 add_to_bucket (line.slot, what.posted, what.kind, line.value,
                                direction);
+        }
+        if (what.voucher && (what.kind & KINDS_OF_VAT))
+        {
+            if (direction > 0)
+                vat_vouchers.insert (guid);
+            else
+                vat_vouchers.erase (guid);
         }
         if (!what.voucher || !with_place)
             return;
@@ -1614,6 +1630,7 @@ struct Company::Impl
                 xaccAccountCommitEdit (account);
                 made[one.from] = account;
             }
+            forget_vat_roles (false);
             gnc_se_book_set_setting (book, "chart-template", source.id);
             if (!source.report_layout.empty ())
                 gnc_se_book_set_setting (book, "report-layout",
@@ -1781,8 +1798,209 @@ struct Company::Impl
                        gnc_time64_get_day_start_gdate (&year.start)};
     }
 
+    /* --- What VAT there is in a transaction --------------------------- */
+
+    /* What an account is to a voucher that moves VAT to the settlement
+     * account. */
+    enum class VatRole : uint8_t { NONE, TAX, SETTLEMENT, ROUNDING };
+    using VatRoles = std::unordered_map<const ::Account*, VatRole>;
+    /* Those that the registers were filed by. */
+    mutable VatRoles vat_roles;
+
+    /* The account for the VAT to pay, or for what the dropping of the öre
+     * leaves: the one that was chosen, or the one with the number that BAS
+     * has for it. */
+    ::Account* vat_account (const char* setting, const char* number) const
+    {
+        if (auto chosen {gnc_se_book_get_setting (book, setting)};
+            !chosen.empty ())
+            if (auto account {find_account (chosen)})
+                return account;
+        return gnc_account_lookup_by_code (root (), number);
+    }
+    ::Account* settlement_account () const
+    {
+        return vat_account ("vat-settlement", "2650");
+    }
+    ::Account* rounding_account () const
+    {
+        return vat_account ("vat-rounding", "3740");
+    }
+
+    VatRole vat_role (const ::Account* account) const
+    {
+        auto box {gnc_se_account_get_vat_box (account)};
+        if (vat::is_tax_box (box))
+            return VatRole::TAX;
+        auto number {text (xaccAccountGetCode (account))};
+        if (number == "2650" || number == "1650" ||
+            account == settlement_account ())
+            return VatRole::SETTLEMENT;
+        if (number == "3740" || account == rounding_account ())
+            return VatRole::ROUNDING;
+        return VatRole::NONE;
+    }
+
+    VatSettings vat_settings () const
+    {
+        return {gnc_se_book_get_setting (book, "vat-period"),
+                gnc_se_book_get_setting (book, "vat-start"),
+                gnc_se_book_get_setting (book, "vat-large") == "1",
+                gnc_se_book_get_setting (book, "vat-settlement"),
+                gnc_se_book_get_setting (book, "vat-rounding")};
+    }
+
+    /* The settings for VAT as they will be after a change, checked. */
+    Result<VatSettings> check_vat (const CompanyChange& change) const
+    {
+        auto result {vat_settings ()};
+        if (change.vat_period)
+        {
+            result.period = *change.vat_period;
+            static const std::set<std::string> known {"none", "month", "quarter",
+                                                      "year"};
+            if (!known.contains (result.period))
+                return refuse ("company.vat-period-unknown",
+                               "VAT is reported by \"month\", \"quarter\" or "
+                               "\"year\", or it is \"none\".", "vat_period");
+        }
+        if (change.vat_start)
+        {
+            auto start {vat::parse_date (*change.vat_start)};
+            if (!start || start->day () != std::chrono::day {1})
+                return refuse ("company.vat-start-invalid",
+                               "VAT is reported from the first day of a month.",
+                               "vat_start");
+            result.start = *change.vat_start;
+        }
+        else if (result.start.empty () && change.vat_period &&
+                 result.period != "none")
+        {
+            GDate today;
+            gnc_gdate_set_today (&today);
+            auto year {gnc_se_book_get_fiscal_year (book, today)};
+            result.start = vat::format_date (
+                vat::month_of (vat_date (year.start)).start);
+        }
+        if (change.vat_above_40_million)
+            result.above_40_million = *change.vat_above_40_million;
+        auto account {[&] (const std::optional<std::string>& wanted,
+                           std::string& into, bool of_balance,
+                           const char* field) -> Result<void>
+                      {
+                          if (!wanted)
+                              return {};
+                          into = *wanted;
+                          if (into.empty ())
+                              return {};
+                          auto found {find_account (into)};
+                          if (!found)
+                              return refuse ("account.not-found",
+                                             "There is no such account.", field);
+                          if (xaccAccountGetPlaceholder (found) ||
+                              !gnc_commodity_equal (
+                                  xaccAccountGetCommodity (found), currency) ||
+                              !gnc_se_account_get_vat_box (found).empty () ||
+                              (of_balance &&
+                               is_result_type (xaccAccountGetType (found))))
+                              return refuse (
+                                  "company.vat-account-invalid",
+                                  "The account is a heading, in another currency, "
+                                  "belongs to a box of the VAT return itself, or "
+                                  "is not on the balance sheet.", field);
+                          into = id_of (xaccAccountGetGUID (found));
+                          return {};
+                      }};
+        if (auto right {account (change.vat_settlement_account,
+                                 result.settlement_account, true,
+                                 "vat_settlement_account")}; !right)
+            return std::unexpected (right.error ());
+        if (auto right {account (change.vat_rounding_account,
+                                 result.rounding_account, false,
+                                 "vat_rounding_account")}; !right)
+            return std::unexpected (right.error ());
+        if (!result.rounding_account.empty () &&
+            result.rounding_account == result.settlement_account)
+            return refuse ("company.vat-account-invalid",
+                           "The VAT and the rounding go to different accounts.",
+                           "vat_rounding_account");
+        return result;
+    }
+
+    void set_vat (const VatSettings& settings)
+    {
+        auto was {vat_settings ()};
+        auto set {[this] (const char* name, const std::string& before,
+                          const std::string& now)
+                  {
+                      if (before != now)
+                          gnc_se_book_set_setting (book, name, now);
+                  }};
+        set ("vat-period", was.period, settings.period);
+        set ("vat-start", was.start, settings.start);
+        set ("vat-large", was.above_40_million ? "1" : "",
+             settings.above_40_million ? "1" : "");
+        set ("vat-settlement", was.settlement_account,
+             settings.settlement_account);
+        set ("vat-rounding", was.rounding_account, settings.rounding_account);
+        if (was.settlement_account != settings.settlement_account ||
+            was.rounding_account != settings.rounding_account)
+            forget_vat_roles (true);
+    }
+
+    /* An account came or went, or is something else to the VAT than it
+     * was. @a refile: which transactions move VAT may have changed. */
+    void forget_vat_roles (bool refile)
+    {
+        vat_roles.clear ();
+        if (refile)
+            registers.built = false;
+    }
+
+    /* Whether a transaction does nothing but move VAT to the settlement
+     * account, by its lines: one made by hand, or in another program.
+     * @a roles holds what has been worked out of the accounts so far. */
+    bool moves_vat (const Transaction* trans, VatRoles& roles) const
+    {
+        bool tax = false, settlement = false;
+        for (auto node = xaccTransGetSplitList (trans); node; node = node->next)
+        {
+            auto account {xaccSplitGetAccount (GNC_SPLIT (node->data))};
+            if (!account)
+                return false;
+            auto found {roles.find (account)};
+            if (found == roles.end ())
+                found = roles.emplace (account, vat_role (account)).first;
+            switch (found->second)
+            {
+            case VatRole::NONE: return false;
+            case VatRole::TAX: tax = true; break;
+            case VatRole::SETTLEMENT: settlement = true; break;
+            case VatRole::ROUNDING: break;
+            }
+        }
+        return tax && settlement;
+    }
+
+    /* The kinds that a transaction is of. */
+    uint8_t kind_of (const Transaction* trans, VatRoles& roles) const
+    {
+        uint8_t kind = 0;
+        if (gnc_se_trans_is_locked (trans))
+            kind |= KIND_POSTED;
+        if (gnc_se_trans_is_result_transfer (trans))
+            kind |= KIND_TRANSFER;
+        if (!gnc_se_trans_get_vat_transfer (trans).empty () ||
+            moves_vat (trans, roles))
+            kind |= KIND_VAT_TRANSFER;
+        else if (!gnc_se_trans_get_vat_period (trans).empty ())
+            kind |= KIND_VAT_MOVED;
+        return kind;
+    }
+
     /* What each account comes to over each of some spans of time, debit
-     * positive: one pass over the books for a whole report. */
+     * positive: one pass over the books for a whole report. Transactions of
+     * the kinds in @a skipped are left out. */
     struct Span
     {
         time64 start; /* The first moment; INT64_MIN for all time before. */
@@ -1794,9 +2012,10 @@ struct Company::Impl
         std::vector<gnc_numeric> sums; /* One for each span. */
     };
     std::vector<Summed> sum_splits (const std::vector<Span>& spans,
-                                    bool posted_only, bool skip_transfers) const
+                                    bool posted_only, uint8_t skipped) const
     {
         std::vector<Summed> result;
+        VatRoles roles; /* Not those of the registers. */
         auto list {gnc_account_get_descendants_sorted (root ())};
         for (auto node = list; node; node = node->next)
         {
@@ -1808,7 +2027,7 @@ struct Company::Impl
                 auto trans {xaccSplitGetParent (split)};
                 if (!trans || xaccTransGetVoidStatus (trans) ||
                     (posted_only && !gnc_se_trans_is_locked (trans)) ||
-                    (skip_transfers && gnc_se_trans_is_result_transfer (trans)))
+                    (skipped && (kind_of (trans, roles) & skipped)))
                     continue;
                 auto posted {xaccTransRetDatePosted (trans)};
                 auto value {xaccSplitGetValue (split)};
@@ -1914,7 +2133,8 @@ struct Company::Impl
         /* The accounts of the report, those that have anything in a
          * column; the other report's accounts make up the result that
          * the balance report shows. */
-        auto all {sums_of_spans (spans, query.posted_only, !balance)};
+        auto all {sums_of_spans (spans, query.posted_only,
+                                 balance ? 0 : KIND_TRANSFER)};
         std::vector<const Summed*> accounts;
         Sums carried {nothing}; /* Income and expenses, in the balance report. */
         Sums everything {nothing};
@@ -2097,6 +2317,276 @@ struct Company::Impl
         return result;
     }
 
+    /* --- The VAT report ----------------------------------------------- */
+
+    static vat::Date vat_date (const GDate& date)
+    {
+        return std::chrono::year {g_date_get_year (&date)} /
+            static_cast<unsigned> (g_date_get_month (&date)) /
+            static_cast<unsigned> (g_date_get_day (&date));
+    }
+    static GDate g_date (const vat::Date& date)
+    {
+        GDate result;
+        g_date_set_dmy (&result,
+                        static_cast<GDateDay> (static_cast<unsigned> (date.day ())),
+                        static_cast<GDateMonth> (
+                            static_cast<unsigned> (date.month ())),
+                        static_cast<GDateYear> (static_cast<int> (date.year ())));
+        return result;
+    }
+
+    /* The periods that there are, the first one first. */
+    std::vector<vat::Period> periods_of_vat () const
+    {
+        std::vector<vat::Period> result;
+        auto settings {vat_settings ()};
+        auto day {vat::parse_date (settings.start)};
+        if (!day || settings.period.empty () || settings.period == "none")
+            return result;
+        GDate now;
+        gnc_gdate_set_today (&now);
+        auto today {vat_date (now)};
+        while (*day <= today)
+        {
+            vat::Period period;
+            if (settings.period == "month")
+                period = vat::month_of (*day);
+            else if (settings.period == "quarter")
+                period = vat::quarter_of (*day);
+            else
+                period.end = vat_date (
+                    gnc_se_book_get_fiscal_year (book, g_date (*day)).end);
+            /* VAT may be reported from here from the middle of one. */
+            period.start = *day;
+            day = vat::day_after (period.end);
+            result.push_back (period);
+        }
+        return result;
+    }
+
+    VatPeriod to_vat_period (const vat::Period& period) const
+    {
+        auto settings {vat_settings ()};
+        auto due {vat::due_date (settings.period, period.end,
+                                 settings.above_40_million)};
+        GDate today;
+        gnc_gdate_set_today (&today);
+        return {period.key (), vat::format_date (period.start),
+                vat::format_date (period.end), due ? vat::format_date (*due) : "",
+                period.end < vat_date (today)};
+    }
+
+    /* The vouchers that the VAT report does not count by their date, in the
+     * order of the list of vouchers. */
+    std::vector<Transaction*> vat_vouchers () const
+    {
+        std::vector<Transaction*> found;
+        bool ready {registers_ready ()};
+        if (ready)
+            for (const auto& guid : registers.vat_vouchers)
+                if (auto trans {xaccTransLookup (&guid, book)})
+                    found.push_back (trans);
+        auto order {[this] (std::vector<Transaction*>& list)
+                    {
+                        std::sort (list.begin (), list.end (),
+                                   [this] (const Transaction* a,
+                                           const Transaction* b)
+                                   {
+                                       return key_of (a, false) < key_of (b, false);
+                                   });
+                    }};
+        order (found);
+        if (ready && !checking)
+            return found;
+        VatRoles roles;
+        std::vector<Transaction*> worked_out;
+        for (auto trans : all_vouchers ())
+            if (kind_of (trans, roles) & KINDS_OF_VAT)
+                worked_out.push_back (trans);
+        order (worked_out);
+        if (ready && found != worked_out)
+            registers_differ ("The vouchers that the VAT report leaves out");
+        return worked_out;
+    }
+
+    /* What each account comes to in the return for a period, debit
+     * positive, in the order of the chart; and the vouchers that are
+     * counted, or left out, whatever their date. */
+    struct VatSums
+    {
+        std::vector<std::pair<::Account*, gnc_numeric>> accounts;
+        std::vector<Transaction*> transfers;
+        std::vector<Transaction*> moved;
+    };
+    VatSums vat_sums (const vat::Period& period, bool posted_only) const
+    {
+        VatSums result;
+        auto first {g_date (period.start)}, last {g_date (period.end)};
+        Span span {gnc_time64_get_day_start_gdate (&first),
+                   gnc_time64_get_day_end_gdate (&last)};
+        auto key {period.key ()};
+        std::unordered_map<const ::Account*, gnc_numeric> more;
+        VatRoles roles;
+        for (auto trans : vat_vouchers ())
+        {
+            if (posted_only && !gnc_se_trans_is_locked (trans))
+                continue;
+            auto posted {xaccTransRetDatePosted (trans)};
+            if (auto to {gnc_se_trans_get_vat_transfer (trans)}; !to.empty ())
+            {
+                if (to == key)
+                    result.transfers.push_back (trans);
+                continue;
+            }
+            if (moves_vat (trans, roles))
+            {
+                if (posted >= span.start && posted <= span.end)
+                    result.transfers.push_back (trans);
+                continue;
+            }
+            if (gnc_se_trans_get_vat_period (trans) != key)
+                continue;
+            result.moved.push_back (trans);
+            for (auto node = xaccTransGetSplitList (trans); node;
+                 node = node->next)
+            {
+                auto split {GNC_SPLIT (node->data)};
+                auto at {more.try_emplace (xaccSplitGetAccount (split),
+                                           gnc_numeric_zero ()).first};
+                at->second = gnc_numeric_add_fixed (at->second,
+                                                    xaccSplitGetValue (split));
+            }
+        }
+        for (const auto& summed :
+             sums_of_spans ({span}, posted_only, KINDS_OF_VAT))
+        {
+            auto sum {summed.sums[0]};
+            if (auto found {more.find (summed.account)}; found != more.end ())
+                sum = gnc_numeric_add_fixed (sum, found->second);
+            if (!gnc_numeric_zero_p (sum))
+                result.accounts.emplace_back (summed.account, sum);
+        }
+        return result;
+    }
+
+    VatAccount to_vat_account (const ::Account* account, gnc_numeric sum) const
+    {
+        return {id_of (xaccAccountGetGUID (account)),
+                text (xaccAccountGetCode (account)),
+                text (xaccAccountGetName (account)), amount (sum)};
+    }
+
+    VatVoucher to_vat_voucher (const Transaction* trans) const
+    {
+        return {id_of (xaccTransGetGUID (trans)), gnc_se_trans_get_voucher (trans),
+                format_date (xaccTransGetDatePostedGDate (trans)),
+                text (xaccTransGetDescription (trans)),
+                gnc_se_trans_is_locked (trans) != 0};
+    }
+
+    /* An amount in the currency's smallest unit. */
+    int64_t units (gnc_numeric value) const
+    {
+        return gnc_numeric_num (gnc_numeric_convert (value, fraction,
+                                                     GNC_HOW_RND_ROUND_HALF_UP));
+    }
+
+    VatReport vat_report (const vat::Period& period, bool posted_only) const
+    {
+        VatReport result {to_vat_period (period),
+                          text (gnc_commodity_get_mnemonic (currency)),
+                          posted_only, {}, {}, {}, {}};
+        auto language {gnc_se_book_get_setting (book, "language")};
+        auto sums {vat_sums (period, posted_only)};
+        for (auto trans : sums.transfers)
+            result.transfers.push_back (to_vat_voucher (trans));
+        for (auto trans : sums.moved)
+            result.moved.push_back (to_vat_voucher (trans));
+
+        std::map<std::string, std::vector<std::pair<::Account*, gnc_numeric>>,
+                 std::less<>> in_box;
+        VatRemark tax {"tax-without-box", false, "", {}, 0};
+        VatRemark sales {"sales-without-box", false, "", {}, 0};
+        for (const auto& [account, sum] : sums.accounts)
+        {
+            if (auto box {gnc_se_account_get_vat_box (account)}; !box.empty ())
+            {
+                in_box[box].emplace_back (account, sum);
+                continue;
+            }
+            auto number {text (xaccAccountGetCode (account))};
+            auto under {[&number] (std::initializer_list<const char*> groups)
+                        {
+                            return std::any_of (
+                                groups.begin (), groups.end (),
+                                [&number] (const char* group)
+                                { return number.starts_with (group); });
+                        }};
+            /* Deferred VAT (2618, 2628, 2638, 2648) is not due yet. */
+            bool deferred {number.size () >= 4 && number[3] == '8'};
+            if (under ({"261", "262", "263", "264"}) && !deferred)
+                tax.accounts.push_back (to_vat_account (account, sum));
+            else if (xaccAccountGetType (account) == ACCT_TYPE_INCOME &&
+                     under ({"3"}) && !under ({"37", "38", "396", "397"}))
+                sales.accounts.push_back (to_vat_account (account, sum));
+        }
+
+        vat::Amounts declared;
+        auto tax_to_pay {gnc_numeric_zero ()};
+        for (const auto& box : vat::boxes ())
+        {
+            VatBox shown {std::string {box.number}, std::string {box.section},
+                          std::string {language == "en" ? box.title_en
+                                                        : box.title_sv},
+                          "", 0, {}};
+            auto sum {gnc_numeric_zero ()};
+            if (auto found {in_box.find (box.number)}; found != in_box.end ())
+                for (const auto& [account, debit] : found->second)
+                {
+                    auto value {box.debit ? debit : gnc_numeric_neg (debit)};
+                    sum = gnc_numeric_add_fixed (sum, value);
+                    shown.accounts.push_back (to_vat_account (account, value));
+                }
+            if (vat::is_tax_box (box.number))
+                tax_to_pay = box.debit ? gnc_numeric_sub_fixed (tax_to_pay, sum)
+                                       : gnc_numeric_add_fixed (tax_to_pay, sum);
+            if (box.number == "49")
+            {
+                shown.amount = amount (tax_to_pay);
+                shown.declared = vat::to_pay (declared);
+            }
+            else
+            {
+                shown.amount = amount (sum);
+                shown.declared = vat::whole (units (sum), fraction);
+                if (shown.declared != 0)
+                    declared[shown.number] = shown.declared;
+            }
+            result.boxes.push_back (std::move (shown));
+        }
+
+        auto remark {[&] (VatRemark what)
+                     {
+                         what.text = vat::remark_text (what.code, language);
+                         result.remarks.push_back (std::move (what));
+                     }};
+        for (const auto& finding : vat::check (declared))
+            remark ({finding.id, finding.stops, "", {}, 0});
+        if (!tax.accounts.empty ())
+            remark (std::move (tax));
+        if (!sales.accounts.empty ())
+            remark (std::move (sales));
+        Selection unposted;
+        unposted.from = g_date (period.start);
+        unposted.to = g_date (period.end);
+        unposted.posted = false;
+        unposted.limit = std::numeric_limits<size_t>::max ();
+        if (auto count {select (unposted).items.size ()}; count > 0)
+            remark ({"preliminary", false, "", {}, static_cast<int> (count)});
+        return result;
+    }
+
     /* --- The registers ------------------------------------------------ */
 
     uint32_t slot_for (const ::Account* account) const
@@ -2117,9 +2607,7 @@ struct Company::Impl
         Filed result;
         result.posted = xaccTransRetDatePosted (trans);
         result.seq = gnc_se_trans_get_seq (trans);
-        result.kind = static_cast<uint8_t> (
-            (gnc_se_trans_is_locked (trans) ? KIND_POSTED : 0) |
-            (gnc_se_trans_is_result_transfer (trans) ? KIND_TRANSFER : 0));
+        result.kind = kind_of (trans, vat_roles);
         result.voucher = is_voucher (trans);
         result.voided = xaccTransGetVoidStatus (trans) != 0;
         result.plain_date =
@@ -2331,7 +2819,7 @@ struct Company::Impl
 
     std::optional<std::vector<Summed>>
     filed_sums_of_spans (const std::vector<Span>& spans, bool posted_only,
-                         bool skip_transfers) const
+                         uint8_t skipped) const
     {
         if (!registers.sums_usable ())
             return std::nullopt;
@@ -2351,7 +2839,7 @@ struct Company::Impl
             for (const auto& bucket : slot->buckets)
             {
                 if ((posted_only && !(bucket.kind & KIND_POSTED)) ||
-                    (skip_transfers && (bucket.kind & KIND_TRANSFER)))
+                    (bucket.kind & skipped))
                     continue;
                 int64_t net = 0;
                 overflow |= __builtin_sub_overflow (bucket.debit, bucket.credit,
@@ -2379,14 +2867,14 @@ struct Company::Impl
     /* What each account comes to over each of some spans of time. */
     std::vector<Summed> sums_of_spans (const std::vector<Span>& spans,
                                        bool posted_only,
-                                       bool skip_transfers) const
+                                       uint8_t skipped) const
     {
         std::optional<std::vector<Summed>> kept;
         if (registers_ready ())
-            kept = filed_sums_of_spans (spans, posted_only, skip_transfers);
+            kept = filed_sums_of_spans (spans, posted_only, skipped);
         if (kept && !checking)
             return std::move (*kept);
-        auto worked_out {sum_splits (spans, posted_only, skip_transfers)};
+        auto worked_out {sum_splits (spans, posted_only, skipped)};
         if (kept)
         {
             bool same {kept->size () == worked_out.size ()};
@@ -2656,6 +3144,7 @@ struct Company::Impl
         if (broken)
             return reload ();
         qof_session_pop_error (session);
+        bool in_use {registers.built};
         gnc_se_set_actor (actor);
         if (!gnc_se_command_begin (book))
         {
@@ -2681,7 +3170,7 @@ struct Company::Impl
         }
         /* What the command saved is filed now, by the one who waited for
          * the command anyway. */
-        if (registers.built)
+        if (in_use)
             registers_ready ();
         return result;
     }
@@ -2916,12 +3405,16 @@ Company::info () const
         deferral_name (gnc_se_book_get_deferral (m->book)),
         "",
         gnc_se_book_get_setting (m->book, "report-layout"),
-        gnc_se_book_get_setting (m->book, "chart-template")};
+        gnc_se_book_get_setting (m->book, "chart-template"),
+        m->vat_settings ()};
     Digest digest;
     for (const auto& field : {result.id, result.name, result.organisation_number,
                               result.default_series, result.deferral,
-                              result.report_layout})
+                              result.report_layout, result.vat.period,
+                              result.vat.start, result.vat.settlement_account,
+                              result.vat.rounding_account})
         digest.add (field);
+    digest.add (result.vat.above_40_million ? "1" : "0");
     result.etag = digest.etag ();
     return result;
 }
@@ -2955,6 +3448,9 @@ Company::update_company (const CompanyChange& change, const std::string& etag)
                            "The company has no such voucher series.",
                            "default_series");
     }
+    auto vat {m->check_vat (change)};
+    if (!vat)
+        return std::unexpected (vat.error ());
 
     return m->run ([&] () -> Result<CompanyInfo> {
         if (change.name)
@@ -2969,6 +3465,7 @@ Company::update_company (const CompanyChange& change, const std::string& etag)
         if (change.report_layout)
             gnc_se_book_set_setting (m->book, "report-layout",
                                      *change.report_layout);
+        m->set_vat (*vat);
         if (change.default_series &&
             *change.default_series != gnc_se_book_get_default_series (m->book))
         {
@@ -3124,6 +3621,7 @@ Company::create_account (const NewAccount& account)
         gnc_se_account_set_vat_box (created, account.vat_box);
         gnc_se_account_set_reporting_code (created, account.reporting_code);
         xaccAccountCommitEdit (created);
+        m->forget_vat_roles (false); /* It has no vouchers. */
         return m->to_account (created);
     });
 }
@@ -3192,6 +3690,7 @@ Company::update_account (const std::string& id, const AccountChange& change,
         return std::unexpected (*wrong);
 
     return m->run ([&] () -> Result<Account> {
+        auto role {m->vat_role (found)};
         xaccAccountBeginEdit (found);
         if (change.number)
             xaccAccountSetCode (found, change.number->c_str ());
@@ -3212,6 +3711,7 @@ Company::update_account (const std::string& id, const AccountChange& change,
         if (parent && parent != gnc_account_get_parent (found))
             gnc_account_append_child (parent, found);
         xaccAccountCommitEdit (found);
+        m->forget_vat_roles (m->vat_role (found) != role);
         return m->to_account (found);
     });
 }
@@ -3239,6 +3739,7 @@ Company::delete_account (const std::string& id, const std::string& etag)
     return m->run ([&] () -> Result<void> {
         xaccAccountBeginEdit (found);
         xaccAccountDestroy (found);
+        m->forget_vat_roles (false); /* It had no vouchers. */
         return {};
     });
 }
@@ -3311,6 +3812,7 @@ Company::accept_vat_boxes (const VatSuggestions& from,
                 (item.current.empty () ? "" : item.current + "\u2192") +
                 item.suggested;
         }
+        m->forget_vat_roles (true);
         auto count {static_cast<int> (chosen.size ())};
         /* Translators: how many accounts, the name of the list that the
          * boxes are from, and each account with its box: "2611 10". */
@@ -4345,6 +4847,31 @@ Company::result_report (const ReportLayout& layout, const ReportQuery& query) co
     if (m->broken)
         return Impl::reload ();
     return m->report (false, layout, query);
+}
+
+/* --- VAT -------------------------------------------------------------- */
+
+Result<std::vector<VatPeriod>>
+Company::vat_periods () const
+{
+    if (m->broken)
+        return Impl::reload ();
+    std::vector<VatPeriod> result;
+    for (const auto& period : m->periods_of_vat ())
+        result.push_back (m->to_vat_period (period));
+    return result;
+}
+
+Result<VatReport>
+Company::vat_report (const std::string& period, bool posted_only) const
+{
+    if (m->broken)
+        return Impl::reload ();
+    for (const auto& one : m->periods_of_vat ())
+        if (one.key () == period)
+            return m->vat_report (one, posted_only);
+    return refuse ("vat.period-not-found",
+                   "VAT is not reported for such a period here.", "period");
 }
 
 } // namespace gcse
