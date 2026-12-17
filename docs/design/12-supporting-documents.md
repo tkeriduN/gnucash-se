@@ -152,6 +152,14 @@ and `checkDocuments`. A voucher says which documents it has, and `listVouchers` 
 - `checkDocuments` reads every file. The gateway waits two minutes for an answer, so for a company with very
   many files it is run with `gcse` against the book host.
 - The log has neither the names nor the notes of documents, nor the address's query.
+- **After the security review** (2026-12-16, nothing above its bar): an address that is not UTF-8 is refused,
+  since PostgreSQL refuses such a text and JSON cannot carry it; a note in the address has the limit of the
+  description, and control characters in notes are left out; who the caller is, and whether the company is
+  theirs, is asked again when the file has come, because that can be half an hour later; a file is taken away
+  after a request that came to nothing only if that request put it there; and the history has the note that was
+  changed, not only that it was.
+- The content of a file may be kept by the browser that fetched it (`private, no-cache`), and is asked for again
+  each time, so that a document of 25 MB is not sent each time it is looked at. Other answers are `no-store`.
 - `gcse document add|list|show|get|set|link|unlink|strike|rm|check`. A document is named by its number or its
   id. `get` writes over nothing.
 
@@ -197,7 +205,40 @@ and `checkDocuments`. A voucher says which documents it has, and `listVouchers` 
   name and the note can be changed; the file cannot.
 - The overview says how many documents wait in the inbox, with a link.
 
-## 8. Branches
+## 8. Operations, as built (`chore/document-operations`)
+
+- **Backup** ([`operations.md`](../operations.md), section 4): the files are in the data directory. While the
+  service runs, the database is copied first and the files after it, which is the order of section 2 the other
+  way round: every document that the copy of the books knows of has its file among those copied later.
+- **Taking in a company:** `gcse-gateway company adopt --documents DIRECTORY` copies the files. Without it,
+  `FILE.documents` is taken if it is there. Only files that are named as such files are, are taken, and no
+  links. `gcse-server info --documents DIRECTORY` then reads them through; a company that lacks some is taken in
+  and the command says how many, since the books are what they are and the file may turn up.
+
+## 9. Measured (2026-12-16)
+
+A book of 50,000 vouchers in an optimised build, through the gateway, with the 20 users of scenario S1 (design 05,
+section 7). In S4 four others at the same time send, fetch and delete files of 25 MB without a pause, for two
+minutes. None of the about 130 files was refused. The limit for the wait for the engine is 100 ms.
+
+| 95th percentile unless stated otherwise | SQLite, S1 | SQLite, S4 | PostgreSQL, S1 | PostgreSQL, S4 |
+|---|---|---|---|---|
+| Wait for the engine, all the users | 3.3 ms | 10.4 ms | 0.5 ms | 5.4 ms |
+| Answer, all the users | 24 ms | 32 ms | 19 ms | 30 ms |
+| Sending a file | – | 1.5 s | – | 1.5 s |
+| Fetching a file | – | 0.9 s | – | 0.9 s |
+| Memory of the book host afterwards | 535 MB | 535 MB | 462 MB | 613 MB, see below |
+| Memory at most | 538 MB | 634 MB | 469 MB | 662 MB, see below |
+
+In the first measurement the book host did not give the memory of the files back: with SQLite it was left with
+662 MB, after 736 MB at most. The C library learns from the first large block that is freed that such blocks are
+common, and keeps them from then on. `Listener::leave_body()` sets the limit instead (`M_MMAP_THRESHOLD`, 1 MB),
+and the SQLite columns are measured with that. The PostgreSQL columns are from before it and have not been
+measured again.
+
+`util/se/k1-measure --scenarios "S1 S4" --uploads 4` makes the measurement.
+
+## 10. Branches
 
 1. `feat/large-bodies`: section 5.
 2. `feat/document-store`: the tables, the files, the rules and the check, in the SE module and the command

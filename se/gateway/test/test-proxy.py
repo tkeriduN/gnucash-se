@@ -354,6 +354,21 @@ class PassedOn(Served):
         # Other requests take no more than they did.
         self.assertEqual(self.call("POST", "/vouchers", {"text": "x" * (2 * 1024 * 1024)}, company=self.a).status, 413)
 
+    def test_who_lost_their_access_while_the_file_was_sent_is_refused(self):
+        made = self.gateway.json("key", "add", "anna", "--name", "short")
+        before = self.call("GET", "/documents?limit=1000", company=self.a).json["items"]
+        content = b"sent by one who was let in when it began"
+        with socket.create_connection(("127.0.0.1", self.port), timeout=10) as sock:
+            sock.sendall(f"POST /api/v1/companies/{self.a['id']}/documents?name=a.txt HTTP/1.1\r\n"
+                         f"Host: 127.0.0.1:{self.port}\r\nAuthorization: Bearer {made['token']}\r\n"
+                         f"Expect: 100-continue\r\nContent-Length: {len(content)}\r\n\r\n".encode())
+            self.assertTrue(sock.recv(1000).startswith(b"HTTP/1.1 100 "))
+            sock.sendall(content[:10])
+            self.gateway.json("key", "revoke", "anna", made["id"])
+            sock.sendall(content[10:])
+            self.assertTrue(sock.recv(1000).startswith(b"HTTP/1.1 401 "))
+        self.assertEqual(self.call("GET", "/documents?limit=1000", company=self.a).json["items"], before)
+
     def test_an_address_that_can_be_read_in_two_ways_is_not_passed_on(self):
         a, b = self.a["id"], self.b["id"]
         for path in (f"/api/v1/companies/{a.upper()}/accounts", f"/api/v1/companies/{a}0/accounts",

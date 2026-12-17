@@ -11,7 +11,7 @@ export async function drawReceipt(shop: string, total: string): Promise<Buffer> 
 	await page.setContent(`<body style="font:18px monospace;padding:24px">
 		<h1 style="font-size:24px">${shop}</h1><p>2026-03-12 14:03</p>
 		<p>Varor 25 % moms</p><h2>Summa ${total}</h2></body>`);
-	const picture = await page.screenshot({ type: 'png' });
+	const picture = await page.screenshot({ type: 'png', scale: 'css' });
 	await browser.close();
 	return picture;
 }

@@ -38,11 +38,12 @@ interfaces still change, and it is not ready to keep a company's real books.
 
 | Built | Next, in this order |
 |---|---|
-| Fixed locks, voucher numbering, corrections, processing history and fiscal years in the engine | Supporting documents attached to vouchers |
-| A book host per company with API v1 (73 operations) and the command-line client `gcse` | VAT: codes per account, VAT report, file for the Swedish Tax Agency (eSKD) |
-| The web client: registration, voucher list and search, general ledger, trial balance, journal, balance and result reports, posting, corrections, history, fiscal years, settings | SIE import, then PDF and e-mail |
-| The gateway: sign-in, sessions, API keys, roles per company, several companies, administration in the web client | Customer and supplier invoices |
-| Charts of accounts from BAS 2026 (limited companies, sole traders) and report layouts that follow the chart | SIE export, single sign-on, installers, bank import, tax forms (SRU), annual reports (iXBRL) |
+| Fixed locks, voucher numbering, corrections, processing history and fiscal years in the engine | VAT: codes per account, VAT report, file for the Swedish Tax Agency (eSKD) |
+| A book host per company with API v1 (73 operations) and the command-line client `gcse` | SIE import, then PDF and e-mail |
+| The web client: registration, voucher list and search, general ledger, trial balance, journal, balance and result reports, posting, corrections, history, fiscal years, settings | Customer and supplier invoices |
+| The gateway: sign-in, sessions, API keys, roles per company, several companies, administration in the web client | SIE export, single sign-on, installers, bank import, tax forms (SRU), annual reports (iXBRL) |
+| Charts of accounts from BAS 2026 (limited companies, sole traders) and report layouts that follow the chart | |
+| Supporting documents: an inbox, and the document beside the voucher | |
 
 The plan in full is in [`docs/roadmap.md`](docs/roadmap.md).
 
@@ -67,6 +68,12 @@ each line) and shown as the voucher it would be before it is taken. The table be
 prefer to tab through the fields.
 
 ![A new voucher typed on the quick line, with the preview of its lines](docs/images/new-voucher.png)
+
+**Supporting documents.** Receipts and invoices are dropped in the inbox, or photographed with a phone, and
+entered one after another with the document beside the voucher. The file stays on the voucher as it came. One
+that turns out to be the wrong one on a posted voucher is struck out, with a reason, and never removed.
+
+![The inbox with three receipts: one is shown beside the voucher that is being written](docs/images/inbox.png)
 
 **The vouchers.** The latest first, with one search field for text, amount or voucher number. Vouchers that
 are not posted yet are marked.

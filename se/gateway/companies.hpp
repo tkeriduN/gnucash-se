@@ -48,9 +48,25 @@ struct ExistingCompany
     /** the name of a database on the server of the settings, which is
      *  used where it is. One of the two. */
     std::string database;
+    /** The directory of the files of the supporting documents, which are
+     *  copied. If it is empty and the book is a file, the directory that
+     *  a book host on its own keeps beside it (FILE.documents) is taken
+     *  if it is there. */
+    std::string documents;
     std::string language = "sv";
     std::string timezone = "Europe/Stockholm";
     std::string administrator;
+};
+
+/** A company that was taken in, and how its supporting documents came
+ *  along: how many files its books know of, how many of them are not
+ *  there, and how many are not what they were. */
+struct AdoptedCompany
+{
+    CompanyRecord company;
+    int64_t files = 0;
+    int64_t missing = 0;
+    int64_t changed = 0;
 };
 
 /** Where the company's books are, as the book host is told it: with the
@@ -64,10 +80,12 @@ std::string storage_uri (const Config& config, const CompanyRecord& company);
 Result<CompanyRecord> create_company (const Config& config, Store& store,
                                       const NewCompany& wanted, const Actor& actor);
 
-/** Take a company in whose books exist. */
-Result<CompanyRecord> adopt_company (const Config& config, Store& store,
-                                     const ExistingCompany& existing,
-                                     const Actor& actor);
+/** Take a company in whose books exist. One that lacks files of its
+ *  supporting documents is taken in all the same: the books are what they
+ *  are, and whoever asked is told. */
+Result<AdoptedCompany> adopt_company (const Config& config, Store& store,
+                                      const ExistingCompany& existing,
+                                      const Actor& actor);
 
 /** What comes with gcse-server as data, as it tells it ("catalog
  *  --json"): the charts of accounts and the report layouts. */

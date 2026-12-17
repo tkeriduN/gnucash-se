@@ -12,7 +12,8 @@ locally on one computer. What Swedish law requires but does not fit into GnuCash
   BFL is bokföringslagen, the Swedish Bookkeeping Act),
 - processing history (BFL ch. 5 § 11, BFNAR 9.16),
 - fiscal years per book (BFL ch. 3),
-- on the way: supporting documents, VAT (eSKD), SIE and invoices; later SRU, iXBRL and switching between
+- supporting documents kept as they came, on the vouchers they belong to (BFL ch. 5 §§ 6–7 and ch. 7),
+- on the way: VAT (eSKD), SIE and invoices; later SRU, iXBRL and switching between
   yearly editions of BAS (the standard Swedish chart of accounts).
 
 What is built today is the engine (`libgnucash/se`), the book host with its API (`gcse-server`), the command

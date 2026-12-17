@@ -905,6 +905,8 @@ const std::array<Route, 56> routes_table {{
          gcse::NewDocument made;
          made.name = query (context, "name");
          made.note = query (context, "note");
+         if (made.note.size () > 1000)
+             return bad_query ("note", "The text is too long.");
          made.voucher = query (context, "voucher");
          /* Said before the file is sent, if it can be. */
          if (gcse::clean_file_name (made.name).empty ())
@@ -1945,8 +1947,12 @@ Response
 App::run (Prepared& prepared, gcse::Company& company)
 {
     auto response {carry_out (prepared, company)};
-    /* The file came before it was known that nothing would come of it. */
-    if (prepared.file && response.status >= 400)
+    /* The file came before it was known whether anything would come of it:
+     * nothing does if the request is refused, or is one that was answered
+     * before. It is left if a document has it, or if it was there already:
+     * a file that no document has may be all there is of one that was added
+     * after the copy of the books that were put back. */
+    if (prepared.file && prepared.file->added)
         company.drop_file (prepared.file->sha256);
     return response;
 }

@@ -222,6 +222,18 @@ clean_file_name (const std::string& name)
     return result == "." || result == ".." ? "" : result;
 }
 
+std::string
+clean_note (const std::string& note)
+{
+    auto valid {g_utf8_make_valid (note.data (), static_cast<gssize> (note.size ()))};
+    std::string result;
+    for (auto at = valid; *at; at = g_utf8_next_char (at))
+        if (*at == '\n' || *at == '\t' || !g_unichar_iscntrl (g_utf8_get_char (at)))
+            result.append (at, g_utf8_next_char (at));
+    g_free (valid);
+    return result;
+}
+
 DocumentFiles::DocumentFiles (std::string directory)
     : m_directory {std::move (directory)}
 {
@@ -239,7 +251,7 @@ DocumentFiles::store (std::string_view bytes) const
     Sha256 sum;
     sum.add (bytes);
     StoredFile result {sum.hex (), static_cast<int64_t> (bytes.size ()),
-                       kind_of_file (bytes)};
+                       kind_of_file (bytes), false};
     auto path {path_of (result.sha256)};
     /* There already, and whole: one that is not is put right. */
     if (check (result.sha256))
@@ -267,6 +279,7 @@ DocumentFiles::store (std::string_view bytes) const
     }
     if (!make_sure_of (shelf) || !make_sure_of (m_directory))
         return std::unexpected (FileFault::Failed);
+    result.added = true;
     return result;
 }
 

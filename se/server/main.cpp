@@ -69,7 +69,8 @@ const char* usage_text {
     "                     [--language sv] [--timezone Europe/Stockholm]\n"
     "  gcse-server routes [--json]\n"
     "  gcse-server catalog [--json] [--data-dir DIRECTORY]\n"
-    "  gcse-server info   [--language sv] [--timezone Europe/Stockholm]\n"
+    "  gcse-server info   [--documents DIRECTORY]\n"
+    "                     [--language sv] [--timezone Europe/Stockholm]\n"
     "\n"
     "Where the books are stored: the environment variable GCSE_STORAGE_URI,\n"
     "or --storage-uri-file FILE, or --storage URI for an address without a\n"
@@ -377,12 +378,18 @@ create (int argc, char** argv)
 /* Which company the books at the address are: for a program that takes a
  * company in whose books exist, and has none of the engine in it. The
  * books are opened as a book host opens them, so they must not be open
- * anywhere else. */
+ * anywhere else.
+ *
+ * With --documents the files of the supporting documents that are to be in
+ * that directory are read through as well, and the answer has how many
+ * there are to be, how many are not there and how many are not what they
+ * were. */
 int
 info (int argc, char** argv)
 {
     po::options_description options;
     add_storage_options (options);
+    options.add_options () ("documents", po::value<std::string> (), "");
     std::string problem;
     auto given {parse (argc, argv, options, problem)};
     if (!given)
@@ -400,7 +407,23 @@ info (int argc, char** argv)
     auto company {(*opened)->info ()};
     if (!company)
         return failed (company.error ());
-    std::cout << json::serialize (to_json (*company)) << std::endl;
+    auto out = to_json (*company);
+    if (given->count ("documents"))
+    {
+        const gcse::DocumentFiles files {(*given)["documents"].as<std::string> ()};
+        auto listed {(*opened)->document_list ()};
+        if (!listed)
+            return failed (listed.error ());
+        int64_t missing = 0;
+        int64_t changed = 0;
+        for (const auto& one : *listed)
+            if (auto whole {files.check (one.file.sha256)}; !whole)
+                ++(whole.error () == gcse::FileFault::Missing ? missing : changed);
+        out["documents"] = json::object {{"files", listed->size ()},
+                                         {"missing", missing},
+                                         {"changed", changed}};
+    }
+    std::cout << json::serialize (out) << std::endl;
     return exit_ok;
 }
 

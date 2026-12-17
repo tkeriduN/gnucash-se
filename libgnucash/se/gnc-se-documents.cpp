@@ -523,17 +523,27 @@ gnc_se_document_change (QofBook* book, const std::string& id,
     if (changed.name == found->name && changed.note == found->note)
         return GncSeDocumentFault::NONE;
     auto old_name {found->name};
+    auto old_note {found->note};
     store.put (changed);
-    gnc_se_history_record (
-        book, EVENT_OTHER,
-        old_name == changed.name
-            ? text_printf (_("The note on the document \"%s\" was changed."),
-                           old_name.c_str ())
+    if (old_name != changed.name)
+        gnc_se_history_record (
+            book, EVENT_OTHER,
             /* Translators: the first %s is the new name of a document, the
              * second the name it had. */
-            : text_printf (_("The document \"%s\" got its name; it was "
-                             "called \"%s\"."),
-                           changed.name.c_str (), old_name.c_str ()));
+            text_printf (_("The document \"%s\" got its name; it was "
+                           "called \"%s\"."),
+                         changed.name.c_str (), old_name.c_str ()));
+    if (old_note != changed.note)
+        gnc_se_history_record (
+            book, EVENT_OTHER,
+            old_note.empty ()
+                ? text_printf (_("The document \"%s\" got a note."),
+                               changed.name.c_str ())
+                /* Translators: the first %s is the name of a document, the
+                 * second the note that it had. */
+                : text_printf (_("The note on the document \"%s\" was "
+                                 "changed; it was \"%s\"."),
+                               changed.name.c_str (), old_note.c_str ()));
     return GncSeDocumentFault::NONE;
 }
 

@@ -11,6 +11,7 @@ limits, the two ways to listen, the stream of events, how it starts and
 how it ends.
 """
 
+import hashlib
 import json
 import os
 import signal
@@ -728,6 +729,54 @@ class HowItStartsAndEnds(unittest.TestCase):
         self.assertIn("document.file-unreadable", log)
         for secret in ("hemligt-namn", "hemlig-not"):
             self.assertNotIn(secret, log)
+
+    def test_a_file_is_left_or_taken_away_with_the_request_that_brought_it(self):
+        host = self.host
+        host.create()
+        host.start()
+        directory = host.storage[len("sqlite3://"):] + ".documents"
+
+        def kept(content):
+            name = hashlib.sha256(content).hexdigest()
+            return os.path.exists(os.path.join(directory, name[:2], name))
+
+        def send(content, query="name=a", **arguments):
+            return host.request("POST", "/documents?" + query, body=content, **arguments)
+
+        nowhere = "name=a&voucher=" + "0" * 32
+        # What comes of nothing is not left behind.
+        self.assertEqual(send(b"one", nowhere).json["code"], "voucher.not-found")
+        self.assertFalse(kept(b"one"))
+        # Nor is the file of a request that was answered before, when its
+        # document has been deleted since.
+        key = {"Idempotency-Key": "the-same-request"}
+        made = send(b"two", headers=key)
+        self.assertEqual(made.status, 201)
+        self.assertTrue(kept(b"two"))
+        self.assertEqual(send(b"two", headers=key).json["id"], made.json["id"])
+        self.assertTrue(kept(b"two"))
+        deleted = host.request("DELETE", f"/documents/{made.json['id']}", headers={"If-Match": made.headers["etag"]})
+        self.assertEqual(deleted.status, 204)
+        self.assertFalse(kept(b"two"))
+        self.assertEqual(send(b"two", headers=key).status, 201)
+        self.assertFalse(kept(b"two"))
+        # One that was there before, and that no document has, may be all
+        # there is of it: it stays, whatever becomes of the request.
+        name = hashlib.sha256(b"three").hexdigest()
+        os.makedirs(os.path.join(directory, name[:2]), exist_ok=True)
+        with open(os.path.join(directory, name[:2], name), "wb") as file:
+            file.write(b"three")
+        self.assertEqual(send(b"three", nowhere).json["code"], "voucher.not-found")
+        self.assertTrue(kept(b"three"))
+
+        # A text in the address is a text: the books take no other, and go
+        # on as before. A note is lines of text, and not endless.
+        for query in ("name=a&note=%FF", "name=%C3", "name=a&note=" + "x" * 1001):
+            refused = send(b"four", query)
+            self.assertEqual((refused.status, refused.json["code"]), (400, "request.invalid"), query[:20])
+        self.assertEqual(host.get("/documents?text=%C3").status, 400)
+        self.assertEqual(send(b"four", "name=a&note=%1B%5B2Jrad%0Atv%C3%A5").json["note"], "[2Jrad\ntvå")
+        self.assertEqual(host.get("/documents").status, 200)
 
     def test_a_name_is_only_a_name(self):
         host = self.host

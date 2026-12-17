@@ -3509,7 +3509,7 @@ Company::add_document (const NewDocument& document)
         made.kind = document.file.kind;
         made.size = document.file.size;
         made.sha256 = document.file.sha256;
-        made.note = document.note;
+        made.note = clean_note (document.note);
         auto added {gnc_se_document_add (m->book, made)};
         if (!added)
             return Impl::document_refused (GncSeDocumentFault::NAME_MISSING);
@@ -3547,8 +3547,8 @@ Company::update_document (const std::string& id, const DocumentChange& change,
         return refuse ("document.name-missing", "The document needs a name.",
                        "name");
     return m->run ([&] () -> Result<Document> {
-        if (auto fault {gnc_se_document_change (m->book, id, name,
-                                                change.note.value_or (was->note))};
+        if (auto fault {gnc_se_document_change (
+                m->book, id, name, change.note ? clean_note (*change.note) : was->note)};
             fault != GncSeDocumentFault::NONE)
             return Impl::document_refused (fault);
         return document (id);

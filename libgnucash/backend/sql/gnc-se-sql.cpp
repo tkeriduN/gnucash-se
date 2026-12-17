@@ -141,7 +141,9 @@ protected:
         auto statement {m_sql_be->create_statement_from_sql (sql)};
         if (!statement || m_sql_be->execute_nonselect_statement (statement) < 0)
         {
-            PERR ("Could not store what GnuCash SE keeps: %s", sql.c_str ());
+            /* Not the statement: it has names and texts of the books. */
+            PERR ("Could not store what GnuCash SE keeps (%s).",
+                  sql.substr (0, sql.find_first_of ("('")).c_str ());
             return false;
         }
         return true;
