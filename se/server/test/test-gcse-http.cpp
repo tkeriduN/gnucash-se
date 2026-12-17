@@ -369,7 +369,7 @@ TEST (Http, Journal)
 TEST (Http, RouteTable)
 {
     auto routes {App::routes ()};
-    EXPECT_EQ (routes.size (), 56U);
+    EXPECT_EQ (routes.size (), 63U);
     std::set<std::string> operations;
     for (const auto& route : routes)
     {

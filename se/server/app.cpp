@@ -146,8 +146,9 @@ status_for (const gcse::Error& error)
         {"result.nothing-to-enter", 409},
         {"company.vat-start-fixed", 409},
         {"vat.suggestions-missing", 503},
-        /* The period is in the address. */
+        /* The period and the return are in the address. */
         {"vat.period-not-found", 404},
+        {"vat.return-not-found", 404},
         {"vat.period-not-ended", 409},
         {"vat.unchanged", 409},
         {"vat.moved-not-posted", 409},
