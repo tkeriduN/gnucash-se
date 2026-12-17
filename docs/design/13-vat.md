@@ -225,3 +225,18 @@ Seven operations, 80 in all. They are under `/companies/{company}/vat`:
   dialog, after it is done, and under the list of returns.
 - The holidays that move a due date are not worked out; the page says so.
 - The voucher without a transfer (`without_transfer`) is in the API and `gcse` only.
+
+## 10. Measured
+
+2026-12-17, optimised build, SQLite, with 50,000 vouchers over five years, 1,300 accounts (131 of them with a
+box) and VAT by the month (`gcse-bench queries`). Median and 95th percentile in milliseconds:
+
+| | Lines spread evenly | Half of the vouchers on one account |
+|---|---|---|
+| Trial balance for a year, to compare with | 6.5 / 9.4 | 6.1 / 6.9 |
+| VAT report for a month | 13 / 16 | 8 / 10 |
+| Overview of the periods, 60 of them | 42 / 56 | 38 / 56 |
+
+The report costs about twice the trial balance and not the same, since it also looks at what is not posted and
+at the periods before it. The overview works out every period in one go. Both are below the 100 ms that others
+may have to wait (design 05, section 7). The load test through the gateway does not include VAT.
