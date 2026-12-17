@@ -3,9 +3,10 @@
 
 /** @file catalog.hpp
  *  @brief What comes with the program as data: the charts of accounts
- *  that a company can start from (se/data/charts.json) and the layouts of
- *  the reports (se/data/report-layouts/). Read once, when the book host
- *  starts. Design: docs/design/10-reports-and-closing.md.
+ *  that a company can start from (se/data/charts.json), the layouts of the
+ *  reports (se/data/report-layouts/) and the boxes of the VAT return for
+ *  the accounts of a chart (se/data/vat/). Read once, when the book host
+ *  starts. Design: docs/design/10-reports-and-closing.md and 13-vat.md.
  */
 
 #ifndef GCSE_CATALOG_HPP
@@ -43,6 +44,22 @@ struct LayoutEntry
     Texts title;
 };
 
+/** The boxes of the VAT return for the accounts of a chart, as their file
+ *  (se/data/vat/ID.json) describes them. */
+struct VatEntry
+{
+    /** Accounts that get no box by themselves, and why not. */
+    struct LeftOut
+    {
+        std::vector<std::string> accounts; ///< Their numbers.
+        Texts why;
+    };
+
+    gcse::VatSuggestions suggestions;
+    Texts title;
+    std::vector<LeftOut> left_out;
+};
+
 class Catalog
 {
 public:
@@ -62,12 +79,20 @@ public:
      *  there are no layouts at all. */
     const LayoutEntry* layout_or_default (const std::string& id) const;
 
+    const std::vector<VatEntry>& vat () const { return m_vat; }
+    /** The boxes to suggest for a company: those that go with the chart it
+     *  was created from, or else the first there are, since a chart that
+     *  has come from elsewhere most often follows BAS; nothing if there are
+     *  none at all. */
+    const VatEntry* vat_for_chart (const std::string& chart) const;
+
     /** The layout for any chart of accounts. */
     static constexpr const char* default_layout = "by-type";
 
 private:
     std::vector<ChartTemplate> m_charts;
     std::vector<LayoutEntry> m_layouts;
+    std::vector<VatEntry> m_vat;
 };
 
 } // namespace gcse::http

@@ -1,5 +1,5 @@
 {
-  "//": "SPDX-License-Identifier: AGPL-3.0-or-later. SPDX-FileCopyrightText: 2026 Isak Adamssvärd. The charts of accounts that a company can start from: an id, the account template file below the directory of account templates, what to call it, and the layout of the reports that goes with it. Design: docs/design/10-reports-and-closing.md.",
+  "//": "SPDX-License-Identifier: AGPL-3.0-or-later. SPDX-FileCopyrightText: 2026 Isak Adamssvärd. The charts of accounts that a company can start from: an id, the account template file below the directory of account templates, what to call it, the layout of the reports that goes with it, and the boxes of the VAT return that its accounts belong to. Design: docs/design/10-reports-and-closing.md and 13-vat.md.",
   "format": 1,
   "charts": [
     {
@@ -13,7 +13,8 @@
         "sv": "De konton som BAS anger för aktiebolag, utan dem som inte används när K2 tillämpas.",
         "en": "The accounts that BAS gives for limited companies, without those that are not used under K2."
       },
-      "report_layout": "bas-2026"
+      "report_layout": "bas-2026",
+      "vat": "bas-2026"
     },
     {
       "id": "bas-2026-ef",
@@ -26,7 +27,8 @@
         "sv": "De konton som BAS anger för enskild firma.",
         "en": "The accounts that BAS gives for sole traders."
       },
-      "report_layout": "bas-2026"
+      "report_layout": "bas-2026",
+      "vat": "bas-2026"
     },
     {
       "id": "bas-2026",
@@ -39,7 +41,8 @@
         "sv": "Alla konton i BAS 2026, för alla företagsformer.",
         "en": "Every account of BAS 2026, for every form of company."
       },
-      "report_layout": "bas-2026"
+      "report_layout": "bas-2026",
+      "vat": "bas-2026"
     }
   ]
 }

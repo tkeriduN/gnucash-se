@@ -83,17 +83,28 @@ std::string data_directory ();
 
 /* --- The company ------------------------------------------------------ */
 
+/** Which box of the VAT return accounts belong to by their numbers, for a
+ *  chart of accounts that follows BAS. Data that belongs to the chart, not
+ *  to the program (se/data/vat/). */
+struct VatSuggestions
+{
+    std::string id;
+    std::map<std::string, std::string> boxes; ///< Account number to box.
+};
+
 /** A chart of accounts to start from: one of the engine's account
  *  template files. @a file is its path below the directory of account
  *  templates, e.g. "sv_SE/bas_2026_ab_k2.gnucash-xea". @a report_layout
  *  is the layout of the reports that goes with the chart; it becomes the
  *  company's unless it is empty. Which templates there are is for the
- *  caller to know (se/data/charts.json). */
+ *  caller to know (se/data/charts.json). The accounts get the boxes of the
+ *  VAT return that @a vat has for their numbers. */
 struct ChartSource
 {
     std::string id;
     std::string file;
     std::string report_layout;
+    VatSuggestions vat {};
 };
 
 /** What reading a template came to. Account numbers are unique here; a
@@ -198,6 +209,10 @@ struct Account
     std::string description;
     bool placeholder;        ///< A heading: no vouchers on it.
     bool hidden;
+    std::string vat_box;     ///< "10", "48", ... (vat.hpp); empty if none.
+    /** The codes that tax forms know the account by, with a space between
+     *  (in a SIE file: #SRU); empty if it has none. */
+    std::string reporting_code;
     std::string etag;
 };
 
@@ -210,6 +225,8 @@ struct NewAccount
     std::string parent;      ///< Empty: at the top.
     std::string description;
     bool placeholder = false;
+    std::string vat_box {};
+    std::string reporting_code {};
 };
 
 /** What to change; what is not set stays as it is. */
@@ -222,6 +239,25 @@ struct AccountChange
     std::optional<std::string> description;
     std::optional<bool> placeholder;
     std::optional<bool> hidden;
+    std::optional<std::string> vat_box;        ///< Empty: none.
+    std::optional<std::string> reporting_code; ///< Empty: none.
+};
+
+/** An account whose number has another box in the suggestions than the
+ *  account has. */
+struct VatBoxSuggestion
+{
+    std::string account;
+    std::string number;
+    std::string name;
+    std::string current;     ///< The box that the account has; may be empty.
+    std::string suggested;
+};
+
+struct VatBoxSuggestions
+{
+    std::vector<VatBoxSuggestion> items; ///< In the order of the chart.
+    std::string etag;
 };
 
 /* --- Vouchers --------------------------------------------------------- */
@@ -747,6 +783,17 @@ public:
     /** Refused for an account that has accounts under it, vouchers, or a
      *  voucher template that uses it. */
     Result<void> delete_account (const std::string& id, const std::string& etag);
+
+    /** The accounts that have another box of the VAT return than @a from
+     *  has for their numbers. */
+    Result<VatBoxSuggestions>
+    vat_box_suggestions (const VatSuggestions& from) const;
+    /** Give some of those accounts, by their ids, the boxes suggested.
+     *  @a etag is that of the suggestions that were looked at. One entry in
+     *  the processing history. @return how many accounts were changed. */
+    Result<int> accept_vat_boxes (const VatSuggestions& from,
+                                  const std::vector<std::string>& accounts,
+                                  const std::string& etag);
 
     Result<Voucher> create_voucher (const NewVoucher& voucher);
     Result<Voucher> voucher (const std::string& id) const;

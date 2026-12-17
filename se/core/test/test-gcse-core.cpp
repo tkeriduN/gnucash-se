@@ -2648,6 +2648,154 @@ TEST_P (ChartTest, a_company_is_created_with_the_accounts_of_a_template)
     EXPECT_TRUE (m_company->verify ()->empty ());
 }
 
+static const VatSuggestions test_boxes {
+    "se-test", {{"3001", "05"}, {"1930", "48"}, {"9999", "10"}, {"5010", "49"}}};
+
+/* The codes that the VAT return and the tax forms know an account by. */
+TEST_P (ChartTest, an_account_has_a_vat_box_and_a_reporting_code)
+{
+    auto by_number {[&] (const std::string& number)
+                    {
+                        for (const auto& account : *m_company->accounts ())
+                            if (account.number == number)
+                                return account;
+                        return gcse::Account {};
+                    }};
+    auto sales {by_number ("3001")};
+    EXPECT_EQ (sales.vat_box, "");
+    EXPECT_EQ (sales.reporting_code, "");
+
+    AccountChange change;
+    change.vat_box = "05";
+    change.reporting_code = "7410 7411";
+    auto changed {m_company->update_account (sales.id, change, sales.etag)};
+    ASSERT_TRUE (changed.has_value ()) << code (changed);
+    EXPECT_EQ (changed->vat_box, "05");
+    EXPECT_EQ (changed->reporting_code, "7410 7411");
+    EXPECT_NE (changed->etag, sales.etag);
+    EXPECT_NE (m_company->history (1, "", true)->items[0].text.find (
+                   "7410 7411"), std::string::npos);
+
+    for (const char* box : {"49", "09", "5", "abc"})
+    {
+        AccountChange wrong;
+        wrong.vat_box = box;
+        EXPECT_EQ (code (m_company->update_account (sales.id, wrong,
+                                                    changed->etag)),
+                   "account.vat-box-unknown") << box;
+    }
+    for (const char* reporting : {"74-10", " 7410", "7410 ", "74  10"})
+    {
+        AccountChange wrong;
+        wrong.reporting_code = reporting;
+        EXPECT_EQ (code (m_company->update_account (sales.id, wrong,
+                                                    changed->etag)),
+                   "account.reporting-code-invalid") << reporting;
+    }
+    NewAccount output {"2611", "Utgående moms", "liability", "", "", "", false,
+                       "10", "7369"};
+    auto created {m_company->create_account (output)};
+    ASSERT_TRUE (created.has_value ()) << code (created);
+    EXPECT_EQ (created->vat_box, "10");
+    output.number = "2612";
+    output.vat_box = "99";
+    EXPECT_EQ (code (m_company->create_account (output)),
+               "account.vat-box-unknown");
+
+    auto events {m_company->history (1000)->items.size ()};
+    ASSERT_NO_FATAL_FAILURE (reopen ());
+    EXPECT_EQ (by_number ("3001").vat_box, "05");
+    EXPECT_EQ (by_number ("2611").reporting_code, "7369");
+    EXPECT_EQ (m_company->history (1000)->items.size (), events);
+
+    AccountChange none;
+    none.vat_box = "";
+    none.reporting_code = "";
+    changed = m_company->update_account (sales.id, none, by_number ("3001").etag);
+    ASSERT_TRUE (changed.has_value ()) << code (changed);
+    EXPECT_EQ (changed->vat_box, "");
+    EXPECT_EQ (changed->reporting_code, "");
+    EXPECT_TRUE (m_company->verify ()->empty ());
+}
+
+/* A chart that was there before it had boxes gets them when someone has
+ * looked at them, and not by itself. */
+TEST_P (ChartTest, vat_boxes_are_suggested_and_accepted)
+{
+    auto suggested {m_company->vat_box_suggestions (test_boxes)};
+    ASSERT_TRUE (suggested.has_value ());
+    /* 9999 is not in the chart, and 49 is no account's box. */
+    ASSERT_EQ (suggested->items.size (), 2u);
+    EXPECT_EQ (suggested->items[0].number, "1930");
+    EXPECT_EQ (suggested->items[0].current, "");
+    EXPECT_EQ (suggested->items[0].suggested, "48");
+    EXPECT_EQ (suggested->items[1].number, "3001");
+    auto events {m_company->history (1000)->items.size ()};
+
+    auto sales {suggested->items[1].account};
+    EXPECT_EQ (code (m_company->accept_vat_boxes (test_boxes, {sales}, "old")),
+               "conflict");
+    EXPECT_EQ (code (m_company->accept_vat_boxes (test_boxes, {},
+                                                  suggested->etag)),
+               "vat.nothing-chosen");
+    EXPECT_EQ (code (m_company->accept_vat_boxes (
+                         test_boxes, {sales, "nothing"}, suggested->etag)),
+               "account.not-found");
+    EXPECT_EQ (m_company->history (1000)->items.size (), events);
+
+    auto accepted {m_company->accept_vat_boxes (test_boxes, {sales},
+                                                suggested->etag)};
+    ASSERT_TRUE (accepted.has_value ()) << code (accepted);
+    EXPECT_EQ (*accepted, 1);
+    EXPECT_EQ (m_company->account (sales)->vat_box, "05");
+    /* One entry, with what was done. */
+    EXPECT_EQ (m_company->history (1000)->items.size (), events + 1);
+    auto event {m_company->history (1, "", true)->items[0]};
+    EXPECT_EQ (event.type, "account");
+    EXPECT_NE (event.text.find ("3001 05"), std::string::npos) << event.text;
+    suggested = m_company->vat_box_suggestions (test_boxes);
+    ASSERT_EQ (suggested->items.size (), 1u);
+
+    /* A box that differs is suggested too, with what it is now. */
+    AccountChange other;
+    other.vat_box = "20";
+    EXPECT_TRUE (m_company->update_account (
+        suggested->items[0].account, other,
+        m_company->account (suggested->items[0].account)->etag));
+    suggested = m_company->vat_box_suggestions (test_boxes);
+    ASSERT_EQ (suggested->items.size (), 1u);
+    EXPECT_EQ (suggested->items[0].current, "20");
+    ASSERT_NO_FATAL_FAILURE (reopen ());
+    EXPECT_EQ (m_company->account (sales)->vat_box, "05");
+    EXPECT_TRUE (m_company->verify ()->empty ());
+}
+
+TEST_P (ChartTest, a_chart_is_read_with_its_vat_boxes)
+{
+    m_company.reset ();
+    auto chart {test_chart};
+    chart.vat = test_boxes;
+    auto created {Company::create (another_store ("vat"),
+                                   {"Momsbolaget AB", "", "SEK", 1, 1,
+                                    test_language, chart})};
+    ASSERT_TRUE (created.has_value ()) << code (created);
+    int boxes = 0;
+    for (const auto& account : *(*created)->accounts ())
+        boxes += !account.vat_box.empty ();
+    EXPECT_EQ (boxes, 2);
+    EXPECT_TRUE ((*created)->vat_box_suggestions (test_boxes)->items.empty ());
+    int charts = 0;
+    for (const auto& event : (*created)->history (1000)->items)
+        if (event.type == "account")
+        {
+            ++charts;
+            EXPECT_NE (event.text.find ("se-test."), std::string::npos)
+                << event.text;
+        }
+    EXPECT_EQ (charts, 1);
+    (*created).reset ();
+}
+
 /* The engine is told not to keep running balances, which nothing here
  * reads and which cost more the more lines an account has. An account that
  * is not told makes every voucher on it slower, and nothing else shows it. */
