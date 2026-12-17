@@ -32643,3 +32643,66 @@ msgstr "En rättad momsdeklaration för %s till %s togs fram: %s. Filens SHA-256
 #, c-format
 msgid "Dimension %s is \"%s\"."
 msgstr "Dimension %s heter \"%s\"."
+
+#. Translators: the text of the voucher with what the accounts stood at before the first year.
+msgid "Opening balances"
+msgstr "Ingående balanser"
+
+#. Translators: the text of the voucher that moves the result of a year to equity.
+msgid "Result of the year"
+msgstr "Årets resultat"
+
+#. Translators: the text of a voucher that is made from the balances in a SIE file, for a year or a month without vouchers.
+msgid "Changes according to the balances of the file"
+msgstr "Förändringar enligt filens saldon"
+
+#. Translators: the name of a file, the program that wrote it, and the first and the last day of a fiscal year.
+#, c-format
+msgid "The books were read from the SIE file \"%s\", written by %s, for the fiscal year %s to %s."
+msgstr "Bokföringen lästes in från SIE-filen \"%s\", skriven av %s, för räkenskapsåret %s till %s."
+
+#. Translators: the name of a file, and the program that wrote it.
+#, c-format
+msgid "Vouchers were read from the SIE file \"%s\", written by %s."
+msgstr "Verifikationer lästes in från SIE-filen \"%s\", skriven av %s."
+
+#. Translators: how many vouchers, then how many accounts.
+#, c-format
+msgid "%d vouchers and %d new accounts."
+msgstr "%d verifikationer och %d nya konton."
+
+#. Translators: a voucher series with its first and last number.
+#, c-format
+msgid "Series %s: %s to %s."
+msgstr "Serie %s: %s till %s."
+
+#. Translators: the code of a voucher series in the file.
+#, c-format
+msgid "It was \"%s\" in the file."
+msgstr "Den hette \"%s\" i filen."
+
+msgid "Its vouchers were given new numbers."
+msgstr "Dess verifikationer fick nya nummer."
+
+#. Translators: the numbers that a series lacks: "5-7, 12".
+#, c-format
+msgid "These numbers are not in the file: %s."
+msgstr "De här numren finns inte i filen: %s."
+
+#. Translators: how many vouchers, and the series they are in.
+#, c-format
+msgid "%d vouchers in the series %s were made from balances."
+msgstr "%d verifikationer i serien %s skapades av saldon."
+
+#, c-format
+msgid "The books are posted through %s."
+msgstr "Böckerna är bokförda till och med %s."
+
+#. Translators: a code for something in a file that had to be confirmed, and what it is about.
+#, c-format
+msgid "Confirmed: %s (%s)."
+msgstr "Bekräftat: %s (%s)."
+
+#. Translators: a checksum of the file follows.
+msgid "SHA-256 of the file:"
+msgstr "Filens SHA-256:"

@@ -9,6 +9,7 @@
 #include <config.h>
 
 #include "gcse-core.hpp"
+#include "sie-import.hpp"
 #include "vat.hpp"
 
 #include <glib.h>
@@ -1120,6 +1121,15 @@ struct Company::Impl
         return result;
     }
 
+    /* What the company calls a dimension; empty if it has no name for it. */
+    std::string dimension_name (const std::string& number) const
+    {
+        for (const auto& one : gnc_se_book_get_dimensions (book))
+            if (one.number == number)
+                return one.name;
+        return {};
+    }
+
     std::string series_of (const Transaction* trans) const
     {
         auto series {gnc_se_trans_get_series (trans)};
@@ -1168,7 +1178,16 @@ struct Company::Impl
                  text (xaccSplitGetMemo (split)),
                  account ? text (xaccAccountGetCode (account)) : "",
                  account ? text (xaccAccountGetName (account)) : ""});
+            for (const auto& object : gnc_se_split_get_objects (split))
+                result.lines.back ().objects.push_back (
+                    {object.dimension, object.code, object.name,
+                     dimension_name (object.dimension)});
         }
+        if (auto origin {gnc_se_trans_get_origin (trans)})
+            result.origin = VoucherOrigin {
+                origin->import, origin->voucher,
+                origin->entered ? format_date (*origin->entered) : "",
+                origin->signature};
         auto link {[] (const Transaction* other) {
             return other ? id_of (xaccTransGetGUID (other)) : std::string {};
         }};
@@ -1194,9 +1213,15 @@ struct Company::Impl
               result.vat_period, result.vat_transfer})
             digest.add (field);
         for (const auto& line : result.lines)
+        {
             for (const auto& field :
                  {line.account, line.amount, line.foreign_amount, line.text})
                 digest.add (field);
+            for (const auto& object : line.objects)
+                for (const auto& field :
+                     {object.dimension, object.code, object.name})
+                    digest.add (field);
+        }
         for (const auto& document : result.documents)
             for (const auto& field :
                  {document.id, document.name, document.struck_by, document.reason,
@@ -1210,7 +1235,10 @@ struct Company::Impl
     {
         Document result {found.id, found.number, found.name, found.kind,
                          found.size, found.sha256, found.note, found.added,
-                         found.added_by, {}, {}, ""};
+                         found.added_by, {}, {}, 0, ""};
+        if (auto import {files_of_imports ().find (found.id)};
+            import != files_of_imports ().end ())
+            result.import = import->second;
         const auto& store {gnc_se_book_get_documents (book)};
         for (auto link : store.links_of_document (found.id))
         {
@@ -1305,6 +1333,7 @@ struct Company::Impl
         gnc_numeric value;  /* In the company's currency. */
         gnc_numeric amount; /* In the account's currency. */
         std::string text;
+        std::vector<GncSeObject> objects {};
     };
     struct Checked
     {
@@ -1347,6 +1376,29 @@ struct Company::Impl
                                   "has been reported. It is posted as it is; a "
                                   "posted one can be corrected.", ""};
         return std::nullopt;
+    }
+
+    /* The objects of a line as they are kept; nothing if they cannot be. */
+    static std::optional<std::vector<GncSeObject>>
+    check_objects (const std::vector<LineObject>& objects)
+    {
+        std::vector<GncSeObject> result;
+        size_t size {0};
+        for (const auto& object : objects)
+        {
+            const auto& number {object.dimension};
+            bool right {!number.empty () && number.size () <= 3 &&
+                        number[0] != '0' && !object.code.empty () &&
+                        std::all_of (number.begin (), number.end (),
+                                     [] (unsigned char c)
+                                     { return g_ascii_isdigit (c); })};
+            size += number.size () + 3 * (object.code.size () +
+                                          object.name.size ()) + 3;
+            if (!right || size > 3500)
+                return std::nullopt;
+            result.push_back ({number, object.code, object.name});
+        }
+        return result;
     }
 
     Result<Checked> check (const NewVoucher& voucher) const
@@ -1432,7 +1484,13 @@ struct Company::Impl
             if (gnc_commodity_equal (commodity, currency))
                 amount = fixed;
             sum = gnc_numeric_add_fixed (sum, fixed);
-            checked.lines.push_back ({account, fixed, amount, line.text});
+            auto objects {check_objects (line.objects)};
+            if (!objects)
+                return refuse ("voucher.objects-invalid",
+                               "An object has a dimension, 1 to 999, and a code.",
+                               field + ".objects");
+            checked.lines.push_back ({account, fixed, amount, line.text,
+                                      std::move (*objects)});
         }
         if (!gnc_numeric_zero_p (sum))
             return refuse ("voucher.unbalanced",
@@ -1456,6 +1514,8 @@ struct Company::Impl
             xaccSplitSetAmount (split, line.amount);
             xaccSplitSetValue (split, line.value);
             xaccSplitSetMemo (split, line.text.c_str ());
+            if (!line.objects.empty ())
+                gnc_se_split_set_objects (split, line.objects);
         }
         gnc_se_trans_set_vat_period (trans, checked.vat_period);
     }
@@ -2954,7 +3014,7 @@ struct Company::Impl
         return std::nullopt;
     }
 
-    static std::string checksum (const std::string& content)
+    static std::string checksum (std::string_view content)
     {
         auto sum {g_compute_checksum_for_data (
             G_CHECKSUM_SHA256, reinterpret_cast<const guchar*> (content.data ()),
@@ -3528,6 +3588,470 @@ struct Company::Impl
                      kept->next != worked_out.next))
             registers_differ ("A page of the list of vouchers");
         return worked_out;
+    }
+
+    /* --- SIE import --------------------------------------------------- */
+
+    static GDate sie_date (const sie::Date& date)
+    {
+        GDate result;
+        g_date_clear (&result, 1);
+        g_date_set_dmy (&result,
+                        static_cast<GDateDay> (static_cast<unsigned> (date.day ())),
+                        static_cast<GDateMonth> (
+                            static_cast<unsigned> (date.month ())),
+                        static_cast<GDateYear> (static_cast<int> (date.year ())));
+        return result;
+    }
+    static sie::Date sie_date (const GDate& date)
+    {
+        return {std::chrono::year {g_date_get_year (&date)},
+                std::chrono::month {static_cast<unsigned> (g_date_get_month (&date))},
+                std::chrono::day {g_date_get_day (&date)}};
+    }
+
+    /* How an import is kept: "1;" (the format) and the fields of SieImport,
+     * escaped, with ";" between. */
+    static std::string encode_import (const SieImport& made)
+    {
+        std::string body {"1"};
+        for (const auto& field :
+             {std::to_string (made.time), made.imported_by, made.kind,
+              made.file_name, made.document, made.program, made.start, made.end,
+              std::to_string (made.vouchers),
+              std::to_string (made.balance_vouchers),
+              std::to_string (made.accounts), made.series})
+            body += ';' + escape_field (field);
+        return body;
+    }
+    static SieImport decode_import (const GncSeImport& stored)
+    {
+        SieImport made {};
+        made.number = stored.number;
+        made.sha256 = stored.sha256;
+        auto parts {split_fields (stored.body, ';')};
+        if (parts.size () < 13 || parts[0] != "1")
+            return made;
+        for (auto& part : parts)
+            part = unescape_field (part);
+        auto number {[] (const std::string& part)
+                     { return g_ascii_strtoll (part.c_str (), nullptr, 10); }};
+        made.time = number (parts[1]);
+        made.imported_by = parts[2];
+        made.kind = parts[3];
+        made.file_name = parts[4];
+        made.document = parts[5];
+        made.program = parts[6];
+        made.start = parts[7];
+        made.end = parts[8];
+        made.vouchers = static_cast<int> (number (parts[9]));
+        made.balance_vouchers = static_cast<int> (number (parts[10]));
+        made.accounts = static_cast<int> (number (parts[11]));
+        made.series = parts[12];
+        return made;
+    }
+
+    /* The files that the books were moved here with, and their imports. */
+    mutable std::optional<std::map<std::string, int>> import_files;
+    const std::map<std::string, int>& files_of_imports () const
+    {
+        if (!import_files)
+        {
+            import_files.emplace ();
+            for (const auto& stored : gnc_se_book_get_imports (book))
+                if (auto made {decode_import (stored)}; made.kind == "books")
+                    import_files->emplace (made.document, made.number);
+        }
+        return *import_files;
+    }
+
+    /* The chart that gives headings and types, read once. */
+    mutable std::map<std::string, sie::KnownAccounts> known_charts;
+    Result<const sie::KnownAccounts*> known_chart (const ChartSource& source) const
+    {
+        auto [known, fresh] = known_charts.try_emplace (source.file);
+        if (!fresh)
+            return &known->second;
+        auto file {read_template (source)};
+        if (!file)
+        {
+            known_charts.erase (known);
+            return std::unexpected (file.error ());
+        }
+        for (const auto& one : (*file)->plan)
+            known->second.try_emplace (
+                text (xaccAccountGetCode (one.from)),
+                sie::KnownAccount {text (xaccAccountGetName (one.from)),
+                                   type_name (xaccAccountGetType (one.from)),
+                                   xaccAccountGetPlaceholder (one.from) != 0,
+                                   false, ""});
+        return &known->second;
+    }
+
+    /* What the company has that a file meets. The functions are used while
+     * the plan is made, and no longer. */
+    sie::Books books_for_sie (const std::string& sha256) const
+    {
+        sie::Books books;
+        books.organisation_number =
+            gnc_se_book_get_setting (book, "organisation-number");
+        /* A file has hundredths. */
+        books.currency = fraction == 100
+            ? text (gnc_commodity_get_mnemonic (currency)) : "";
+        GDate today;
+        gnc_gdate_set_today (&today);
+        books.today = sie_date (today);
+        auto accounts {gnc_account_get_descendants (root ())};
+        for (auto node = accounts; node; node = node->next)
+        {
+            auto account {static_cast<const ::Account*> (node->data)};
+            books.accounts.try_emplace (
+                text (xaccAccountGetCode (account)),
+                sie::KnownAccount {
+                    text (xaccAccountGetName (account)),
+                    type_name (xaccAccountGetType (account)),
+                    xaccAccountGetPlaceholder (account) != 0,
+                    !gnc_commodity_equal (xaccAccountGetCommodity (account),
+                                          currency),
+                    gnc_se_account_get_reporting_code (account)});
+        }
+        g_list_free (accounts);
+        for (const auto& one : gnc_se_book_get_series (book))
+            books.series.push_back (
+                {one.code, one.period_type == GncSePeriodType::CONTINUOUS});
+        books.default_series = gnc_se_book_get_default_series (book);
+        for (const auto& one : gnc_se_book_get_fiscal_years (book))
+            books.years.push_back ({sie_date (one.start), sie_date (one.end)});
+        if (auto lock_date {gnc_se_book_get_lock_date (book)})
+            books.lock_date = sie_date (*lock_date);
+        for (const auto& stored : gnc_se_book_get_imports (book))
+            if (stored.sha256 == sha256)
+            {
+                auto day {time64_to_gdate (decode_import (stored).time)};
+                books.read_before = sie_date (day);
+            }
+
+        books.any_vouchers = [this] (const sie::Date& from, const sie::Date& to)
+        {
+            auto all {all_vouchers ()};
+            return std::any_of (all.begin (), all.end (), [&] (Transaction* trans)
+                                {
+                                    auto date {sie_date (
+                                        xaccTransGetDatePostedGDate (trans))};
+                                    return from <= date && date <= to;
+                                });
+        };
+        books.any_preliminary = [this] (const sie::Date& to)
+        {
+            auto all {all_vouchers ()};
+            return std::any_of (all.begin (), all.end (), [&] (Transaction* trans)
+                                {
+                                    return !gnc_se_trans_is_locked (trans) &&
+                                        sie_date (xaccTransGetDatePostedGDate (
+                                            trans)) <= to;
+                                });
+        };
+        books.standing = [this] (const sie::Date& before)
+        {
+            auto date {sie_date (before)};
+            auto start {gnc_time64_get_day_start_gdate (&date)};
+            std::map<std::string, int64_t> result;
+            auto all {gnc_account_get_descendants (root ())};
+            for (auto node = all; node; node = node->next)
+            {
+                auto account {static_cast<const ::Account*> (node->data)};
+                auto sum {gnc_numeric_zero ()};
+                for (auto split : xaccAccountGetSplits (account))
+                    if (auto trans {xaccSplitGetParent (split)};
+                        trans && !xaccTransGetVoidStatus (trans) &&
+                        xaccTransRetDatePosted (trans) < start)
+                        sum = gnc_numeric_add_fixed (sum, xaccSplitGetValue (split));
+                auto fixed {gnc_numeric_convert (sum, 100,
+                                                 GNC_HOW_RND_ROUND_HALF_UP)};
+                if (!gnc_numeric_zero_p (fixed))
+                    result[text (xaccAccountGetCode (account))] +=
+                        gnc_numeric_num (fixed);
+            }
+            g_list_free (all);
+            return result;
+        };
+        auto importer {std::make_shared<GncSeImporter> (book, 0)};
+        books.next_number = [importer] (const std::string& series,
+                                        const sie::Date& date)
+        { return importer->next_number (series, sie_date (date)); };
+        return books;
+    }
+
+    struct PlannedImport
+    {
+        sie::File file;
+        sie::Plan plan;
+        std::string sha256;
+    };
+
+    Result<PlannedImport> plan_sie (std::string_view bytes,
+                                    const SieChoices& choices,
+                                    const ChartSource& source) const
+    {
+        sie::Choices chosen;
+        std::optional<sie::Encoding> encoding;
+        if (!choices.encoding.empty () &&
+            !(encoding = sie::parse_encoding (choices.encoding)))
+            return refuse ("sie.encoding-unknown",
+                           "There is no such character set.", "encoding");
+        if (choices.kind == "books")
+            chosen.kind = sie::Kind::BOOKS;
+        else if (choices.kind == "vouchers")
+            chosen.kind = sie::Kind::VOUCHERS;
+        else if (!choices.kind.empty ())
+            return refuse ("sie.kind-unknown",
+                           "An import is of \"books\" or of \"vouchers\".",
+                           "kind");
+        chosen.series = choices.series;
+        chosen.difference_account = choices.difference_account;
+        chosen.redate = choices.redate;
+        if (!choices.lock_date.empty ())
+        {
+            auto date {parse_date (choices.lock_date)};
+            if (!date)
+                return refuse ("date.invalid", "The date is not a date.",
+                               "lock_date");
+            chosen.lock_date = sie_date (*date);
+        }
+        auto chart {known_chart (source)};
+        if (!chart)
+            return std::unexpected (chart.error ());
+        PlannedImport result {sie::read (bytes, encoding), {}, checksum (bytes)};
+        result.plan = sie::make_plan (result.file, books_for_sie (result.sha256),
+                                      chosen, **chart);
+        return result;
+    }
+
+    static const char* sie_kind (sie::Kind kind)
+    {
+        return kind == sie::Kind::BOOKS ? "books" : "vouchers";
+    }
+
+    SieCheck to_check (const PlannedImport& planned) const
+    {
+        const auto& file {planned.file};
+        const auto& plan {planned.plan};
+        auto date {[] (const std::optional<sie::Date>& one)
+                   { return one ? sie::format_date (*one) : std::string {}; }};
+        SieCheck result {};
+        result.sha256 = planned.sha256;
+        result.encoding = sie::encoding_name (file.encoding);
+        result.samples = file.samples;
+        result.type = file.type;
+        result.program = file.program;
+        result.program_version = file.program_version;
+        result.written = date (file.written);
+        result.company = file.company;
+        result.organisation_number = file.organisation_number;
+        result.kind = sie_kind (plan.kind);
+        for (const auto& one : plan.years)
+            result.years.push_back ({sie::format_date (one.start),
+                                     sie::format_date (one.end)});
+        result.accounts = static_cast<int> (file.accounts.size ());
+        for (const auto& one : plan.accounts)
+            result.new_accounts += one.heading ? 0 : 1;
+        for (const auto& one : plan.other_names)
+            result.other_names.push_back ({one.number, one.here, one.in_file});
+        for (const auto& one : plan.series)
+            result.series.push_back ({one.in_file, one.code, one.make,
+                                      one.vouchers, one.first, one.last,
+                                      one.gaps, one.renumbered});
+        result.vouchers = plan.posts;
+        if (plan.kind == sie::Kind::BOOKS)
+            for (const auto& one : plan.vouchers)
+                if (!plan.balance_series.empty () &&
+                    one.series == plan.balance_series)
+                    ++result.balance_vouchers;
+        if (plan.difference != 0)
+            result.difference = sie::format_amount (plan.difference);
+        result.difference_account = plan.difference_account;
+        result.lock_date = date (plan.lock_date);
+        result.in_posted_period = plan.in_posted_period;
+        result.open_day = date (plan.open_day);
+        for (const auto& one : plan.findings)
+            result.findings.push_back (
+                {one.weight == sie::Weight::STOPS ? "stops"
+                 : one.weight == sie::Weight::CONFIRM ? "confirm" : "remark",
+                 one.code, one.line, one.detail});
+        result.more_findings = plan.more_findings;
+        result.stopped = plan.stopped ();
+        result.to_confirm = plan.to_confirm ();
+
+        /* Everything that would be done, so that nothing else is. */
+        Digest digest;
+        for (const auto& field : {result.sha256, result.encoding, result.kind,
+                                  result.difference, result.difference_account,
+                                  result.lock_date, plan.balance_series})
+            digest.add (field);
+        for (const auto& one : result.years)
+            digest.add (one.start + one.end);
+        for (const auto& one : plan.accounts)
+            for (const auto& field : {one.number, one.name, one.type, one.parent,
+                                      one.reporting_code})
+                digest.add (field);
+        for (const auto& [number, code] : plan.reporting_codes)
+            digest.add (number + " " + code);
+        for (const auto& one : plan.vouchers)
+        {
+            digest.add (one.series);
+            digest.add (std::to_string (one.number) + " " +
+                        std::to_string (one.place) + " " +
+                        std::to_string (one.rows.size ()));
+            digest.add (sie::format_date (one.date));
+            digest.add (one.text);
+        }
+        for (const auto& one : result.findings)
+            for (const auto& field : {one.weight, one.code, one.detail})
+                digest.add (field);
+        result.etag = digest.etag ();
+        return result;
+    }
+
+    /* The text of a voucher that is made from balances. */
+    static std::string balance_text (const sie::PlannedVoucher& voucher)
+    {
+        if (voucher.origin == "#IB")
+            return _("Opening balances");
+        if (voucher.origin == "#RES")
+            return _("Result of the year");
+        return _("Changes according to the balances of the file");
+    }
+
+    /* Makes one transaction of the plan, which is still being edited. */
+    Transaction* fill_in (const sie::PlannedVoucher& voucher, int import,
+                          const std::unordered_map<std::string, ::Account*>& accounts)
+    {
+        auto trans {xaccMallocTransaction (book)};
+        xaccTransBeginEdit (trans);
+        xaccTransSetDateEnteredSecs (trans, gnc_time (nullptr));
+        Checked checked {};
+        checked.date = sie_date (voucher.date);
+        checked.text = voucher.origin.starts_with ('#') ? balance_text (voucher)
+                                                        : voucher.text;
+        for (const auto& row : voucher.rows)
+        {
+            auto value {gnc_numeric_create (row.amount, 100)};
+            checked.lines.push_back ({accounts.at (row.account), value, value,
+                                      row.text, {}});
+            for (const auto& one : row.objects)
+                checked.lines.back ().objects.push_back (
+                    {one.dimension, one.code, one.name});
+        }
+        write_lines (trans, checked);
+        GncSeOrigin origin {import, voucher.origin, std::nullopt,
+                            voucher.signature};
+        if (voucher.entered)
+            origin.entered = sie_date (*voucher.entered);
+        gnc_se_trans_set_origin (trans, origin);
+        if (voucher.moves_result)
+            gnc_se_trans_mark_result_transfer (trans);
+        return trans;
+    }
+
+    /* The accounts of the plan, made or there, by their numbers. */
+    std::unordered_map<std::string, ::Account*> accounts_for (const sie::Plan& plan)
+    {
+        std::unordered_map<std::string, ::Account*> result;
+        auto all {gnc_account_get_descendants (root ())};
+        for (auto node = all; node; node = node->next)
+        {
+            auto account {static_cast<::Account*> (node->data)};
+            result.try_emplace (text (xaccAccountGetCode (account)), account);
+        }
+        g_list_free (all);
+        for (const auto& one : plan.accounts)
+        {
+            auto parent {result.find (one.parent)};
+            auto account {xaccMallocAccount (book)};
+            xaccAccountBeginEdit (account);
+            xaccAccountSetCode (account, one.number.c_str ());
+            xaccAccountSetName (account, one.name.c_str ());
+            xaccAccountSetType (account, parse_type (one.type).value_or (
+                                             ACCT_TYPE_ASSET));
+            xaccAccountSetCommodity (account, currency);
+            xaccAccountSetPlaceholder (account, one.heading);
+            gnc_account_append_child (one.parent.empty () || parent == result.end ()
+                                          ? root () : parent->second, account);
+            without_running_balances (account);
+            gnc_se_account_set_reporting_code (account, one.reporting_code);
+            xaccAccountCommitEdit (account);
+            result[one.number] = account;
+        }
+        for (const auto& [number, code] : plan.reporting_codes)
+            gnc_se_account_set_reporting_code (result.at (number), code);
+        return result;
+    }
+
+    /* What the processing history says of an import, but for the checksum
+     * that follows. */
+    static std::string told_of (const SieImport& made, const sie::File& file,
+                                const sie::Plan& plan)
+    {
+        auto add {[] (std::string& to, char* text)
+                  {
+                      to += (to.empty () ? "" : " ") + std::string {text};
+                      g_free (text);
+                  }};
+        std::string result;
+        if (plan.kind == sie::Kind::BOOKS)
+            /* Translators: the name of a file, the program that wrote it, and
+             * the first and the last day of a fiscal year. */
+            add (result, g_strdup_printf (
+                _("The books were read from the SIE file \"%s\", written by "
+                  "%s, for the fiscal year %s to %s."), made.file_name.c_str (),
+                made.program.c_str (), made.start.c_str (), made.end.c_str ()));
+        else
+            /* Translators: the name of a file, and the program that wrote it. */
+            add (result, g_strdup_printf (
+                _("Vouchers were read from the SIE file \"%s\", written by %s."),
+                made.file_name.c_str (), made.program.c_str ()));
+        /* Translators: how many vouchers, then how many accounts. */
+        add (result, g_strdup_printf (_("%d vouchers and %d new accounts."),
+                                      made.vouchers, made.accounts));
+        for (const auto& one : plan.series)
+        {
+            if (one.vouchers == 0 || plan.kind != sie::Kind::BOOKS)
+                continue;
+            /* Translators: a voucher series with its first and last number. */
+            add (result, g_strdup_printf (_("Series %s: %s to %s."),
+                                          one.code.c_str (),
+                                          std::to_string (one.first).c_str (),
+                                          std::to_string (one.last).c_str ()));
+            if (one.code != one.in_file)
+                /* Translators: the code of a voucher series in the file. */
+                add (result, g_strdup_printf (_("It was \"%s\" in the file."),
+                                              one.in_file.c_str ()));
+            if (one.renumbered)
+                add (result, g_strdup (_("Its vouchers were given new numbers.")));
+            if (!one.gaps.empty ())
+                /* Translators: the numbers that a series lacks: "5-7, 12". */
+                add (result, g_strdup_printf (
+                    _("These numbers are not in the file: %s."),
+                    one.gaps.c_str ()));
+        }
+        if (made.balance_vouchers > 0)
+            /* Translators: how many vouchers, and the series they are in. */
+            add (result, g_strdup_printf (
+                _("%d vouchers in the series %s were made from balances."),
+                made.balance_vouchers, plan.balance_series.c_str ()));
+        if (plan.kind == sie::Kind::BOOKS && plan.lock_date)
+            add (result, g_strdup_printf (
+                _("The books are posted through %s."),
+                sie::format_date (*plan.lock_date).c_str ()));
+        for (const auto& one : plan.findings)
+            if (one.weight == sie::Weight::CONFIRM)
+                /* Translators: a code for something in a file that had to be
+                 * confirmed, and what it is about. */
+                add (result, g_strdup_printf (_("Confirmed: %s (%s)."),
+                                              one.code.c_str (),
+                                              one.detail.c_str ()));
+        add (result, g_strdup (_("SHA-256 of the file:")));
+        return result;
     }
 
     /* Runs a command as one unit in the storage. */
@@ -4493,7 +5017,9 @@ Company::documents (const DocumentQuery& query) const
         if (after && (query.descending ? document.number >= after
                                        : document.number <= after))
             continue;
-        if (query.inbox && *query.inbox != store.links_of_document (id).empty ())
+        if (query.inbox && *query.inbox !=
+                (store.links_of_document (id).empty () &&
+                 !m->files_of_imports ().contains (id)))
             continue;
         if (!wanted.empty () &&
             folded (document.name).find (wanted) == std::string::npos &&
@@ -4612,6 +5138,10 @@ Company::delete_document (const std::string& id, const std::string& etag)
     if (!m->files)
         return refuse ("documents.unavailable",
                        "The company has no directory for documents.");
+    if (was->import != 0)
+        return refuse ("document.of-import",
+                       "The books were moved here with this file, and it is "
+                       "kept with them.");
     auto done {m->run ([&] () -> Result<void> {
         if (auto fault {gnc_se_document_remove (m->book, id)};
             fault != GncSeDocumentFault::NONE)
@@ -5438,6 +5968,226 @@ Company::vat_file (const std::string& period, int number) const
                             vat::file (made.organisation_number, period,
                                        Impl::amounts_of (made))};
     return refuse ("vat.return-not-found", "There is no such return.");
+}
+
+/* --- SIE import ------------------------------------------------------- */
+
+Result<SieCheck>
+Company::check_sie (std::string_view bytes, const SieChoices& choices,
+                    const ChartSource& chart) const
+{
+    if (m->broken)
+        return Impl::reload ();
+    auto planned {m->plan_sie (bytes, choices, chart)};
+    if (!planned)
+        return std::unexpected (planned.error ());
+    return m->to_check (*planned);
+}
+
+Result<SieImport>
+Company::import_sie (const NewDocument& file, const SieChoices& choices,
+                     const ChartSource& chart, const std::string& etag,
+                     bool confirmed)
+{
+    if (m->broken)
+        return Impl::reload ();
+    if (!m->files)
+        return refuse ("documents.unavailable",
+                       "The company has no directory for documents.");
+    auto name {clean_file_name (file.name)};
+    if (name.empty ())
+        return refuse ("document.name-missing", "The document needs a name.",
+                       "name");
+    auto bytes {m->files->read (file.file.sha256)};
+    if (!bytes)
+        return refuse ("document.file-missing",
+                       "The file of the document is not in place.");
+    auto planned {m->plan_sie (*bytes, choices, chart)};
+    if (!planned)
+        return std::unexpected (planned.error ());
+    bytes->clear ();
+    bytes->shrink_to_fit ();
+    auto check {m->to_check (*planned)};
+    if (check.etag != etag)
+        return refuse ("conflict", "What the import would do has changed since "
+                                   "it was looked at.");
+    if (check.stopped)
+        return refuse ("sie.stopped", "The file cannot be imported as it is.");
+    if (check.to_confirm && !confirmed)
+        return refuse ("sie.not-confirmed",
+                       "There is something in the file that has to be confirmed.",
+                       "confirmed");
+
+    auto& plan {planned->plan};
+    bool books {plan.kind == sie::Kind::BOOKS};
+    SieImport made {};
+    made.number = static_cast<int> (gnc_se_book_get_imports (m->book).size ()) + 1;
+    made.time = gnc_time (nullptr);
+    made.imported_by = m->actor;
+    made.kind = check.kind;
+    made.file_name = name;
+    made.sha256 = check.sha256;
+    auto cut {[] (std::string text, size_t most)
+              {
+                  if (text.size () > most)
+                  {
+                      while (most > 0 && (text[most] & 0xc0) == 0x80)
+                          --most;
+                      text.resize (most);
+                  }
+                  return text;
+              }};
+    made.program = cut (check.program + (check.program_version.empty () ? "" : " ") +
+                        check.program_version, 200);
+    if (books)
+    {
+        made.start = check.years.back ().start;
+        made.end = check.years.back ().end;
+    }
+    made.vouchers = check.vouchers;
+    made.balance_vouchers = check.balance_vouchers;
+    made.accounts = check.new_accounts;
+    for (const auto& one : check.series)
+        if (one.vouchers > 0 && made.series.size () < 900)
+            made.series += (made.series.empty () ? "" : ", ") + one.code +
+                (books ? " " + std::to_string (one.first) + "-" +
+                             std::to_string (one.last) : "");
+
+    return m->run ([&] () -> Result<SieImport> {
+        /* Whatever is refused from here on was looked into before, so it
+         * has stopped halfway. */
+        auto halfway {[&] (const std::string& what)
+                      {
+                          m->broken = true;
+                          return refuse ("sie.import-failed", what);
+                      }};
+        /* One entry in the processing history for the accounts, which has
+         * the rest of the import too. */
+        gnc_se_history_hold (m->book);
+        if (books)
+            for (const auto& year : plan.years)
+            {
+                auto start {Impl::sie_date (year.start)};
+                auto end {Impl::sie_date (year.end)};
+                auto there {gnc_se_book_get_fiscal_years (m->book)};
+                if (std::any_of (there.begin (), there.end (),
+                                 [&] (const GncSeFiscalYear& one)
+                                 { return one.stored &&
+                                       g_date_compare (&one.start, &start) == 0; }))
+                    continue;
+                if (auto defined {gnc_se_book_define_fiscal_year (m->book, start,
+                                                                  end)};
+                    !defined.ok)
+                    return halfway (defined.error);
+            }
+        auto accounts {m->accounts_for (plan)};
+        m->forget_vat_roles (false);
+        auto known {gnc_se_book_get_dimensions (m->book)};
+        for (const auto& one : plan.dimensions)
+            if (std::none_of (known.begin (), known.end (),
+                              [&] (const GncSeDimension& other)
+                              { return other.number == one.number; }))
+                gnc_se_book_set_dimension (m->book,
+                                           {one.number, cut (one.name, 200),
+                                            one.parent});
+        if (books)
+        {
+            m->list_implied_series ();
+            for (const auto& one : plan.series)
+                if (one.vouchers > 0)
+                    gnc_se_book_add_series (m->book, one.code, "",
+                                            GncSePeriodType::FISCAL_YEAR);
+            if (plan.make_balance_series)
+                gnc_se_book_add_series (m->book, plan.balance_series,
+                                        _("Opening balances"),
+                                        GncSePeriodType::CONTINUOUS);
+            if (!chart.report_layout.empty () &&
+                gnc_se_book_get_setting (m->book, "report-layout").empty ())
+                gnc_se_book_set_setting (m->book, "report-layout",
+                                         chart.report_layout);
+        }
+
+        GncSeDocument kept;
+        kept.name = name;
+        kept.kind = file.file.kind;
+        kept.size = file.file.size;
+        kept.sha256 = file.file.sha256;
+        auto document {gnc_se_document_add (m->book, kept)};
+        if (!document)
+            return halfway ("The file could not be kept.");
+        made.document = document->id;
+
+        /* The lines of an account are put in order when the last one has
+         * come, and not for each of them. */
+        std::set<::Account*> used;
+        for (const auto& voucher : plan.vouchers)
+            for (const auto& row : voucher.rows)
+                if (auto account {accounts.at (row.account)};
+                    used.insert (account).second)
+                    xaccAccountBeginEdit (account);
+        if (books)
+        {
+            GncSeImporter importer {m->book,
+                                    static_cast<int> (plan.vouchers.size ())};
+            for (const auto& voucher : plan.vouchers)
+            {
+                if (voucher.rows.empty ()
+                        ? !importer.skip (voucher.series,
+                                          Impl::sie_date (voucher.date),
+                                          voucher.number)
+                        : !importer.post (m->fill_in (voucher, made.number, accounts),
+                                          voucher.series, voucher.number,
+                                          voucher.place))
+                    return halfway ("The voucher " + voucher.series + " " +
+                                    std::to_string (voucher.number) +
+                                    " could not be posted.");
+            }
+            std::optional<GDate> lock_date;
+            if (plan.lock_date)
+                lock_date = Impl::sie_date (*plan.lock_date);
+            importer.finish (lock_date);
+        }
+        else
+        {
+            std::vector<const sie::PlannedVoucher*> order;
+            for (const auto& voucher : plan.vouchers)
+                order.push_back (&voucher);
+            std::sort (order.begin (), order.end (),
+                       [] (const auto* a, const auto* b)
+                       { return a->place < b->place; });
+            for (const auto* voucher : order)
+            {
+                auto trans {m->fill_in (*voucher, made.number, accounts)};
+                xaccTransCommitEdit (trans);
+                if (voucher->series != gnc_se_book_get_default_series (m->book))
+                    gnc_se_trans_set_series (trans, voucher->series);
+                if (gnc_se_document_link (document->id, trans) !=
+                    GncSeDocumentFault::NONE)
+                    return halfway ("The file could not be put on a voucher.");
+            }
+        }
+        for (auto account : used)
+            xaccAccountCommitEdit (account);
+
+        if (gnc_se_book_add_import (m->book, made.sha256,
+                                    Impl::encode_import (made)) != made.number)
+            return halfway ("The import could not be kept.");
+        m->import_files.reset ();
+        gnc_se_history_release_import (
+            m->book, made.sha256, Impl::told_of (made, planned->file, plan));
+        return made;
+    });
+}
+
+Result<std::vector<SieImport>>
+Company::sie_imports () const
+{
+    if (m->broken)
+        return Impl::reload ();
+    std::vector<SieImport> result;
+    for (const auto& stored : gnc_se_book_get_imports (m->book))
+        result.push_back (Impl::decode_import (stored));
+    return result;
 }
 
 } // namespace gcse

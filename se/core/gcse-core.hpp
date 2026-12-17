@@ -31,6 +31,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace gcse
@@ -288,6 +289,28 @@ struct VatBoxSuggestions
 
 /* --- Vouchers --------------------------------------------------------- */
 
+/** Something that a line is about, such as a cost centre or a project.
+ *  Dimensions have a number, "1" to "999", and the company has names for
+ *  them. */
+struct LineObject
+{
+    std::string dimension;
+    std::string code;
+    std::string name;        ///< May be empty.
+    /* Filled in when read, ignored when written: */
+    std::string dimension_name {};
+};
+
+/** Where a voucher that came in a SIE file was before. */
+struct VoucherOrigin
+{
+    int import;              ///< The number of the import.
+    /** "A 12"; or the label that the balances had in the file: "#IB". */
+    std::string voucher;
+    std::string entered;     ///< The day that it was entered there, if known.
+    std::string signature;   ///< Who entered it there, if known.
+};
+
 /** One line of a voucher. @a amount is in the company's currency,
  *  positive for debit and negative for credit. On an account in another
  *  currency @a foreign_amount is the amount in the account's currency,
@@ -301,6 +324,7 @@ struct VoucherLine
     /* Filled in when read, ignored when written: */
     std::string account_number;
     std::string account_name;
+    std::vector<LineObject> objects {}; ///< Written as given.
 };
 
 struct NewVoucher
@@ -352,6 +376,7 @@ struct Voucher
     /** The VAT period whose VAT the voucher moves to the settlement
      *  account, if it was made for that. */
     std::string vat_transfer;
+    std::optional<VoucherOrigin> origin; ///< If it was imported.
     std::string etag;
 };
 
@@ -412,6 +437,9 @@ struct Document
     std::vector<DocumentVoucher> vouchers;
     /** Other documents with the same file: it has come in twice. */
     std::vector<std::string> same_file;
+    /** The import that the document is the file of, if the books were moved
+     *  here with it: it is kept, and is not in the inbox. 0 for others. */
+    int import;
     std::string etag;
 };
 
@@ -894,6 +922,117 @@ struct VatFile
     std::string content;
 };
 
+/* --- SIE import (design 14) ------------------------------------------- */
+
+/** What is chosen for an import; what is empty is suggested. */
+struct SieChoices
+{
+    std::string encoding;    ///< "cp437", "utf-8" or "windows-1252".
+    /** "books": the company's books, posted with the numbers of the file;
+     *  or "vouchers": entered as preliminary. */
+    std::string kind;
+    std::map<std::string, std::string> series; ///< Here, by that in the file.
+    /** The number of the account that what the opening balances do not come
+     *  to is put on. */
+    std::string difference_account;
+    std::string lock_date;
+    /** Date vouchers in a posted period the first open day. */
+    bool redate = false;
+};
+
+/** Something found in the file, or about what it would become. @a weight is
+ *  "stops", "confirm" or "remark"; @a code is stable, and is what clients
+ *  have a text for; @a line is 0 if it is not about a line. */
+struct SieFinding
+{
+    std::string weight;
+    std::string code;
+    int line;
+    std::string detail;
+};
+
+struct SieSeries
+{
+    std::string in_file;
+    std::string code;
+    bool is_new;
+    int vouchers;
+    int64_t first;           ///< 0 for vouchers that are not posted.
+    int64_t last;
+    std::string gaps;        ///< Numbers that the file lacks: "5-7, 12".
+    bool renumbered;
+};
+
+struct SieOtherName
+{
+    std::string number;
+    std::string here;
+    std::string in_file;
+};
+
+struct SieYear
+{
+    std::string start;
+    std::string end;
+};
+
+/** What is in a file, and what would be done with it. */
+struct SieCheck
+{
+    std::string sha256;
+    std::string encoding;
+    std::vector<std::string> samples; ///< Texts with letters beyond ASCII.
+    int type;
+    std::string program;
+    std::string program_version;
+    std::string written;
+    std::string company;
+    std::string organisation_number;
+
+    std::string kind;
+    std::vector<SieYear> years; ///< To be set up, or there already.
+    int accounts;            ///< In the file.
+    int new_accounts;
+    std::vector<SieOtherName> other_names;
+    std::vector<SieSeries> series;
+    int vouchers;            ///< Those of the file that would be read in.
+    /** Those that would be made from balances alone: opening balances, and
+     *  years that the file has no vouchers for. */
+    int balance_vouchers;
+    /** What the opening balances come to, if that is not zero, and the
+     *  number of the account that it would be put on. */
+    std::string difference;
+    std::string difference_account;
+    std::string lock_date;   ///< The books would be posted through this day.
+    int in_posted_period;
+    std::string open_day;    ///< The first day that can be entered on.
+
+    std::vector<SieFinding> findings;
+    int more_findings;       ///< Beyond those that are listed.
+    bool stopped;            ///< It cannot be imported as it is.
+    bool to_confirm;         ///< Not without somebody saying that it is right.
+    std::string etag;        ///< For import_sie().
+};
+
+/** An import that was made. */
+struct SieImport
+{
+    int number;
+    int64_t time;
+    std::string imported_by;
+    std::string kind;
+    std::string file_name;
+    std::string sha256;
+    std::string document;    ///< The file, among the supporting documents.
+    std::string program;
+    std::string start;       ///< The fiscal year of the file, for "books".
+    std::string end;
+    int vouchers;
+    int balance_vouchers;
+    int accounts;            ///< That were made.
+    std::string series;      ///< "A 1-295, B 1-12".
+};
+
 /* --- The company's books ---------------------------------------------- */
 
 /** One company's books. If a command fails after it has begun to change
@@ -1081,6 +1220,21 @@ public:
     /** The file of a return that was made, by its number, the same as it
      *  was then; or with 0 a draft, with what would be declared now. */
     Result<VatFile> vat_file (const std::string& period, int number) const;
+
+    /** What importing a SIE file would do. Nothing is changed. @a chart has
+     *  the headings and types that accounts get, and the layout of the
+     *  reports if the company has chosen none. */
+    Result<SieCheck> check_sie (std::string_view bytes, const SieChoices& choices,
+                                const ChartSource& chart) const;
+    /** Do it: all of it or nothing. @a file is the same file, in place among
+     *  the files of the documents, and @a etag that of the check with the
+     *  same choices. @a confirmed: what had to be confirmed has been. */
+    Result<SieImport> import_sie (const NewDocument& file,
+                                  const SieChoices& choices,
+                                  const ChartSource& chart,
+                                  const std::string& etag, bool confirmed);
+    /** The imports that were made, the first one first. */
+    Result<std::vector<SieImport>> sie_imports () const;
 
 private:
     struct Impl;

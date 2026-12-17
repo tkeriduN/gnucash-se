@@ -174,6 +174,31 @@ Among the vouchers of the file, one with rows on 899x and equity only is marked 
   other way round. An import's record and its entry both have the SHA-256 of the file.
 - Books from before this step get no entries and keep every hash. The chain test with a known hash is unchanged.
 
+### 7.2 As built: the command layer (`feat/sie-import`)
+
+- **The plan and its carrying out are apart.** `gcse::sie::make_plan()` (`se/core/sie-import.*`) takes what was
+  read, what stands in the books and what was chosen, and gives a `Plan`: accounts, series, years, vouchers and
+  findings. It knows nothing of the engine and is tested with made-up companies (`test-gcse-sie-import`).
+  `Company::check_sie()` shows the plan; `Company::import_sie()` makes it again, compares the etag and carries it
+  out as one unit of work.
+- **What has to be confirmed** is one answer, `confirmed`, and not one for each finding: the etag covers the whole
+  plan, so what is confirmed is what was shown. The codes that were confirmed are in the processing history.
+- At most 20 findings with the same code are listed; the others are counted.
+- **A result that was moved without a row for it.** Some programs move the result of a year to equity and say
+  nothing of it among `#RES`. The balances then come to zero by themselves; the row is added on 8999 and said
+  (`sie.result-row-missing`). An opening balance that is put right with an account is also what the year began
+  with, when the file ends the year that way.
+- A file without balances is taken to be vouchers, so the books of a company whose file has no `#IB`, `#UB` or
+  `#RES` at all have to be said to be books.
+- The file of a move has `import` as a document, is not in the inbox and cannot be deleted (`document.of-import`).
+  A file of vouchers is linked to each of them, like any other supporting document.
+- The balances series is `IB2` and so on if the file has a series of its own with the name `IB`. The vouchers in it
+  have `#IB`, `#UB`, `#PSALDO` or `#RES` as their number in the file.
+- An import without accounts here gives the company the report layout of the chart that the headings are from.
+- `VoucherLine.objects` is written as it is given: who changes a preliminary voucher says what the objects are.
+- The tests import two years in a row of some hundred vouchers that are made at random, and hold each account
+  against #UB and #RES of the file, in SQLite, XML and PostgreSQL, before and after the books are opened again.
+
 ## 8. API, command line and web client
 
 Three operations: check a file, import it, list the imports. The file is the body, as for a supporting

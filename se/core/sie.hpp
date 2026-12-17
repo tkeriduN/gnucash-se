@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -175,6 +176,10 @@ struct File
     std::vector<Balance> opening; ///< #IB.
     std::vector<Balance> closing; ///< #UB.
     std::vector<Balance> results; ///< #RES.
+    /** The years that there are such records for, also where all of them are
+     *  zero: those are not in the lists. */
+    std::set<int> opening_years, closing_years;
+    std::optional<Date> covers;   ///< #OMFATTN: the day the balances are from.
     /** #PSALDO for the account as a whole; what is per object is left out,
      *  since it is a part of that. */
     std::vector<PeriodBalance> periods;

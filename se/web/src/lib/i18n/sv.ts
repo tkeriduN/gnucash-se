@@ -775,6 +775,7 @@ export const sv = {
 			'document-file-missing': 'Filen till ett underlag saknas.',
 			'document-file-changed': 'Filen till ett underlag har ändrats eller kapats.',
 			'vat-return-changed': 'En redovisad momsperiod stämmer inte med behandlingshistoriken.',
+			'import-changed': 'En SIE-import stämmer inte med behandlingshistoriken.',
 			unknown: 'Ett fel av ett slag som den här klienten inte känner till.'
 		}
 	},
@@ -1235,6 +1236,12 @@ export const sv = {
 		'document.not-posted':
 			'Verifikationen är inte bokförd. Koppla loss underlaget från den i stället.',
 		'document.struck': 'Underlaget är redan markerat som felaktigt där.',
+		'document.of-import': 'Filen hör till en SIE-import och sparas med den.',
+		'sie.encoding-unknown': 'Teckenkoden finns inte att välja.',
+		'sie.kind-unknown': 'En SIE-fil läses som företagets bokföring eller som verifikationer.',
+		'sie.stopped': 'Filen kan inte importeras som den är. Granska den igen för att se varför.',
+		'sie.not-confirmed': 'Det finns något i filen som måste bekräftas innan den importeras.',
+		'sie.import-failed': 'Importen gick inte att genomföra. Inget har ändrats.',
 		'document.reason-missing': 'Skriv varför underlaget är fel.',
 		'template.not-found': 'Konteringsmallen finns inte.',
 		'template.name-missing': 'Mallen behöver ett namn.',
@@ -1254,6 +1261,8 @@ export const sv = {
 		'voucher.number-invalid':
 			'Ett verifikationsnummer är en serie och ett nummer, eller bara ett nummer.',
 		'voucher.unbalanced': 'Debet och kredit är inte lika.',
+		'voucher.objects-invalid':
+			'Ett objekt på en rad har ett nummer eller en kod som inte går att använda.',
 		'voucher.too-few-lines': 'En verifikation behöver minst två rader.',
 		'voucher.zero-line': 'En rad saknar belopp.',
 		'voucher.of-vat-return':

@@ -83,6 +83,7 @@ function serverCodes(): string[] {
 		'date',
 		'amount',
 		'vat',
+		'sie',
 		'currency',
 		'upstream',
 		'link',

@@ -17,11 +17,14 @@ if (WITH_SQL)
     test_gcse_core_INCLUDES test_gcse_core_LIBS)
 endif()
 
-# The rules of the VAT return and the reader of SIE files, without the engine.
+# The rules of the VAT return, the reader of SIE files and what they become
+# here, without the engine.
 set (test_gcse_rules_LIBS gcse-core gtest)
 gnc_add_test (test-gcse-vat test-gcse-vat.cpp
   test_gcse_core_INCLUDES test_gcse_rules_LIBS)
 gnc_add_test (test-gcse-sie test-gcse-sie.cpp
+  test_gcse_core_INCLUDES test_gcse_rules_LIBS)
+gnc_add_test (test-gcse-sie-import test-gcse-sie-import.cpp
   test_gcse_core_INCLUDES test_gcse_rules_LIBS)
 
 # Two small account templates for the tests, where the engine looks for
