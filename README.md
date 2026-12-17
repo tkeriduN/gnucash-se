@@ -38,13 +38,14 @@ interfaces still change, and it is not ready to keep a company's real books.
 
 | Built | Next, in this order |
 |---|---|
-| Fixed locks, voucher numbering, corrections, processing history and fiscal years in the engine | SIE import |
-| A book host per company with API v1 (83 operations) and the command-line client `gcse` | PDF and e-mail |
-| The web client: registration, voucher list and search, general ledger, trial balance, journal, balance and result reports, posting, corrections, history, fiscal years, settings | Customer and supplier invoices |
-| The gateway: sign-in, sessions, API keys, roles per company, several companies, administration in the web client | SIE export, single sign-on, installers, bank import, tax forms (SRU), annual reports (iXBRL) |
+| Fixed locks, voucher numbering, corrections, processing history and fiscal years in the engine | PDF and e-mail |
+| A book host per company with API v1 (83 operations) and the command-line client `gcse` | Customer and supplier invoices |
+| The web client: registration, voucher list and search, general ledger, trial balance, journal, balance and result reports, posting, corrections, history, fiscal years, settings | SIE export, single sign-on, installers |
+| The gateway: sign-in, sessions, API keys, roles per company, several companies, administration in the web client | Bank import, tax forms (SRU), annual reports (iXBRL) |
 | Charts of accounts from BAS 2026 (limited companies, sole traders) and report layouts that follow the chart | |
 | Supporting documents: an inbox, and the document beside the voucher | |
 | VAT: a box in the VAT return per account, the report of a period, and the file for Skatteverket, the Swedish Tax Agency. The file has not been tried in Skatteverket's e-service yet | |
+| SIE import: a company moves here from another program with its numbers, and vouchers are read in from a payroll program for example. It reads SIE types 1–4 of format 4C, and has not been tried with recent exports from the programs that are most used today | |
 
 The plan in full is in [`docs/roadmap.md`](docs/roadmap.md).
 
@@ -97,6 +98,11 @@ When the period is reported, the VAT is transferred to the settlement account, t
 there is a file to upload in Skatteverket's e-service. The program sends nothing by itself.
 
 ![The VAT report for the first quarter with its boxes and accounts](docs/images/vat-report.png)
+
+**Moving in from another program.** A SIE file is checked first: what is in it, what would be made of it, and
+what there is to decide. The vouchers keep the numbers that they had.
+
+![The check of a SIE file: the file, what is read in and the choices](docs/images/sie-import.png)
 
 **Posting.** Before anything is posted the program shows what will happen: which vouchers get which numbers.
 Posting locks the period.

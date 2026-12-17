@@ -197,6 +197,19 @@ history.
 
   The gateway itself takes a file only from somebody who may add it, at most 128 MB at a time in all, and gives
   up on a sender that nothing more comes from.
+- **Wait for a SIE import.** It is one request, and the answer comes when all of it is done: minutes for a large
+  company (section 9). The gateway waits for half an hour. Caddy has no limit of its own. nginx gives up after
+  60 seconds and answers 504, although the import goes on and is finished:
+
+  ```nginx
+  location ~ ^/api/v1/companies/[^/]+/sie/ {
+      proxy_pass http://127.0.0.1:8743;
+      proxy_set_header Host $host;
+      client_max_body_size 26m;
+      proxy_request_buffering off;
+      proxy_read_timeout 1800s;
+  }
+  ```
 - No other way in: the gateway listens on `127.0.0.1`, and the firewall only needs to let in 443.
 
 ## 8. When something is wrong
@@ -213,3 +226,48 @@ history.
 | Skatteverket does not accept the VAT file | The program sends nothing to Skatteverket, so the message is in the e-service. What has been uploaded there is not a return until it is signed and can be taken away again. The file has not been tried in the e-service yet ([design 13](design/13-vat.md), section 7): report what it says |
 | A user cannot get in | Disabled, or too many failed attempts (wait, at most a quarter of an hour). New link: Users in the web client or `gcse-gateway user link NAME` |
 | No administrator can get in | `gcse-gateway user link NAME` on the server gives a new link; `user set NAME --administrator yes` gives the role |
+| The answer to a SIE import does not arrive | The import may have been made all the same: see *Imports that were made* on the page. The page, and `gcse sie import`, can be asked again without harm: a company's books are not read in twice, and for vouchers the program says that the file has been imported before. See section 7 for what a proxy has to wait for |
+
+## 9. Moving a company here from another program
+
+A company moves with a SIE file of type 4E, which every Swedish bookkeeping program can export: it has the
+chart of accounts, the opening balances and all the vouchers of one fiscal year. What the import does and why is
+in [design 14](design/14-sie-import.md).
+
+1. **Export one file for each fiscal year** that is to be moved, from the old program. Types 1–3 have balances
+   only; they give figures to compare with, but no vouchers.
+2. **Make the company without a chart of accounts** (*Companies* in the web client, or
+   `gcse-gateway company add`). Its accounts come from the files. The organisation number should be the one in
+   the files.
+3. **Import the oldest year first**, on the page *SIE import*, as an accountant or administrator of the company.
+   The file is checked before anything is done. Look at the number of vouchers, at the texts (they show if the
+   character set is right) and at what the page wants an answer to. Then go on with the next year.
+4. **Choose how far the books are posted.** The vouchers keep their numbers and are posted at once, which cannot
+   be undone. For a year that is not closed yet, choose an earlier day in *Posted through*, so that the rest of
+   the year can be entered here.
+5. **Compare** the trial balance with the old program, and have the books checked under *Processing history*.
+6. **Look at the VAT boxes** under *Chart of accounts*. A SIE file does not have them, so they are suggested from the
+   account numbers.
+
+To try it first, do it in a company of its own: one that has been made cannot be emptied again.
+
+The same from the command line, with a key to the company:
+
+```sh
+gcse sie check 2024.se                    # changes nothing
+gcse sie import 2024.se --confirmed       # asks before it does it; --yes does not
+gcse sie import 2025.se --confirmed --lock-date 2025-09-30
+gcse sie list
+```
+
+**What does not come along:** supporting documents, customers, suppliers and invoices (SIE has none of them),
+the budget, and the trace of changes to vouchers in the old program. **The old program's books, with its
+processing history and supporting documents, are still accounting records and have to be kept** as they are,
+for as long as section 4 says. The imported file itself is kept with the company here, unchanged.
+
+**Time.** 5,000 vouchers take about 5 seconds with SQLite and 20 with PostgreSQL; 50,000 take about 1 minute and
+3½ minutes. The company answers nobody else in the meantime, so a large import is best made when nobody is
+working in it. Other companies are not affected.
+
+The import has been tried with files from about ten older programs and with files made for the purpose, but not
+with recent exports from the programs that are most used today.

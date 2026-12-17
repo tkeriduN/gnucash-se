@@ -14,7 +14,8 @@ locally on one computer. What Swedish law requires but does not fit into GnuCash
 - fiscal years per book (BFL ch. 3),
 - supporting documents kept as they came, on the vouchers they belong to (BFL ch. 5 §§ 6–7 and ch. 7),
 - VAT per period, with a file (eSKD) for the e-service of Skatteverket, the Swedish Tax Agency,
-- on the way: SIE and invoices; later SRU, iXBRL and switching between
+- SIE import: a company's books from another program, with the numbers that the vouchers had,
+- on the way: SIE export and invoices; later SRU, iXBRL and switching between
   yearly editions of BAS (the standard Swedish chart of accounts).
 
 What is built today is the engine (`libgnucash/se`), the book host with its API (`gcse-server`), the command
