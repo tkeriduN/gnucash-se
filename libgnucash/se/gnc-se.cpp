@@ -936,6 +936,62 @@ gnc_se_trans_is_result_transfer (const Transaction* trans)
     return get_int (inst (trans), {SE, "result-transfer"}) != 0;
 }
 
+/* "202603": a year and a month. */
+static bool
+is_vat_period (const std::string& text)
+{
+    return text.size () == 6 &&
+        std::all_of (text.begin (), text.end (),
+                     [] (char c) { return c >= '0' && c <= '9'; }) &&
+        text.substr (0, 4) != "0000" && text.substr (4) >= "01" &&
+        text.substr (4) <= "12";
+}
+
+static bool
+set_vat_slot (Transaction* trans, const char* key, const std::string& period)
+{
+    g_return_val_if_fail (trans, false);
+    if (gnc_se_trans_is_locked (trans) ||
+        (!period.empty () && !is_vat_period (period)))
+        return false;
+    if (get_string (inst (trans), {SE, key}) == period)
+        return true;
+    xaccTransBeginEdit (trans);
+    if (period.empty ())
+        delete_kvp (inst (trans), {SE, key});
+    else
+        set_string (inst (trans), {SE, key}, period);
+    qof_instance_set_dirty (inst (trans));
+    xaccTransCommitEdit (trans);
+    return get_string (inst (trans), {SE, key}) == period;
+}
+
+bool
+gnc_se_trans_set_vat_period (Transaction* trans, const std::string& period)
+{
+    return set_vat_slot (trans, "vat-period", period);
+}
+
+std::string
+gnc_se_trans_get_vat_period (const Transaction* trans)
+{
+    g_return_val_if_fail (trans, "");
+    return get_string (inst (trans), {SE, "vat-period"});
+}
+
+bool
+gnc_se_trans_mark_vat_transfer (Transaction* trans, const std::string& period)
+{
+    return !period.empty () && set_vat_slot (trans, "vat-transfer", period);
+}
+
+std::string
+gnc_se_trans_get_vat_transfer (const Transaction* trans)
+{
+    g_return_val_if_fail (trans, "");
+    return get_string (inst (trans), {SE, "vat-transfer"});
+}
+
 int64_t
 gnc_se_trans_get_seq (const Transaction* trans)
 {
@@ -1257,6 +1313,8 @@ lock_slots (const Transaction* trans)
     put (out, guid_slot_string (trans, "replaces"));
     put (out, get_string (inst (trans), {SE, "signature"}));
     put (out, get_string (inst (trans), {SE, "reason"}));
+    put (out, get_string (inst (trans), {SE, "vat-period"}));
+    put (out, get_string (inst (trans), {SE, "vat-transfer"}));
     return out;
 }
 
@@ -1310,6 +1368,12 @@ chain_next (const std::string& previous, const Transaction* trans)
         put (text, "replaces");
         put (text, replaces);
     }
+    for (auto key : {"vat-period", "vat-transfer"})
+        if (auto period {get_string (inst (trans), {SE, key})}; !period.empty ())
+        {
+            put (text, key);
+            put (text, period);
+        }
     return sha256 (text);
 }
 
@@ -1677,6 +1741,9 @@ copy_for_correction (const Transaction* original, const GDate& date,
     set_string (inst (copy), {SE, "series"},
                 get_string (inst (original), {SE, "series"}));
     set_guid (inst (copy), {SE, link}, xaccTransGetGUID (original));
+    /* What takes back a transfer of VAT is one too, for the same period. */
+    if (auto period {gnc_se_trans_get_vat_transfer (original)}; !period.empty ())
+        set_string (inst (copy), {SE, "vat-transfer"}, period);
     xaccTransCommitEdit (copy);
     return copy;
 }

@@ -955,6 +955,28 @@ TEST_F (SeCorrectionTest, posting_the_correcting_entry_marks_the_original)
     EXPECT_TRUE (gnc_se_verify (m_book).empty ());
 }
 
+/* Design 13: the mark follows what takes a transfer of VAT back, so that
+ * this is no part of a return either. */
+TEST_F (SeCorrectionTest, what_corrects_a_vat_transfer_is_one_too)
+{
+    auto transfer {add (date (2025, 2, 1), 5000, "Transfer", 5000, m_bank,
+                        m_sales)};
+    ASSERT_TRUE (gnc_se_trans_mark_vat_transfer (transfer, "202502"));
+    ASSERT_TRUE (lock (date (2025, 2, 28)).ok);
+    auto result {gnc_se_correct (transfer, date (2025, 3, 10), "IA", "", true)};
+    ASSERT_TRUE (result.ok) << result.error;
+    EXPECT_EQ (gnc_se_trans_get_vat_transfer (result.correction), "202502");
+    EXPECT_EQ (gnc_se_trans_get_vat_transfer (result.replacement), "202502");
+
+    /* Which period a correction belongs to is for someone to say. */
+    auto late {add (date (2025, 3, 1), 6000, "Late", 6000, m_bank, m_sales)};
+    ASSERT_TRUE (gnc_se_trans_set_vat_period (late, "202502"));
+    ASSERT_TRUE (lock (date (2025, 3, 31)).ok);
+    result = gnc_se_correct (late, date (2025, 4, 10), "IA", "", false);
+    ASSERT_TRUE (result.ok) << result.error;
+    EXPECT_EQ (gnc_se_trans_get_vat_period (result.correction), "");
+}
+
 TEST_F (SeCorrectionTest, a_signature_changed_outside_is_found)
 {
     auto result {gnc_se_correct (m_first, date (2025, 2, 10), "IA", "", false)};
@@ -1756,6 +1778,48 @@ TEST_F (SeTest, the_hash_of_a_transaction_is_stable)
     EXPECT_EQ (slot (trans, "hash"),
                "75fa10fea9c39a141128a8e0565d7e13135240d701dc648adbbe202ba2f5e730");
     EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+}
+
+TEST_F (SeTest, what_a_transaction_says_of_vat_is_posted_with_it)
+{
+    auto trans {add (date (2025, 1, 20), 1000, "Late invoice", 10000, m_bank,
+                     m_sales)};
+    EXPECT_EQ (gnc_se_trans_get_vat_period (trans), "");
+    for (auto wrong : {"2024", "202413", "202400", "2024-1", "000001", "2024123"})
+        EXPECT_FALSE (gnc_se_trans_set_vat_period (trans, wrong)) << wrong;
+    EXPECT_FALSE (gnc_se_trans_mark_vat_transfer (trans, ""));
+    EXPECT_TRUE (gnc_se_trans_set_vat_period (trans, "202411"));
+    EXPECT_TRUE (gnc_se_trans_set_vat_period (trans, ""));
+    EXPECT_EQ (gnc_se_trans_get_vat_period (trans), "");
+    EXPECT_TRUE (gnc_se_trans_set_vat_period (trans, "202412"));
+    auto transfer {add (date (2025, 1, 31), 2000, "Transfer", 10000, m_bank,
+                        m_sales)};
+    EXPECT_TRUE (gnc_se_trans_mark_vat_transfer (transfer, "202501"));
+    ASSERT_TRUE (lock (date (2025, 1, 31)).ok);
+    EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+
+    /* Nothing changes it through the engine... */
+    EXPECT_FALSE (gnc_se_trans_set_vat_period (trans, "202501"));
+    EXPECT_FALSE (gnc_se_trans_set_vat_period (trans, ""));
+    EXPECT_FALSE (gnc_se_trans_mark_vat_transfer (trans, "202501"));
+    auto overwrite {[] (Transaction* what, const char* key, const char* with)
+                    {
+                        xaccTransBeginEdit (what);
+                        qof_instance_set_path_kvp<const char*> (
+                            QOF_INSTANCE (what), g_strdup (with), {key});
+                        xaccTransCommitEdit (what);
+                    }};
+    overwrite (trans, "se-vat-period", "202501");
+    EXPECT_EQ (gnc_se_trans_get_vat_period (trans), "202412");
+    overwrite (transfer, "se-vat-transfer", "202412");
+    EXPECT_EQ (gnc_se_trans_get_vat_transfer (transfer), "202501");
+
+    /* ...and what is changed behind its back is found. */
+    gnc_se_shutdown ();
+    overwrite (trans, "se-vat-period", "202501");
+    auto issues {gnc_se_verify (m_book)};
+    ASSERT_FALSE (issues.empty ());
+    EXPECT_EQ (issues[0].type, GncSeIssueType::CHANGED);
 }
 
 /* ------------------------------------------------------------------ */
