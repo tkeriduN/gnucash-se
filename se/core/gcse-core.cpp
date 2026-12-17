@@ -9,6 +9,7 @@
 #include <config.h>
 
 #include "gcse-core.hpp"
+#include "vat.hpp"
 
 #include <glib.h>
 #include <glib/gi18n.h>
@@ -1086,11 +1087,14 @@ struct Company::Impl
             text (xaccAccountGetDescription (account)),
             xaccAccountGetPlaceholder (account) != 0,
             xaccAccountGetHidden (account) != 0,
+            gnc_se_account_get_vat_box (account),
+            gnc_se_account_get_reporting_code (account),
             ""};
         Digest digest;
         for (const auto& field :
              {result.id, result.number, result.name, result.type,
-              result.currency, result.parent, result.description})
+              result.currency, result.parent, result.description,
+              result.vat_box, result.reporting_code})
             digest.add (field);
         digest.add (result.placeholder ? "1" : "0");
         digest.add (result.hidden ? "1" : "0");
@@ -1536,6 +1540,32 @@ struct Company::Impl
         return checked;
     }
 
+    /* What is wrong with the codes of an account, if anything is. */
+    static std::optional<Error>
+    wrong_codes (const std::optional<std::string>& vat_box,
+                 const std::optional<std::string>& reporting_code)
+    {
+        if (vat_box && !vat_box->empty () && !vat::is_account_box (*vat_box))
+            return Error {"account.vat-box-unknown",
+                          "There is no such box of the VAT return for an "
+                          "account.", "vat_box"};
+        if (!reporting_code)
+            return std::nullopt;
+        /* Groups of letters and digits, with one space between. */
+        bool in_group {false}, right {reporting_code->size () <=
+                                      GNC_SE_REPORTING_CODE_MOST_BYTES};
+        for (auto c : *reporting_code)
+        {
+            right = right && (g_ascii_isalnum (c) || (c == ' ' && in_group));
+            in_group = c != ' ';
+        }
+        if (right && (reporting_code->empty () || in_group))
+            return std::nullopt;
+        return Error {"account.reporting-code-invalid",
+                      "A reporting code is letters a-z and digits, with one "
+                      "space between two codes.", "reporting_code"};
+    }
+
     /* Whether a voucher template has a line on the account. */
     bool in_template (const ::Account* account) const
     {
@@ -1563,6 +1593,7 @@ struct Company::Impl
             /* One entry in the processing history for all of them. */
             gnc_se_history_hold (book);
             std::unordered_map<const ::Account*, ::Account*> made;
+            int with_box {0};
             for (const auto& one : file.plan)
             {
                 auto found {made.find (one.parent)};
@@ -1574,6 +1605,12 @@ struct Company::Impl
                 xaccAccountSetCommodity (account, currency);
                 gnc_account_append_child (parent, account);
                 without_running_balances (account);
+                auto box {source.vat.boxes.find (
+                    text (xaccAccountGetCode (account)))};
+                if (box != source.vat.boxes.end () &&
+                    vat::is_account_box (box->second) &&
+                    gnc_se_account_set_vat_box (account, box->second))
+                    ++with_box;
                 xaccAccountCommitEdit (account);
                 made[one.from] = account;
             }
@@ -1590,6 +1627,16 @@ struct Company::Impl
                 source.id.c_str (), file.checksum.c_str (), loaded.accounts)};
             std::string event {told};
             g_free (told);
+            if (with_box > 0)
+            {
+                /* Translators: how many accounts, and the name of the list
+                 * that says which boxes they belong to. */
+                auto boxes {g_strdup_printf (
+                    _("%d of them belong to boxes of the VAT return, as in "
+                      "the list %s."), with_box, source.vat.id.c_str ())};
+                event += std::string {" "} + boxes;
+                g_free (boxes);
+            }
             if (!loaded.skipped.empty ())
             {
                 std::string list;
@@ -3060,6 +3107,8 @@ Company::create_account (const NewAccount& account)
               GNC_COMMODITY_NS_CURRENCY, account.currency.c_str ())))
         return refuse ("currency.unknown", "There is no such currency.",
                        "currency");
+    if (auto wrong {Impl::wrong_codes (account.vat_box, account.reporting_code)})
+        return std::unexpected (*wrong);
 
     return m->run ([&] () -> Result<Account> {
         auto created {xaccMallocAccount (m->book)};
@@ -3072,6 +3121,8 @@ Company::create_account (const NewAccount& account)
         xaccAccountSetPlaceholder (created, account.placeholder);
         gnc_account_append_child (parent, created);
         Impl::without_running_balances (created);
+        gnc_se_account_set_vat_box (created, account.vat_box);
+        gnc_se_account_set_reporting_code (created, account.reporting_code);
         xaccAccountCommitEdit (created);
         return m->to_account (created);
     });
@@ -3137,6 +3188,8 @@ Company::update_account (const std::string& id, const AccountChange& change,
         return refuse ("account.in-template",
                        "An account that a voucher template uses cannot become "
                        "a heading.", "placeholder");
+    if (auto wrong {Impl::wrong_codes (change.vat_box, change.reporting_code)})
+        return std::unexpected (*wrong);
 
     return m->run ([&] () -> Result<Account> {
         xaccAccountBeginEdit (found);
@@ -3152,6 +3205,10 @@ Company::update_account (const std::string& id, const AccountChange& change,
             xaccAccountSetPlaceholder (found, *change.placeholder);
         if (change.hidden)
             xaccAccountSetHidden (found, *change.hidden);
+        if (change.vat_box)
+            gnc_se_account_set_vat_box (found, *change.vat_box);
+        if (change.reporting_code)
+            gnc_se_account_set_reporting_code (found, *change.reporting_code);
         if (parent && parent != gnc_account_get_parent (found))
             gnc_account_append_child (parent, found);
         xaccAccountCommitEdit (found);
@@ -3183,6 +3240,86 @@ Company::delete_account (const std::string& id, const std::string& etag)
         xaccAccountBeginEdit (found);
         xaccAccountDestroy (found);
         return {};
+    });
+}
+
+Result<VatBoxSuggestions>
+Company::vat_box_suggestions (const VatSuggestions& from) const
+{
+    if (m->broken)
+        return Impl::reload ();
+    VatBoxSuggestions result;
+    Digest digest;
+    auto list {gnc_account_get_descendants_sorted (m->root ())};
+    for (auto node = list; node; node = node->next)
+    {
+        auto account {static_cast<::Account*> (node->data)};
+        auto number {text (xaccAccountGetCode (account))};
+        auto found {from.boxes.find (number)};
+        if (found == from.boxes.end () || !vat::is_account_box (found->second))
+            continue;
+        auto current {gnc_se_account_get_vat_box (account)};
+        if (current == found->second)
+            continue;
+        result.items.push_back ({id_of (xaccAccountGetGUID (account)), number,
+                                 text (xaccAccountGetName (account)), current,
+                                 found->second});
+        const auto& item {result.items.back ()};
+        for (const auto& field : {item.account, item.number, item.name,
+                                  item.current, item.suggested})
+            digest.add (field);
+    }
+    g_list_free (list);
+    result.etag = digest.etag ();
+    return result;
+}
+
+Result<int>
+Company::accept_vat_boxes (const VatSuggestions& from,
+                           const std::vector<std::string>& accounts,
+                           const std::string& etag)
+{
+    auto suggested {vat_box_suggestions (from)};
+    if (!suggested)
+        return std::unexpected (suggested.error ());
+    if (suggested->etag != etag)
+        return refuse ("conflict", "The accounts have been changed since the "
+                                   "suggestions were made.");
+    if (accounts.empty ())
+        return refuse ("vat.nothing-chosen", "No account was chosen.",
+                       "accounts");
+    std::vector<VatBoxSuggestion> chosen;
+    for (const auto& item : suggested->items)
+        if (std::find (accounts.begin (), accounts.end (), item.account) !=
+            accounts.end ())
+            chosen.push_back (item);
+    /* Every account that was named is among them, and once. */
+    std::set<std::string> named (accounts.begin (), accounts.end ());
+    if (named.size () != chosen.size ())
+        return refuse ("account.not-found",
+                       "There is no suggestion for one of the accounts.",
+                       "accounts");
+
+    return m->run ([&] () -> Result<int> {
+        gnc_se_history_hold (m->book);
+        std::string list;
+        for (const auto& item : chosen)
+        {
+            gnc_se_account_set_vat_box (m->find_account (item.account),
+                                        item.suggested);
+            list += (list.empty () ? "" : ", ") + item.number + " " +
+                (item.current.empty () ? "" : item.current + "\u2192") +
+                item.suggested;
+        }
+        auto count {static_cast<int> (chosen.size ())};
+        /* Translators: how many accounts, the name of the list that the
+         * boxes are from, and each account with its box: "2611 10". */
+        auto told {g_strdup_printf (
+            _("%d accounts were given boxes of the VAT return from the list "
+              "%s: %s."), count, from.id.c_str (), list.c_str ())};
+        gnc_se_history_release (m->book, told);
+        g_free (told);
+        return count;
     });
 }
 

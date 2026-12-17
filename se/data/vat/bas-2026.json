@@ -1,0 +1,92 @@
+{
+  "//": "SPDX-License-Identifier: AGPL-3.0-or-later. SPDX-FileCopyrightText: 2026 Isak Adamssvärd. Which box of the Swedish VAT return an account of BAS 2026 belongs to, by its number; ranges are inclusive. Worked out from the names of the accounts and from Skatteverket's description of the boxes: there is no official table. The accounts under \"left_out\" have to do with VAT or sales but get no box by themselves, for the reason given. Design: docs/design/13-vat.md.",
+  "format": 1,
+  "id": "bas-2026",
+  "title": { "sv": "BAS 2026", "en": "BAS 2026" },
+  "boxes": {
+    "05": ["3001-3003", "3106", "3914"],
+    "06": ["3401-3403"],
+    "07": ["3211", "4211"],
+    "08": ["3913"],
+    "10": ["2610-2613", "2616"],
+    "11": ["2620-2623", "2626"],
+    "12": ["2630-2633", "2636"],
+    "20": ["4075-4077", "4515-4517"],
+    "21": ["4535-4537"],
+    "22": ["4531-4533"],
+    "23": ["4065-4067", "4415-4417"],
+    "24": ["4425-4427"],
+    "30": ["2614"],
+    "31": ["2624"],
+    "32": ["2634"],
+    "35": ["3108"],
+    "36": ["3105"],
+    "39": ["3308"],
+    "40": ["3305"],
+    "41": ["3231"],
+    "42": ["3004", "3911-3912", "3980-3989", "3994"],
+    "48": ["2640-2642", "2645-2647", "2649"],
+    "50": ["4085-4087", "4545-4547"],
+    "60": ["2615"],
+    "61": ["2625"],
+    "62": ["2635"]
+  },
+  "left_out": [
+    {
+      "accounts": ["2618", "2628", "2638", "2648"],
+      "why": {
+        "sv": "Vilande moms redovisas först när den flyttas till kontot för utgående eller ingående moms.",
+        "en": "Deferred VAT is reported when it is moved to the account for output or input VAT."
+      }
+    },
+    {
+      "accounts": ["1650", "2650", "2852"],
+      "why": {
+        "sv": "Momsfordran, redovisningskontot och anstånd är det som återstår efter deklarationen.",
+        "en": "The VAT receivable, the settlement account and deferrals are what remains after the return."
+      }
+    },
+    {
+      "accounts": ["2670"],
+      "why": {
+        "sv": "Moms i särskilda ordningen för distansförsäljning (OSS) redovisas i en egen deklaration.",
+        "en": "VAT in the One Stop Shop (OSS) is reported in a return of its own."
+      }
+    },
+    {
+      "accounts": ["3212", "4212"],
+      "why": {
+        "sv": "En negativ vinstmarginal redovisas som 0 kronor.",
+        "en": "A negative profit margin is reported as 0 kronor."
+      }
+    },
+    {
+      "accounts": ["4078", "4518", "4538"],
+      "why": {
+        "sv": "Det beror på inköpet om ett momsfritt inköp från ett annat EU-land ska redovisas.",
+        "en": "It depends on the purchase whether one exempt from VAT from another EU country is reported."
+      }
+    },
+    {
+      "accounts": ["3200", "3400", "3404", "4200", "4210"],
+      "why": {
+        "sv": "Kontot kan innehålla försäljning och uttag av flera slag.",
+        "en": "The account may hold sales and withdrawals of several kinds."
+      }
+    },
+    {
+      "accounts": ["3521-3522", "3541-3542"],
+      "why": {
+        "sv": "Frakt och avgifter redovisas i samma ruta som det som såldes.",
+        "en": "Freight and fees are reported in the same box as what was sold."
+      }
+    },
+    {
+      "accounts": ["6998", "6999"],
+      "why": {
+        "sv": "Moms som inte får dras av är en kostnad.",
+        "en": "VAT that may not be deducted is a cost."
+      }
+    }
+  ]
+}

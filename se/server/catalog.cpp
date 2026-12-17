@@ -3,9 +3,12 @@
 
 #include "catalog.hpp"
 
+#include <vat.hpp>
+
 #include <boost/json.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -171,12 +174,126 @@ read_layout (const std::string& path)
     return entry;
 }
 
+/* The account numbers of a list of "3001" and "3001-3003". */
+std::expected<std::vector<std::string>, std::string>
+read_numbers (const json::value& value)
+{
+    if (!value.is_array ())
+        return std::unexpected ("account numbers are a list");
+    std::vector<std::string> numbers;
+    for (const auto& one : value.as_array ())
+    {
+        auto range {one.is_string () ? std::string {one.as_string ()} : ""};
+        auto number {[] (std::string_view text)
+                     {
+                         int result {0};
+                         auto end {text.data () + text.size ()};
+                         auto read {std::from_chars (text.data (), end, result)};
+                         return text.size () == 4 && read.ptr == end &&
+                             result >= 1000 ? result : 0;
+                     }};
+        auto first {number (std::string_view {range}.substr (0, 4))};
+        auto last {first};
+        if (range.size () != 4)
+            last = range.size () == 9 && range[4] == '-'
+                ? number (std::string_view {range}.substr (5)) : 0;
+        if (first == 0 || last < first)
+            return std::unexpected ("\"" + range + "\" is not an account "
+                                    "number of four digits, or a range of them");
+        for (auto i {first}; i <= last; ++i)
+            numbers.push_back (std::to_string (i));
+    }
+    return numbers;
+}
+
+std::expected<VatEntry, std::string>
+read_vat (const std::string& path)
+{
+    std::ifstream in {path};
+    std::stringstream content;
+    content << in.rdbuf ();
+    std::error_code failure;
+    auto document = json::parse (content.str (), failure);
+    if (!in || failure || !document.is_object ())
+        return std::unexpected ("not a JSON object");
+    const auto& object {document.as_object ()};
+    VatEntry entry;
+    entry.suggestions.id = text_of (object, "id");
+    auto title {texts_of (object, "title", true)};
+    if (!title)
+        return std::unexpected (title.error ());
+    entry.title = std::move (*title);
+    auto boxes {object.if_contains ("boxes")};
+    if (!boxes || !boxes->is_object ())
+        return std::unexpected ("\"boxes\" is missing");
+    auto& by_number {entry.suggestions.boxes};
+    for (const auto& [box, accounts] : boxes->as_object ())
+    {
+        std::string name {box};
+        if (!gcse::vat::is_account_box (name))
+            return std::unexpected ("\"" + name + "\" is not a box of the VAT "
+                                    "return for an account");
+        auto numbers {read_numbers (accounts)};
+        if (!numbers)
+            return std::unexpected (name + ": " + numbers.error ());
+        for (const auto& number : *numbers)
+            if (!by_number.emplace (number, name).second)
+                return std::unexpected (number + " is there twice");
+    }
+    if (auto list {object.if_contains ("left_out")})
+    {
+        if (!list->is_array ())
+            return std::unexpected ("\"left_out\" is a list");
+        for (const auto& one : list->as_array ())
+        {
+            if (!one.is_object () || !one.as_object ().contains ("accounts"))
+                return std::unexpected ("a part of \"left_out\" has no accounts");
+            auto numbers {read_numbers (one.as_object ().at ("accounts"))};
+            if (!numbers)
+                return std::unexpected (numbers.error ());
+            auto why {texts_of (one.as_object (), "why", true)};
+            if (!why)
+                return std::unexpected (why.error ());
+            for (const auto& number : *numbers)
+                if (by_number.count (number))
+                    return std::unexpected (number + " has a box and is left "
+                                            "out");
+            entry.left_out.push_back ({std::move (*numbers), std::move (*why)});
+        }
+    }
+    return entry;
+}
+
+/* Every JSON file in a directory, by name; it may not be there. */
+std::vector<std::filesystem::path>
+json_files (const std::string& directory)
+{
+    std::error_code none;
+    std::vector<std::filesystem::path> files;
+    for (const auto& entry : std::filesystem::directory_iterator (directory, none))
+        if (entry.path ().extension () == ".json")
+            files.push_back (entry.path ());
+    std::sort (files.begin (), files.end ());
+    return files;
+}
+
 } // namespace
 
 std::expected<std::shared_ptr<const Catalog>, std::string>
 Catalog::load (const std::string& directory)
 {
     auto catalog {std::make_shared<Catalog> ()};
+    /* The boxes of the VAT return, which the charts name. */
+    for (const auto& file : json_files (directory + "/vat"))
+    {
+        auto entry {read_vat (file.string ())};
+        if (!entry)
+            return std::unexpected (file.string () + ": " + entry.error ());
+        if (entry->suggestions.id != file.stem ().string ())
+            return std::unexpected (file.string () + ": the id is not the "
+                                    "name of the file");
+        catalog->m_vat.push_back (std::move (*entry));
+    }
     /* The charts of accounts to start from; there may be none. */
     auto read_charts {[&] () -> std::expected<void, std::string> {
         auto path {directory + "/charts.json"};
@@ -217,6 +334,17 @@ Catalog::load (const std::string& directory)
                 return wrong (chart.source.id + ": \"file\" is missing");
             if (catalog->chart (chart.source.id))
                 return wrong (chart.source.id + ": there twice");
+            if (auto vat {text_of (object, "vat")}; !vat.empty ())
+            {
+                auto entry {std::find_if (
+                    catalog->m_vat.begin (), catalog->m_vat.end (),
+                    [&vat] (const VatEntry& one)
+                    { return one.suggestions.id == vat; })};
+                if (entry == catalog->m_vat.end ())
+                    return wrong (chart.source.id + ": there is no vat/" + vat +
+                                  ".json");
+                chart.source.vat = entry->suggestions;
+            }
             auto title {texts_of (object, "title", true)};
             if (!title)
                 return wrong (chart.source.id + ": " + title.error ());
@@ -233,14 +361,7 @@ Catalog::load (const std::string& directory)
         return std::unexpected (charts.error ());
 
     /* The layouts of the reports: every file in report-layouts. */
-    std::error_code none;
-    std::vector<std::filesystem::path> files;
-    for (const auto& entry :
-         std::filesystem::directory_iterator (directory + "/report-layouts", none))
-        if (entry.path ().extension () == ".json")
-            files.push_back (entry.path ());
-    std::sort (files.begin (), files.end ());
-    for (const auto& file : files)
+    for (const auto& file : json_files (directory + "/report-layouts"))
     {
         auto entry {read_layout (file.string ())};
         if (!entry)
@@ -270,6 +391,16 @@ Catalog::layout_or_default (const std::string& id) const
     if (auto usual {layout (default_layout)})
         return usual;
     return m_layouts.empty () ? nullptr : &m_layouts.front ();
+}
+
+const VatEntry*
+Catalog::vat_for_chart (const std::string& id) const
+{
+    if (auto from {chart (id)})
+        for (const auto& entry : m_vat)
+            if (entry.suggestions.id == from->source.vat.id)
+                return &entry;
+    return m_vat.empty () ? nullptr : &m_vat.front ();
 }
 
 const ChartTemplate*

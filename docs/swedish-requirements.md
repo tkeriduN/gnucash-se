@@ -360,13 +360,13 @@ I found no C or C++ library. I have not reviewed the quality of the projects.
 ## D. VAT
 
 ### D1. Boxes, XML elements, API fields and BAS accounts
-Boxes and elements: Skatteverket's service description (tjänstebeskrivning) for the VAT return API, section 4.1.1.3 [V]. The BAS column is **my own derivation from the account names in BAS 2026**. I have not found any official table BAS account → box.
+Boxes and elements: Skatteverket's service description (tjänstebeskrivning) for the VAT return API, section 4.1.1.3 [V]. The BAS column is **my own derivation from the account names in BAS 2026**. I have not found any official table BAS account → box. What the program suggests is in `se/data/vat/bas-2026.json`.
 
 | Box | Name | XML element (eSKD) | API field | Typical BAS 2026 accounts |
 |---|---|---|---|---|
 | 05 | Sales subject to VAT | ForsMomsEjAnnan | momspliktigForsaljning | 3001, 3002, 3003, (3106) |
 | 06 | Withdrawals subject to VAT | UttagMoms | momspliktigaUttag | withdrawal accounts (VAT 2612/2622/2632) |
-| 07 | Profit margin taxation | UlagMargbesk | vinstmarginal | 3211, 3212 (VAT 2616/2626/2636) |
+| 07 | Profit margin taxation | UlagMargbesk | vinstmarginal | 3211 less 4211 (VAT 2616/2626/2636); a negative margin (3212, 4212) is reported as 0 |
 | 08 | Rental income, voluntary tax liability | HyrinkomstFriv | hyresInkomst | VAT 2613/2623/2633 |
 | 10–12 | Output VAT 25/12/6% | MomsUtgHog/Medel/Lag | momsForsaljningUtgaendeHog/Medel/Lag | 2610–2613, 2620–2623, 2630–2633 |
 | 20 | Purchases of goods from the EU | InkopVaruAnnatEg | inkopVarorEU | 4515–4517, 4075–4077 |
@@ -426,8 +426,14 @@ Boxes and elements: Skatteverket's service description (tjänstebeskrivning) for
 - Skatteverket may check compliance and suspend the software company (clauses 6 and 12).
 
 **Alternative without an agreement – file upload:** in the e-service "Lämna momsdeklaration" (file a VAT return) there is the option "Deklarera via fil" (file by means of a file), where the file must be XML. https://www.skatteverket.se/sdginstruktioner/howtouseoureservicefilevatreturn.4.7da1d2e118be03f8e4fc83.html [V]
-- DOCTYPE (according to Microsoft's documentation): `<!DOCTYPE eSKDUpload PUBLIC "-//Skatteverket, Sweden//DTD Skatteverket eSKDUpload-DTD Version 6.0//SV" https://www1.skatteverket.se/demoeskd/eSKDUpload_6p0.dtd>` [S: https://learn.microsoft.com/en-us/dynamics365/finance/localizations/emea-swe-vat-declaration-sweden].
-- The link to the DTD gave **404** when I tried to fetch it. The DTD text itself, the mandatory elements and what specification of the file format Skatteverket has today: [EJ VERIFIERAT].
+- **The format of the file** (read 2026-12-17) [V]: https://www.skatteverket.se/foretag/moms/deklareramoms/lamnamomsdeklarationviafilietjansten.4.2fb39afe18dabf1e4d223cc.html
+  - `<?xml version="1.0" encoding="ISO-8859-1"?>`, then `<eSKDUpload Version="6.0">` with `<OrgNr>` (xxxxxx-xxxx) and `<Moms>`. **No DOCTYPE.** The one that Microsoft's documentation gives points to a DTD that answers 404.
+  - In `<Moms>`: `<Period>` (YYYYMM: the month, the last month of the quarter, or the last month of the tax year), the boxes of D1, `<MomsBetala>` and `<TextUpplysningMoms>` (at most 300 characters).
+  - The order of the page's table: 05–08, 10–12, 20–24, 30–32, 35–42, 50, 60–62, 48, 49, the text. Some of the page's own examples have another order, so whether the order matters is not settled [EJ VERIFIERAT].
+  - Amounts are whole kronor. `MomsBetala` is always there (0 if there is nothing to report), without a sign when there is VAT to pay and with a minus sign directly before the digits when there is VAT to be refunded. Boxes without an amount are left out.
+  - A file with an error in its format is not taken. One that is wrong in substance is saved but cannot be signed. A correction is a new file with the whole return for the same period.
+- **Öre:** amounts of tax are given in whole kronor "så att öretal faller bort" (the öre are dropped), SFF (2011:1261) ch. 22 § 1 [V]. For taxable amounts I have found no explicit rule.
+- **What goes in box 42** [V]: sales that are exempt and belong in no other box, e.g. letting of property without VAT, and also insurance compensation and grants that are not payment for goods or services. https://www.skatteverket.se/foretag/moms/deklareramoms/fyllaimomsdeklarationen.4.3a2a542410ab40a421c80004214.html
 
 ### D3. Accounting periods and due dates [V]
 Source: https://www.skatteverket.se/foretag/moms/deklareramoms/narskajagdeklareramoms.4.6d02084411db6e252fe80008988.html
@@ -646,7 +652,7 @@ The format is **Inline XBRL (iXBRL, XHTML)** with an instance document. Taxonomi
 
 ### What I could not verify
 - The content of Rättslig vägledning 3205.
-- The content of the eSKDUpload 6.0 DTD.
+- Whether the order of the elements in the VAT file matters (section D2); only an upload in the e-service can tell.
 - How Bolagsverket's API authenticates the software.
 - Whether digital filing with Bolagsverket has become mandatory through enacted law.
 - How widespread SIE 5 is.

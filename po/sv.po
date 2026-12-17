@@ -32598,3 +32598,23 @@ msgstr "Underlaget ”%s” kopplades loss från verifikationen %s."
 #, c-format
 msgid "The document \"%s\" on the voucher %s was struck out as wrong. Reason: %s"
 msgstr "Underlaget ”%s” på verifikationen %s markerades som felaktigt. Orsak: %s"
+
+#. Translators: a box of the VAT return, after an account.
+#, c-format
+msgid ", VAT box %s"
+msgstr ", momsruta %s"
+
+#. Translators: the codes of an account in tax forms, after it.
+#, c-format
+msgid ", reporting code %s"
+msgstr ", redovisningskod %s"
+
+#. Translators: how many accounts, and the name of the list that says which boxes they belong to.
+#, c-format
+msgid "%d of them belong to boxes of the VAT return, as in the list %s."
+msgstr "%d av dem hör till rutor i momsdeklarationen, enligt listan %s."
+
+#. Translators: how many accounts, the name of the list that the boxes are from, and each account with its box: "2611 10".
+#, c-format
+msgid "%d accounts were given boxes of the VAT return from the list %s: %s."
+msgstr "%d konton fick rutor i momsdeklarationen från listan %s: %s."
