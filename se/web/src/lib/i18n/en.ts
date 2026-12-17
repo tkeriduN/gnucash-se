@@ -1018,6 +1018,11 @@ export const en: Messages = {
 		'company.name-missing': 'The company needs a name.',
 		'company.currency-missing': 'The company needs a currency.',
 		'company.deferral-unknown': 'There is no such deferral rule.',
+		'company.vat-period-unknown':
+			'VAT is reported by month, quarter or fiscal year, or not at all.',
+		'company.vat-start-invalid': 'VAT is reported from the first day of a month.',
+		'company.vat-account-invalid':
+			'The account cannot be used here: it is a heading, is kept in another currency, belongs to a box of the VAT return itself, or is not a balance sheet account.',
 		'company.language-unknown': 'There is no such language.',
 		'company.language-mismatch': "The server runs another language than the company's.",
 		'company.not-gnucash-se': 'The books are not GnuCash SE books.',
@@ -1034,6 +1039,7 @@ export const en: Messages = {
 		'account.reporting-code-invalid':
 			'A reporting code is letters and digits, with one space between two codes.',
 		'vat.nothing-chosen': 'No account was chosen.',
+		'vat.period-not-found': 'VAT is not reported for that period here.',
 		'report-layout.unknown': 'There is no such layout of the reports.',
 		'report-layout.invalid': 'The layout of the reports cannot be used.',
 		'report-layout.missing': 'The server has no layouts of the reports.',

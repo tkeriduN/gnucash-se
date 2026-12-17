@@ -588,6 +588,29 @@ void gnc_se_trans_mark_result_transfer (Transaction* trans);
 bool gnc_se_trans_is_result_transfer (const Transaction* trans);
 /** @} */
 
+/** @name Transactions and the VAT return
+ *
+ * A VAT period is the year and the last month of the period that a return
+ * is for, as Skatteverket writes it: "202603". Both marks are set while the
+ * transaction is preliminary and are protected like its contents once it is
+ * posted. They return false, and change nothing, for a posted transaction
+ * and for what is not a year and a month.
+ @{ */
+
+/** The VAT period that a transaction belongs to when that is not the one
+ *  its date is in: it puts right something in a period that has been
+ *  reported. Empty for all others. */
+bool gnc_se_trans_set_vat_period (Transaction* trans, const std::string& period);
+std::string gnc_se_trans_get_vat_period (const Transaction* trans);
+
+/** The period whose VAT the transaction moves to the settlement account.
+ *  Such a transaction is no part of any return. Empty for all others. A
+ *  correcting entry of one, and its replacement, are marked the same. */
+bool gnc_se_trans_mark_vat_transfer (Transaction* trans,
+                                     const std::string& period);
+std::string gnc_se_trans_get_vat_transfer (const Transaction* trans);
+/** @} */
+
 /** @name What an account is reported as
  *
  * The box of the VAT return that the account belongs to, two digits such

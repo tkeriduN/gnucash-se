@@ -142,6 +142,24 @@ struct OpenOptions
     std::string documents;
 };
 
+/** How the company reports VAT. */
+struct VatSettings
+{
+    /** "month", "quarter", "year" (the fiscal year), "none", or empty when
+     *  nothing has been chosen. */
+    std::string period;
+    /** The first day whose VAT is reported from these books, the first of
+     *  a month. What is before it has been reported elsewhere. */
+    std::string start;
+    /** The taxable amount of a year is above 40 million kronor, which
+     *  brings the due date of a month forward. */
+    bool above_40_million;
+    /** The accounts that the VAT is moved to, and the öre that are not
+     *  declared; empty for those with the numbers 2650 and 3740. */
+    std::string settlement_account;
+    std::string rounding_account;
+};
+
 /** @a deferral is how long posting may be put off: "month" (50 days
  *  after the end of the month) or "quarter". */
 struct CompanyInfo
@@ -162,6 +180,7 @@ struct CompanyInfo
     std::string report_layout;
     /** The template that the chart of accounts was read from, if any. */
     std::string chart_template;
+    VatSettings vat;
 };
 
 /** What to change; what is not set stays as it is. */
@@ -174,6 +193,13 @@ struct CompanyChange
     /** The id of a layout; that there is such a layout is for the caller
      *  to know. */
     std::optional<std::string> report_layout;
+    /** As in VatSettings. If a period is chosen without a start, it is the
+     *  first month of the fiscal year that it is today. */
+    std::optional<std::string> vat_period;
+    std::optional<std::string> vat_start;
+    std::optional<bool> vat_above_40_million;
+    std::optional<std::string> vat_settlement_account;
+    std::optional<std::string> vat_rounding_account;
 };
 
 /** A voucher series. @a period_type is "fiscal-year" (the numbers start
@@ -730,6 +756,77 @@ struct Report
     std::vector<std::string> difference;
 };
 
+/* --- VAT -------------------------------------------------------------- */
+
+/** A span of time that a VAT return is for. */
+struct VatPeriod
+{
+    std::string key;         ///< "202603": the year and the last month.
+    std::string start;
+    std::string end;
+    std::string due;         ///< Empty if it is not known: see vat.hpp.
+    bool ended;              ///< Its last day has passed.
+};
+
+/** What an account comes to in a box, with the sign of the box. */
+struct VatAccount
+{
+    std::string account;
+    std::string number;
+    std::string name;
+    std::string amount;
+};
+
+/** A box of the VAT return. @a amount is what its accounts come to, and
+ *  @a declared what is declared: whole kronor, the öre dropped. Box 49 is
+ *  worked out from the other boxes. */
+struct VatBox
+{
+    std::string number;      ///< "05", "10", ...
+    std::string section;     ///< The part of the form; see vat.hpp.
+    std::string title;       ///< In the company's language.
+    std::string amount;
+    int64_t declared;
+    std::vector<VatAccount> accounts;
+};
+
+/** Something to look at before the period is reported. @a code is the id of
+ *  one of Skatteverket's checks ("FK001", "RK009") or one of these:
+ *  "tax-without-box" (VAT on accounts without a box), "sales-without-box",
+ *  "preliminary" (vouchers in the period that are not posted). */
+struct VatRemark
+{
+    std::string code;
+    bool stops;              ///< The period cannot be reported as it is.
+    std::string text;        ///< In the company's language.
+    std::vector<VatAccount> accounts; ///< Debit positive.
+    int count;               ///< Of vouchers.
+};
+
+/** A voucher that the report does not count by its date. */
+struct VatVoucher
+{
+    std::string id;
+    std::string voucher;     ///< "A 12"; empty until posted.
+    std::string date;
+    std::string text;
+    bool posted;
+};
+
+struct VatReport
+{
+    VatPeriod period;
+    std::string currency;
+    bool posted_only;
+    std::vector<VatBox> boxes;       ///< All of them, in the order of the file.
+    std::vector<VatRemark> remarks;
+    /** Those that move the VAT of the period to the settlement account:
+     *  they are not counted. */
+    std::vector<VatVoucher> transfers;
+    /** Those that belong to the period though their date does not. */
+    std::vector<VatVoucher> moved;
+};
+
 /* --- The company's books ---------------------------------------------- */
 
 /** One company's books. If a command fails after it has begun to change
@@ -897,6 +994,14 @@ public:
      *  carries a year's result to equity is not counted. */
     Result<Report> result_report (const ReportLayout& layout,
                                   const ReportQuery& query) const;
+
+    /** The VAT periods from the day that VAT is reported from here through
+     *  the one that it is today. None if the company does not report VAT. */
+    Result<std::vector<VatPeriod>> vat_periods () const;
+    /** The VAT report for the period with the key @a period
+     *  ("vat.period-not-found"). Design 13. */
+    Result<VatReport> vat_report (const std::string& period,
+                                  bool posted_only = true) const;
 
 private:
     struct Impl;

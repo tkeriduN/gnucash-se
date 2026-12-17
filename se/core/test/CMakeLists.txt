@@ -17,6 +17,11 @@ if (WITH_SQL)
     test_gcse_core_INCLUDES test_gcse_core_LIBS)
 endif()
 
+# The rules of the VAT return, without the engine.
+set (test_gcse_vat_LIBS gcse-core gtest)
+gnc_add_test (test-gcse-vat test-gcse-vat.cpp
+  test_gcse_core_INCLUDES test_gcse_vat_LIBS)
+
 # Two small account templates for the tests, where the engine looks for
 # templates in the build tree. They are not installed.
 foreach (chart chart-test.gnucash-xea chart-bad.gnucash-xea)
