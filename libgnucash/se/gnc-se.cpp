@@ -64,6 +64,8 @@ static const char* PERIOD_ALL = "all";
 static const char* DEFERRAL_MONTH = "month";
 static const char* DEFERRAL_QUARTER = "quarter";
 static const char* FISCAL_YEARS = "fiscal-years";
+static const char* ORIGIN = "origin";
+static const char* OBJECTS = "objects";
 
 /* ------------------------------------------------------------------ */
 /* Slot access                                                        */
@@ -1380,11 +1382,31 @@ guid_slot_string (const Transaction* trans, const char* key)
     return guid ? guid_string (guid) : "";
 }
 
+/* The objects of the lines, in the order of the GUIDs of the splits; empty
+ * if no line has any. */
+static std::string
+object_slots (const Transaction* trans, bool live)
+{
+    std::vector<std::pair<std::string, std::string>> found;
+    for (auto split : get_splits (trans, live))
+        if (auto objects {get_string (QOF_INSTANCE (const_cast<Split*> (split)),
+                                      {SE, OBJECTS})}; !objects.empty ())
+            found.emplace_back (guid_string (xaccSplitGetGUID (split)), objects);
+    std::sort (found.begin (), found.end ());
+    std::string out;
+    for (const auto& [guid, objects] : found)
+    {
+        put (out, guid);
+        put (out, objects);
+    }
+    return out;
+}
+
 /* The slots that must stay the same once a transaction is locked:
  * those GnuCash SE sets when it locks, and what a correcting entry
  * says about itself. */
 static std::string
-lock_slots (const Transaction* trans)
+lock_slots (const Transaction* trans, bool live)
 {
     std::string out;
     put (out, get_string (inst (trans), {SE, "series"}));
@@ -1402,6 +1424,8 @@ lock_slots (const Transaction* trans)
     put (out, get_string (inst (trans), {SE, "reason"}));
     put (out, get_string (inst (trans), {SE, "vat-period"}));
     put (out, get_string (inst (trans), {SE, "vat-transfer"}));
+    put (out, get_string (inst (trans), {SE, ORIGIN}));
+    put (out, object_slots (trans, live));
     return out;
 }
 
@@ -1461,6 +1485,16 @@ chain_next (const std::string& previous, const Transaction* trans)
             put (text, key);
             put (text, period);
         }
+    if (auto origin {get_string (inst (trans), {SE, ORIGIN})}; !origin.empty ())
+    {
+        put (text, ORIGIN);
+        put (text, origin);
+    }
+    if (auto objects {object_slots (trans, true)}; !objects.empty ())
+    {
+        put (text, OBJECTS);
+        put (text, objects);
+    }
     return sha256 (text);
 }
 
@@ -1680,7 +1714,7 @@ commit_guard (Transaction* trans, const Transaction* orig)
             return reject (trans, _("A posted transaction cannot be deleted."));
         if (!xaccTransGetReadOnly (trans))
             return reject (trans, _("A posted transaction must stay read-only."));
-        if (lock_slots (trans) != lock_slots (orig) ||
+        if (lock_slots (trans, true) != lock_slots (orig, false) ||
             content (trans, true) != content (orig, false))
             return reject (trans, _("A posted transaction cannot be changed. "
                                     "Correct it with a correcting entry."));
@@ -1811,9 +1845,18 @@ copy_for_correction (const Transaction* original, const GDate& date,
     g_return_val_if_fail (copy, nullptr);
 
     xaccTransBeginEdit (copy);
+    auto from {xaccTransGetSplitList (original)};
     for (auto node = xaccTransGetSplitList (copy); node; node = node->next)
     {
         auto split {GNC_SPLIT (node->data)};
+        /* The copy has no slots. What a line is about goes with it. */
+        if (from)
+        {
+            if (auto objects {get_string (QOF_INSTANCE (from->data),
+                                          {SE, OBJECTS})}; !objects.empty ())
+                set_string (QOF_INSTANCE (split), {SE, OBJECTS}, objects);
+            from = from->next;
+        }
         if (negate)
         {
             xaccSplitSetAmount (split, gnc_numeric_neg (xaccSplitGetAmount (split)));
@@ -2898,9 +2941,9 @@ gnc_se_history_hold (QofBook* book)
 }
 
 void
-gnc_se_history_release (QofBook* book, const std::string& text)
+gnc_se_history_release (QofBook* book, const std::string& text, const char* type)
 {
-    g_return_if_fail (book);
+    g_return_if_fail (book && type);
     history_busy = true;
     if (gnc_se_book_is_se (book) && !qof_book_is_readonly (book))
     {
@@ -2911,7 +2954,7 @@ gnc_se_history_release (QofBook* book, const std::string& text)
             sync_everything (book, false);
         else
             history_start (book);
-        write_event (book, "account", "", text);
+        write_event (book, type, "", text);
     }
     history_busy = false;
 }
@@ -3118,6 +3161,7 @@ issue_code (GncSeIssueType type)
     case GncSeIssueType::DOCUMENT_FILE_MISSING: return "document-file-missing";
     case GncSeIssueType::DOCUMENT_FILE_CHANGED: return "document-file-changed";
     case GncSeIssueType::VAT_RETURN_CHANGED: return "vat-return-changed";
+    case GncSeIssueType::IMPORT_CHANGED: return "import-changed";
     }
     return "unknown";
 }
@@ -3266,6 +3310,507 @@ gnc_se_history_text (QofBook* book)
 }
 
 /* ------------------------------------------------------------------ */
+/* Books and vouchers from another program (design 14)                */
+
+static const char* IMPORT = "import";
+static const char* DIMENSION = "dimension";
+/* What a slot holds at most: the SQL backend has 4,096 characters. */
+static const size_t SLOT_MOST_BYTES = 3500;
+
+/* Texts in one slot: with ";" between, and what would be taken for that
+ * written as in an address. Control characters become spaces. */
+static std::string
+joined (const std::vector<std::string>& texts)
+{
+    std::string out;
+    for (const auto& text : texts)
+    {
+        if (&text != &texts.front ())
+            out += ';';
+        for (unsigned char c : text)
+            if (c == ';')
+                out += "%3B";
+            else if (c == '%')
+                out += "%25";
+            else
+                out += c < 0x20 || c == 0x7f ? ' ' : static_cast<char> (c);
+    }
+    return out;
+}
+
+static std::vector<std::string>
+parted (const std::string& text)
+{
+    std::vector<std::string> out (1);
+    for (size_t i = 0; i < text.size (); ++i)
+        if (text[i] == ';')
+            out.emplace_back ();
+        else if (text.compare (i, 3, "%3B") == 0)
+        {
+            out.back () += ';';
+            i += 2;
+        }
+        else if (text.compare (i, 3, "%25") == 0)
+        {
+            out.back () += '%';
+            i += 2;
+        }
+        else
+            out.back () += text[i];
+    return out;
+}
+
+static int64_t
+whole_number (const std::string& text)
+{
+    if (text.empty () || text.size () > 18 ||
+        !std::all_of (text.begin (), text.end (),
+                      [] (unsigned char c) { return g_ascii_isdigit (c); }))
+        return 0;
+    return std::stoll (text);
+}
+
+bool
+gnc_se_trans_set_origin (Transaction* trans, const GncSeOrigin& origin)
+{
+    g_return_val_if_fail (trans, false);
+    if (gnc_se_trans_is_locked (trans) || origin.import < 1)
+        return false;
+    auto text {joined ({std::to_string (origin.import), origin.voucher,
+                        origin.entered ? iso_date (*origin.entered) : "",
+                        origin.signature})};
+    if (text.size () > SLOT_MOST_BYTES)
+        return false;
+    xaccTransBeginEdit (trans);
+    set_string (inst (trans), {SE, ORIGIN}, text);
+    qof_instance_set_dirty (inst (trans));
+    xaccTransCommitEdit (trans);
+    return true;
+}
+
+std::optional<GncSeOrigin>
+gnc_se_trans_get_origin (const Transaction* trans)
+{
+    g_return_val_if_fail (trans, std::nullopt);
+    auto stored {get_string (inst (trans), {SE, ORIGIN})};
+    if (stored.empty ())
+        return std::nullopt;
+    auto parts {parted (stored)};
+    parts.resize (4);
+    GncSeOrigin origin {static_cast<int> (whole_number (parts[0])), parts[1],
+                        std::nullopt, parts[3]};
+    int year, month, day;
+    if (parts[2].size () == 10 &&
+        sscanf (parts[2].c_str (), "%4d-%2d-%2d", &year, &month, &day) == 3 &&
+        g_date_valid_dmy (static_cast<GDateDay> (day),
+                          static_cast<GDateMonth> (month),
+                          static_cast<GDateYear> (year)))
+    {
+        GDate date;
+        g_date_set_dmy (&date, static_cast<GDateDay> (day),
+                        static_cast<GDateMonth> (month),
+                        static_cast<GDateYear> (year));
+        origin.entered = date;
+    }
+    return origin;
+}
+
+bool
+gnc_se_split_set_objects (Split* split, const std::vector<GncSeObject>& objects)
+{
+    g_return_val_if_fail (split, false);
+    std::vector<std::string> texts;
+    for (const auto& object : objects)
+        texts.insert (texts.end (),
+                      {object.dimension, object.code, object.name});
+    auto text {joined (texts)};
+    if (text.size () > SLOT_MOST_BYTES)
+        return false;
+    if (objects.empty ())
+        delete_kvp (QOF_INSTANCE (split), {SE, OBJECTS});
+    else
+        set_string (QOF_INSTANCE (split), {SE, OBJECTS}, text);
+    qof_instance_set_dirty (QOF_INSTANCE (split));
+    return true;
+}
+
+std::vector<GncSeObject>
+gnc_se_split_get_objects (const Split* split)
+{
+    std::vector<GncSeObject> objects;
+    g_return_val_if_fail (split, objects);
+    auto stored {get_string (QOF_INSTANCE (const_cast<Split*> (split)),
+                             {SE, OBJECTS})};
+    if (stored.empty ())
+        return objects;
+    auto parts {parted (stored)};
+    for (size_t i = 0; i + 2 < parts.size (); i += 3)
+        objects.push_back ({parts[i], parts[i + 1], parts[i + 2]});
+    return objects;
+}
+
+static bool
+dimension_is_valid (const std::string& number)
+{
+    return number.size () <= 3 && whole_number (number) > 0;
+}
+
+std::vector<GncSeDimension>
+gnc_se_book_get_dimensions (const QofBook* book)
+{
+    std::vector<GncSeDimension> result;
+    g_return_val_if_fail (book, result);
+    for (const auto& number : child_keys (inst (book), {SE, DIMENSION}))
+    {
+        auto parts {parted (get_string (inst (book), {SE, DIMENSION, number}))};
+        parts.resize (2);
+        result.push_back ({number, parts[0], parts[1]});
+    }
+    std::sort (result.begin (), result.end (),
+               [] (const GncSeDimension& a, const GncSeDimension& b)
+               { return whole_number (a.number) < whole_number (b.number); });
+    return result;
+}
+
+bool
+gnc_se_book_set_dimension (QofBook* book, const GncSeDimension& dimension)
+{
+    g_return_val_if_fail (book, false);
+    auto text {joined ({dimension.name, dimension.parent})};
+    if (!dimension_is_valid (dimension.number) || text.size () > SLOT_MOST_BYTES ||
+        (!dimension.parent.empty () && !dimension_is_valid (dimension.parent)))
+        return false;
+    Path path {SE, DIMENSION, dimension.number};
+    if (get_string (inst (book), path) == text)
+        return true;
+    BookEdit edit {book};
+    set_string (inst (book), path, text);
+    qof_instance_set_dirty (inst (book));
+    mark_book (book);
+    /* Translators: the number of a kind of object, such as 1, and its name,
+     * such as "Cost centre". */
+    history_append (book, "settings", "",
+                    text_printf (_("Dimension %s is \"%s\"."),
+                                 dimension.number.c_str (),
+                                 dimension.name.c_str ()));
+    return true;
+}
+
+std::vector<GncSeImport>
+gnc_se_book_get_imports (const QofBook* book)
+{
+    std::vector<GncSeImport> result;
+    g_return_val_if_fail (book, result);
+    for (const auto& number : child_keys (inst (book), {SE, IMPORT}))
+    {
+        auto stored {get_string (inst (book), {SE, IMPORT, number})};
+        if (auto which {whole_number (number)};
+            which > 0 && stored.size () > SHA256_LENGTH)
+            result.push_back ({static_cast<int> (which),
+                               stored.substr (0, SHA256_LENGTH),
+                               stored.substr (SHA256_LENGTH + 1)});
+    }
+    std::sort (result.begin (), result.end (),
+               [] (const GncSeImport& a, const GncSeImport& b)
+               { return a.number < b.number; });
+    return result;
+}
+
+int
+gnc_se_book_add_import (QofBook* book, const std::string& sha256,
+                        const std::string& body)
+{
+    g_return_val_if_fail (book, 0);
+    if (!is_sha256 (sha256) || has_control_character (body) ||
+        body.size () > GNC_SE_IMPORT_MOST_BYTES)
+        return 0;
+    auto all {gnc_se_book_get_imports (book)};
+    auto number {all.empty () ? 1 : all.back ().number + 1};
+    BookEdit edit {book};
+    set_string (inst (book), {SE, IMPORT, std::to_string (number)},
+                sha256 + ":" + body);
+    qof_instance_set_dirty (inst (book));
+    mark_book (book);
+    return number;
+}
+
+void
+gnc_se_history_release_import (QofBook* book, const std::string& sha256,
+                               const std::string& text)
+{
+    gnc_se_history_release (book, text + " " + sha256, IMPORT);
+}
+
+/* Every import has its entry in the history and the other way around. */
+static void
+verify_imports (QofBook* book, std::vector<GncSeIssue>& issues)
+{
+    std::map<std::string, int> expected;
+    for (const auto& event : gnc_se_book_get_history (book))
+        if (event.type == IMPORT && event.text.size () >= SHA256_LENGTH)
+            ++expected[event.text.substr (event.text.size () - SHA256_LENGTH)];
+    for (const auto& made : gnc_se_book_get_imports (book))
+        if (--expected[made.sha256] < 0)
+            issues.push_back ({GncSeIssueType::IMPORT_CHANGED, "", "",
+                               made.number, 0, *guid_null ()});
+    for (const auto& [sha256, missing] : expected)
+        if (missing > 0)
+            issues.push_back ({GncSeIssueType::IMPORT_CHANGED, "", "", 0,
+                               missing, *guid_null ()});
+}
+
+/* --- Known gaps --- */
+
+using Range = std::pair<int64_t, int64_t>; /* From first through last. */
+
+static std::string
+ranges_text (const std::vector<Range>& ranges)
+{
+    std::string text;
+    for (const auto& [first, last] : ranges)
+    {
+        if (!text.empty ())
+            text += ", ";
+        text += std::to_string (first);
+        if (last > first)
+            text += "-" + std::to_string (last);
+    }
+    return text;
+}
+
+/* The slots that hold the gaps of a period: "gaps", "gaps-2", ... */
+static Path
+gaps_path (const PeriodKey& key, int part)
+{
+    return {SE, "series", key.first, "periods", key.second,
+            part == 1 ? "gaps" : "gaps-" + std::to_string (part)};
+}
+
+static std::vector<Range>
+read_gaps (const QofBook* book, const PeriodKey& key)
+{
+    std::vector<Range> ranges;
+    for (int part = 1;; ++part)
+    {
+        auto stored {get_string (inst (book), gaps_path (key, part))};
+        if (stored.empty ())
+            return ranges;
+        for (const auto& text : parted (stored))
+        {
+            auto dash {text.find ('-')};
+            auto first {whole_number (text.substr (0, dash))};
+            auto last {dash == std::string::npos
+                       ? first : whole_number (text.substr (dash + 1))};
+            if (first > 0 && last >= first)
+                ranges.emplace_back (first, last);
+        }
+    }
+}
+
+static void
+write_gaps (QofBook* book, const PeriodKey& key, const std::vector<Range>& ranges)
+{
+    int part = 1;
+    std::string text;
+    auto store = [&]
+    {
+        if (!text.empty ())
+            set_string (inst (book), gaps_path (key, part++), text);
+        text.clear ();
+    };
+    for (const auto& range : ranges)
+    {
+        auto one {ranges_text ({range})};
+        if (text.size () + one.size () + 1 > SLOT_MOST_BYTES)
+            store ();
+        text += (text.empty () ? "" : ";") + one;
+    }
+    store ();
+}
+
+std::vector<std::pair<int64_t, int64_t>>
+gnc_se_book_get_known_gaps (const QofBook* book, const std::string& series,
+                            const std::string& period)
+{
+    std::vector<std::pair<int64_t, int64_t>> none;
+    g_return_val_if_fail (book, none);
+    return read_gaps (book, {series, period});
+}
+
+/* What is missing from @a first through @a last and is not known to be. */
+static std::vector<Range>
+unknown_gaps (const std::vector<Range>& known, int64_t first, int64_t last)
+{
+    std::vector<Range> missing;
+    for (const auto& [from, to] : known)
+    {
+        if (to < first)
+            continue;
+        if (from > last)
+            break;
+        if (from > first)
+            missing.emplace_back (first, from - 1);
+        first = to + 1;
+    }
+    if (first <= last)
+        missing.emplace_back (first, last);
+    return missing;
+}
+
+/* --- Posting with numbers that were given elsewhere --- */
+
+struct GncSeImporter::State
+{
+    struct Numbered
+    {
+        PeriodState state;
+        std::vector<Range> gaps;
+        int count = 0;
+        int64_t first = 0;
+        int64_t last = 0;
+    };
+
+    QofBook* book;
+    int64_t first_seq;
+    int transactions;
+    std::vector<GncSeFiscalYear> years;
+    std::map<std::string, GncSeSeries> series;
+    std::map<PeriodKey, Numbered> numbered;
+
+    /* Where the series stands in the period of the date; null if it lacks
+     * one. */
+    std::pair<const PeriodKey*, Numbered*> find (const std::string& code,
+                                                 const GDate& date)
+    {
+        auto found {series.find (code)};
+        if (found == series.end () || !g_date_valid (&date))
+            return {};
+        std::string period {PERIOD_ALL};
+        if (found->second.period_type == GncSePeriodType::FISCAL_YEAR)
+        {
+            auto year {std::find_if (years.begin (), years.end (),
+                                     [&] (const GncSeFiscalYear& one)
+                                     { return year_contains (one, date); })};
+            if (year == years.end ())
+                return {};
+            period = year->key;
+        }
+        auto [iter, inserted] = numbered.try_emplace (PeriodKey {code, period});
+        if (inserted)
+        {
+            iter->second.state = read_period_state (book, iter->first);
+            iter->second.gaps = read_gaps (book, iter->first);
+        }
+        return {&iter->first, &iter->second};
+    }
+
+    static void leave_out (Numbered& to, int64_t next)
+    {
+        if (next <= to.state.next)
+            return;
+        if (!to.gaps.empty () && to.gaps.back ().second + 1 == to.state.next)
+            to.gaps.back ().second = next - 1;
+        else
+            to.gaps.emplace_back (to.state.next, next - 1);
+        to.state.next = next;
+    }
+};
+
+GncSeImporter::GncSeImporter (QofBook* book, int transactions)
+    : m {std::make_unique<State> (book, 0, std::max (transactions, 0),
+                                  gnc_se_book_get_fiscal_years (book),
+                                  std::map<std::string, GncSeSeries> {},
+                                  std::map<PeriodKey, State::Numbered> {})}
+{
+    for (auto& one : gnc_se_book_get_series (book))
+        m->series.emplace (one.code, one);
+    auto& open {open_register (book)};
+    m->first_seq = open.next_seq;
+    open.next_seq += m->transactions;
+}
+
+GncSeImporter::~GncSeImporter () = default;
+
+bool
+GncSeImporter::post (Transaction* trans, const std::string& series,
+                     int64_t number, int place)
+{
+    g_return_val_if_fail (trans && xaccTransIsOpen (trans), false);
+    auto [key, numbered] = m->find (series, xaccTransGetDatePostedGDate (trans));
+    if (!key || number < numbered->state.next || number > 999999999999 ||
+        place < 0 || place >= m->transactions ||
+        gnc_se_trans_is_locked (trans) || !xaccTransIsBalanced (trans) ||
+        get_splits (trans, true).empty ())
+        return false;
+    for (auto split : get_splits (trans, true))
+        if (!xaccSplitGetAccount (split))
+            return false;
+
+    State::leave_out (*numbered, number);
+    set_int (inst (trans), {SE, "seq"}, m->first_seq + place);
+    /* It is in the hash, and the engine would fill it in after that. */
+    if (xaccTransRetDateEntered (trans) == 0)
+        xaccTransSetDateEnteredSecs (trans, gnc_time (nullptr));
+    /* The edit in there is a part of the caller's, and is not saved. */
+    if (!lock_transaction (trans, *key, numbered->state))
+        return false;
+    lock_in_progress = true;
+    xaccTransCommitEdit (trans);
+    lock_in_progress = false;
+    if (gnc_se_trans_get_number (trans) != number)
+        return false;
+    if (numbered->count++ == 0)
+        numbered->first = number;
+    numbered->last = number;
+    return true;
+}
+
+bool
+GncSeImporter::skip (const std::string& series, const GDate& date,
+                     int64_t number)
+{
+    auto [key, numbered] = m->find (series, date);
+    if (!key || number > 999999999999)
+        return false;
+    State::leave_out (*numbered, number + 1);
+    return true;
+}
+
+int64_t
+GncSeImporter::next_number (const std::string& series, const GDate& date) const
+{
+    auto numbered {m->find (series, date).second};
+    return numbered ? numbered->state.next : 1;
+}
+
+std::vector<GncSeImporter::Group>
+GncSeImporter::groups () const
+{
+    std::vector<Group> result;
+    for (const auto& [key, one] : m->numbered)
+        result.push_back ({key.first, key.second, one.count, one.first, one.last,
+                           ranges_text (one.gaps), one.state.head});
+    return result;
+}
+
+void
+GncSeImporter::finish (const std::optional<GDate>& lock_date)
+{
+    BookEdit edit {m->book};
+    for (const auto& [key, one] : m->numbered)
+    {
+        write_period_state (m->book, key, one.state);
+        write_gaps (m->book, key, one.gaps);
+    }
+    auto now {gnc_se_book_get_lock_date (m->book)};
+    if (lock_date && g_date_valid (&*lock_date) &&
+        (!now || g_date_compare (&*now, &*lock_date) < 0))
+        set_kvp<GDate> (inst (m->book), *lock_date, {SE, "lock-date"});
+    qof_instance_set_dirty (inst (m->book));
+    mark_book (m->book);
+}
+
+/* ------------------------------------------------------------------ */
 /* Verification                                                       */
 
 static GncSeIssue
@@ -3300,7 +3845,7 @@ gnc_se_verify (QofBook* book)
             if (!xaccTransGetReadOnly (trans))
                 issues.push_back (issue (GncSeIssueType::MISSING_READ_ONLY, key,
                                          number, 0, trans));
-            if (!in_locked_period)
+            if (!in_locked_period && !gnc_se_trans_get_origin (trans))
                 issues.push_back (issue (GncSeIssueType::LOCKED_AFTER_LOCK_DATE,
                                          key, number, 0, trans));
             /* Numbered in the fiscal year that the date lies in. */
@@ -3354,6 +3899,7 @@ gnc_se_verify (QofBook* book)
                           });
 
         auto state {read_period_state (book, key)};
+        auto known {gnc_se_book_get_known_gaps (book, key.first, key.second)};
         int64_t expected = 1;
         auto previous {chain_start (book, key.first, key.second)};
         bool previous_known = true;
@@ -3366,10 +3912,11 @@ gnc_se_verify (QofBook* book)
                                          number, 0, trans));
                 continue;
             }
-            if (number > expected)
+            for (const auto& [first, last] : unknown_gaps (known, expected,
+                                                           number - 1))
             {
-                issues.push_back (issue (GncSeIssueType::GAP, key, expected,
-                                         number - expected, nullptr));
+                issues.push_back (issue (GncSeIssueType::GAP, key, first,
+                                         last - first + 1, nullptr));
                 previous_known = false;
             }
             /* Each transaction is checked against the hash stored on
@@ -3384,10 +3931,13 @@ gnc_se_verify (QofBook* book)
             expected = number + 1;
         }
 
-        if (state.next > expected)
-            issues.push_back (issue (GncSeIssueType::GAP, key, expected,
-                                     state.next - expected, nullptr));
-        else if (state.next < expected)
+        auto missing {unknown_gaps (known, expected, state.next - 1)};
+        for (const auto& [first, last] : missing)
+            issues.push_back (issue (GncSeIssueType::GAP, key, first,
+                                     last - first + 1, nullptr));
+        if (!missing.empty ())
+            continue;
+        if (state.next < expected)
             issues.push_back (issue (GncSeIssueType::COUNTER_MISMATCH, key,
                                      state.next, 0, nullptr));
         else if (previous_known && state.head != previous)
@@ -3414,6 +3964,7 @@ gnc_se_verify (QofBook* book)
         issues.push_back (issue (GncSeIssueType::HISTORY_CHANGED, {},
                                  next_event - 1, 0, nullptr));
     verify_vat_returns (book, issues);
+    verify_imports (book, issues);
     gnc_se_documents_verify (book, issues);
     return issues;
 }

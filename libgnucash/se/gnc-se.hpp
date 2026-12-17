@@ -122,7 +122,8 @@ struct GncSeEvent
     std::string type;      ///< "start", "lock", "correction", "settings",
                            ///< "fiscal-year", "account", "tax-table",
                            ///< "program", "check", "document",
-                           ///< "document-removed", "document-link" or "vat".
+                           ///< "document-removed", "document-link", "vat"
+                           ///< or "import".
     std::string signature; ///< Who did it, where that was asked for.
     std::string text;      ///< What happened, in the language of the user.
 };
@@ -194,7 +195,9 @@ struct GncSeLockResult
 
 enum class GncSeIssueType
 {
-    GAP,                   ///< Numbers are missing in a series.
+    GAP,                   ///< Numbers are missing in a series, other than
+                           ///< those that were missing in the program that
+                           ///< the series came from.
     DUPLICATE_NUMBER,      ///< Two transactions carry the same number.
     CHANGED,               ///< A locked transaction no longer matches its hash.
     HEAD_MISMATCH,         ///< The series' recorded last hash does not match.
@@ -202,6 +205,8 @@ enum class GncSeIssueType
     UNKNOWN_SERIES,        ///< Locked transactions in a series the book lacks.
     MISSING_READ_ONLY,     ///< A locked transaction has lost its read-only mark.
     LOCKED_AFTER_LOCK_DATE,///< A locked transaction is dated after the lock date.
+                           ///< Not of one that came posted from another
+                           ///< program (GncSeImporter).
     UNLOCKED_BEFORE_LOCK_DATE, ///< A preliminary transaction on or before the lock date.
     CORRECTION_WITHOUT_ORIGINAL, ///< A posted correcting entry whose original is gone or not posted.
     HISTORY_CHANGED,       ///< An entry in the processing history is missing or changed.
@@ -217,6 +222,7 @@ enum class GncSeIssueType
     DOCUMENT_FILE_CHANGED, ///< It is not what it was. Likewise.
     VAT_RETURN_CHANGED,    ///< A VAT return that was made is not what the
                            ///< processing history says, or is gone.
+    IMPORT_CHANGED,        ///< An import, likewise.
 };
 
 /** Something gnc_se_verify() found. */
@@ -228,7 +234,8 @@ struct GncSeIssue
                          ///< VAT_RETURN_CHANGED: the period of the return.
     int64_t number;      ///< The (first) number concerned, or 0. For
                          ///< HISTORY_CHANGED: the number of the entry; for
-                         ///< a document or a VAT return: its number.
+                         ///< a document, a VAT return or an import: its
+                         ///< number.
     int64_t count;       ///< For GAP and DOCUMENT_MISSING: how many are
                          ///< missing.
     GncGUID guid;        ///< The transaction concerned, or the null GUID.
@@ -472,7 +479,8 @@ void gnc_se_history_record_issues (QofBook* book,
  * called in pairs, by one caller at a time.
  @{ */
 void gnc_se_history_hold (QofBook* book);
-void gnc_se_history_release (QofBook* book, const std::string& text);
+void gnc_se_history_release (QofBook* book, const std::string& text,
+                             const char* type = "account");
 /** @} */
 
 /** The processing history as text: the entries, and every posted
@@ -704,6 +712,148 @@ const std::string& gnc_se_get_actor ();
 bool gnc_se_command_begin (QofBook* book);
 bool gnc_se_command_commit (QofBook* book);
 bool gnc_se_command_rollback (QofBook* book);
+/** @} */
+
+/** @name Books and vouchers from another program
+ *
+ * Design 14. A company that moves here brings its posted transactions
+ * with the series and numbers that they have: GncSeImporter posts them one
+ * by one, whatever the lock date is. Numbers that the other program left
+ * out become known gaps of the series, which gnc_se_verify() says nothing
+ * of; the chain of hashes goes on across them.
+ *
+ * What a transaction was in the other program, and the objects on its
+ * lines, are protected and hashed like its contents once it is posted, and
+ * hashed only where there are any.
+ @{ */
+
+/** Where a transaction came from. */
+struct GncSeOrigin
+{
+    int import = 0;             ///< The number of the import, from 1.
+    std::string voucher;        ///< Series and number there, e.g. "A 12".
+    std::optional<GDate> entered; ///< When it was entered there.
+    std::string signature;      ///< Who entered it there.
+};
+
+/** @return false if the transaction is posted or the texts are too long.
+ *  Set while the transaction is being edited, or by itself. */
+bool gnc_se_trans_set_origin (Transaction* trans, const GncSeOrigin& origin);
+std::optional<GncSeOrigin> gnc_se_trans_get_origin (const Transaction* trans);
+
+/** Something that a line is about, such as a cost centre or a project. */
+struct GncSeObject
+{
+    std::string dimension;      ///< Its number, e.g. "1" for cost centre.
+    std::string code;
+    std::string name;           ///< May be empty.
+    bool operator== (const GncSeObject&) const = default;
+};
+
+/** The objects of a line. Set while its transaction is being edited.
+ *  @return false if there are more than the line can hold. */
+bool gnc_se_split_set_objects (Split* split,
+                               const std::vector<GncSeObject>& objects);
+std::vector<GncSeObject> gnc_se_split_get_objects (const Split* split);
+
+/** A kind of object, by its number. */
+struct GncSeDimension
+{
+    std::string number;         ///< Digits.
+    std::string name;
+    std::string parent;         ///< The number of the one it is a part of.
+};
+
+/** The company's dimensions, in the order of their numbers. */
+std::vector<GncSeDimension> gnc_se_book_get_dimensions (const QofBook* book);
+/** Add a dimension, or name it anew.
+ *  @return false if the number is not one to three digits. */
+bool gnc_se_book_set_dimension (QofBook* book, const GncSeDimension& dimension);
+
+/** An import that was made. Like a VAT return: one slot of the book that
+ *  the engine keeps and does not read, with an entry of type "import" in the
+ *  processing history. */
+struct GncSeImport
+{
+    int number;                 ///< 1, 2, 3, ...
+    std::string sha256;         ///< Of the file.
+    std::string body;
+};
+
+constexpr size_t GNC_SE_IMPORT_MOST_BYTES = 3500;
+
+std::vector<GncSeImport> gnc_se_book_get_imports (const QofBook* book);
+/** To be followed by gnc_se_history_release_import() with the same checksum.
+ *  @return its number, or 0 if the checksum is not one, or if @a body is too
+ *  large or holds a control character. */
+int gnc_se_book_add_import (QofBook* book, const std::string& sha256,
+                            const std::string& body);
+/** gnc_se_history_release() with an entry of type "import" that ends with
+ *  the checksum: gnc_se_verify() holds the imports against them. */
+void gnc_se_history_release_import (QofBook* book, const std::string& sha256,
+                                    const std::string& text);
+
+/** Posts transactions with numbers that they bring with them. One lives for
+ *  the length of an import, within one unit of work; nothing else is posted
+ *  meanwhile. */
+class GncSeImporter
+{
+public:
+    /** @a transactions is how many there will be at most: they get their
+     *  places in the order of entry from what follows on those that the
+     *  book has. */
+    GncSeImporter (QofBook* book, int transactions);
+    ~GncSeImporter ();
+    GncSeImporter (const GncSeImporter&) = delete;
+    GncSeImporter& operator= (const GncSeImporter&) = delete;
+
+    /** Post a transaction that has just been made and filled in and is
+     *  still being edited, as number @a number of @a series in the period
+     *  of its date, and end the edit. Numbers of a series come in order; what
+     *  is left out becomes a known gap. @a place is its place among those of
+     *  the import, from 0.
+     *  @return false if it could not be: the series or the fiscal year of the
+     *  date is not there, the number is not after the last one, or the
+     *  transaction is not balanced. The unit of work is then to be rolled
+     *  back. */
+    bool post (Transaction* trans, const std::string& series, int64_t number,
+               int place);
+
+    /** Leave numbers out through @a number, at the end of a series. */
+    bool skip (const std::string& series, const GDate& date, int64_t number);
+
+    /** The number that comes next in a series for a transaction of that day;
+     *  1 where nothing has been numbered yet. */
+    int64_t next_number (const std::string& series, const GDate& date) const;
+
+    /** What has been numbered: the groups as in a lock, with the count of
+     *  those posted and the first number. */
+    struct Group
+    {
+        std::string series;
+        std::string period;
+        int count;
+        int64_t first;
+        int64_t last;
+        std::string gaps;       ///< "5-7, 12"; empty if there are none.
+        std::string head;       ///< The hash of the last one.
+    };
+    std::vector<Group> groups () const;
+
+    /** Write where the series stand, and move the lock date forward to
+     *  @a lock_date if there is one and it is later than the book's. */
+    void finish (const std::optional<GDate>& lock_date);
+
+private:
+    struct State;
+    std::unique_ptr<State> m;
+};
+
+/** The numbers that were missing when the series came from another program,
+ *  as ranges from first through last. */
+std::vector<std::pair<int64_t, int64_t>>
+gnc_se_book_get_known_gaps (const QofBook* book, const std::string& series,
+                            const std::string& period);
 /** @} */
 
 /** Check the locked transactions against their series: unbroken

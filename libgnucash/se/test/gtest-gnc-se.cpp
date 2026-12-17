@@ -78,6 +78,27 @@ description (const Transaction* trans)
     return xaccTransGetDescription (trans);
 }
 
+/* A transaction as an import fills it in: still being edited. */
+static Transaction*
+fill_imported (QofBook* book, gnc_commodity* currency, const GDate& posted,
+               const char* text, int64_t ore, Account* debit, Account* credit)
+{
+    auto trans {xaccMallocTransaction (book)};
+    xaccTransBeginEdit (trans);
+    xaccTransSetCurrency (trans, currency);
+    xaccTransSetDatePostedGDate (trans, posted);
+    xaccTransSetDescription (trans, text);
+    for (int sign : {1, -1})
+    {
+        auto split {xaccMallocSplit (book)};
+        xaccSplitSetParent (split, trans);
+        xaccSplitSetAccount (split, sign > 0 ? debit : credit);
+        xaccSplitSetAmount (split, gnc_numeric_create (sign * ore, 100));
+        xaccSplitSetValue (split, gnc_numeric_create (sign * ore, 100));
+    }
+    return trans;
+}
+
 class SeTest : public ::testing::Test
 {
 protected:
@@ -2198,6 +2219,255 @@ TEST_F (SeTest, the_actor_signs_entries_without_a_signature)
 }
 
 /* ------------------------------------------------------------------ */
+/* Books and vouchers from another program (design 14)                */
+
+class SeImportTest : public SeTest
+{
+protected:
+    /* A transaction that is still being edited, as an import fills it in. */
+    Transaction* fill (const GDate& posted, const char* text, int64_t ore)
+    {
+        return ::fill_imported (m_book, m_sek, posted, text, ore, m_bank,
+                                m_sales);
+    }
+
+    bool post (GncSeImporter& importer, const char* series, int64_t number,
+               int place, const GDate& posted = date (2025, 1, 10))
+    {
+        auto trans {fill (posted, "Imported", 10000)};
+        GncSeOrigin origin {1, std::string {series} + " " +
+                            std::to_string (number), date (2025, 1, 12),
+                            "Åsa; 100 %"};
+        EXPECT_TRUE (gnc_se_trans_set_origin (trans, origin));
+        if (importer.post (trans, series, number, place))
+        {
+            m_posted.push_back (trans);
+            return true;
+        }
+        xaccTransDestroy (trans);
+        xaccTransCommitEdit (trans);
+        return false;
+    }
+
+    void SetUp () override
+    {
+        SeTest::SetUp ();
+        ASSERT_TRUE (gnc_se_book_define_fiscal_year (
+            m_book, date (2025, 1, 1), date (2025, 12, 31)).ok);
+        ASSERT_TRUE (gnc_se_book_add_series (m_book, "A", "",
+                                             GncSePeriodType::FISCAL_YEAR));
+    }
+
+    std::vector<Transaction*> m_posted;
+};
+
+TEST_F (SeImportTest, vouchers_keep_the_numbers_they_come_with)
+{
+    {
+        GncSeImporter importer {m_book, 4};
+        EXPECT_TRUE (post (importer, "A", 3, 1));
+        EXPECT_TRUE (post (importer, "A", 4, 0));
+        EXPECT_TRUE (post (importer, "A", 8, 2));
+        EXPECT_TRUE (importer.skip ("A", date (2025, 2, 1), 9));
+        importer.finish (date (2025, 1, 31));
+        auto groups {importer.groups ()};
+        ASSERT_EQ (groups.size (), 1u);
+        EXPECT_EQ (groups[0].series, "A");
+        EXPECT_EQ (groups[0].period, "2025");
+        EXPECT_EQ (groups[0].count, 3);
+        EXPECT_EQ (groups[0].first, 3);
+        EXPECT_EQ (groups[0].last, 8);
+        EXPECT_EQ (groups[0].gaps, "1-2, 5-7, 9");
+    }
+    EXPECT_EQ (gnc_se_book_get_known_gaps (m_book, "A", "2025"),
+               (std::vector<std::pair<int64_t, int64_t>> {{1, 2}, {5, 7}, {9, 9}}));
+    EXPECT_STREQ (xaccTransGetNum (m_posted[0]), "A 3");
+    EXPECT_TRUE (gnc_se_trans_is_locked (m_posted[0]));
+    EXPECT_TRUE (xaccTransGetReadOnly (m_posted[0]));
+    EXPECT_LT (seq (m_posted[1]), seq (m_posted[0]));
+    EXPECT_LT (seq (m_posted[0]), seq (m_posted[2]));
+    EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+
+    auto origin {gnc_se_trans_get_origin (m_posted[2])};
+    ASSERT_TRUE (origin);
+    EXPECT_EQ (origin->import, 1);
+    EXPECT_EQ (origin->voucher, "A 8");
+    EXPECT_EQ (origin->signature, "Åsa; 100 %");
+    ASSERT_TRUE (origin->entered);
+    auto entered {date (2025, 1, 12)};
+    EXPECT_EQ (g_date_compare (&*origin->entered, &entered), 0);
+
+    /* What is entered here goes on from there. */
+    auto next {add (date (2025, 2, 3), 1000, "Entered here", 500, m_bank,
+                    m_sales)};
+    EXPECT_GT (seq (next), seq (m_posted[2]));
+    EXPECT_FALSE (gnc_se_trans_get_origin (next));
+    ASSERT_TRUE (lock (date (2025, 2, 28)).ok);
+    EXPECT_STREQ (xaccTransGetNum (next), "A 10");
+    EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+}
+
+TEST_F (SeImportTest, what_does_not_fit_is_not_posted)
+{
+    GncSeImporter importer {m_book, 2};
+    EXPECT_TRUE (post (importer, "A", 5, 0));
+    EXPECT_FALSE (post (importer, "A", 5, 1)); /* Taken. */
+    EXPECT_FALSE (post (importer, "A", 4, 1)); /* Before the last one. */
+    EXPECT_FALSE (post (importer, "X", 1, 1)); /* No such series. */
+    EXPECT_FALSE (post (importer, "A", 6, 1, date (2024, 12, 31)));
+    EXPECT_FALSE (post (importer, "A", 6, 2)); /* More than was said. */
+    EXPECT_FALSE (importer.skip ("X", date (2025, 1, 1), 3));
+    EXPECT_FALSE (importer.skip ("A", date (2026, 1, 1), 3));
+    auto uneven {fill (date (2025, 1, 10), "Uneven", 10000)};
+    xaccSplitSetValue (xaccTransGetSplit (uneven, 0),
+                       gnc_numeric_create (1, 100));
+    EXPECT_FALSE (importer.post (uneven, "A", 6, 1));
+    xaccTransDestroy (uneven);
+    xaccTransCommitEdit (uneven);
+    importer.finish (std::nullopt);
+    EXPECT_FALSE (gnc_se_book_get_lock_date (m_book));
+    /* Posted after the lock date, as it came. */
+    EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+
+    /* Nothing else is posted that way. */
+    auto trans {add (date (2025, 1, 10), 1000, "By hand", 100, m_bank, m_sales)};
+    xaccTransBeginEdit (trans);
+    qof_instance_set_path_kvp<int64_t> (QOF_INSTANCE (trans), int64_t {7},
+                                        {"se-number"});
+    xaccTransCommitEdit (trans);
+    EXPECT_FALSE (gnc_se_trans_is_locked (trans));
+}
+
+TEST_F (SeImportTest, a_number_that_goes_missing_later_is_found)
+{
+    {
+        GncSeImporter importer {m_book, 3};
+        EXPECT_TRUE (post (importer, "A", 1, 0));
+        EXPECT_TRUE (post (importer, "A", 3, 1));
+        EXPECT_TRUE (post (importer, "A", 4, 2));
+        importer.finish (date (2025, 1, 31));
+    }
+    gnc_se_shutdown ();
+    xaccTransClearReadOnly (m_posted[1]);
+    xaccTransBeginEdit (m_posted[1]);
+    xaccTransDestroy (m_posted[1]);
+    xaccTransCommitEdit (m_posted[1]);
+    auto issues {gnc_se_verify (m_book)};
+    ASSERT_EQ (issues.size (), 1u);
+    EXPECT_EQ (issues[0].type, GncSeIssueType::GAP);
+    EXPECT_EQ (issues[0].number, 3);
+    EXPECT_EQ (issues[0].count, 1);
+
+    /* Saying that it was never there does not help: the next one was hashed
+     * on top of it. */
+    qof_instance_set_path_kvp<const char*> (
+        QOF_INSTANCE (m_book), g_strdup ("2-3"),
+        {"se-series:A:periods:2025:gaps"});
+    EXPECT_EQ (issue_types (),
+               std::vector<GncSeIssueType> {GncSeIssueType::CHANGED});
+}
+
+TEST_F (SeImportTest, many_gaps_are_kept)
+{
+    constexpr int COUNT {1200};
+    {
+        GncSeImporter importer {m_book, COUNT};
+        /* An account that is held open does not add itself up, and is not
+         * sorted, for every row that it gets. */
+        for (auto account : {m_bank, m_sales})
+            xaccAccountBeginEdit (account);
+        for (int i = 0; i < COUNT; ++i)
+            EXPECT_TRUE (post (importer, "A", 100000 + 2 * i, i));
+        for (auto account : {m_bank, m_sales})
+            xaccAccountCommitEdit (account);
+        importer.finish (date (2025, 1, 31));
+    }
+    EXPECT_EQ (gnc_se_book_get_known_gaps (m_book, "A", "2025").size (),
+               static_cast<size_t> (COUNT));
+    EXPECT_NE (qof_instance_get_path_kvp<const char*> (
+                   QOF_INSTANCE (m_book), {"se-series:A:periods:2025:gaps-3"}),
+               std::nullopt);
+    EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+}
+
+TEST_F (SeImportTest, where_a_voucher_came_from_and_its_objects_are_protected)
+{
+    const std::vector<GncSeObject> objects {{"1", "10", "Norr; 50 %"},
+                                            {"6", "P 1", ""}};
+    auto trans {fill (date (2025, 1, 10), "Imported", 10000)};
+    auto split {xaccTransGetSplit (trans, 1)};
+    EXPECT_TRUE (gnc_se_split_set_objects (split, objects));
+    EXPECT_FALSE (gnc_se_split_set_objects (
+                      split, {{"1", "1", std::string (4000, 'x')}}));
+    EXPECT_TRUE (gnc_se_trans_set_origin (trans, {1, "A 1", std::nullopt, ""}));
+    EXPECT_FALSE (gnc_se_trans_set_origin (trans, {0, "A 1", std::nullopt, ""}));
+    {
+        GncSeImporter importer {m_book, 1};
+        ASSERT_TRUE (importer.post (trans, "A", 1, 0));
+        importer.finish (date (2025, 1, 31));
+    }
+    EXPECT_EQ (gnc_se_split_get_objects (split), objects);
+    EXPECT_TRUE (gnc_se_split_get_objects (xaccTransGetSplit (trans, 0)).empty ());
+    EXPECT_FALSE (gnc_se_trans_set_origin (trans, {2, "B 1", std::nullopt, ""}));
+
+    /* Not through the engine... */
+    xaccTransBeginEdit (trans);
+    gnc_se_split_set_objects (split, {});
+    xaccTransCommitEdit (trans);
+    split = xaccTransGetSplit (trans, 1);
+    EXPECT_EQ (gnc_se_split_get_objects (split), objects);
+
+    /* ...a correcting entry has them on the same lines... */
+    auto result {gnc_se_correct (trans, date (2025, 2, 1), "Wrong", "IA", true)};
+    ASSERT_TRUE (result.ok);
+    for (auto copy : {result.correction, result.replacement})
+    {
+        ASSERT_NE (copy, nullptr);
+        EXPECT_FALSE (gnc_se_trans_get_origin (copy));
+        int with {};
+        for (auto node = xaccTransGetSplitList (copy); node; node = node->next)
+            if (auto one {static_cast<Split*> (node->data)};
+                !gnc_se_split_get_objects (one).empty ())
+            {
+                ++with;
+                EXPECT_EQ (gnc_se_split_get_objects (one), objects);
+                EXPECT_EQ (xaccSplitGetAccount (one), xaccSplitGetAccount (split));
+            }
+        EXPECT_EQ (with, 1);
+    }
+    EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+
+    /* ...and a change behind its back is found. */
+    gnc_se_shutdown ();
+    gnc_se_split_set_objects (split, {{"1", "20", ""}});
+    EXPECT_EQ (issue_types (),
+               std::vector<GncSeIssueType> {GncSeIssueType::CHANGED});
+    gnc_se_split_set_objects (split, objects);
+    EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+    qof_instance_set_path_kvp<const char*> (QOF_INSTANCE (trans),
+                                            g_strdup ("1;A 2;;"), {"se-origin"});
+    EXPECT_EQ (issue_types (),
+               std::vector<GncSeIssueType> {GncSeIssueType::CHANGED});
+}
+
+TEST_F (SeImportTest, dimensions_have_numbers_and_names)
+{
+    EXPECT_TRUE (gnc_se_book_get_dimensions (m_book).empty ());
+    EXPECT_TRUE (gnc_se_book_set_dimension (m_book, {"20", "Avdelning", "1"}));
+    EXPECT_TRUE (gnc_se_book_set_dimension (m_book, {"6", "Projekt", ""}));
+    EXPECT_TRUE (gnc_se_book_set_dimension (m_book, {"1", "Kostnadsställe", ""}));
+    EXPECT_TRUE (gnc_se_book_set_dimension (m_book, {"6", "Projekt; nya", ""}));
+    for (auto wrong : {"", "0", "x", "1:2", "1000", "-1"})
+        EXPECT_FALSE (gnc_se_book_set_dimension (m_book, {wrong, "x", ""})) << wrong;
+    EXPECT_FALSE (gnc_se_book_set_dimension (m_book, {"7", "x", "y"}));
+    auto all {gnc_se_book_get_dimensions (m_book)};
+    ASSERT_EQ (all.size (), 3u);
+    EXPECT_EQ (all[0].name, "Kostnadsställe");
+    EXPECT_EQ (all[1].name, "Projekt; nya");
+    EXPECT_EQ (all[2].parent, "1");
+}
+
+/* ------------------------------------------------------------------ */
 /* Saved and read again                                               */
 
 class SeFileTest : public SeTest, public ::testing::WithParamInterface<const char*>
@@ -2669,6 +2939,76 @@ TEST_P (SeFileTest, vat_returns_are_kept_and_held_against_the_history)
                                    {"se-vat-return:202501-1"});
     issues = gnc_se_verify (m_book);
     ASSERT_EQ (issues.size (), 1u);
+    EXPECT_EQ (issues[0].count, 1);
+}
+
+TEST_P (SeFileTest, imports_survive_save_and_load)
+{
+    const std::string one (64, 'a'), two (64, 'b');
+    ASSERT_TRUE (gnc_se_book_define_fiscal_year (
+        m_book, date (2025, 1, 1), date (2025, 12, 31)).ok);
+    ASSERT_TRUE (gnc_se_book_add_series (m_book, "A", "",
+                                         GncSePeriodType::FISCAL_YEAR));
+    EXPECT_EQ (gnc_se_book_add_import (m_book, "a", "x"), 0);
+    EXPECT_EQ (gnc_se_book_add_import (m_book, one, "x\ny"), 0);
+    EXPECT_EQ (gnc_se_book_add_import (m_book, one, std::string (4000, 'x')), 0);
+    const std::string large (GNC_SE_IMPORT_MOST_BYTES, 'x');
+    for (int i = 1; i <= 11; ++i)
+    {
+        gnc_se_history_hold (m_book);
+        EXPECT_EQ (gnc_se_book_add_import (m_book, i == 1 ? one : two,
+                                           i == 2 ? large : "books;Åsa"), i);
+        gnc_se_history_release_import (m_book, i == 1 ? one : two,
+                                       "Books were read from x.se.");
+    }
+    gnc_se_book_set_dimension (m_book, {"1", "Kostnadsställe", ""});
+    const std::vector<GncSeObject> objects {{"1", "10", "Norr; 50 %"}};
+    {
+        GncSeImporter importer {m_book, 2};
+        for (int i = 0; i < 2; ++i)
+        {
+            auto trans {fill_imported (m_book, m_sek, date (2025, 1, 10 + i),
+                                       "Imported", 10000, m_bank, m_sales)};
+            EXPECT_TRUE (gnc_se_split_set_objects (xaccTransGetSplit (trans, i),
+                                                   objects));
+            EXPECT_TRUE (gnc_se_trans_set_origin (
+                trans, {1, "A " + std::to_string (3 + 2 * i),
+                        date (2025, 1, 12), "Åsa"}));
+            ASSERT_TRUE (importer.post (trans, "A", 3 + 2 * i, i));
+        }
+        importer.finish (date (2025, 1, 10));
+    }
+    ASSERT_NO_FATAL_FAILURE (save_and_reopen ());
+
+    EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+    auto all {gnc_se_book_get_imports (m_book)};
+    ASSERT_EQ (all.size (), 11u);
+    EXPECT_EQ (all[0].sha256, one);
+    EXPECT_EQ (all[0].body, "books;Åsa");
+    EXPECT_EQ (all[1].body, large);
+    EXPECT_EQ (all[10].number, 11);
+    EXPECT_EQ (gnc_se_book_get_dimensions (m_book).size (), 1u);
+    EXPECT_EQ (gnc_se_book_get_known_gaps (m_book, "A", "2025").size (), 2u);
+    int with {};
+    xaccAccountTreeForEachTransaction (
+        gnc_book_get_root_account (m_book),
+        [] (Transaction* trans, void* data) -> int
+        {
+            auto origin {gnc_se_trans_get_origin (trans)};
+            EXPECT_TRUE (origin && origin->signature == "Åsa");
+            for (auto node = xaccTransGetSplitList (trans); node; node = node->next)
+                *static_cast<int*> (data) += static_cast<int> (
+                    gnc_se_split_get_objects (
+                        static_cast<Split*> (node->data)).size ());
+            return 0;
+        }, &with);
+    EXPECT_EQ (with, 2);
+
+    /* One that is gone. */
+    qof_instance_slot_path_delete (QOF_INSTANCE (m_book), {"se-import:1"});
+    auto issues {gnc_se_verify (m_book)};
+    ASSERT_EQ (issues.size (), 1u);
+    EXPECT_EQ (issues[0].type, GncSeIssueType::IMPORT_CHANGED);
     EXPECT_EQ (issues[0].count, 1);
 }
 
