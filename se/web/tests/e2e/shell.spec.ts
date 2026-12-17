@@ -12,7 +12,7 @@ test('the views are reached from the keyboard', async ({ signedIn: page, host })
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL(host.companyPath('/accounts'));
 	await expect(page.getByRole('heading', { level: 1, name: 'Kontoplan' })).toBeVisible();
-	await expect(page.getByRole('link', { name: 'Kontoplan' })).toHaveAttribute(
+	await expect(page.getByRole('link', { name: 'Kontoplan', exact: true })).toHaveAttribute(
 		'aria-current',
 		'page'
 	);
