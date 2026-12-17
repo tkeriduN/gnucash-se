@@ -66,6 +66,10 @@ const char* usage_text {
     "  company show\n"
     "  company set [--name NAME] [--organisation-number NUMBER]\n"
     "              [--default-series CODE] [--deferral month|quarter]\n"
+    "              [--vat-period none|month|quarter|year] [--vat-start DATE]\n"
+    "              [--vat-above-40-million=yes|no]\n"
+    "              [--vat-settlement-account ACCOUNT]\n"
+    "              [--vat-rounding-account ACCOUNT]\n"
     "  series list\n"
     "  series add CODE [--description TEXT] [--continuous]\n"
     "  chart list\n"
@@ -74,18 +78,23 @@ const char* usage_text {
     "  account show ACCOUNT\n"
     "  account add --name NAME --type TYPE [--number NUMBER] [--currency CODE]\n"
     "              [--parent ACCOUNT] [--description TEXT] [--placeholder]\n"
+    "              [--vat-box BOX] [--reporting-code CODE]\n"
     "  account set ACCOUNT [--name NAME] [--number NUMBER] [--type TYPE]\n"
     "              [--parent ACCOUNT] [--description TEXT]\n"
     "              [--placeholder=yes|no] [--hidden=yes|no]\n"
+    "              [--vat-box BOX] [--reporting-code CODE]\n"
     "  account rm ACCOUNT\n"
     "  voucher list [--from DATE] [--to DATE] [--series CODE] [--posted=yes|no]\n"
     "               [--account ACCOUNT] [--limit N] [--all]\n"
     "  voucher show ID\n"
-    "  voucher add --date DATE [--text TEXT] [--series CODE] ACCOUNT:AMOUNT ...\n"
+    "  voucher add --date DATE [--text TEXT] [--series CODE] [--vat-period PERIOD]\n"
+    "              ACCOUNT:AMOUNT ...\n"
     "  voucher add --stdin            (a whole voucher as JSON on standard in)\n"
-    "  voucher set ID --date DATE [--text TEXT] [--series CODE] ACCOUNT:AMOUNT ...\n"
+    "  voucher set ID --date DATE [--text TEXT] [--series CODE]\n"
+    "              [--vat-period PERIOD] ACCOUNT:AMOUNT ...\n"
     "  voucher rm ID\n"
     "  voucher correct ID --date DATE --reason TEXT [--replace]\n"
+    "                  [--vat-period PERIOD]\n"
     "  template list\n"
     "  template show TEMPLATE\n"
     "  template add NAME [--text TEXT] [--series CODE] ACCOUNT:SHARE ...\n"
@@ -113,6 +122,11 @@ const char* usage_text {
     "  verify\n"
     "  report trial-balance FROM TO\n"
     "  report ledger ACCOUNT FROM TO\n"
+    "  vat periods\n"
+    "  vat report PERIOD [--posted]\n"
+    "  vat file PERIOD --output FILE [--return N]   (- for standard out)\n"
+    "  vat return PERIOD [--without-transfer] [--yes]\n"
+    "  vat suggest [--accept ACCOUNT ... | --accept --all]\n"
     "  events [--count N]\n"
     "\n"
     "An ACCOUNT is an account's number or its id. An amount is positive for\n"
@@ -127,6 +141,12 @@ const char* usage_text {
     "\n"
     "A DOCUMENT is a supporting document's number or its id; a VOUCHER is a\n"
     "voucher's id.\n"
+    "\n"
+    "A PERIOD is the year and the last month of a VAT period: 202603. A BOX is\n"
+    "the number of a box of the VAT return, or empty for none. The file that\n"
+    "\"vat file\" writes is uploaded and signed at Skatteverket; without\n"
+    "--return it is a draft. On a voucher, --vat-period says that it belongs to\n"
+    "a period that has been reported and not to that of its date.\n"
     "\n"
     "The server is found through --server (http://127.0.0.1:PORT or\n"
     "unix:PATH) or --connection-file, then the environment variables\n"
@@ -586,6 +606,11 @@ public:
             {"year close", &Program::year_close},
             {"report trial-balance", &Program::report_trial_balance},
             {"report ledger", &Program::report_ledger},
+            {"vat periods", &Program::vat_periods},
+            {"vat report", &Program::vat_report},
+            {"vat file", &Program::vat_file},
+            {"vat return", &Program::vat_return},
+            {"vat suggest", &Program::vat_suggest},
         };
         const std::map<std::string, Command> single {
             {"open", &Program::open},
@@ -873,7 +898,9 @@ private:
                 {"Fiscal year starts", text (company, "fiscal_year_start")},
                 {"Default series", text (company, "default_series")},
                 {"Posting may wait", text (company, "deferral")},
-                {"Posted through", text (company, "lock_date")}});
+                {"Posted through", text (company, "lock_date")},
+                {"VAT reported by", text (company, "vat_period")},
+                {"VAT reported from", text (company, "vat_start")}});
     }
 
     int company_show ()
@@ -893,9 +920,19 @@ private:
              {std::pair {"name", "name"},
               std::pair {"organisation-number", "organisation_number"},
               std::pair {"default-series", "default_series"},
-              std::pair {"deferral", "deferral"}})
+              std::pair {"deferral", "deferral"},
+              std::pair {"vat-period", "vat_period"},
+              std::pair {"vat-start", "vat_start"}})
             if (has (name))
                 change[field] = option (name);
+        if (has ("vat-above-40-million"))
+            change["vat_above_40_million"] = yes_no ("vat-above-40-million");
+        for (auto [name, field] :
+             {std::pair {"vat-settlement-account", "vat_settlement_account"},
+              std::pair {"vat-rounding-account", "vat_rounding_account"}})
+            if (has (name))
+                change[field] = option (name).empty () ? std::string {}
+                                                       : account_id (option (name));
         if (change.empty ())
             wrong_use ("Nothing to change is given.");
         auto current {call ("GET", base ())};
@@ -1010,6 +1047,8 @@ private:
                 {"Description", text (account, "description")},
                 {"Heading", text (account, "placeholder")},
                 {"Hidden", text (account, "hidden")},
+                {"VAT box", text (account, "vat_box")},
+                {"Reporting code", text (account, "reporting_code")},
                 {"Id", text (account, "id")}});
     }
 
@@ -1023,6 +1062,14 @@ private:
         return exit_ok;
     }
 
+    void put_codes (json::object& account) const
+    {
+        if (has ("vat-box"))
+            account["vat_box"] = option ("vat-box");
+        if (has ("reporting-code"))
+            account["reporting_code"] = option ("reporting-code");
+    }
+
     int account_add ()
     {
         no_more (0);
@@ -1032,6 +1079,7 @@ private:
                 account[name] = option (name);
         if (has ("parent"))
             account["parent"] = account_id (option ("parent"));
+        put_codes (account);
         if (has ("placeholder"))
             account["placeholder"] = yes_no ("placeholder");
         auto made {call ("POST", base () + "/accounts", account,
@@ -1051,6 +1099,7 @@ private:
                 change[name] = option (name);
         if (has ("parent"))
             change["parent"] = account_id (option ("parent"));
+        put_codes (change);
         for (auto name : {"placeholder", "hidden"})
             if (has (name))
                 change[name] = yes_no (name);
@@ -1172,6 +1221,8 @@ private:
                 {"Replaces", text (voucher, "replaces")},
                 {"Signed", text (voucher, "signature")},
                 {"Reason", text (voucher, "reason")},
+                {"VAT period", text (voucher, "vat_period")},
+                {"Moves the VAT of", text (voucher, "vat_transfer")},
                 {"Documents", documents_on (voucher)},
                 {"Id", text (voucher, "id")}});
         std::vector<std::vector<std::string>> rows;
@@ -1218,6 +1269,8 @@ private:
             voucher["text"] = option ("text");
         if (has ("series"))
             voucher["series"] = option ("series");
+        if (has ("vat-period"))
+            voucher["vat_period"] = option ("vat-period");
         json::array lines;
         for (size_t i = first; i < arguments (); ++i)
         {
@@ -1284,6 +1337,8 @@ private:
         json::object request {{"date", need ("date")}, {"reason", need ("reason")}};
         if (has ("replace"))
             request["with_replacement"] = true;
+        if (has ("vat-period"))
+            request["vat_period"] = option ("vat-period");
         auto made {call ("POST", base () + "/vouchers/" + id + "/correction",
                          request, {{"Idempotency-Key", random_key ()}})};
         if (raw (made))
@@ -1595,10 +1650,15 @@ private:
         auto path {document_path (argument (0, "which document"))};
         no_more (1);
         auto where {need ("output")};
-        auto file {call ("GET", path + "/content?download=true")};
+        return write_out (call ("GET", path + "/content?download=true").body, where);
+    }
+
+    /* A file that the server gave, to where it was asked for. */
+    int write_out (const std::string& content, const std::string& where) const
+    {
         if (where == "-")
         {
-            std::cout << file.body;
+            std::cout << content;
             return exit_ok;
         }
         /* Nothing that is there is written over. */
@@ -1606,8 +1666,8 @@ private:
         if (!out)
             throw Failure {exit_usage, where + " is there already, or cannot be "
                                                "written."};
-        bool written {std::fwrite (file.body.data (), 1, file.body.size (), out) ==
-                      file.body.size ()};
+        bool written {std::fwrite (content.data (), 1, content.size (), out) ==
+                      content.size ()};
         written = std::fclose (out) == 0 && written;
         if (!written)
             throw Failure {exit_usage, where + " could not be written."};
@@ -1953,6 +2013,186 @@ private:
         return exit_ok;
     }
 
+    int vat_periods ()
+    {
+        no_more (0);
+        auto periods {call ("GET", base () + "/vat/periods")};
+        if (raw (periods))
+            return exit_ok;
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& period : list (periods.json, "items"))
+        {
+            auto returns {list (period, "returns").size ()};
+            rows.push_back ({text (period, "key"), text (period, "start"),
+                             text (period, "end"), text (period, "due"),
+                             text (period, "to_pay"),
+                             text (period, "state") +
+                                 (returns > 1 ? " " + std::to_string (returns) +
+                                                    " times" : std::string {}) +
+                                 (text (period, "ended") == "yes" ? ""
+                                                                  : ", not ended")});
+        }
+        if (rows.empty ())
+            std::cout << "There are no VAT periods: \"gcse company set "
+                         "--vat-period\" says how VAT is reported.\n";
+        else
+            table ({"Period", "From", "To", "Due", "To pay>", ""}, rows);
+        return exit_ok;
+    }
+
+    std::string vat_path (size_t place = 0) const
+    {
+        return "/vat/periods/" + argument (place, "which VAT period");
+    }
+
+    void show_vat_report (const json::value& report)
+    {
+        const auto& period {report.as_object ().at ("period")};
+        std::cout << "VAT " << text (period, "start") << " to "
+                  << text (period, "end") << ", " << text (report, "currency")
+                  << (text (report, "posted_only") == "yes" ? ", posted only" : "")
+                  << "\n\n";
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& box : list (report, "boxes"))
+        {
+            const auto& accounts {list (box, "accounts")};
+            if (accounts.empty () && text (box, "declared") == "0" &&
+                text (box, "number") != "49")
+                continue;
+            rows.push_back ({text (box, "number"), text (box, "title"),
+                             text (box, "amount"), text (box, "declared")});
+            for (const auto& account : accounts)
+                rows.push_back ({"", "  " + text (account, "number") + " " +
+                                         text (account, "name"),
+                                 text (account, "amount"), ""});
+        }
+        table ({"Box", "", "Amount>", "Declared>"}, rows);
+        for (const auto& remark : list (report, "remarks"))
+        {
+            std::cout << "\n" << (text (remark, "stops") == "yes" ? "Stops: " : "Note: ")
+                      << text (remark, "text") << " (" << text (remark, "code");
+            if (auto count {text (remark, "count")}; !count.empty ())
+                std::cout << ", " << count;
+            std::cout << ")\n";
+            for (const auto& account : list (remark, "accounts"))
+                std::cout << "  " << text (account, "number") << " "
+                          << text (account, "name") << " "
+                          << text (account, "amount") << "\n";
+        }
+    }
+
+    int vat_report ()
+    {
+        auto path {vat_path ()};
+        no_more (1);
+        bool posted {has ("posted") && yes_no ("posted")};
+        auto report {call ("GET", base () + path + (posted ? "?posted=true" : ""))};
+        if (!raw (report))
+            show_vat_report (report.json);
+        return exit_ok;
+    }
+
+    int vat_file ()
+    {
+        auto path {vat_path () + "/file"};
+        no_more (1);
+        auto where {need ("output")};
+        if (has ("return"))
+            path += "?return=" + option ("return");
+        return write_out (call ("GET", base () + path).body, where);
+    }
+
+    int vat_return ()
+    {
+        auto path {vat_path ()};
+        no_more (1);
+        bool without {has ("without-transfer")};
+        auto report {call ("GET", base () + path)};
+        const auto& filing {report.json.as_object ().at ("filing")};
+        auto to_post {text (filing, "to_post")};
+        if (!m_json)
+        {
+            show_vat_report (report.json);
+            std::cout << "\n" << vouchers (to_post) << " to post.\n";
+            std::vector<std::vector<std::string>> rows;
+            for (const auto& line : list (filing, "transfer"))
+                rows.push_back ({text (line, "number"), text (line, "name"),
+                                 text (line, "amount")});
+            if (!rows.empty () && !without)
+            {
+                std::cout << "The VAT is moved " << text (filing, "transfer_date")
+                          << ":\n";
+                table ({"Account", "Name", "Amount>"}, rows);
+            }
+        }
+        /* Nobody is asked about what cannot be done; but the server is, and
+         * it is the one that says so. */
+        bool stops {std::any_of (list (report.json, "remarks").begin (),
+                                 list (report.json, "remarks").end (),
+                                 [] (const json::value& remark)
+                                 { return text (remark, "stops") == "yes"; })};
+        if (list (filing, "hindrances").empty () && !stops)
+            confirm ("Report the period and post everything through its last day?");
+        json::object request {{"plan_etag", text (filing, "etag")}};
+        if (without)
+            request["without_transfer"] = true;
+        auto done {call ("POST", base () + path + "/returns", request,
+                         {{"Idempotency-Key", random_key ()}})};
+        if (raw (done))
+            return exit_ok;
+        const auto& made {done.json.as_object ().at ("return")};
+        auto number {text (made, "number")};
+        std::cout << "\nReturn " << number << " made; "
+                  << vouchers (text (done.json, "posted")) << " posted.\n"
+                  << "It is filed when the file has been uploaded and signed at "
+                     "Skatteverket:\n  gcse vat file "
+                  << argument (0, "") << " --return " << number
+                  << " --output FILE\n";
+        return exit_ok;
+    }
+
+    int vat_suggest ()
+    {
+        auto found {call ("GET", base () + "/vat/suggestions")};
+        const auto& items {list (found.json, "items")};
+        if (!has ("accept"))
+        {
+            no_more (0);
+            if (raw (found))
+                return exit_ok;
+            std::vector<std::vector<std::string>> rows;
+            for (const auto& item : items)
+                rows.push_back ({text (item, "number"), text (item, "name"),
+                                 text (item, "current"), text (item, "suggested")});
+            if (rows.empty ())
+                std::cout << "The accounts have the boxes that their numbers "
+                             "suggest.\n";
+            else
+                table ({"Account", "Name", "Box", "Suggested"}, rows);
+            return exit_ok;
+        }
+        if (has ("all") == (arguments () > 0))
+            wrong_use ("--accept takes the accounts, or --all.");
+        json::array chosen;
+        if (has ("all"))
+            for (const auto& item : items)
+                chosen.emplace_back (text (item, "account"));
+        for (size_t i = 0; i < arguments (); ++i)
+            chosen.emplace_back (account_id (argument (i, "")));
+        if (chosen.empty ())
+        {
+            if (!m_json)
+                std::cout << "There is nothing to accept.\n";
+            return exit_ok;
+        }
+        auto done {call ("POST", base () + "/vat/suggestions",
+                         json::object {{"accounts", std::move (chosen)},
+                                       {"etag", text (found.json, "etag")}})};
+        if (!raw (done))
+            std::cout << text (done.json, "changed") << " accounts changed.\n";
+        return exit_ok;
+    }
+
     int events ()
     {
         no_more (0);
@@ -2028,6 +2268,12 @@ main (int argc, char** argv)
         ("note", value (), "")("output", value (), "")("voucher", value (), "")("inbox", "")
         ("replace", "")("continuous", "")("print", "")("result-account", value (), "")
         ("equity-account", value (), "")("count", value (), "")
+        ("vat-box", value (), "")("reporting-code", value (), "")
+        ("vat-period", value (), "")("vat-start", value (), "")
+        ("vat-above-40-million", value ()->implicit_value ("yes"), "")
+        ("vat-settlement-account", value (), "")
+        ("vat-rounding-account", value (), "")("return", value (), "")
+        ("without-transfer", "")("accept", "")
         ("words", po::value<std::vector<std::string>> (), "");
     po::positional_options_description positional;
     positional.add ("words", -1);

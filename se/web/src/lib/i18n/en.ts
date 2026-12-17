@@ -1058,6 +1058,7 @@ export const en: Messages = {
 		'vat.organisation-number-missing':
 			'The organisation number is missing or does not have ten digits. Enter it in the settings.',
 		'vat.check-failed': 'The return does not pass the checks of the Swedish Tax Agency.',
+		'vat.suggestions-missing': 'The server has no suggestions for the boxes of the VAT return.',
 		'report-layout.unknown': 'There is no such layout of the reports.',
 		'report-layout.invalid': 'The layout of the reports cannot be used.',
 		'report-layout.missing': 'The server has no layouts of the reports.',

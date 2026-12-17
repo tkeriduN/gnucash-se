@@ -171,3 +171,25 @@ hyphen, `Period` as YYYYMM, whole kronor with a minus sign directly before a neg
 out, `MomsBetala` always there. The elements are in the order of the page's table. The page's own examples are
 not all in that order, so it seems not to matter, but **only an upload in the e-service can tell**; that is yet
 to be done.
+
+## 8. The API and `gcse` as built (`feat/vat-api`)
+
+Seven operations, 80 in all. They are under `/companies/{company}/vat`:
+
+| Operation | What | Permission |
+|---|---|---|
+| `GET …/boxes` | The boxes of the return, in the order of the file | `accounts.read` |
+| `GET …/suggestions` | Accounts whose numbers suggest another box than they have | `accounts.read` |
+| `POST …/suggestions` | Give the accounts that are named those boxes, with the `etag` of what was looked at | `accounts.write` |
+| `GET …/periods` | The periods, how each stands, and the returns that were made | `reports.read` |
+| `GET …/periods/{period}` | The report; with the preliminary vouchers also `filing`, what reporting would do | `reports.read` |
+| `POST …/periods/{period}/returns` | Report the period, with the `etag` of the `filing` | `posting.lock` |
+| `GET …/periods/{period}/file` | The file of a return, or a draft | `reports.read` |
+
+- A period is named by its year and last month, `202603`, which is what the file calls it.
+- What is declared is whole kronor and has its own type of text, without decimals.
+- The rest is new fields: `vat_period`, `vat_start`, `vat_above_40_million`, `vat_settlement_account` and
+  `vat_rounding_account` of the company, `vat_box` and `reporting_code` of an account, `vat_period` and
+  `vat_transfer` of a voucher, `vat_period` of a new voucher and of a correction.
+- `gcse vat periods|report|file|return|suggest`. `gcse vat return` shows what would be done and asks before it
+  does it, unless it is given `--yes`, as `gcse lock run` does.

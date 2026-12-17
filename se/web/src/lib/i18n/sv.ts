@@ -1055,6 +1055,7 @@ export const sv = {
 		'vat.organisation-number-missing':
 			'Organisationsnumret saknas eller har inte tio siffror. Ange det i inställningarna.',
 		'vat.check-failed': 'Deklarationen klarar inte Skatteverkets kontroller.',
+		'vat.suggestions-missing': 'Servern har inga förslag på momsrutor.',
 		'report-layout.unknown': 'Rapportuppställningen finns inte.',
 		'report-layout.invalid': 'Rapportuppställningen går inte att använda.',
 		'report-layout.missing': 'Servern saknar rapportuppställningar.',

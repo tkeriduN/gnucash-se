@@ -141,6 +141,58 @@ class TheDocuments(Cli):
         self.assertEqual(self.gcse("document", "add", "/nowhere/at/all")[0], 2)
 
 
+class TheVat(Cli):
+    def test_vat_from_the_boxes_to_the_file(self):
+        self.add_accounts()
+        for number, name, kind in (("2611", "Utgående moms 25 %", "liability"), ("2641", "Ingående moms", "asset"),
+                                   ("2650", "Momsredovisning", "liability"), ("3740", "Öresutjämning", "income")):
+            self.ok("account", "add", "--number", number, "--name", name, "--type", kind)
+        self.assertIn("There are no VAT periods", self.ok("vat", "periods"))
+        suggested = self.ok("vat", "suggest")
+        self.assertIn("2611", suggested)
+        self.assertEqual(self.gcse("vat", "suggest", "--accept")[0], 2)
+        self.assertIn("1 accounts changed.", self.ok("vat", "suggest", "--accept", "2611"))
+        self.ok("vat", "suggest", "--accept", "--all")
+        self.assertIn("suggest.", self.ok("vat", "suggest"))
+        shown = self.json("Account", "account", "set", "3001", "--reporting-code", "7410")
+        self.assertEqual((shown["vat_box"], shown["reporting_code"]), ("05", "7410"))
+        self.assertRegex(self.ok("account", "show", "3001"), r"Reporting code: +7410")
+        company = self.json("Company", "company", "set", "--vat-period", "quarter", "--vat-start", "2026-01-01",
+                            "--organisation-number", "556111-1111", "--vat-settlement-account", "2650")
+        self.assertEqual(company["vat_period"], "quarter")
+
+        self.ok("voucher", "add", "--date", "2026-01-10", "--text", "Faktura", "1930:1250.50", "3001:-1000.40",
+                "2611:-250.10")
+        self.ok("voucher", "add", "--date", "2026-03-10", "--text", "Hyra", "5010:400", "2641:100", "1930:-500")
+        self.assertIn("202603", self.ok("vat", "periods"))
+        report = self.ok("vat", "report", "202603")
+        self.assertIn("1000.40", report)
+        self.assertIn("(preliminary, 2)", report)
+        self.assertNotIn("filing", self.json("VatReport", "vat", "report", "202603", "--posted"))
+        draft = self.ok("vat", "file", "202603", "--output", "-")
+        self.assertIn("<Period>202603</Period>", draft)
+        self.assertIn("<MomsBetala>150</MomsBetala>", draft)
+        # Nobody to ask, and --yes was not given.
+        self.assertEqual(self.gcse("vat", "return", "202603")[0], 2)
+        made = self.ok("vat", "return", "202603", "--yes")
+        self.assertIn("Return 1 made; 3 vouchers posted.", made)
+        self.assertIn("signed at Skatteverket", made)
+        where = os.path.join(self.host.directory, "moms.xml")
+        self.ok("vat", "file", "202603", "--return", "1", "--output", where)
+        with open(where, encoding="iso-8859-1") as file:
+            self.assertEqual(file.read(), draft)
+        code, _, error = self.gcse("vat", "return", "202603", "--yes")
+        self.assertEqual(code, 5)
+        self.assertIn("vat.unchanged", error)
+        self.assertEqual(self.gcse("vat", "report", "209912")[0], 1)
+        # What is found later belongs to the period all the same.
+        late = self.json("Voucher", "voucher", "add", "--date", "2026-04-02", "--vat-period", "202603",
+                         "1930:125", "3001:-100", "2611:-25")
+        self.assertEqual(late["vat_period"], "202603")
+        self.assertRegex(self.ok("voucher", "show", late["id"]), r"VAT period: +202603")
+        self.assertIn("changed", self.ok("vat", "periods"))
+
+
 class TheBooks(Cli):
     def test_a_year_of_bookkeeping(self):
         # The server and the company.

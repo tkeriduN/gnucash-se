@@ -232,6 +232,12 @@ to_json (const gcse::CompanyInfo& company)
     put (object, "lock_date", company.lock_date);
     put (object, "report_layout", company.report_layout);
     put (object, "chart_template", company.chart_template);
+    put (object, "vat_period", company.vat.period);
+    put (object, "vat_start", company.vat.start);
+    if (company.vat.above_40_million)
+        object["vat_above_40_million"] = true;
+    put (object, "vat_settlement_account", company.vat.settlement_account);
+    put (object, "vat_rounding_account", company.vat.rounding_account);
     return object;
 }
 
@@ -257,6 +263,8 @@ to_json (const gcse::Account& account)
                          {"etag", account.etag}};
     put (object, "parent", account.parent);
     put (object, "description", account.description);
+    put (object, "vat_box", account.vat_box);
+    put (object, "reporting_code", account.reporting_code);
     return object;
 }
 
@@ -297,6 +305,8 @@ to_json (const gcse::Voucher& voucher)
     put (object, "replaces", voucher.replaces);
     put (object, "signature", voucher.signature);
     put (object, "reason", voucher.reason);
+    put (object, "vat_period", voucher.vat_period);
+    put (object, "vat_transfer", voucher.vat_transfer);
     if (!voucher.documents.empty ())
     {
         json::array documents;
@@ -596,6 +606,144 @@ to_json (const gcse::Report& report)
     return object;
 }
 
+json::object
+to_json (const gcse::VatBoxSuggestion& suggestion)
+{
+    json::object object {{"account", suggestion.account},
+                         {"number", suggestion.number},
+                         {"name", suggestion.name},
+                         {"suggested", suggestion.suggested}};
+    put (object, "current", suggestion.current);
+    return object;
+}
+
+/* Whole kronor; an amount is text here too. */
+json::object
+to_json (const gcse::VatReturn& made)
+{
+    json::array boxes;
+    for (const auto& [number, declared] : made.declared)
+        boxes.push_back (json::object {{"number", number},
+                                       {"declared", std::to_string (declared)}});
+    json::object object {{"number", made.number},
+                         {"made_at", rfc3339 (made.made)},
+                         {"organisation_number", made.organisation_number},
+                         {"sha256", made.sha256},
+                         {"boxes", std::move (boxes)}};
+    put (object, "made_by", made.made_by);
+    put (object, "voucher", made.voucher);
+    return object;
+}
+
+json::object
+to_json (const gcse::VatPeriod& period)
+{
+    json::array returns;
+    for (const auto& made : period.returns)
+        returns.push_back (to_json (made));
+    json::object object {{"key", period.key},
+                         {"start", period.start},
+                         {"end", period.end},
+                         {"ended", period.ended},
+                         {"state", period.state},
+                         {"to_pay", std::to_string (period.to_pay)},
+                         {"returns", std::move (returns)}};
+    put (object, "due", period.due);
+    return object;
+}
+
+namespace
+{
+
+json::array
+vat_accounts (const std::vector<gcse::VatAccount>& accounts)
+{
+    json::array array;
+    for (const auto& account : accounts)
+        array.push_back (json::object {{"account", account.account},
+                                       {"number", account.number},
+                                       {"name", account.name},
+                                       {"amount", account.amount}});
+    return array;
+}
+
+json::array
+vat_vouchers (const std::vector<gcse::VatVoucher>& vouchers)
+{
+    json::array array;
+    for (const auto& voucher : vouchers)
+    {
+        json::object object {{"id", voucher.id},
+                             {"date", voucher.date},
+                             {"text", voucher.text},
+                             {"posted", voucher.posted}};
+        put (object, "voucher", voucher.voucher);
+        array.push_back (std::move (object));
+    }
+    return array;
+}
+
+json::object
+filing_json (const gcse::VatFiling& filing)
+{
+    json::array hindrances;
+    for (const auto& hindrance : filing.hindrances)
+        hindrances.push_back (json::object {{"code", hindrance.code},
+                                            {"detail", hindrance.message}});
+    json::object object {{"hindrances", std::move (hindrances)},
+                         {"to_post", filing.to_post},
+                         {"transfer", vat_accounts (filing.transfer)},
+                         {"etag", filing.etag}};
+    put (object, "transfer_date", filing.transfer_date);
+    return object;
+}
+
+} // namespace
+
+json::object
+to_json (const gcse::VatReport& report)
+{
+    json::array boxes;
+    for (const auto& box : report.boxes)
+        boxes.push_back (json::object {{"number", box.number},
+                                       {"section", box.section},
+                                       {"title", box.title},
+                                       {"amount", box.amount},
+                                       {"declared", std::to_string (box.declared)},
+                                       {"accounts", vat_accounts (box.accounts)}});
+    json::array remarks;
+    for (const auto& remark : report.remarks)
+    {
+        json::object object {{"code", remark.code},
+                             {"stops", remark.stops},
+                             {"text", remark.text},
+                             {"accounts", vat_accounts (remark.accounts)}};
+        if (remark.count > 0)
+            object["count"] = remark.count;
+        remarks.push_back (std::move (object));
+    }
+    json::object object {{"period", to_json (report.period)},
+                         {"currency", report.currency},
+                         {"posted_only", report.posted_only},
+                         {"boxes", std::move (boxes)},
+                         {"remarks", std::move (remarks)},
+                         {"transfers", vat_vouchers (report.transfers)},
+                         {"moved", vat_vouchers (report.moved)}};
+    if (report.filing)
+        object["filing"] = filing_json (*report.filing);
+    return object;
+}
+
+json::object
+to_json (const gcse::VatFiled& filed)
+{
+    json::object object {{"return", to_json (filed.made)},
+                         {"posted", filed.posted}};
+    if (filed.transfer)
+        object["transfer"] = to_json (*filed.transfer);
+    return object;
+}
+
 /* --- In --------------------------------------------------------------- */
 
 Read<gcse::CompanyChange>
@@ -609,9 +757,18 @@ read_company_change (const std::string& body)
             out.default_series = in.optional_string ("default_series", 8);
             out.deferral = in.optional_string ("deferral", 16);
             out.report_layout = in.optional_string ("report_layout", 40);
+            out.vat_period = in.optional_string ("vat_period", 16);
+            out.vat_start = in.optional_string ("vat_start", 10);
+            out.vat_above_40_million = in.optional_bool ("vat_above_40_million");
+            out.vat_settlement_account =
+                in.optional_string ("vat_settlement_account", 64);
+            out.vat_rounding_account =
+                in.optional_string ("vat_rounding_account", 64);
             in.no_others ();
             if (!out.name && !out.organisation_number && !out.default_series &&
-                !out.deferral && !out.report_layout)
+                !out.deferral && !out.report_layout && !out.vat_period &&
+                !out.vat_start && !out.vat_above_40_million &&
+                !out.vat_settlement_account && !out.vat_rounding_account)
                 in.fail ("", "There is nothing to change.");
         });
 }
@@ -642,6 +799,8 @@ read_new_account (const std::string& body)
             out.parent = in.string ("parent", false, 64);
             out.description = in.string ("description", false, 1000);
             out.placeholder = in.optional_bool ("placeholder").value_or (false);
+            out.vat_box = in.string ("vat_box", false, 2);
+            out.reporting_code = in.string ("reporting_code", false, 100);
         });
 }
 
@@ -658,9 +817,12 @@ read_account_change (const std::string& body)
             out.description = in.optional_string ("description", 1000);
             out.placeholder = in.optional_bool ("placeholder");
             out.hidden = in.optional_bool ("hidden");
+            out.vat_box = in.optional_string ("vat_box", 2);
+            out.reporting_code = in.optional_string ("reporting_code", 100);
             in.no_others ();
             if (!out.number && !out.name && !out.type && !out.parent &&
-                !out.description && !out.placeholder && !out.hidden)
+                !out.description && !out.placeholder && !out.hidden &&
+                !out.vat_box && !out.reporting_code)
                 in.fail ("", "There is nothing to change.");
         });
 }
@@ -674,6 +836,7 @@ read_new_voucher (const std::string& body)
             out.date = in.string ("date", true, 10);
             out.text = in.string ("text", false, 1000);
             out.series = in.string ("series", false, 8);
+            out.vat_period = in.string ("vat_period", false, 6);
             auto lines {in.array ("lines", true)};
             if (!lines)
                 return;
@@ -745,6 +908,7 @@ read_correction_request (const std::string& body)
                 in.fail ("reason", "A correction says why it is made.");
             out.with_replacement =
                 in.optional_bool ("with_replacement").value_or (false);
+            out.vat_period = in.string ("vat_period", false, 6);
         });
 }
 
@@ -787,6 +951,44 @@ read_lock_request (const std::string& body)
                                   out.date = in.string ("date", true, 10);
                                   out.plan_etag = in.string ("plan_etag", true, 64);
                               });
+}
+
+Read<VatBoxesRequest>
+read_vat_boxes_request (const std::string& body)
+{
+    return read<VatBoxesRequest> (
+        body, [] (ObjectReader& in, VatBoxesRequest& out)
+        {
+            out.etag = in.string ("etag", true, 64);
+            auto accounts {in.array ("accounts", true)};
+            if (!accounts)
+                return;
+            if (accounts->empty () || accounts->size () > 5000)
+            {
+                in.fail ("accounts", "From 1 to 5000 accounts are expected.");
+                return;
+            }
+            for (const auto& account : *accounts)
+                if (account.is_string () && account.as_string ().size () <= 64)
+                    out.accounts.emplace_back (account.as_string ());
+                else
+                {
+                    in.fail ("accounts", "The ids of accounts are expected.");
+                    return;
+                }
+        });
+}
+
+Read<VatReturnRequest>
+read_vat_return_request (const std::string& body)
+{
+    return read<VatReturnRequest> (
+        body, [] (ObjectReader& in, VatReturnRequest& out)
+        {
+            out.plan_etag = in.string ("plan_etag", true, 64);
+            out.without_transfer =
+                in.optional_bool ("without_transfer").value_or (false);
+        });
 }
 
 Read<NewFiscalYear>
