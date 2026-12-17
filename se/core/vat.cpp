@@ -198,6 +198,12 @@ day_after (const Date& day)
     return chrono::sys_days {day} + chrono::days {1};
 }
 
+Date
+day_before (const Date& day)
+{
+    return chrono::sys_days {day} - chrono::days {1};
+}
+
 std::optional<Date>
 due_date (std::string_view kind, const Date& period_end, bool above_40_million)
 {
@@ -389,7 +395,10 @@ remark_text (std::string_view id, std::string_view language)
          "There are sales on accounts that have no box."},
         {"preliminary",
          "Det finns verifikationer i perioden som inte är bokförda.",
-         "There are vouchers in the period that are not posted."}};
+         "There are vouchers in the period that are not posted."},
+        {"earlier-not-reported",
+         "Det finns tidigare perioder som inte är redovisade.",
+         "There are earlier periods that have not been reported."}};
     for (const auto& text : texts)
         if (text.id == id)
             return language == "en" ? text.en : text.sv;

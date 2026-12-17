@@ -32618,3 +32618,23 @@ msgstr "%d av dem hör till rutor i momsdeklarationen, enligt listan %s."
 #, c-format
 msgid "%d accounts were given boxes of the VAT return from the list %s: %s."
 msgstr "%d konton fick rutor i momsdeklarationen från listan %s: %s."
+
+#. Translators: the text of the voucher that moves the VAT of a period, from its first day to its last, to the account for VAT to pay.
+#, c-format
+msgid "VAT %s to %s"
+msgstr "Moms %s till %s"
+
+#. Translators: as above, for a period that has been reported before.
+#, c-format
+msgid "Correction of VAT %s to %s"
+msgstr "Rättelse av moms %s till %s"
+
+#. Translators: the first and the last day of a VAT period, then the boxes of the return with their amounts: "05 900, 10 225". The checksum of the file follows.
+#, c-format
+msgid "The VAT return for %s to %s was made: %s. SHA-256 of the file:"
+msgstr "Momsdeklarationen för %s till %s togs fram: %s. Filens SHA-256:"
+
+#. Translators: as above, for a period that has been reported before.
+#, c-format
+msgid "A correcting VAT return for %s to %s was made: %s. SHA-256 of the file:"
+msgstr "En rättad momsdeklaration för %s till %s togs fram: %s. Filens SHA-256:"

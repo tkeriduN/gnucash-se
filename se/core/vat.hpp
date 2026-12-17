@@ -77,6 +77,7 @@ struct Period
 Period month_of (const Date& day);
 Period quarter_of (const Date& day);
 Date day_after (const Date& day);
+Date day_before (const Date& day);
 
 /** When the return is to be with Skatteverket and the tax paid, for a
  *  return by "month" or "quarter"; @a above_40_million is whether the
@@ -114,7 +115,7 @@ std::vector<Finding> check (const Amounts& amounts);
 
 /** What a check says, in "sv" or "en". Also for the remarks of the report
  *  that are not Skatteverket's: "tax-without-box", "sales-without-box",
- *  "preliminary". Empty for an id that there is none of. */
+ *  "preliminary", "earlier-not-reported". Empty for an id that there is none of. */
 std::string_view remark_text (std::string_view id, std::string_view language);
 
 /* --- The file --------------------------------------------------------- */

@@ -19,6 +19,7 @@
 #include <Transaction.h>
 #include <gnc-session.h>
 #include <guid.h>
+#include <qofinstance-p.h>
 #include <qofsession.h>
 
 #include <gtest/gtest.h>
@@ -2996,6 +2997,25 @@ protected:
                                     {"2614", "-50.00"}, {"2645", "50.00"}});
     }
 
+    /* Report a period as it is now. */
+    Result<VatFiled> file (const std::string& period,
+                           bool without_transfer = false)
+    {
+        auto report {m_company->vat_report (period, false)};
+        if (!report)
+            return std::unexpected (report.error ());
+        return m_company->file_vat_return (period, report->filing->etag,
+                                           without_transfer);
+    }
+    static std::string transfer (const VatFiling& filing)
+    {
+        std::string result;
+        for (const auto& line : filing.transfer)
+            result += (result.empty () ? "" : ", ") + line.number + " " +
+                line.amount;
+        return result;
+    }
+
     /* What is declared, as "05=900 10=225", without what is nothing. */
     static std::string declared (const VatReport& report)
     {
@@ -3267,8 +3287,291 @@ TEST_P (VatTest, the_report_says_what_to_look_at)
     /* Sales without VAT: Skatteverket would not let it be signed. */
     enter_lines ("2025-02-10", {{"1930", "100.00"}, {"3001", "-100.00"}});
     report = *m_company->vat_report ("202502", false);
-    EXPECT_EQ (remarks (report), "FK001 preliminary");
+    EXPECT_EQ (remarks (report), "FK001 preliminary earlier-not-reported");
     EXPECT_TRUE (report.remarks[0].stops);
+}
+
+/* Reporting a period moves its VAT, posts it, and keeps what was declared
+ * and the file for it. */
+TEST_P (VatTest, a_period_is_reported)
+{
+    ASSERT_NO_FATAL_FAILURE (report_by ("quarter", "2025-01-01"));
+    enter_a_quarter ();
+    auto april {enter_lines ("2025-04-01", {{"1930", "125.00"},
+                                            {"3001", "-100.00"},
+                                            {"2611", "-25.00"}})};
+    EXPECT_FALSE (m_company->vat_report ("202503")->filing.has_value ());
+    auto report {*m_company->vat_report ("202503", false)};
+    EXPECT_EQ (report.period.state, "open");
+    EXPECT_EQ (report.period.to_pay, 125);
+    ASSERT_TRUE (report.filing.has_value ());
+    EXPECT_TRUE (report.filing->hindrances.empty ());
+    EXPECT_EQ (report.filing->to_post, 4);
+    EXPECT_EQ (report.filing->transfer_date, "2025-03-31");
+    EXPECT_EQ (transfer (*report.filing),
+               "2611 225.10, 2614 50.00, 2641 -100.15, 2645 -50.00, "
+               "2650 -125.00, 3740 0.05");
+    auto draft {m_company->vat_file ("202503", 0)};
+    ASSERT_TRUE (draft.has_value ()) << code (draft);
+    EXPECT_EQ (draft->name, "moms-202503-draft.xml");
+    EXPECT_EQ (code (m_company->vat_file ("202503", 1)), "vat.return-not-found");
+
+    /* Only what was looked at is reported. */
+    auto more {enter_lines ("2025-03-31", {{"5010", "0.80"}, {"2641", "0.20"},
+                                           {"1930", "-1.00"}})};
+    EXPECT_EQ (code (m_company->file_vat_return ("202503", report.filing->etag)),
+               "conflict");
+    ASSERT_TRUE (m_company->delete_voucher (more.id, more.etag));
+    auto filed {m_company->file_vat_return ("202503", report.filing->etag)};
+    ASSERT_TRUE (filed.has_value ()) << code (filed);
+    EXPECT_EQ (filed->posted, 5);
+    EXPECT_EQ (filed->made.number, 1);
+    EXPECT_EQ (filed->made.made_by, "anna");
+    EXPECT_EQ (filed->made.organisation_number, "556000-0000");
+    EXPECT_EQ (filed->made.declared.at ("49"), 125);
+    ASSERT_TRUE (filed->transfer.has_value ());
+    EXPECT_EQ (filed->transfer->voucher, "A 5");
+    EXPECT_EQ (filed->transfer->vat_transfer, "202503");
+    EXPECT_EQ (filed->made.voucher, filed->transfer->id);
+
+    auto look {[&]
+               {
+                   EXPECT_EQ (m_company->info ()->lock_date, "2025-03-31");
+                   EXPECT_FALSE (m_company->voucher (april.id)->posted);
+                   auto after {*m_company->vat_report ("202503")};
+                   EXPECT_EQ (declared (after),
+                              "05=900 10=225 21=200 30=50 48=150 49=125");
+                   EXPECT_EQ (remarks (after), "");
+                   EXPECT_EQ (after.period.state, "reported");
+                   EXPECT_EQ (after.transfers.size (), 1u);
+                   EXPECT_EQ (after.period.returns.size (), 1u);
+                   EXPECT_EQ (after.period.returns[0].declared,
+                              filed->made.declared);
+                   auto periods {*m_company->vat_periods ()};
+                   EXPECT_EQ (periods[0].state, "reported");
+                   EXPECT_EQ (periods[1].state, "open");
+                   EXPECT_EQ (periods[1].to_pay, 25);
+                   auto file {m_company->vat_file ("202503", 1)};
+                   ASSERT_TRUE (file.has_value ());
+                   EXPECT_EQ (file->name, "moms-202503.xml");
+                   EXPECT_EQ (file->content, draft->content);
+                   EXPECT_TRUE (m_company->verify ()->empty ());
+               }};
+    look ();
+    auto event {m_company->history (1, "", true)->items[0]};
+    EXPECT_EQ (event.type, "vat");
+    EXPECT_EQ (event.signature, "anna");
+    EXPECT_NE (event.text.find ("48 150, 49 125"), std::string::npos)
+        << event.text;
+    EXPECT_TRUE (event.text.ends_with (filed->made.sha256)) << event.text;
+    ASSERT_NO_FATAL_FAILURE (reopen ());
+    look ();
+
+    /* Not twice, and from the same day as before. */
+    report = *m_company->vat_report ("202503", false);
+    EXPECT_TRUE (report.filing->transfer.empty ());
+    EXPECT_EQ (code (m_company->file_vat_return ("202503", report.filing->etag)),
+               "vat.unchanged");
+    CompanyChange change;
+    change.vat_start = "2025-04-01";
+    EXPECT_EQ (code (choose (change)), "company.vat-start-fixed");
+}
+
+/* What is found when a period has been reported is dated later, and belongs
+ * to it all the same: it is declared in a return that replaces the first. */
+TEST_P (VatTest, a_reported_period_is_put_right)
+{
+    ASSERT_NO_FATAL_FAILURE (report_by ("quarter", "2025-01-01"));
+    enter_a_quarter ();
+    ASSERT_TRUE (file ("202503").has_value ());
+    auto first {*m_company->vat_file ("202503", 1)};
+
+    auto late {made_of ("2025-04-10", {{"1930", "500.00"}, {"3001", "-400.00"},
+                                       {"2611", "-100.00"}})};
+    late.vat_period = "202506";
+    EXPECT_EQ (code (m_company->create_voucher (late)),
+               "voucher.vat-period-not-reported");
+    late.vat_period = "202503";
+    auto made {m_company->create_voucher (late)};
+    ASSERT_TRUE (made.has_value ()) << code (made);
+    EXPECT_EQ (made->vat_period, "202503");
+    /* It can be taken back while the voucher is preliminary. */
+    late.vat_period = "";
+    made = m_company->update_voucher (made->id, late, made->etag);
+    ASSERT_TRUE (made.has_value ());
+    EXPECT_EQ (made->vat_period, "");
+    EXPECT_EQ (m_company->vat_report ("202503")->period.state, "reported");
+    late.vat_period = "202503";
+    made = m_company->update_voucher (made->id, late, made->etag);
+    ASSERT_TRUE (made.has_value ());
+
+    auto report {*m_company->vat_report ("202503", false)};
+    EXPECT_EQ (report.period.state, "changed");
+    EXPECT_EQ (declared (report), "05=1300 10=325 21=200 30=50 48=150 49=225");
+    EXPECT_EQ (declared (*m_company->vat_report ("202506", false)), "");
+    EXPECT_EQ (code (m_company->file_vat_return ("202503", report.filing->etag)),
+               "vat.moved-not-posted");
+    ASSERT_TRUE (lock ("2025-04-30").has_value ());
+
+    auto second {file ("202503")};
+    ASSERT_TRUE (second.has_value ()) << code (second);
+    EXPECT_EQ (second->made.number, 2);
+    EXPECT_EQ (second->posted, 0);
+    /* The difference alone is moved, on the first day that is open. */
+    ASSERT_TRUE (second->transfer.has_value ());
+    EXPECT_EQ (second->transfer->date, "2025-05-01");
+    EXPECT_FALSE (second->transfer->posted);
+    std::string lines;
+    for (const auto& line : second->transfer->lines)
+        lines += line.account_number + " " + line.amount + " ";
+    EXPECT_EQ (lines, "2611 100.00 2650 -100.00 ");
+    report = *m_company->vat_report ("202503");
+    EXPECT_EQ (report.period.state, "reported");
+    EXPECT_EQ (report.period.returns.size (), 2u);
+    EXPECT_EQ (declared (*m_company->vat_report ("202506", false)), "");
+    EXPECT_EQ (m_company->vat_file ("202503", 1)->content, first.content);
+    EXPECT_NE (m_company->vat_file ("202503", 2)->content, first.content);
+    EXPECT_EQ (m_company->vat_file ("202503", 2)->name, "moms-202503-2.xml");
+
+    /* A correcting voucher says which period it belongs to as well. */
+    CorrectionRequest request {"2025-05-02", "Fel kund", true, "202506"};
+    EXPECT_EQ (code (m_company->correct (made->id, request)),
+               "voucher.vat-period-not-reported");
+    request.vat_period = "202503";
+    auto corrected {m_company->correct (made->id, request)};
+    ASSERT_TRUE (corrected.has_value ()) << code (corrected);
+    EXPECT_EQ (corrected->correction.vat_period, "202503");
+    EXPECT_EQ (corrected->replacement->vat_period, "202503");
+    /* The two take each other out. */
+    EXPECT_EQ (m_company->vat_report ("202503")->period.state, "reported");
+    EXPECT_TRUE (m_company->verify ()->empty ());
+}
+
+TEST_P (VatTest, what_keeps_a_period_from_being_reported)
+{
+    ASSERT_NO_FATAL_FAILURE (report_by ("month", "2025-01-01"));
+    enter_lines ("2025-01-10", {{"1930", "125.00"}, {"3001", "-100.00"},
+                                {"2611", "-25.00"}});
+    auto now {m_company->vat_periods ()->back ()};
+    auto hindrances {[this] (const std::string& period)
+                     {
+                         std::string result;
+                         for (const auto& one :
+                              m_company->vat_report (period, false)
+                                  ->filing->hindrances)
+                             result += (result.empty () ? "" : " ") + one.code;
+                         return result;
+                     }};
+    EXPECT_NE (hindrances (now.key).find ("vat.period-not-ended"),
+               std::string::npos);
+    EXPECT_EQ (code (file (now.key)), "vat.period-not-ended");
+
+    CompanyChange change;
+    change.organisation_number = "12";
+    ASSERT_TRUE (choose (change).has_value ());
+    EXPECT_EQ (code (file ("202501")), "vat.organisation-number-missing");
+    EXPECT_EQ (code (m_company->vat_file ("202501", 0)),
+               "vat.organisation-number-missing");
+    change.organisation_number = "5560000000";
+    ASSERT_TRUE (choose (change).has_value ());
+
+    /* Without an account for it the VAT can stay where it is. */
+    auto account {*m_company->account (m_accounts["2650"])};
+    ASSERT_TRUE (m_company->delete_account (account.id, account.etag));
+    EXPECT_EQ (hindrances ("202501"), "vat.settlement-account-missing");
+    EXPECT_EQ (code (file ("202501")), "vat.settlement-account-missing");
+    EXPECT_EQ (m_company->info ()->lock_date, "");
+    auto filed {file ("202501", true)};
+    ASSERT_TRUE (filed.has_value ()) << code (filed);
+    EXPECT_FALSE (filed->transfer.has_value ());
+    EXPECT_EQ (filed->made.voucher, "");
+    EXPECT_EQ (filed->posted, 1);
+
+    /* Skatteverket would not take it. */
+    enter_lines ("2025-02-10", {{"1930", "100.00"}, {"3001", "-100.00"}});
+    EXPECT_EQ (code (file ("202502", true)), "vat.check-failed");
+    EXPECT_EQ (m_company->info ()->lock_date, "2025-01-31");
+
+    /* Nothing at all can be reported; the period before it is named. */
+    auto march {*m_company->vat_report ("202503", false)};
+    EXPECT_EQ (remarks (march), "earlier-not-reported");
+    EXPECT_EQ (march.remarks[0].count, 1);
+    filed = file ("202503");
+    ASSERT_TRUE (filed.has_value ()) << code (filed);
+    EXPECT_EQ (filed->made.declared,
+               (std::map<std::string, int64_t> {{"49", 0}}));
+    EXPECT_NE (m_company->vat_file ("202503", 1)->content.find (
+                   "<MomsBetala>0</MomsBetala>"), std::string::npos);
+}
+
+TEST_P (VatTest, vat_that_was_moved_by_hand_is_not_moved_again)
+{
+    ASSERT_NO_FATAL_FAILURE (report_by ("quarter", "2025-01-01"));
+    enter_a_quarter ();
+    enter_lines ("2025-03-31", {{"2611", "225.10"}, {"2641", "-100.15"},
+                                {"2650", "-124.95"}});
+    auto report {*m_company->vat_report ("202503", false)};
+    EXPECT_EQ (transfer (*report.filing),
+               "2614 50.00, 2645 -50.00, 2650 -0.05, 3740 0.05");
+    ASSERT_TRUE (file ("202503").has_value ());
+    auto balance {*m_company->trial_balance ("2025-01-01", "2025-03-31")};
+    std::string closing;
+    for (const auto& row : balance.rows)
+        if (row.number.starts_with ("26"))
+            closing += row.number + " " + row.closing + " ";
+    EXPECT_EQ (closing,
+               "2611 0.00 2614 0.00 2641 0.00 2645 0.00 2650 -125.00 ");
+}
+
+TEST_P (VatTest, reported_periods_stay_when_the_choice_changes)
+{
+    ASSERT_NO_FATAL_FAILURE (report_by ("month", "2025-01-01"));
+    enter_a_quarter ();
+    ASSERT_TRUE (file ("202501").has_value ());
+    CompanyChange change;
+    change.vat_period = "quarter";
+    ASSERT_TRUE (choose (change).has_value ());
+    auto periods {*m_company->vat_periods ()};
+    EXPECT_EQ (periods[0].key, "202501");
+    EXPECT_EQ (periods[0].due, "2025-03-12");
+    EXPECT_EQ (periods[1].key, "202503");
+    EXPECT_EQ (periods[1].start, "2025-02-01");
+    EXPECT_EQ (periods[2].start, "2025-04-01");
+    /* Also one that was left open before one that was reported. */
+    ASSERT_TRUE (file ("202506").has_value ());
+    change.vat_period = "month";
+    ASSERT_TRUE (choose (change).has_value ());
+    std::string keys;
+    for (const auto& period : *m_company->vat_periods ())
+        if (period.key < "202509")
+            keys += period.key + period.state.substr (0, 1) + " ";
+    EXPECT_EQ (keys, "202501r 202502o 202503o 202506r 202507o 202508o ");
+    change.vat_period = "none";
+    ASSERT_TRUE (choose (change).has_value ());
+    EXPECT_EQ (m_company->vat_periods ()->size (), 2u);
+}
+
+TEST_P (VatTest, a_return_that_was_tampered_with_is_found)
+{
+    ASSERT_NO_FATAL_FAILURE (report_by ("quarter", "2025-01-01"));
+    enter_a_quarter ();
+    ASSERT_TRUE (file ("202503").has_value ());
+    ASSERT_TRUE (m_company->verify ()->empty ());
+    auto book {QOF_INSTANCE (qof_session_get_book (gnc_get_current_session ()))};
+    auto kept {qof_instance_get_path_kvp<const char*> (
+        book, {"se-vat-return:202503-1"})};
+    ASSERT_TRUE (kept && *kept);
+    std::string body {*kept};
+    auto at {body.find ("10=225")};
+    ASSERT_NE (at, std::string::npos) << body;
+    body[at + 3] = '1';
+    qof_instance_set_path_kvp<const char*> (book, g_strdup (body.c_str ()),
+                                            {"se-vat-return:202503-1"});
+    auto issues {*m_company->verify ()};
+    ASSERT_EQ (issues.size (), 1u);
+    EXPECT_EQ (issues[0].code, "vat-return-changed");
+    EXPECT_EQ (issues[0].period, "202503");
+    EXPECT_EQ (issues[0].number, 1);
 }
 
 INSTANTIATE_TEST_SUITE_P (Storage, ChartTest, ::testing::ValuesIn (storages ()));

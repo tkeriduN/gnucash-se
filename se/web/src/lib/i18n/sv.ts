@@ -574,6 +574,7 @@ export const sv = {
 			'document-removed': 'Underlag raderat',
 			'document-link': 'Underlag',
 			template: 'Konteringsmall',
+			vat: 'Momsdeklaration',
 			lock: 'Bokföring',
 			correction: 'Rättelse',
 			'fiscal-year': 'Räkenskapsår',
@@ -614,6 +615,7 @@ export const sv = {
 			'document-link-broken': 'En koppling mellan underlag och verifikation leder ingenstans.',
 			'document-file-missing': 'Filen till ett underlag saknas.',
 			'document-file-changed': 'Filen till ett underlag har ändrats eller kapats.',
+			'vat-return-changed': 'En redovisad momsperiod stämmer inte med behandlingshistoriken.',
 			unknown: 'Ett fel av ett slag som den här klienten inte känner till.'
 		}
 	},
@@ -1019,6 +1021,7 @@ export const sv = {
 		'company.vat-period-unknown':
 			'Momsen redovisas per månad, kvartal eller räkenskapsår, eller inte alls.',
 		'company.vat-start-invalid': 'Momsen redovisas från den första dagen i en månad.',
+		'company.vat-start-fixed': 'En momsdeklaration har tagits fram, så startdagen kan inte ändras.',
 		'company.vat-account-invalid':
 			'Kontot går inte att använda här: det är en rubrik, förs i en annan valuta, hör själv till en momsruta eller är inget balanskonto.',
 		'company.language-unknown': 'Språket finns inte.',
@@ -1038,6 +1041,20 @@ export const sv = {
 			'En redovisningskod består av bokstäver och siffror, med ett mellanslag mellan två koder.',
 		'vat.nothing-chosen': 'Inget konto är valt.',
 		'vat.period-not-found': 'Momsen redovisas inte för den perioden här.',
+		'vat.return-not-found': 'Det finns ingen sådan momsdeklaration.',
+		'vat.period-not-ended': 'Perioden är inte slut.',
+		'vat.unchanged': 'Perioden är redovisad och inget har ändrats sedan dess.',
+		'vat.moved-not-posted':
+			'En verifikation som hör till perioden men har ett annat datum är inte bokförd. Bokför den först.',
+		'vat.posting-refused': 'Perioden kan inte bokföras.',
+		'vat.settlement-account-missing':
+			'Det finns inget konto att föra momsen till. Välj ett i inställningarna eller lägg upp konto 2650.',
+		'vat.rounding-account-missing':
+			'Det finns inget konto för öresutjämning. Välj ett i inställningarna eller lägg upp konto 3740.',
+		'vat.currency-not-sek': 'Företaget har inte svenska kronor som valuta.',
+		'vat.organisation-number-missing':
+			'Organisationsnumret saknas eller har inte tio siffror. Ange det i inställningarna.',
+		'vat.check-failed': 'Deklarationen klarar inte Skatteverkets kontroller.',
 		'report-layout.unknown': 'Rapportuppställningen finns inte.',
 		'report-layout.invalid': 'Rapportuppställningen går inte att använda.',
 		'report-layout.missing': 'Servern saknar rapportuppställningar.',
@@ -1078,6 +1095,8 @@ export const sv = {
 		'voucher.unbalanced': 'Debet och kredit är inte lika.',
 		'voucher.too-few-lines': 'En verifikation behöver minst två rader.',
 		'voucher.zero-line': 'En rad saknar belopp.',
+		'voucher.vat-period-not-reported':
+			'Momsen är inte redovisad för den perioden. Då gäller verifikationens datum.',
 		'voucher.heading-account': 'Det går inte att bokföra på ett rubrikkonto.',
 		'voucher.unknown-series': 'Verifikationsserien finns inte.',
 		'voucher.posted': 'Verifikationen är bokförd och kan inte ändras, bara rättas.',

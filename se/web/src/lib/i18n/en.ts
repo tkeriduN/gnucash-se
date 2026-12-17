@@ -577,6 +577,7 @@ export const en: Messages = {
 			'document-removed': 'Document removed',
 			'document-link': 'Document',
 			template: 'Voucher template',
+			vat: 'VAT return',
 			lock: 'Posting',
 			correction: 'Correction',
 			'fiscal-year': 'Fiscal year',
@@ -616,6 +617,8 @@ export const en: Messages = {
 			'document-link-broken': 'A link between a document and a voucher leads nowhere.',
 			'document-file-missing': 'The file of a document is gone.',
 			'document-file-changed': 'The file of a document has been changed or cut short.',
+			'vat-return-changed':
+				'A VAT return that was made is not what the processing history says it was.',
 			unknown: 'A fault of a kind that this client does not know.'
 		}
 	},
@@ -1021,6 +1024,7 @@ export const en: Messages = {
 		'company.vat-period-unknown':
 			'VAT is reported by month, quarter or fiscal year, or not at all.',
 		'company.vat-start-invalid': 'VAT is reported from the first day of a month.',
+		'company.vat-start-fixed': 'A VAT return has been made, so the first day cannot be changed.',
 		'company.vat-account-invalid':
 			'The account cannot be used here: it is a heading, is kept in another currency, belongs to a box of the VAT return itself, or is not a balance sheet account.',
 		'company.language-unknown': 'There is no such language.',
@@ -1040,6 +1044,20 @@ export const en: Messages = {
 			'A reporting code is letters and digits, with one space between two codes.',
 		'vat.nothing-chosen': 'No account was chosen.',
 		'vat.period-not-found': 'VAT is not reported for that period here.',
+		'vat.return-not-found': 'There is no such VAT return.',
+		'vat.period-not-ended': 'The period has not ended.',
+		'vat.unchanged': 'The period has been reported, and nothing has changed since.',
+		'vat.moved-not-posted':
+			'A voucher that belongs to the period but has another date is not posted. Post it first.',
+		'vat.posting-refused': 'The period cannot be posted.',
+		'vat.settlement-account-missing':
+			'There is no account to move the VAT to. Choose one in the settings or add account 2650.',
+		'vat.rounding-account-missing':
+			'There is no account for the rounding. Choose one in the settings or add account 3740.',
+		'vat.currency-not-sek': 'The company does not keep its books in Swedish kronor.',
+		'vat.organisation-number-missing':
+			'The organisation number is missing or does not have ten digits. Enter it in the settings.',
+		'vat.check-failed': 'The return does not pass the checks of the Swedish Tax Agency.',
 		'report-layout.unknown': 'There is no such layout of the reports.',
 		'report-layout.invalid': 'The layout of the reports cannot be used.',
 		'report-layout.missing': 'The server has no layouts of the reports.',
@@ -1079,6 +1097,8 @@ export const en: Messages = {
 		'voucher.unbalanced': 'Debit and credit are not equal.',
 		'voucher.too-few-lines': 'A voucher needs at least two lines.',
 		'voucher.zero-line': 'A line has no amount.',
+		'voucher.vat-period-not-reported':
+			'VAT has not been reported for that period. The date of the voucher settles it.',
 		'voucher.heading-account': 'Nothing can be entered on a heading account.',
 		'voucher.unknown-series': 'There is no such voucher series.',
 		'voucher.posted': 'The voucher is posted and cannot be changed, only corrected.',
