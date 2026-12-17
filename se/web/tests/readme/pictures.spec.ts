@@ -2,6 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 import { expect, test, type Browser, type Page } from '@playwright/test';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Gateway, type Company } from '../e2e/gateway';
 
 /**
@@ -137,6 +140,18 @@ test('the pictures of the README', async ({ browser }) => {
 			);
 		const company = add('Nordlys Konsult AB', '559000-1234');
 		const other = add('Fjällvind Handel AB', '559000-5678');
+		const moving = gateway.run<Company>(
+			'company',
+			'add',
+			'--name',
+			'Flyttbolaget i Norr AB',
+			'--organisation-number',
+			'559000-4321',
+			'--language',
+			'en',
+			'--administrator',
+			'anna'
+		);
 		gateway.setMember(company, 'eric', 'accountant');
 		gateway.setMember(company, 'maria', 'reader');
 		gateway.setMember(other, 'eric', 'clerk');
@@ -193,6 +208,17 @@ test('the pictures of the README', async ({ browser }) => {
 		await page.goto(`${at}/vat/202603`);
 		await expect(page.locator('[data-box="49"]')).toBeVisible();
 		await picture(page, 'vat-report');
+
+		// A company that moves in: the file is checked, and not imported yet.
+		const file = join(tmpdir(), 'books 2025.se');
+		expect(spawnSync('../../util/se/example-sie', [file]).status).toBe(0);
+		await page.goto(`/c/${moving.id}/sie`);
+		await page.locator('input[type=file]').setInputFiles(file);
+		await expect(page.getByRole('heading', { name: 'Check of books 2025.se' })).toBeVisible();
+		await expect(page.getByTestId('sie-vouchers')).toHaveText('300');
+		await page.setViewportSize({ width: 1280, height: 1240 });
+		await picture(page, 'sie-import');
+		await page.setViewportSize({ width: 1280, height: 800 });
 
 		await page.goto(`${at}/posting`);
 		await page.locator('#posting-date').fill('2026-04-30');
