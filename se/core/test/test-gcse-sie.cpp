@@ -176,6 +176,11 @@ TEST (SieTest, fields)
 
     auto long_text {read_after ("#FNAMN " + std::string (5000, 'x') + "\n")};
     EXPECT_TRUE (found (long_text, "sie.text-too-long", Weight::STOPS));
+    EXPECT_FALSE (read_after ("#FNAMN " + std::string (2000, 'x') + "\n").stopped ());
+    EXPECT_TRUE (read_after ("#FNAMN " + std::string (2001, 'x') + "\n").stopped ());
+    /* Control characters beyond ASCII, and what is no character. */
+    EXPECT_EQ (read_after ("#FNAMN \"A\xc2\x9b" "B\xef\xbf\xbe" "C\"\n",
+                           Encoding::UTF_8).company, "A B\xef\xbf\xbd" "C");
     auto long_line {read_after ("#FNAMN " + std::string (70000, 'x') + "\n")};
     EXPECT_TRUE (found (long_line, "sie.line-too-long", Weight::STOPS));
 }
@@ -303,6 +308,12 @@ TEST (SieTest, vouchers)
                         "sie.cut-short", Weight::STOPS));
     EXPECT_TRUE (found (read_after (one_row ("#TRANS \"\" {} 5")),
                         "sie.record-malformed", Weight::STOPS, "#TRANS"));
+    /* The "}" of the first one is missing: they are not made into one. */
+    auto merged {read_after ("#VER A 1 20260115\n{\n#TRANS 1930 {} 0\n"
+                             "#VER A 2 20260115 {\n#TRANS 1930 {} 0\n}\n")};
+    EXPECT_TRUE (found (merged, "sie.voucher-not-ended", Weight::STOPS, "A 2"));
+    ASSERT_EQ (merged.vouchers.size (), 2u);
+    EXPECT_EQ (merged.vouchers[0].rows.size (), 1u);
 }
 
 TEST (SieTest, what_is_not_known_is_let_be)
@@ -317,6 +328,11 @@ TEST (SieTest, what_is_not_known_is_let_be)
     EXPECT_TRUE (found (file, "sie.unknown-record", Weight::REMARK, "#NOT"));
     EXPECT_TRUE (found (file, "sie.budget-not-read", Weight::REMARK));
     EXPECT_EQ (file.findings.size (), 3u); /* Each once. */
+    /* A label may be anything, and is shown to people. */
+    EXPECT_TRUE (found (read_after ("#\x94\x1b[2J" + std::string (500, 'X') + "\n",
+                                    Encoding::CP437),
+                        "sie.unknown-record", Weight::REMARK,
+                        "#ö [2J" + std::string (34, 'X')));
     EXPECT_TRUE (found (read ("#FLAGGA 1\n"), "sie.read-before", Weight::REMARK));
     EXPECT_EQ (read ("#FLAGGA 0\n").type, 1);
     EXPECT_TRUE (found (read ("#FLAGGA 0\n#SIETYP 5\n"), "sie.type-unknown",
@@ -387,6 +403,10 @@ TEST (SieTest, many_mistakes_are_not_all_listed)
     for (int i = 0; i < 300; ++i)
         accounts += "#KTYP " + std::to_string (i) + " X\n";
     EXPECT_TRUE (read_after (accounts + "#IB 0 1930 x\n").stopped ());
+    /* Nor is what has to be confirmed lost among the remarks. */
+    auto summed {read ("#FLAGGA 0\n#KSUMMA\n" + accounts + "#KSUMMA 1\n")};
+    EXPECT_TRUE (found (summed, "sie.checksum-wrong", Weight::CONFIRM));
+    EXPECT_EQ (summed.findings.size (), 200u);
 }
 
 /* A file that has been changed at random is read or refused, and nothing

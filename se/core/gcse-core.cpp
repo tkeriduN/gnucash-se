@@ -3721,7 +3721,11 @@ struct Company::Impl
                 {one.code, one.period_type == GncSePeriodType::CONTINUOUS});
         books.default_series = gnc_se_book_get_default_series (book);
         for (const auto& one : gnc_se_book_get_fiscal_years (book))
+        {
             books.years.push_back ({sie_date (one.start), sie_date (one.end)});
+            if (one.closed)
+                books.closed.push_back (books.years.back ());
+        }
         if (auto lock_date {gnc_se_book_get_lock_date (book)})
             books.lock_date = sie_date (*lock_date);
         for (const auto& stored : gnc_se_book_get_imports (book))
@@ -3922,7 +3926,8 @@ struct Company::Impl
         return _("Changes according to the balances of the file");
     }
 
-    /* Makes one transaction of the plan, which is still being edited. */
+    /* Makes one transaction of the plan, which is still being edited.
+     * @return null if where it was cannot be kept with it. */
     Transaction* fill_in (const sie::PlannedVoucher& voucher, int import,
                           const std::unordered_map<std::string, ::Account*>& accounts)
     {
@@ -3947,7 +3952,8 @@ struct Company::Impl
                             voucher.signature};
         if (voucher.entered)
             origin.entered = sie_date (*voucher.entered);
-        gnc_se_trans_set_origin (trans, origin);
+        if (!gnc_se_trans_set_origin (trans, origin))
+            return nullptr;
         if (voucher.moves_result)
             gnc_se_trans_mark_result_transfer (trans);
         return trans;
@@ -4015,13 +4021,19 @@ struct Company::Impl
                                       made.vouchers, made.accounts));
         for (const auto& one : plan.series)
         {
-            if (one.vouchers == 0 || plan.kind != sie::Kind::BOOKS)
+            if (plan.kind != sie::Kind::BOOKS)
                 continue;
-            /* Translators: a voucher series with its first and last number. */
-            add (result, g_strdup_printf (_("Series %s: %s to %s."),
-                                          one.code.c_str (),
-                                          std::to_string (one.first).c_str (),
-                                          std::to_string (one.last).c_str ()));
+            if (one.vouchers == 0)
+                /* Translators: the code of a voucher series. */
+                add (result, g_strdup_printf (_("Series %s: no vouchers."),
+                                              one.code.c_str ()));
+            else
+                /* Translators: a voucher series with its first and last
+                 * number. */
+                add (result, g_strdup_printf (_("Series %s: %s to %s."),
+                                              one.code.c_str (),
+                                              std::to_string (one.first).c_str (),
+                                              std::to_string (one.last).c_str ()));
             if (one.code != one.in_file)
                 /* Translators: the code of a voucher series in the file. */
                 add (result, g_strdup_printf (_("It was \"%s\" in the file."),
@@ -6093,10 +6105,11 @@ Company::import_sie (const NewDocument& file, const SieChoices& choices,
         if (books)
         {
             m->list_implied_series ();
+            /* One that has only vouchers without rows as well: their numbers
+             * are known gaps of it. */
             for (const auto& one : plan.series)
-                if (one.vouchers > 0)
-                    gnc_se_book_add_series (m->book, one.code, "",
-                                            GncSePeriodType::FISCAL_YEAR);
+                gnc_se_book_add_series (m->book, one.code, "",
+                                        GncSePeriodType::FISCAL_YEAR);
             if (plan.make_balance_series)
                 gnc_se_book_add_series (m->book, plan.balance_series,
                                         _("Opening balances"),
@@ -6131,13 +6144,15 @@ Company::import_sie (const NewDocument& file, const SieChoices& choices,
                                     static_cast<int> (plan.vouchers.size ())};
             for (const auto& voucher : plan.vouchers)
             {
-                if (voucher.rows.empty ()
-                        ? !importer.skip (voucher.series,
+                bool done {false};
+                if (voucher.rows.empty ())
+                    done = importer.skip (voucher.series,
                                           Impl::sie_date (voucher.date),
-                                          voucher.number)
-                        : !importer.post (m->fill_in (voucher, made.number, accounts),
-                                          voucher.series, voucher.number,
-                                          voucher.place))
+                                          voucher.number);
+                else if (auto trans {m->fill_in (voucher, made.number, accounts)})
+                    done = importer.post (trans, voucher.series, voucher.number,
+                                          voucher.place);
+                if (!done)
                     return halfway ("The voucher " + voucher.series + " " +
                                     std::to_string (voucher.number) +
                                     " could not be posted.");
@@ -6158,6 +6173,8 @@ Company::import_sie (const NewDocument& file, const SieChoices& choices,
             for (const auto* voucher : order)
             {
                 auto trans {m->fill_in (*voucher, made.number, accounts)};
+                if (!trans)
+                    return halfway ("A voucher could not be entered.");
                 xaccTransCommitEdit (trans);
                 if (voucher->series != gnc_se_book_get_default_series (m->book))
                     gnc_se_trans_set_series (trans, voucher->series);

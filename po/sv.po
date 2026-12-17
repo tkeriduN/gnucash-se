@@ -32671,6 +32671,11 @@ msgstr "Verifikationer lästes in från SIE-filen \"%s\", skriven av %s."
 msgid "%d vouchers and %d new accounts."
 msgstr "%d verifikationer och %d nya konton."
 
+#. Translators: the code of a voucher series.
+#, c-format
+msgid "Series %s: no vouchers."
+msgstr "Serie %s: inga verifikationer."
+
 #. Translators: a voucher series with its first and last number.
 #, c-format
 msgid "Series %s: %s to %s."

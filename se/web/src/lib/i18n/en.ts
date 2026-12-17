@@ -824,9 +824,17 @@ export const en: Messages = {
 				'The opening balance in the file is not the closing balance here (the file / here). The balances here stand.',
 			'sie.closing-differs':
 				'The balance of the account in the file is not what the vouchers come to (the file / the vouchers).',
+			'sie.voucher-not-ended':
+				'A voucher begins before the one before it has ended. There is no telling which lines belong to which.',
+			'sie.row-dates-differ':
+				'Vouchers have lines with another date than their own. The lines get the date of the voucher. How many:',
+			'sie.year-closed': 'The import posts in a fiscal year that is closed here:',
+			'sie.later-vouchers':
+				'There are vouchers here after the fiscal year already. Their opening balances change. The year ends',
 			'sie.periods-differ':
 				'The balances by month do not agree with those of the year. Those of the year are read in as one voucher.',
-			'sie.result-moved': 'The result of the year before is moved to equity:',
+			'sie.result-moved':
+				'The result of the year before is moved to equity, on the last day of that year:',
 			'sie.result-row-missing':
 				'The result of the year was moved without being on any result account in the file. It is read in on',
 			'sie.lock-date-invalid':

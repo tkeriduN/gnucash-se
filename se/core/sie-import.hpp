@@ -56,6 +56,7 @@ struct Books
     std::vector<Series> series;
     std::string default_series = "A";
     std::vector<Year> years;      ///< Those that are set up, in order.
+    std::vector<Year> closed;     ///< Those of them that are closed.
     std::optional<Date> lock_date;
     /** Whether there are vouchers from a day through another. */
     std::function<bool (const Date&, const Date&)> any_vouchers;
@@ -117,7 +118,9 @@ struct PlannedVoucher
     /** None: the number was used for a voucher that has none, and is to be
      *  a known gap. */
     std::vector<PlannedRow> rows;
-    std::string origin;           ///< Series and number in the file.
+    /** Series and number in the file; or for one that is made from balances
+     *  their label, "#IB", and no other begins with "#". */
+    std::string origin;
     std::optional<Date> entered;
     std::string signature;
     bool moves_result = false;    ///< Carries the year's result to equity.

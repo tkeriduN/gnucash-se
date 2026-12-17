@@ -16,6 +16,19 @@ using Amounts = std::map<std::string, int64_t>; /* By account; none at zero. */
 
 constexpr int MOST_OF_A_KIND {20}; /* Findings with the same code. */
 
+/* What the books hold of where a voucher was, and of the objects of a line:
+ * one slot each, in which some characters take three. */
+constexpr size_t MOST_NAME {500};
+constexpr size_t MOST_OBJECTS {3400};
+
+size_t
+size_in_slot (const std::string& text)
+{
+    return text.size () + 1 + 2 * static_cast<size_t> (
+        std::count_if (text.begin (), text.end (),
+                       [] (char c) { return c == ';' || c == '%'; }));
+}
+
 Date
 day_after (const Date& date, int days)
 {
@@ -163,7 +176,8 @@ private:
     int64_t sum (int64_t a, int64_t b)
     {
         int64_t result;
-        if (__builtin_add_overflow (a, b, &result))
+        /* The least of them has no counterpart with the other sign. */
+        if (__builtin_add_overflow (a, b, &result) || result == INT64_MIN)
         {
             m_overflow = true;
             return 0;
@@ -206,6 +220,18 @@ private:
                 find (Weight::STOPS, "sie.series-invalid", to);
         for (const auto& object : m_file.objects)
             m_object_names[{object.dimension, object.code}] = object.name;
+        /* Rows with another day than their voucher get that of the voucher:
+         * here a voucher has one. */
+        int other_day {0}, line {0};
+        for (const auto& voucher : m_file.vouchers)
+            if (auto row {std::find_if (voucher.rows.begin (), voucher.rows.end (),
+                                        [] (const Row& one)
+                                        { return one.date.has_value (); })};
+                row != voucher.rows.end () && ++other_day == 1)
+                line = row->line;
+        if (other_day > 0)
+            find (Weight::REMARK, "sie.row-dates-differ",
+                  std::to_string (other_day), line);
     }
 
     /* --- Accounts ----------------------------------------------------- */
@@ -406,6 +432,12 @@ private:
                     {std::to_string (*number), ref.code,
                      name == m_object_names.end () ? "" : name->second});
             }
+            size_t size {0};
+            for (const auto& one : made.objects)
+                size += size_in_slot (one.dimension) + size_in_slot (one.code) +
+                    size_in_slot (one.name);
+            if (size > MOST_OBJECTS)
+                find (Weight::STOPS, "sie.text-too-long", row.account, row.line);
             for (const auto& ref : row.objects)
                 if (!m_dimensions_used.contains (ref.dimension))
                 {
@@ -422,7 +454,9 @@ private:
     static std::string name_of (const Voucher& voucher)
     {
         auto between {voucher.series.empty () || voucher.number.empty ()};
-        return voucher.series + (between ? "" : " ") + voucher.number;
+        auto name {voucher.series + (between ? "" : " ") + voucher.number};
+        /* Not to be taken for one that is made from balances. */
+        return name.starts_with ('#') ? "\"" + name + "\"" : name;
     }
 
     void check_balanced (const Voucher& voucher)
@@ -445,6 +479,8 @@ private:
         made.origin = name_of (voucher);
         made.entered = voucher.entered;
         made.signature = voucher.signature;
+        if (made.origin.size () > MOST_NAME || made.signature.size () > MOST_NAME)
+            find (Weight::STOPS, "sie.text-too-long", {}, voucher.line);
         return made;
     }
 
@@ -561,10 +597,31 @@ private:
             vouchers_of_year (year);
             compare_closing (opening);
         }
-        if (m_plan.vouchers.empty ())
+        if (std::all_of (m_plan.vouchers.begin (), m_plan.vouchers.end (),
+                         [] (const PlannedVoucher& one)
+                         { return one.rows.empty (); }))
             find (Weight::STOPS, "sie.nothing-to-import");
         order_vouchers ();
         choose_lock_date (year);
+        what_is_done (year);
+    }
+
+    /* What is posted here is posted whatever the lock date is. That it
+     * changes what somebody has been done with is for them to say. */
+    void what_is_done (const Year& year)
+    {
+        for (const auto& one : m_books.closed)
+            if (std::any_of (m_plan.vouchers.begin (), m_plan.vouchers.end (),
+                             [&] (const PlannedVoucher& voucher)
+                             { return !voucher.rows.empty () &&
+                                      within (voucher.date, one); }))
+                find (Weight::CONFIRM, "sie.year-closed",
+                      format_date (one.start) + " – " + format_date (one.end));
+        if (m_books.any_vouchers (
+                day_after (year.end, 1),
+                Date {std::chrono::year {9999}, std::chrono::December,
+                      std::chrono::day {31}}))
+            find (Weight::CONFIRM, "sie.later-vouchers", format_date (year.end));
     }
 
     /* Whether the year of the file has a place among those here. */
