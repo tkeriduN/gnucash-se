@@ -89,6 +89,58 @@ class Cli(unittest.TestCase):
             self.ok("account", "add", "--number", number, "--name", name, "--type", kind)
 
 
+class TheDocuments(Cli):
+    def file(self, name, content):
+        path = os.path.join(self.host.directory, name)
+        with open(path, "wb") as file:
+            file.write(content)
+        return path
+
+    def test_documents_from_the_inbox_to_a_posted_voucher(self):
+        self.add_accounts()
+        receipt = self.file("kvitto å.pdf", b"%PDF-1 kvitto")
+        other = self.file("annat.txt", "Anteckning\n".encode())
+        added = self.ok("document", "add", receipt, other, "--note", "Från Beta")
+        self.assertIn("Document 1 added: kvitto å.pdf.", added)
+        self.assertIn("Document 2 added: annat.txt.", added)
+        self.assertIn("same file is there already", self.ok("document", "add", receipt, "--name", "igen.pdf"))
+        listed = self.json("DocumentPage", "document", "list", "--inbox")
+        self.assertEqual([one["name"] for one in listed["items"]], ["kvitto å.pdf", "annat.txt", "igen.pdf"])
+        self.assertIn("inbox", self.ok("document", "list", "--text", "kvitto"))
+        shown = self.ok("document", "show", "1")
+        self.assertIn("application/pdf", shown)
+        self.assertIn("Vouchers: none", shown)
+        self.assertIn("Document 3 deleted.", self.ok("document", "rm", "3"))
+        self.assertEqual(self.gcse("document", "show", "3")[0], 1)
+        self.assertEqual(self.json("Document", "document", "set", "2", "--name", "not.txt")["name"], "not.txt")
+
+        # The file as it was; nothing that is there is written over.
+        back = os.path.join(self.host.directory, "tillbaka.pdf")
+        self.ok("document", "get", "1", "--output", back)
+        with open(back, "rb") as file:
+            self.assertEqual(file.read(), b"%PDF-1 kvitto")
+        self.assertEqual(self.gcse("document", "get", "2", "--output", back)[0], 2)
+        self.assertEqual(self.ok("document", "get", "2", "--output", "-"), "Anteckning\n")
+
+        voucher = self.json("Voucher", "voucher", "add", "--date", "2025-01-15", "--text", "Hyra",
+                            "5010:100", "1930:-100")["id"]
+        self.ok("document", "link", "1", voucher)
+        self.assertIn("Documents: kvitto å.pdf", self.ok("voucher", "show", voucher))
+        self.ok("document", "unlink", "1", voucher)
+        self.ok("document", "link", "1", voucher)
+        bill = self.file("bilaga.pdf", b"%PDF-1 bilaga")
+        self.ok("document", "add", bill, "--voucher", voucher)
+        self.ok("lock", "run", "2025-01-31", "--yes")
+        code, _, error = self.gcse("document", "unlink", "1", voucher)
+        self.assertEqual(code, 5)
+        self.assertIn("document.posted", error)
+        self.ok("document", "strike", "1", voucher, "--reason", "Annan månad")
+        self.assertIn("kvitto å.pdf (struck out: Annan månad), bilaga.pdf", self.ok("voucher", "show", voucher))
+        self.assertIn("A 1 (struck out: Annan månad)", self.ok("document", "show", "1"))
+        self.assertIn("3 files read, 0 faults.", self.ok("document", "check"))
+        self.assertEqual(self.gcse("document", "add", "/nowhere/at/all")[0], 2)
+
+
 class TheBooks(Cli):
     def test_a_year_of_bookkeeping(self):
         # The server and the company.

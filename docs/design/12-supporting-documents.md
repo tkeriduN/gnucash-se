@@ -124,7 +124,38 @@ Nothing uses it yet: the gateway and the book host do from the branch with the A
 to try it with. `test-gcse-common` tries the transport itself over the loopback with a client that sends at
 its own pace: 7 test cases.
 
-## 6. Branches
+## 6. The API, the book host, the gateway and `gcse`
+
+Ten operations, which makes 73: `listDocuments` (also the inbox alone), `uploadDocument`, `getDocument`,
+`updateDocument`, `deleteDocument`, `getDocumentContent`, `linkDocument`, `unlinkDocument`, `strikeDocument`
+and `checkDocuments`. A voucher says which documents it has, and `listVouchers` takes `documents`.
+
+### 6.1 As built (`feat/document-api`)
+
+- **The file is the body**, as it is, and not a form; its name, its note and the voucher to put it on are in
+  the address. `Idempotency-Key` covers the file too: the same key with another file is refused.
+- **The gateway settles who is asking before a byte is read:** the key or the cookie, the value against other
+  sites, the role in the company (`vouchers.write`) and whether the company is running. The book host is given
+  the directory (`--documents`, `companies/<name>/documents`, also where the books are in PostgreSQL) and the
+  largest size (`--max-document-size`). `[documents] max-size` in `gateway.conf` is in megabytes, and
+  `GET /server` says what it is, so that a client can say so before it sends.
+- **A book host on its own** keeps the files beside a book in SQLite (`book.gnucash.documents`).
+- **Files have two threads of their own in the book host** (`Response::later`, `App::take_file()`): storing,
+  reading and checking files keeps neither the network nor the engine waiting.
+- **A file that nothing came of** (the key was used, the voucher is not there) is removed again.
+- **The content** is held against its SHA-256 before it is given; one that is not what it was is answered
+  with 500 and `document.file-unreadable`. It has `Cache-Control: private, no-cache` and an ETag, so a browser
+  asks each time and is not sent it twice. The gateway passes on `Content-Disposition` and
+  `Content-Security-Policy`, which only such an answer has.
+- Linking and unlinking take no `If-Match`: the link is made or it is not. The description says so
+  (`x-gcse-no-version`), and the check of it wants a reason.
+- `checkDocuments` reads every file. The gateway waits two minutes for an answer, so for a company with very
+  many files it is run with `gcse` against the book host.
+- The log has neither the names nor the notes of documents, nor the address's query.
+- `gcse document add|list|show|get|set|link|unlink|strike|rm|check`. A document is named by its number or its
+  id. `get` writes over nothing.
+
+## 7. Branches
 
 1. `feat/large-bodies`: section 5.
 2. `feat/document-store`: the tables, the files, the rules and the check, in the SE module and the command

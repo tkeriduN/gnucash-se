@@ -161,6 +161,9 @@ class BookHost:
         command += arguments
         if self.web_root:
             command += ["--web-root", self.web_root]
+        if self.database and "--documents" not in arguments:
+            # Beside books in SQLite there is a place for them by itself.
+            command += ["--documents", os.path.join(self.directory, "documents")]
         if "--language" not in arguments:
             command += ["--language", LANGUAGE]
         self.log = open(self.log_file, "ab")

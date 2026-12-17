@@ -591,6 +591,145 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/companies/{company}/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /** The supporting documents, in the order they came in */
+        get: operations["listDocuments"];
+        put?: never;
+        /**
+         * Add a supporting document
+         * @description The body is the file itself, as it is, and not a form. Every kind is taken and kept as it came; what kind it is, is judged by what is in it. `Content-Length` is needed, and the most that is taken is `max_document_size` of `GET /server`. Who the caller is, and whether they may, is settled before the file is read. A file that is there already is taken again, and `same_file` says where it is.
+         */
+        post: operations["uploadDocument"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/documents/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read every file through and hold it against what it was
+         * @description `verify` sees that the files are there and as long as they were; this reads all of them. It can take a while, but other requests are not kept waiting for it. Nothing is changed.
+         */
+        post: operations["checkDocuments"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/documents/{document}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                document: components["parameters"]["document"];
+            };
+            cookie?: never;
+        };
+        /** What is known of a document */
+        get: operations["getDocument"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a document that is on no posted voucher
+         * @description Its file goes too, unless another document has the same.
+         */
+        delete: operations["deleteDocument"];
+        options?: never;
+        head?: never;
+        /** Change the name or the note of a document */
+        patch: operations["updateDocument"];
+        trace?: never;
+    };
+    "/companies/{company}/documents/{document}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                document: components["parameters"]["document"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The file
+         * @description PDF, PNG, JPEG, GIF and WebP come as what they are, to be shown. Everything else comes as bytes to be saved, whatever is in it. The file is held against its SHA-256 before it is given.
+         */
+        get: operations["getDocumentContent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/vouchers/{voucher}/documents/{document}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                voucher: components["parameters"]["voucher"];
+                document: components["parameters"]["document"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Put a document on a voucher, posted or not */
+        put: operations["linkDocument"];
+        post?: never;
+        /** Take a document off a voucher that is not posted */
+        delete: operations["unlinkDocument"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/vouchers/{voucher}/documents/{document}/strike": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                voucher: components["parameters"]["voucher"];
+                document: components["parameters"]["document"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Strike out a document that is the wrong one on a posted voucher
+         * @description It stays there, struck out, with who did it, when and why.
+         */
+        post: operations["strikeDocument"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/companies/{company}/voucher-templates": {
         parameters: {
             query?: never;
@@ -1012,7 +1151,7 @@ export interface components {
             items: components["schemas"]["BrowserSession"][];
         };
         ApiKey: {
-            /** @description The first part of the key */
+            /** @description The first part of the key, which names it. */
             id: string;
             name: string;
             /** @description The only company that the key reaches. */
@@ -1163,6 +1302,8 @@ export interface components {
             license: string;
             /** @description Where the source code of this very program is offered. */
             source: string;
+            /** @description The most that one supporting document may be, in bytes. */
+            max_document_size: number;
             /** @description How a browser signs in here: with a one-time code (a book host that serves the web client on its own), or with a user name and a password (the gateway). Empty where a browser cannot sign in. */
             sign_in: ("code" | "password")[];
         };
@@ -1334,7 +1475,7 @@ export interface components {
             posted: boolean;
             /** @description The period of the series, once posted; e.g. `2026`. */
             period?: string;
-            /** @description The number in the series */
+            /** @description The number in the series, once posted. */
             number?: number;
             /** @description Series and number as they are written, e.g. `A 12`, once posted. */
             voucher?: string;
@@ -1352,7 +1493,79 @@ export interface components {
             signature?: string;
             /** @description Why the correction was made. */
             reason?: string;
+            /** @description The supporting documents, in the order they were put there. Absent if there are none. */
+            documents?: components["schemas"]["VoucherDocument"][];
             etag: components["schemas"]["ETagValue"];
+        };
+        VoucherDocument: {
+            id: components["schemas"]["Id"];
+            name: string;
+            /** @description E.g. `application/pdf`. */
+            kind: string;
+            /** @description In bytes. */
+            size: number;
+            /** @description It was the wrong one here. */
+            struck: boolean;
+            struck_by?: string;
+            struck_at?: components["schemas"]["Time"];
+            /** @description Why it was struck out. */
+            reason?: string;
+        };
+        Document: {
+            id: components["schemas"]["Id"];
+            /** @description In the order they came in; never given twice. */
+            number: number;
+            name: string;
+            /** @description Judged by what is in the file; e.g. `application/pdf`. */
+            kind: string;
+            /** @description Whether a browser is given it to show, or only to save. */
+            shown: boolean;
+            /** @description In bytes. */
+            size: number;
+            sha256: string;
+            note?: string;
+            added_at: components["schemas"]["Time"];
+            added_by?: string;
+            /** @description The vouchers that it is on. Empty in the inbox. */
+            vouchers: components["schemas"]["DocumentVoucher"][];
+            /** @description Other documents with the very same file. Absent if there are none. */
+            same_file?: components["schemas"]["Id"][];
+            etag: components["schemas"]["ETagValue"];
+        };
+        DocumentVoucher: {
+            id: components["schemas"]["Id"];
+            /** @description E.g. `A 12`, once posted. */
+            voucher?: string;
+            date: components["schemas"]["Date"];
+            text: string;
+            posted: boolean;
+            struck: boolean;
+            struck_by?: string;
+            struck_at?: components["schemas"]["Time"];
+            reason?: string;
+        };
+        DocumentPage: {
+            items: components["schemas"]["Document"][];
+            /** @description For `after`; absent on the last page. */
+            next?: string;
+        };
+        DocumentChange: {
+            name?: string;
+            note?: string;
+        };
+        StrikeRequest: {
+            reason: string;
+        };
+        DocumentCheck: {
+            /** @description How many files were read. */
+            files: number;
+            faults: {
+                document: components["schemas"]["Id"];
+                /** @enum {unknown} */
+                fault: "missing" | "changed" | "unreadable";
+            }[];
+            /** @description How many files there are that no document has. They are left alone: after a restore with an older database they are the latest documents. */
+            unknown: number;
         };
         VoucherPage: {
             items: components["schemas"]["Voucher"][];
@@ -1482,7 +1695,7 @@ export interface components {
             /** @description E.g. `lock`, `correction`, `account`, `settings`. */
             type: string;
             signature?: string;
-            /** @description In the company's language */
+            /** @description In the company's language, as it was written. */
             text: string;
         };
         HistoryPage: {
@@ -1496,6 +1709,7 @@ export interface components {
             period?: string;
             number?: number;
             voucher?: components["schemas"]["Id"];
+            document?: components["schemas"]["Id"];
         };
         VerifyResult: {
             issues: components["schemas"]["Issue"][];
@@ -1571,7 +1785,7 @@ export interface components {
             /** @description E.g. `A 12`; absent for one that is not posted. */
             voucher?: string;
             series: components["schemas"]["SeriesCode"];
-            /** @description The number in the series */
+            /** @description The number in the series, once posted. */
             number?: number;
             /** @description The voucher's place in the order of entry. */
             sequence: number;
@@ -1641,6 +1855,7 @@ export interface components {
         company: components["schemas"]["Id"];
         account: components["schemas"]["Id"];
         voucher: components["schemas"]["Id"];
+        document: components["schemas"]["Id"];
         template: components["schemas"]["Id"];
         /** @description The key of a fiscal year. */
         year: string;
@@ -1665,6 +1880,10 @@ export interface components {
     };
     requestBodies: never;
     headers: {
+        /** @description Whether the file is to be shown or saved, and its name (RFC 6266). */
+        "Content-Disposition": string;
+        /** @description Nothing in the file gets to load or run anything. */
+        "Content-Security-Policy": string;
         /** @description The version of the resource, to send back in `If-Match`. */
         ETag: string;
         /** @description Where the new resource is. */
@@ -2609,7 +2828,7 @@ export interface operations {
                 /** @description The last date. */
                 to?: components["schemas"]["Date"];
                 series?: components["schemas"]["SeriesCode"];
-                /** @description Only posted vouchers */
+                /** @description Only posted vouchers, or only those that are not. */
                 posted?: boolean;
                 /** @description Only vouchers with a line on this account. */
                 account?: components["schemas"]["Id"];
@@ -2619,6 +2838,8 @@ export interface operations {
                 voucher?: string;
                 /** @description Only vouchers with a line of this amount, debit or credit. */
                 amount?: components["schemas"]["Amount"];
+                /** @description Only vouchers that have a supporting document that is not struck out, or only those that have none. */
+                documents?: boolean;
                 /** @description The most items wanted; the server may give fewer. */
                 limit?: components["parameters"]["limit"];
                 /** @description The `next` of the page before. */
@@ -2794,6 +3015,318 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Correction"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listDocuments: {
+        parameters: {
+            query?: {
+                /** @description Only the documents that are on no voucher, or only those that are. One that was struck out on its voucher is not in the inbox. */
+                inbox?: boolean;
+                /** @description Only documents with this in their name or note, whatever the case of the letters. */
+                text?: string;
+                /** @description `asc` (the default) is the first that came in first, `desc` the latest first. */
+                order?: "asc" | "desc";
+                /** @description The most items wanted; the server may give fewer. */
+                limit?: components["parameters"]["limit"];
+                /** @description The `next` of the page before. */
+                after?: components["parameters"]["after"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of documents. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    uploadDocument: {
+        parameters: {
+            query: {
+                /** @description The name of the file. A path before it is left out. */
+                name: string;
+                note?: string;
+                /** @description Put it on this voucher at once. */
+                voucher?: components["schemas"]["Id"];
+            };
+            header?: {
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description The document. */
+            201: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Document"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    checkDocuments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was found. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentCheck"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getDocument: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-None-Match"?: components["parameters"]["ifNoneMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                document: components["parameters"]["document"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The document. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Document"];
+                };
+            };
+            /** @description The document is as the client has it. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteDocument: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` of the resource as the client last read it. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                document: components["parameters"]["document"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The document is gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateDocument: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` of the resource as the client last read it. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                document: components["parameters"]["document"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentChange"];
+            };
+        };
+        responses: {
+            /** @description The document as it is now. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Document"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getDocumentContent: {
+        parameters: {
+            query?: {
+                /** @description To be saved, also if it could be shown. */
+                download?: boolean;
+            };
+            header?: {
+                "If-None-Match"?: components["parameters"]["ifNoneMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                document: components["parameters"]["document"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file, as it came. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    "Content-Disposition": components["headers"]["Content-Disposition"];
+                    "Content-Security-Policy": components["headers"]["Content-Security-Policy"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                    "image/png": string;
+                    "image/jpeg": string;
+                    "image/gif": string;
+                    "image/webp": string;
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description The client has the file already. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    linkDocument: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                voucher: components["parameters"]["voucher"];
+                document: components["parameters"]["document"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The voucher as it is now. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Voucher"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    unlinkDocument: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                voucher: components["parameters"]["voucher"];
+                document: components["parameters"]["document"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The voucher as it is now. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Voucher"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    strikeDocument: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                voucher: components["parameters"]["voucher"];
+                document: components["parameters"]["document"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrikeRequest"];
+            };
+        };
+        responses: {
+            /** @description The voucher as it is now. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Voucher"];
                 };
             };
             default: components["responses"]["Problem"];

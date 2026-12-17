@@ -78,6 +78,18 @@ reason (int status)
 
 } // namespace
 
+bool
+is_upload (const Request& request)
+{
+    const std::string before {"/api/v1/companies/"};
+    const std::string after {"/documents"};
+    const auto& path {request.path};
+    return request.method == "POST" && path.size () > before.size () + after.size () &&
+        path.compare (0, before.size (), before) == 0 &&
+        path.compare (path.size () - after.size (), after.size (), after) == 0 &&
+        path.find ('/', before.size ()) == path.size () - after.size ();
+}
+
 Response
 problem (int status, const std::string& code, const std::string& detail,
          const std::string& field, const std::string& request_id)

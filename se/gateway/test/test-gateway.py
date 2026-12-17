@@ -112,6 +112,14 @@ class TheSettings(Commands):
             self.assertEqual(other.json("user", "list"), {"items": []})
         self.assertIn("[postgres]\nhost = 127.0.0.1", text)
         self.assertIn("[book-hosts]\nloading-at-once = 2", text)
+        self.assertIn("[documents]\nmax-size = 25", text)
+        # A size that is none is refused, with the line it is on.
+        for size in ("0", "2000", "25 MB", "-1"):
+            with open(other.config, "w", encoding="utf-8") as file:
+                file.write(f"data-dir = {other.data}\npublic-url = http://127.0.0.1:8743\n[documents]\nmax-size = {size}\n")
+            code, _, error = other.run("user", "list")
+            self.assertNotEqual(code, 0, size)
+            self.assertIn("megabytes", error)
 
     def test_the_database_of_the_companies_is_described_whole(self):
         gateway = self.gateway

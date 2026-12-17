@@ -65,6 +65,7 @@ const char* usage_text {
     "  gcse-server serve  --listen unix:PATH | 127.0.0.1:PORT\n"
     "                     [--connection-file FILE] [--user NAME] [--role ROLE]\n"
     "                     [--trust-headers] [--break-lock] [--web-root DIRECTORY]\n"
+    "                     [--documents DIRECTORY] [--max-document-size BYTES]\n"
     "                     [--language sv] [--timezone Europe/Stockholm]\n"
     "  gcse-server routes [--json]\n"
     "  gcse-server catalog [--json] [--data-dir DIRECTORY]\n"
@@ -430,6 +431,8 @@ serve (int argc, char** argv)
         ("web-root", po::value<std::string> (), "")
         ("openapi", po::value<std::string> ()->default_value (GCSE_OPENAPI_FILE), "")
         ("heartbeat", po::value<int> ()->default_value (25), "")
+        ("documents", po::value<std::string> (), "")
+        ("max-document-size", po::value<size_t> ()->default_value (25 * 1024 * 1024), "")
         ("quiet", "");
     std::string problem;
     auto given {parse (argc, argv, options, problem)};
@@ -476,6 +479,20 @@ serve (int argc, char** argv)
     if (!uri)
         return wrong_use (uri.error ());
 
+    /* The files of the supporting documents: where it is said, or beside
+     * a book that is a file. */
+    std::string documents;
+    if (given->count ("documents"))
+        documents = option ("documents");
+    else if (const std::string sqlite {"sqlite3://"}; uri->rfind (sqlite, 0) == 0)
+        documents = uri->substr (sqlite.size ()) + ".documents";
+    if (!documents.empty ())
+        config.documents = std::make_shared<gcse::DocumentFiles> (documents);
+    config.max_document = (*given)["max-document-size"].as<size_t> ();
+    if (config.max_document < 1 || config.max_document > 1024UL * 1024 * 1024)
+        return wrong_use ("--max-document-size is a number of bytes, at most a "
+                          "gigabyte.");
+
     auto fail {[] (const gcse::Error& error) { return failed (error); }};
     auto ready {gcse::init_process ({option ("language"), option ("timezone")})};
     if (!ready)
@@ -495,6 +512,8 @@ serve (int argc, char** argv)
     Limits limits;
     limits.heartbeat = std::chrono::seconds {heartbeat};
     limits.log = !given->count ("quiet");
+    limits.large_body = config.max_document;
+    limits.large_bodies = std::max (limits.large_bodies, config.max_document);
 
     /* The order matters at the end: the server's thread uses the
      * application, so the server goes first. */
@@ -539,6 +558,7 @@ serve (int argc, char** argv)
 
     gcse::OpenOptions how;
     how.break_lock = given->count ("break-lock") > 0;
+    how.documents = documents;
     auto opened {gcse::Company::open (*uri, how)};
     if (!opened)
         return fail (opened.error ());

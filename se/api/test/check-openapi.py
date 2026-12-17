@@ -51,6 +51,19 @@ def references(node, path=""):
             yield from references(value, f"{path}/{index}")
 
 
+def cut_texts(node, path=""):
+    """Keys without a value: in "{ description: One, two }" the text ends at
+    the comma, and the rest of it has become a key."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if value is None:
+                yield path, key
+            yield from cut_texts(value, f"{path}/{key}")
+    elif isinstance(node, list):
+        for index, value in enumerate(node):
+            yield from cut_texts(value, f"{path}/{index}")
+
+
 def check(document):
     problems = []
 
@@ -59,6 +72,9 @@ def check(document):
 
     if not str(document.get("openapi", "")).startswith("3.1"):
         problem("openapi", "the description is written for OpenAPI 3.1")
+
+    for where, rest in cut_texts(document):
+        problem(where, f"a text with a comma needs quotation marks: {rest!r} was cut off")
 
     for where, reference in references(document):
         try:
@@ -143,7 +159,11 @@ def check(document):
             in_the_books = path.startswith("/companies/") and "book-host" in served_by
             if in_the_books and "201" in responses and "Idempotency-Key" not in names:
                 problem(where, "creates something but takes no Idempotency-Key")
-            if in_the_books and method in ("put", "patch", "delete") and "If-Match" not in names:
+            # Unless it says why it needs no version.
+            no_version = operation.get("x-gcse-no-version")
+            if no_version is not None and (not isinstance(no_version, str) or len(no_version) < 20):
+                problem(where, "x-gcse-no-version says why no version is needed")
+            if in_the_books and method in ("put", "patch", "delete") and "If-Match" not in names and not no_version:
                 problem(where, "changes a resource but takes no If-Match")
     return problems, len(seen), len(schemas)
 

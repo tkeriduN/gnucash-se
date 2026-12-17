@@ -676,11 +676,86 @@ class HowItStartsAndEnds(unittest.TestCase):
         self.assertNotIn("hemligt", error)
         self.assertEqual(host.run("--help")[0], 0)
 
+    def test_files_have_limits_of_their_own_and_are_not_in_the_log(self):
+        host = self.host
+        host.create()
+        host.start("--max-document-size", str(3 * 1024 * 1024))
+        self.assertEqual(host.get("/api/v1/server").json["max_document_size"], 3 * 1024 * 1024)
+        large = b"%PDF-1 " + os.urandom(3 * 1024 * 1024 - 7)
+        made = host.request("POST", "/documents?name=hemligt-namn.pdf&note=hemlig-not", body=large)
+        self.assertEqual(made.status, 201, made)
+        self.assertEqual(made.json["size"], len(large))
+        content = host.get(f"/documents/{made.json['id']}/content")
+        self.assertEqual(content.body, large)
+        # The answer says nothing but what it is, and lets nothing in it run.
+        self.assertIn("default-src 'none'", content.headers["content-security-policy"])
+        self.assertIn("frame-ancestors 'self'", content.headers["content-security-policy"])
+        self.assertEqual(content.headers["x-content-type-options"], "nosniff")
+        self.assertEqual(content.headers["cache-control"], "private, no-cache")
+        head = host.request("HEAD", f"/documents/{made.json['id']}/content")
+        self.assertEqual((head.status, head.headers["content-length"], head.body), (200, str(len(large)), b""))
+        # In the directory beside the book, for this user alone.
+        stored = os.path.join(host.storage[len("sqlite3://"):] + ".documents", made.json["sha256"][:2],
+                              made.json["sha256"])
+        self.assertEqual(os.stat(stored).st_mode & 0o777, 0o600)
+
+        # One byte more is too much; a file that does not say how long it
+        # is, is not taken; and other requests are as limited as before.
+        self.assertEqual(host.request("POST", "/documents?name=a", body=large + b"x").status, 413)
+        token = f"Authorization: Bearer {host.token}\r\nHost: 127.0.0.1:{host.port}\r\n"
+        answer = host.raw(f"POST {host.base}/documents?name=a HTTP/1.1\r\n{token}Transfer-Encoding: chunked\r\n\r\n"
+                          "5\r\nhello\r\n0\r\n\r\n".encode())
+        self.assertIn(b" 411 ", answer.split(b"\r\n")[0])
+        self.assertIn(b"request.length-required", answer)
+        self.assertEqual(host.request("POST", "/vouchers", body=b"{" + b" " * (2 * 1024 * 1024) + b"}").status, 413)
+
+        # Who may not is told so before anything is sent.
+        for extra, status in (("", 401), ("Authorization: Bearer wrong\r\n", 401)):
+            answer = host.raw(f"POST {host.base}/documents?name=a HTTP/1.1\r\nHost: 127.0.0.1:{host.port}\r\n{extra}"
+                              "Content-Length: 3000000\r\n\r\n".encode())
+            self.assertIn(f" {status} ".encode(), answer.split(b"\r\n")[0])
+
+        # A file that is not what it was is not given.
+        with open(stored, "r+b") as file:
+            file.write(b"%PDF-2")
+        broken = host.get(f"/documents/{made.json['id']}/content")
+        self.assertEqual((broken.status, broken.json["code"]), (500, "document.file-unreadable"))
+        self.assertIn("x-request-id", broken.headers)
+        checked = host.request("POST", "/documents/check")
+        self.assertEqual(checked.json["faults"], [{"document": made.json["id"], "fault": "changed"}])
+        self.assertEqual(host.stop(), 0)
+        log = host.read_log()
+        self.assertIn("document.file-unreadable", log)
+        for secret in ("hemligt-namn", "hemlig-not"):
+            self.assertNotIn(secret, log)
+
+    def test_a_name_is_only_a_name(self):
+        host = self.host
+        host.create()
+        host.start()
+        for name, kept, shown in (
+            ("..%2F..%2Fetc%2Fpasswd", "passwd", "passwd"),
+            ("a%0D%0ASet-Cookie%3A%20x%3D1.pdf", "aSet-Cookie: x=1.pdf", "aSet-Cookie%3A%20x%3D1.pdf"),
+            ("%22%3B%20filename%3Dx.exe", '"; filename=x.exe', "%22%3B%20filename%3Dx.exe"),
+        ):
+            made = host.request("POST", f"/documents?name={name}", body=b"%PDF-1 " + name.encode())
+            self.assertEqual((made.status, made.json["name"]), (201, kept))
+            content = host.get(f"/documents/{made.json['id']}/content")
+            self.assertEqual(content.headers["content-disposition"], "inline; filename*=UTF-8''" + shown)
+            self.assertNotIn("set-cookie", content.headers)
+        # What can run in a browser is never given as what it is.
+        for body in (b"<svg xmlns='http://www.w3.org/2000/svg' onload='alert(1)'/>", b"<!doctype html><script>1</script>"):
+            made = host.request("POST", "/documents?name=bild.png", body=body)
+            self.assertFalse(made.json["shown"])
+            content = host.get(f"/documents/{made.json['id']}/content")
+            self.assertEqual(content.headers["content-type"], "application/octet-stream")
+            self.assertTrue(content.headers["content-disposition"].startswith("attachment;"))
+
     def test_routes(self):
         code, out, _ = self.host.run("routes", "--json")
         self.assertEqual(code, 0)
         routes = json.loads(out)
-        self.assertEqual(len(routes), 46)
+        self.assertEqual(len(routes), 56)
         self.assertIn(
             {
                 "method": "POST",

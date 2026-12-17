@@ -289,7 +289,14 @@ struct Supervisor::Impl : std::enable_shared_from_this<Supervisor::Impl>
         what.program = settings.server_binary;
         what.arguments = {"serve",          "--listen",   "unix:" + socket,
                           "--trust-headers", "--language", host->spec.language,
-                          "--timezone",      host->spec.timezone};
+                          "--timezone",      host->spec.timezone,
+                          /* Beside the books, also where those are in a
+                           * database. */
+                          "--documents",
+                          settings.companies_dir + "/" + host->spec.slug +
+                              "/documents",
+                          "--max-document-size",
+                          std::to_string (settings.max_document)};
         if (break_lock)
             what.arguments.push_back ("--break-lock");
         what.environment =

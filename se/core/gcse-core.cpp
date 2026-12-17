@@ -3499,6 +3499,10 @@ Company::add_document (const NewDocument& document)
     if (m->files->size (document.file.sha256) != document.file.size)
         return refuse ("document.file-missing",
                        "The file of the document is not in place.");
+    auto trans {document.voucher.empty () ? nullptr
+                                          : m->find_voucher (document.voucher)};
+    if (!trans && !document.voucher.empty ())
+        return refuse ("voucher.not-found", "There is no such voucher.", "voucher");
     return m->run ([&] () -> Result<Document> {
         GncSeDocument made;
         made.name = name;
@@ -3509,8 +3513,23 @@ Company::add_document (const NewDocument& document)
         auto added {gnc_se_document_add (m->book, made)};
         if (!added)
             return Impl::document_refused (GncSeDocumentFault::NAME_MISSING);
+        if (trans)
+            if (auto fault {gnc_se_document_link (added->id, trans)};
+                fault != GncSeDocumentFault::NONE)
+                return Impl::document_refused (fault);
         return m->to_document (*added);
     });
+}
+
+void
+Company::drop_file (const std::string& sha256)
+{
+    if (m->broken || !m->files)
+        return;
+    for (const auto& [id, document] : gnc_se_book_get_documents (m->book).documents ())
+        if (document.sha256 == sha256)
+            return;
+    m->files->remove (sha256);
 }
 
 Result<Document>
@@ -3583,15 +3602,19 @@ Company::strike_document (const std::string& id, const std::string& voucher,
                           { return gnc_se_document_strike (id, trans, reason); });
 }
 
-Result<std::vector<StoredFile>>
+Result<std::vector<DocumentFile>>
 Company::document_list () const
 {
     if (m->broken)
         return Impl::reload ();
-    std::map<std::string, StoredFile> files;
+    std::map<std::string, DocumentFile> files;
     for (const auto& [id, document] : gnc_se_book_get_documents (m->book).documents ())
-        files[document.sha256] = {document.sha256, document.size, document.kind};
-    std::vector<StoredFile> result;
+    {
+        auto& file {files[document.sha256]};
+        file.file = {document.sha256, document.size, document.kind};
+        file.documents.push_back (id);
+    }
+    std::vector<DocumentFile> result;
     for (auto& [sha256, file] : files)
         result.push_back (std::move (file));
     return result;

@@ -32,6 +32,7 @@ boost::json::object to_json (const gcse::Account& account);
 boost::json::object to_json (const gcse::ChartLoaded& loaded);
 boost::json::object to_json (const gcse::Voucher& voucher);
 boost::json::object to_json (const gcse::VoucherTemplate& made);
+boost::json::object to_json (const gcse::Document& document);
 boost::json::object to_json (const gcse::LockPlan& plan);
 boost::json::object to_json (const gcse::LockOutcome& outcome);
 boost::json::object to_json (const gcse::Overdue& overdue);
@@ -78,6 +79,9 @@ Read<gcse::NewVoucher> read_new_voucher (const std::string& body);
 Read<gcse::NewVoucherTemplate> read_new_voucher_template (
     const std::string& body);
 Read<gcse::CorrectionRequest> read_correction_request (const std::string& body);
+Read<gcse::DocumentChange> read_document_change (const std::string& body);
+/** Why a document is struck out. */
+Read<std::string> read_strike_request (const std::string& body);
 
 struct LockRequest
 {

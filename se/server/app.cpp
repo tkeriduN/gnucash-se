@@ -9,14 +9,17 @@
 #include "gcse-http.hpp"
 #include "catalog.hpp"
 #include "json-io.hpp"
+#include "log.hpp"
 #include "static.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstdio>
 #include <expected>
 #include <fstream>
 #include <random>
+#include <set>
 #include <sstream>
 
 namespace json = boost::json;
@@ -107,6 +110,14 @@ status_for (const gcse::Error& error)
         {"session.code-invalid", 401},
         {"session.csrf", 403},
         {"session.unavailable", 404},
+        {"documents.unavailable", 503},
+        {"document.file-missing", 409},
+        {"document.file-unreadable", 500},
+        {"document.linked", 409},
+        {"document.not-linked", 404},
+        {"document.posted", 409},
+        {"document.not-posted", 409},
+        {"document.struck", 409},
         {"auth.forbidden", 403},
         {"request.origin", 403},
         {"not-found", 404},
@@ -241,6 +252,7 @@ struct Context
     std::string etag;                /* From If-Match. */
     const Config& config;
     const Identity& identity;        /* Who asks. */
+    std::shared_ptr<gcse::StoredFile> file; /* The one that it brings. */
 };
 
 using Made = std::expected<Prepared::Work, Response>;
@@ -256,6 +268,7 @@ struct Route
     bool idempotency_key;
     bool takes_body;
     Handler handler;
+    bool takes_file = false; /* The body is a file, of any kind. */
 };
 
 /* An answer made of a result of the command layer. */
@@ -383,6 +396,124 @@ statement (const Context& context, bool balance)
     };
 }
 
+/* "documents" and the like: true, false, or not said; nothing if it is
+ * neither. */
+std::optional<std::optional<bool>>
+yes_or_no (const Context& context, const char* name)
+{
+    auto text {query (context, name)};
+    if (text.empty ())
+        return std::optional<bool> {};
+    if (text == "true" || text == "false")
+        return std::optional<bool> {text == "true"};
+    return std::nullopt;
+}
+
+/* A voucher after something was done about a document on it. */
+Response
+with_document (const gcse::Result<gcse::Voucher>& voucher, const std::string& id,
+               const std::string& document)
+{
+    auto response {answer_with_etag (voucher)};
+    response.changed = {"documents", "documents/" + document, "vouchers",
+                        "vouchers/" + id, "history"};
+    return response;
+}
+
+/* The name of a file in Content-Disposition (RFC 6266): as it is, with
+ * everything but plain letters and digits encoded. */
+std::string
+disposition (const std::string& name, bool shown)
+{
+    std::string encoded;
+    for (unsigned char c : name)
+        if (std::isalnum (c) || c == '.' || c == '-' || c == '_')
+            encoded += static_cast<char> (c);
+        else
+        {
+            char hex[4];
+            std::snprintf (hex, sizeof hex, "%%%02X", c);
+            encoded += hex;
+        }
+    return std::string {shown ? "inline" : "attachment"} + "; filename*=UTF-8''" +
+        encoded;
+}
+
+/* The content of a document. Only what a browser can show without running
+ * anything is said to be what it is; the rest is bytes to be saved. And
+ * whatever it is, nothing in it gets to load or run anything: the file
+ * came from someone else. It may be shown in a frame of our own page. */
+Response
+content_answer (const gcse::Document& document, bool download,
+                std::shared_ptr<const gcse::DocumentFiles> files)
+{
+    bool shown {gcse::is_shown_by_browsers (document.kind)};
+    Response response;
+    response.headers.emplace_back (
+        "Content-Type", shown ? document.kind : "application/octet-stream");
+    response.headers.emplace_back ("Content-Disposition",
+                                   disposition (document.name, shown && !download));
+    response.headers.emplace_back (
+        "Content-Security-Policy",
+        "default-src 'none'; style-src 'unsafe-inline'; object-src 'self'; "
+        "frame-ancestors 'self'");
+    /* The file is never another one; but whether the caller may see it is
+     * to be asked each time. */
+    response.headers.emplace_back ("Cache-Control", "private, no-cache");
+    set_etag (response, document.sha256);
+    response.content_length = static_cast<size_t> (document.size);
+    response.later = [files, sha256 = document.sha256] (Response& whole)
+    {
+        auto bytes {files->read (sha256)};
+        if (!bytes)
+        {
+            log_event ({{"event", "error"},
+                        {"code", "document.file-unreadable"},
+                        {"sha256", sha256}});
+            whole = problem (500, "document.file-unreadable",
+                             "The file of the document cannot be read, or is not "
+                             "what it was.");
+            return;
+        }
+        whole.content_length.reset ();
+        whole.body = std::move (*bytes);
+    };
+    return response;
+}
+
+/* Reads every file through and says which are not what they were. */
+Response
+check_answer (std::vector<gcse::DocumentFile> listed,
+              std::shared_ptr<const gcse::DocumentFiles> files)
+{
+    Response response;
+    response.later = [listed = std::move (listed), files] (Response& whole)
+    {
+        json::array faults;
+        std::set<std::string> known;
+        for (const auto& one : listed)
+        {
+            known.insert (one.file.sha256);
+            auto checked {files->check (one.file.sha256)};
+            if (checked)
+                continue;
+            for (const auto& id : one.documents)
+                faults.push_back (json::object {
+                    {"document", id},
+                    {"fault", checked.error () == gcse::FileFault::Missing
+                                  ? "missing"
+                                  : checked.error () == gcse::FileFault::Changed
+                                      ? "changed"
+                                      : "unreadable"}});
+        }
+        whole = json_response (
+            200, json::object {{"files", listed.size ()},
+                               {"faults", std::move (faults)},
+                               {"unknown", files->unknown (known).size ()}});
+    };
+    return response;
+}
+
 /* The date that stands for a fiscal year in the command layer: its
  * first day. */
 gcse::Result<std::string>
@@ -398,7 +529,7 @@ year_start (gcse::Company& company, const std::string& key)
         gcse::Error {"fiscal-year.not-found", "There is no such fiscal year.", ""});
 }
 
-const std::array<Route, 46> routes_table {{
+const std::array<Route, 56> routes_table {{
     {"GET", "/health", "getHealth", Permission::None, false, false, false,
      nullptr},
     {"GET", "/server", "getServer", Permission::None, false, false, false,
@@ -637,6 +768,10 @@ const std::array<Route, 46> routes_table {{
          wanted.text = query (context, "text");
          wanted.voucher = query (context, "voucher");
          wanted.amount = query (context, "amount");
+         auto documents {yes_or_no (context, "documents")};
+         if (!documents)
+             return bad_query ("documents", "true or false is expected.");
+         wanted.documents = *documents;
          auto sort {query (context, "sort")};
          if (sort == "entered")
              wanted.by_entry = true;
@@ -729,6 +864,178 @@ const std::array<Route, 46> routes_table {{
                  response.changed = {"vouchers", "vouchers/" + id, "history"};
              }
              return response;
+         };
+     }},
+
+    {"GET", "/companies/{company}/documents", "listDocuments",
+     Permission::VouchersRead, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         gcse::DocumentQuery wanted;
+         auto inbox {yes_or_no (context, "inbox")};
+         if (!inbox)
+             return bad_query ("inbox", "true or false is expected.");
+         wanted.inbox = *inbox;
+         wanted.text = query (context, "text");
+         wanted.after = query (context, "after");
+         auto order {query (context, "order")};
+         if (order == "desc")
+             wanted.descending = true;
+         else if (!order.empty () && order != "asc")
+             return bad_query ("order", "asc or desc is expected.");
+         auto limit {limit_of (context, 100)};
+         if (!limit)
+             return bad_query ("limit", "A number from 1 to 1000 is expected.");
+         wanted.limit = *limit;
+         return [wanted] (gcse::Company& company)
+         {
+             auto page {company.documents (wanted)};
+             if (!page)
+                 return problem (page.error ());
+             return json_response (200, list_json (page->items, page->next));
+         };
+     }},
+    {"POST", "/companies/{company}/documents", "uploadDocument",
+     Permission::VouchersWrite, false, true, false,
+     [] (const Context& context) -> Made
+     {
+         if (!context.config.documents)
+             return refuse ({"documents.unavailable",
+                             "The company has no directory for documents.", ""});
+         gcse::NewDocument made;
+         made.name = query (context, "name");
+         made.note = query (context, "note");
+         made.voucher = query (context, "voucher");
+         /* Said before the file is sent, if it can be. */
+         if (gcse::clean_file_name (made.name).empty ())
+             return refuse ({"document.name-missing",
+                             "The document needs a name.", "name"});
+         return [made, file = context.file, base = context.company] (
+                    gcse::Company& company) mutable
+         {
+             made.file = *file;
+             auto added {company.add_document (made)};
+             auto response {answer_with_etag (added, 201)};
+             if (added)
+             {
+                 response.headers.emplace_back ("Location",
+                                                base + "/documents/" + added->id);
+                 response.changed = {"documents", "history"};
+                 if (!made.voucher.empty ())
+                 {
+                     response.changed.push_back ("vouchers");
+                     response.changed.push_back ("vouchers/" + made.voucher);
+                 }
+             }
+             return response;
+         };
+     }, true},
+    {"POST", "/companies/{company}/documents/check", "checkDocuments",
+     Permission::BooksVerify, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         if (!context.config.documents)
+             return refuse ({"documents.unavailable",
+                             "The company has no directory for documents.", ""});
+         return [files = context.config.documents] (gcse::Company& company)
+         {
+             auto listed {company.document_list ()};
+             if (!listed)
+                 return problem (listed.error ());
+             return check_answer (std::move (*listed), files);
+         };
+     }},
+    {"GET", "/companies/{company}/documents/{document}", "getDocument",
+     Permission::VouchersRead, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         return [id = context.params[1]] (gcse::Company& company)
+         { return answer_with_etag (company.document (id)); };
+     }},
+    {"PATCH", "/companies/{company}/documents/{document}", "updateDocument",
+     Permission::VouchersWrite, true, false, true,
+     [] (const Context& context) -> Made
+     {
+         auto change {read_document_change (context.request.body)};
+         if (!change)
+             return refuse (change.error ());
+         return [change = *change, id = context.params[1],
+                 etag = context.etag] (gcse::Company& company)
+         {
+             auto response {
+                 answer_with_etag (company.update_document (id, change, etag))};
+             response.changed = {"documents", "documents/" + id, "history"};
+             return response;
+         };
+     }},
+    {"DELETE", "/companies/{company}/documents/{document}", "deleteDocument",
+     Permission::VouchersWrite, true, false, false,
+     [] (const Context& context) -> Made
+     {
+         return [id = context.params[1], etag = context.etag] (
+                    gcse::Company& company)
+         {
+             auto response {no_content (company.delete_document (id, etag))};
+             /* It may have been on vouchers that are not posted. */
+             response.changed = {"documents", "documents/" + id, "vouchers",
+                                 "history"};
+             return response;
+         };
+     }},
+    {"GET", "/companies/{company}/documents/{document}/content",
+     "getDocumentContent", Permission::VouchersRead, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         auto download {yes_or_no (context, "download")};
+         if (!download)
+             return bad_query ("download", "true or false is expected.");
+         if (!context.config.documents)
+             return refuse ({"documents.unavailable",
+                             "The company has no directory for documents.", ""});
+         return [id = context.params[1], download = download->value_or (false),
+                 files = context.config.documents] (gcse::Company& company)
+         {
+             auto document {company.document (id)};
+             if (!document)
+                 return problem (document.error ());
+             return content_answer (*document, download, files);
+         };
+     }},
+    {"PUT", "/companies/{company}/vouchers/{voucher}/documents/{document}",
+     "linkDocument", Permission::VouchersWrite, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         return [voucher = context.params[1], document = context.params[2]] (
+                    gcse::Company& company)
+         {
+             return with_document (company.link_document (document, voucher),
+                                   voucher, document);
+         };
+     }},
+    {"DELETE", "/companies/{company}/vouchers/{voucher}/documents/{document}",
+     "unlinkDocument", Permission::VouchersWrite, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         return [voucher = context.params[1], document = context.params[2]] (
+                    gcse::Company& company)
+         {
+             return with_document (company.unlink_document (document, voucher),
+                                   voucher, document);
+         };
+     }},
+    {"POST", "/companies/{company}/vouchers/{voucher}/documents/{document}/strike",
+     "strikeDocument", Permission::PostingCorrect, false, false, true,
+     [] (const Context& context) -> Made
+     {
+         auto reason {read_strike_request (context.request.body)};
+         if (!reason)
+             return refuse (reason.error ());
+         return [voucher = context.params[1], document = context.params[2],
+                 reason = *reason] (gcse::Company& company)
+         {
+             return with_document (
+                 company.strike_document (document, voucher, reason), voucher,
+                 document);
          };
      }},
 
@@ -1395,6 +1702,7 @@ App::prepare (const Request& request) const
                     {"version", GCSE_VERSION},
                     {"license", "AGPL-3.0-or-later"},
                     {"source", m_config.source_url},
+                    {"max_document_size", m_config.max_document},
                     {"sign_in", browsers ? json::array {"code"} : json::array {}}}),
                 request_id, head);
         std::ifstream file {m_config.openapi_file, std::ios::binary};
@@ -1548,11 +1856,12 @@ App::prepare (const Request& request) const
     /* A body is JSON and says so. (A page on another site cannot make
      * a browser send that without asking first; it is not what keeps
      * such a page out, the token and the check of Origin are.) */
-    if ((route->takes_body || !request.body.empty ()) &&
+    if ((route->takes_body || !request.body.empty ()) && !route->takes_file &&
         !is_json (request.header ("content-type")))
         return fail (415, "request.media-type",
                      "Content-Type: application/json is needed.");
-    if (!route->takes_body && !request.body.empty () && request.body != "{}")
+    if (!route->takes_body && !route->takes_file && !request.body.empty () &&
+        request.body != "{}")
         return fail (400, "request.invalid", "No body is expected.");
 
     Prepared prepared;
@@ -1561,7 +1870,8 @@ App::prepare (const Request& request) const
     /* The resources that a client keeps and asks about again. */
     if (std::string operation {route->operation};
         operation == "getAccount" || operation == "getVoucher" ||
-        operation == "getVoucherTemplate")
+        operation == "getVoucherTemplate" || operation == "getDocument" ||
+        operation == "getDocumentContent")
         prepared.if_none_match = etag_in (request.header ("if-none-match"));
     if (route->idempotency_key)
         if (auto key {request.header ("idempotency-key")})
@@ -1582,8 +1892,16 @@ App::prepare (const Request& request) const
         return prepared;
     }
 
+    if (route->takes_file)
+    {
+        prepared.wants_file = true;
+        prepared.file = std::make_shared<gcse::StoredFile> ();
+        /* What it is of is known when the file is (take_file()); what the
+         * address says besides is part of the request. */
+        prepared.fingerprint += "\n" + request.target;
+    }
     Context context {request, params, api_root + "/companies/" + company, etag,
-                     m_config, prepared.identity};
+                     m_config, prepared.identity, prepared.file};
     auto made {route->handler (context)};
     if (!made)
     {
@@ -1596,13 +1914,55 @@ App::prepare (const Request& request) const
     return prepared;
 }
 
+std::optional<Response>
+App::take_file (Prepared& prepared, const std::string& bytes) const
+{
+    const auto& request_id {prepared.identity.request_id};
+    auto refused {[&request_id] (const gcse::Error& error)
+                  {
+                      auto response {problem (error, request_id)};
+                      finish (response, request_id);
+                      return response;
+                  }};
+    if (bytes.empty ())
+        return refused ({"request.invalid", "The file is empty.", ""});
+    if (bytes.size () > m_config.max_document)
+        return refused ({"request.too-large", "The file is too large.", ""});
+    auto stored {m_config.documents->store (bytes)};
+    if (!stored)
+    {
+        log_event ({{"event", "error"},
+                    {"code", "storage.failed"},
+                    {"request_id", request_id}});
+        return refused ({"storage.failed", "The file could not be stored.", ""});
+    }
+    *prepared.file = *stored;
+    prepared.fingerprint += "\n" + stored->sha256;
+    return std::nullopt;
+}
+
 Response
 App::run (Prepared& prepared, gcse::Company& company)
+{
+    auto response {carry_out (prepared, company)};
+    /* The file came before it was known that nothing would come of it. */
+    if (prepared.file && response.status >= 400)
+        company.drop_file (prepared.file->sha256);
+    return response;
+}
+
+Response
+App::carry_out (Prepared& prepared, gcse::Company& company)
 {
     const auto& request_id {prepared.identity.request_id};
     auto drop_body {[&] (Response response)
                     {
-                        if (prepared.head)
+                        if (!prepared.head)
+                            return response;
+                        /* A file is not read to say how long it is. */
+                        if (response.later && response.content_length)
+                            response.later = nullptr;
+                        else
                             gcse::http::drop_body (response);
                         return response;
                     }};
@@ -1683,6 +2043,8 @@ App::run (Prepared& prepared, gcse::Company& company)
             {
                 response.status = 304;
                 response.body.clear ();
+                response.content_length.reset ();
+                response.later = nullptr;
                 break;
             }
     }
@@ -1706,7 +2068,27 @@ Response
 App::handle (const Request& request, gcse::Company& company)
 {
     auto prepared {prepare (request)};
-    return run (prepared, company);
+    if (prepared.wants_file)
+        if (auto refused {take_file (prepared, request.body)})
+            return std::move (*refused);
+    auto response {run (prepared, company)};
+    do_later (response, prepared.identity.request_id);
+    return response;
+}
+
+void
+App::do_later (Response& response, const std::string& request_id) const
+{
+    if (!response.later)
+        return;
+    auto later {std::move (response.later)};
+    response.later = nullptr;
+    later (response);
+    /* It may have come to another answer altogether. */
+    if (std::none_of (response.headers.begin (), response.headers.end (),
+                      [] (const auto& header)
+                      { return header.first == "X-Request-Id"; }))
+        finish (response, request_id);
 }
 
 } // namespace gcse::http

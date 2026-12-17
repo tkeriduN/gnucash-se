@@ -876,6 +876,7 @@ export const en: Messages = {
 		'request.invalid': 'The request could not be read.',
 		'request.host': 'The request is not addressed to this server.',
 		'request.origin': "The request does not come from GnuCash SE's own page.",
+		'request.length-required': 'The size of the file is missing from the request.',
 		'request.too-large': 'What was sent is too large.',
 		'request.media-type': 'The server only takes JSON.',
 		'cursor.invalid': 'The list has changed; start again from the beginning.',
@@ -961,6 +962,7 @@ export const en: Messages = {
 		'document.not-found': 'There is no such document.',
 		'document.name-missing': 'The document needs a name.',
 		'document.file-missing': 'The file did not get into place. Try uploading it again.',
+		'document.file-unreadable': 'The file cannot be read, or is not what it was.',
 		'document.linked': 'The document is on the voucher already.',
 		'document.not-linked': 'The document is not on that voucher.',
 		'document.posted':

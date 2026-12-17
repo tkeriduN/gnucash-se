@@ -91,6 +91,16 @@ const char* usage_text {
     "  template add NAME [--text TEXT] [--series CODE] ACCOUNT:SHARE ...\n"
     "  template add --stdin           (a whole template as JSON on standard in)\n"
     "  template rm TEMPLATE\n"
+    "  document add FILE ... [--voucher ID] [--name NAME] [--note TEXT]\n"
+    "  document list [--inbox] [--text TEXT] [--limit N] [--all]\n"
+    "  document show DOCUMENT\n"
+    "  document get DOCUMENT --output FILE   (- for standard out)\n"
+    "  document set DOCUMENT [--name NAME] [--note TEXT]\n"
+    "  document link DOCUMENT VOUCHER\n"
+    "  document unlink DOCUMENT VOUCHER\n"
+    "  document strike DOCUMENT VOUCHER --reason TEXT\n"
+    "  document rm DOCUMENT\n"
+    "  document check\n"
     "  lock status\n"
     "  lock plan DATE\n"
     "  lock run DATE [--yes]\n"
@@ -114,6 +124,9 @@ const char* usage_text {
     "and % that many percent of the amount the template is used with, and =\n"
     "what the other lines leave: 1930:-100% 2640:20% 5010:=. Exactly one line\n"
     "takes the rest.\n"
+    "\n"
+    "A DOCUMENT is a supporting document's number or its id; a VOUCHER is a\n"
+    "voucher's id.\n"
     "\n"
     "The server is found through --server (http://127.0.0.1:PORT or\n"
     "unix:PATH) or --connection-file, then the environment variables\n"
@@ -315,7 +328,8 @@ private:
             message.set (name, value);
         if (!body.empty ())
         {
-            message.set (bhttp::field::content_type, "application/json");
+            if (!message.count (bhttp::field::content_type))
+                message.set (bhttp::field::content_type, "application/json");
             message.body () = body;
             message.prepare_payload ();
         }
@@ -553,6 +567,16 @@ public:
             {"template show", &Program::template_show},
             {"template add", &Program::template_add},
             {"template rm", &Program::template_rm},
+            {"document add", &Program::document_add},
+            {"document list", &Program::document_list},
+            {"document show", &Program::document_show},
+            {"document get", &Program::document_get},
+            {"document set", &Program::document_set},
+            {"document link", &Program::document_link},
+            {"document unlink", &Program::document_unlink},
+            {"document strike", &Program::document_strike},
+            {"document rm", &Program::document_rm},
+            {"document check", &Program::document_check},
             {"lock status", &Program::lock_status},
             {"lock plan", &Program::lock_plan},
             {"lock run", &Program::lock_run},
@@ -667,8 +691,12 @@ private:
     Reply call (const std::string& method, const std::string& path,
                 const json::value& body = nullptr, const Headers& headers = {})
     {
-        auto reply {m_client.request (
-            method, path, body.is_null () ? "" : json::serialize (body), headers)};
+        return taken (m_client.request (
+            method, path, body.is_null () ? "" : json::serialize (body), headers));
+    }
+
+    Reply taken (Reply reply)
+    {
         if (reply.ok () || reply.status == 304)
             return reply;
         refuse (reply);
@@ -1117,6 +1145,19 @@ private:
         return exit_ok;
     }
 
+    /* The names of the documents on a voucher, on one line. */
+    static std::string documents_on (const json::value& voucher)
+    {
+        std::string names;
+        if (auto documents {voucher.as_object ().if_contains ("documents")})
+            for (const auto& document : documents->as_array ())
+                names += (names.empty () ? "" : ", ") + text (document, "name") +
+                    (document.as_object ().at ("struck").as_bool ()
+                         ? " (struck out: " + text (document, "reason") + ")"
+                         : "");
+        return names;
+    }
+
     void show_voucher (const json::value& voucher)
     {
         pairs ({{"Voucher", text (voucher, "voucher").empty ()
@@ -1131,6 +1172,7 @@ private:
                 {"Replaces", text (voucher, "replaces")},
                 {"Signed", text (voucher, "signature")},
                 {"Reason", text (voucher, "reason")},
+                {"Documents", documents_on (voucher)},
                 {"Id", text (voucher, "id")}});
         std::vector<std::vector<std::string>> rows;
         for (const auto& line : list (voucher, "lines"))
@@ -1395,6 +1437,263 @@ private:
         if (!m_json)
             std::cout << "Template " << reference << " removed.\n";
         return exit_ok;
+    }
+
+    /* --- Supporting documents --- */
+
+    static std::string encoded (const std::string& value)
+    {
+        std::string result;
+        for (unsigned char c : value)
+            if (std::isalnum (c) || c == '-' || c == '_' || c == '.' || c == '~')
+                result += static_cast<char> (c);
+            else
+            {
+                char hex[4];
+                std::snprintf (hex, sizeof hex, "%%%02X", c);
+                result += hex;
+            }
+        return result;
+    }
+
+    /* The path of the document with this number, or with this id. */
+    std::string document_path (const std::string& reference)
+    {
+        auto path {base () + "/documents"};
+        if (reference.size () > 12 ||
+            reference.find_first_not_of ("0123456789") != std::string::npos)
+            return path + "/" + encoded (reference);
+        /* The list goes on from the number before it. */
+        auto number {std::stoll (reference)};
+        auto page {call ("GET", path + "?limit=1" +
+                                    (number > 1 ? "&after=" +
+                                                      std::to_string (number - 1)
+                                                : ""))};
+        for (const auto& document : list (page.json, "items"))
+            if (text (document, "number") == std::to_string (number))
+                return path + "/" + text (document, "id");
+        throw Failure {exit_refused, "There is no document " + reference + "."};
+    }
+
+    static std::string size_of (const json::value& document)
+    {
+        auto bytes {document.as_object ().at ("size").to_number<double> ()};
+        char shown[32];
+        std::snprintf (shown, sizeof shown, bytes < 1e6 ? "%.0f kB" : "%.1f MB",
+                       bytes < 1e6 ? std::max (bytes / 1e3, 1.0) : bytes / 1e6);
+        return shown;
+    }
+
+    void show_document (const json::value& document)
+    {
+        std::string vouchers;
+        for (const auto& voucher : list (document, "vouchers"))
+        {
+            auto number {text (voucher, "voucher")};
+            vouchers += (vouchers.empty () ? "" : ", ") +
+                (number.empty () ? text (voucher, "date") + " " +
+                                       text (voucher, "text") + " (not posted)"
+                                 : number);
+            if (voucher.as_object ().at ("struck").as_bool ())
+                vouchers += " (struck out: " + text (voucher, "reason") + ")";
+        }
+        pairs ({{"Number", text (document, "number")},
+                {"Name", text (document, "name")},
+                {"Kind", text (document, "kind")},
+                {"Size", size_of (document)},
+                {"Note", text (document, "note")},
+                {"Added", text (document, "added_at") + " " +
+                              text (document, "added_by")},
+                {"Vouchers", vouchers.empty () ? "none" : vouchers},
+                {"SHA-256", text (document, "sha256")},
+                {"Id", text (document, "id")}});
+    }
+
+    int document_add ()
+    {
+        argument (0, "which file");
+        if (has ("name") && arguments () > 1)
+            wrong_use ("--name is for one file.");
+        for (size_t i = 0; i < arguments (); ++i)
+        {
+            auto file {argument (i, "which file")};
+            std::ifstream in {file, std::ios::binary};
+            std::stringstream content;
+            content << in.rdbuf ();
+            if (!in || content.str ().empty ())
+                throw Failure {exit_usage, file + " cannot be read, or is empty."};
+            auto name {has ("name") ? option ("name")
+                                    : file.substr (file.rfind ('/') + 1)};
+            auto path {base () + "/documents?name=" + encoded (name)};
+            for (auto more : {"note", "voucher"})
+                if (has (more))
+                    path += std::string {"&"} + more + "=" + encoded (option (more));
+            auto made {taken (m_client.request (
+                "POST", path, content.str (),
+                {{"Content-Type", "application/octet-stream"},
+                 {"Idempotency-Key", random_key ()}}))};
+            if (raw (made))
+                continue;
+            std::cout << "Document " << text (made.json, "number") << " added: "
+                      << text (made.json, "name") << ".\n";
+            if (made.json.as_object ().contains ("same_file"))
+                std::cout << "(The same file is there already.)\n";
+        }
+        return exit_ok;
+    }
+
+    int document_list ()
+    {
+        no_more (0);
+        std::string query {"?order=asc"};
+        if (has ("inbox"))
+            query += "&inbox=true";
+        for (auto name : {"text", "limit"})
+            if (has (name))
+                query += std::string {"&"} + name + "=" + encoded (option (name));
+        std::vector<std::vector<std::string>> rows;
+        std::string after;
+        do
+        {
+            auto page {call ("GET", base () + "/documents" + query +
+                                        (after.empty () ? "" : "&after=" + after))};
+            raw (page);
+            for (const auto& document : list (page.json, "items"))
+            {
+                const auto& vouchers {list (document, "vouchers")};
+                rows.push_back ({text (document, "number"), text (document, "name"),
+                                 size_of (document),
+                                 vouchers.empty () ? "inbox"
+                                     : vouchers.size () > 1
+                                         ? std::to_string (vouchers.size ()) + " vouchers"
+                                     : text (vouchers[0], "voucher").empty ()
+                                         ? "not posted"
+                                         : text (vouchers[0], "voucher"),
+                                 text (document, "note")});
+            }
+            after = text (page.json, "next");
+        } while (!after.empty () && has ("all"));
+        if (m_json)
+            return exit_ok;
+        table ({"No>", "Name", "Size>", "Voucher", "Note"}, rows);
+        if (!after.empty ())
+            std::cout << "(There are more; --all shows every one.)\n";
+        return exit_ok;
+    }
+
+    int document_show ()
+    {
+        auto document {call ("GET", document_path (argument (0, "which document")))};
+        no_more (1);
+        if (!raw (document))
+            show_document (document.json);
+        return exit_ok;
+    }
+
+    int document_get ()
+    {
+        auto path {document_path (argument (0, "which document"))};
+        no_more (1);
+        auto where {need ("output")};
+        auto file {call ("GET", path + "/content?download=true")};
+        if (where == "-")
+        {
+            std::cout << file.body;
+            return exit_ok;
+        }
+        /* Nothing that is there is written over. */
+        auto out {std::fopen (where.c_str (), "wbx")};
+        if (!out)
+            throw Failure {exit_usage, where + " is there already, or cannot be "
+                                               "written."};
+        bool written {std::fwrite (file.body.data (), 1, file.body.size (), out) ==
+                      file.body.size ()};
+        written = std::fclose (out) == 0 && written;
+        if (!written)
+            throw Failure {exit_usage, where + " could not be written."};
+        if (!m_json)
+            std::cout << "Written to " << where << ".\n";
+        return exit_ok;
+    }
+
+    int document_set ()
+    {
+        auto path {document_path (argument (0, "which document"))};
+        no_more (1);
+        json::object change;
+        for (auto name : {"name", "note"})
+            if (has (name))
+                change[name] = option (name);
+        if (change.empty ())
+            wrong_use ("--name or --note is needed.");
+        auto current {call ("GET", path)};
+        auto changed {call ("PATCH", path, change,
+                            {{"If-Match", current.header ("etag")}})};
+        if (!raw (changed))
+            show_document (changed.json);
+        return exit_ok;
+    }
+
+    /* Something about a document on a voucher: both have to be said. */
+    int document_on_voucher (const std::string& method, const std::string& what,
+                             const json::value& body, const std::string& done)
+    {
+        auto document {document_path (argument (0, "which document"))};
+        auto voucher {argument (1, "which voucher")};
+        no_more (2);
+        auto reply {call (method,
+                          base () + "/vouchers/" + encoded (voucher) + "/documents/" +
+                              document.substr (document.rfind ('/') + 1) + what,
+                          body)};
+        if (!raw (reply))
+            std::cout << "Document " << argument (0, "") << " " << done << ".\n";
+        return exit_ok;
+    }
+
+    int document_link ()
+    {
+        return document_on_voucher ("PUT", "", nullptr, "put on the voucher");
+    }
+
+    int document_unlink ()
+    {
+        return document_on_voucher ("DELETE", "", nullptr, "taken off the voucher");
+    }
+
+    int document_strike ()
+    {
+        return document_on_voucher ("POST", "/strike",
+                                    json::object {{"reason", need ("reason")}},
+                                    "struck out on the voucher");
+    }
+
+    int document_rm ()
+    {
+        auto path {document_path (argument (0, "which document"))};
+        no_more (1);
+        auto current {call ("GET", path)};
+        call ("DELETE", path, nullptr, {{"If-Match", current.header ("etag")}});
+        if (!m_json)
+            std::cout << "Document " << text (current.json, "number") << " deleted.\n";
+        return exit_ok;
+    }
+
+    int document_check ()
+    {
+        no_more (0);
+        auto found {call ("POST", base () + "/documents/check")};
+        const auto& faults {list (found.json, "faults")};
+        if (!raw (found))
+        {
+            std::cout << text (found.json, "files") << " files read, "
+                      << faults.size () << " faults.\n";
+            for (const auto& fault : faults)
+                std::cout << text (fault, "document") << ": " << text (fault, "fault")
+                          << "\n";
+            if (auto unknown {text (found.json, "unknown")}; unknown != "0")
+                std::cout << unknown << " files belong to no document.\n";
+        }
+        return faults.empty () ? exit_ok : exit_refused;
     }
 
     int lock_status ()
@@ -1726,6 +2025,7 @@ main (int argc, char** argv)
         ("date", value (), "")("text", value (), "")("series", value (), "")
         ("from", value (), "")("to", value (), "")("account", value (), "")
         ("limit", value (), "")("all", "")("stdin", "")("reason", value (), "")
+        ("note", value (), "")("output", value (), "")("voucher", value (), "")("inbox", "")
         ("replace", "")("continuous", "")("print", "")("result-account", value (), "")
         ("equity-account", value (), "")("count", value (), "")
         ("words", po::value<std::vector<std::string>> (), "");

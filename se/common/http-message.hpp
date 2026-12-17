@@ -17,6 +17,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -54,7 +55,16 @@ struct Response
     bool event_stream = false;
     /** The answer to HEAD: the length that the body would have had. */
     std::optional<size_t> content_length;
+    /** What remains to be done before the answer is whole, if anything:
+     *  reading or writing a file, which is not for the thread that made
+     *  the rest. Whoever handles the request calls it once, on a thread
+     *  for such things. */
+    std::function<void (Response&)> later;
 };
+
+/** Whether the request is to bring a file, whose body may be larger than
+ *  others: POST /api/v1/companies/{company}/documents. */
+bool is_upload (const Request& request);
 
 /** A problem answer (RFC 9457). */
 Response problem (int status, const std::string& code, const std::string& detail,

@@ -39,7 +39,7 @@ interfaces still change, and it is not ready to keep a company's real books.
 | Built | Next, in this order |
 |---|---|
 | Fixed locks, voucher numbering, corrections, processing history and fiscal years in the engine | Supporting documents attached to vouchers |
-| A book host per company with API v1 (63 operations) and the command-line client `gcse` | VAT: codes per account, VAT report, file for the Swedish Tax Agency (eSKD) |
+| A book host per company with API v1 (73 operations) and the command-line client `gcse` | VAT: codes per account, VAT report, file for the Swedish Tax Agency (eSKD) |
 | The web client: registration, voucher list and search, general ledger, trial balance, journal, balance and result reports, posting, corrections, history, fiscal years, settings | SIE import, then PDF and e-mail |
 | The gateway: sign-in, sessions, API keys, roles per company, several companies, administration in the web client | Customer and supplier invoices |
 | Charts of accounts from BAS 2026 (limited companies, sole traders) and report layouts that follow the chart | SIE export, single sign-on, installers, bank import, tax forms (SRU), annual reports (iXBRL) |
