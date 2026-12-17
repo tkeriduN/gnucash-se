@@ -1407,6 +1407,48 @@ TEST_F (SeHistoryTest, changes_to_the_accounts_are_recorded)
     EXPECT_TRUE (gnc_se_verify (m_book).empty ());
 }
 
+/* What an account is reported as belongs to the account: it is recorded,
+ * and an account that has none is what it always was to the history. */
+TEST_F (SeHistoryTest, the_codes_of_an_account_are_recorded)
+{
+    EXPECT_EQ (gnc_se_account_get_vat_box (m_sales), "");
+    EXPECT_EQ (gnc_se_account_get_reporting_code (m_sales), "");
+    EXPECT_TRUE (gnc_se_account_set_vat_box (m_sales, ""));
+    EXPECT_TRUE (recorded ().empty ());
+
+    EXPECT_TRUE (gnc_se_account_set_vat_box (m_sales, "05"));
+    EXPECT_TRUE (gnc_se_account_set_vat_box (m_sales, "05"));
+    auto events {recorded ()};
+    ASSERT_EQ (events.size (), 1u);
+    EXPECT_EQ (events[0].type, "account");
+    EXPECT_NE (events[0].text.find (", VAT box 05"), std::string::npos)
+        << events[0].text;
+
+    EXPECT_TRUE (gnc_se_account_set_reporting_code (m_sales, "7410 R1"));
+    EXPECT_EQ (gnc_se_account_get_reporting_code (m_sales), "7410 R1");
+    events = recorded ();
+    ASSERT_EQ (events.size (), 2u);
+    EXPECT_NE (events[1].text.find (", VAT box 05, reporting code 7410 R1"),
+               std::string::npos) << events[1].text;
+
+    /* Nothing else is taken, and nothing is changed by it. */
+    for (const char* box : {"5", "005", "ab", "5 "})
+        EXPECT_FALSE (gnc_se_account_set_vat_box (m_sales, box)) << box;
+    for (const char* code : {" 7410", "7410 ", "74  10", "74;10", "å"})
+        EXPECT_FALSE (gnc_se_account_set_reporting_code (m_sales, code)) << code;
+    EXPECT_FALSE (gnc_se_account_set_reporting_code (
+                      m_sales, std::string (61, '1')));
+    EXPECT_EQ (gnc_se_account_get_vat_box (m_sales), "05");
+    EXPECT_EQ (recorded ().size (), 2u);
+
+    EXPECT_TRUE (gnc_se_account_set_vat_box (m_sales, ""));
+    EXPECT_TRUE (gnc_se_account_set_reporting_code (m_sales, ""));
+    EXPECT_EQ (recorded ().size (), 4u);
+    gnc_se_history_sync (m_book);
+    EXPECT_EQ (recorded ().size (), 4u);
+    EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+}
+
 /* A chart of accounts read from a template is one entry, not one for
  * each account, and none of them is recorded afterwards either. */
 TEST_F (SeHistoryTest, many_accounts_at_once_are_one_entry)

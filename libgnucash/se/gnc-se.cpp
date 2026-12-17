@@ -74,6 +74,12 @@ inst (const QofBook* book)
 }
 
 static QofInstance*
+inst (const Account* account)
+{
+    return QOF_INSTANCE (const_cast<Account*> (account));
+}
+
+static QofInstance*
 inst (const Transaction* trans)
 {
     return QOF_INSTANCE (const_cast<Transaction*> (trans));
@@ -935,6 +941,65 @@ gnc_se_trans_get_seq (const Transaction* trans)
 {
     g_return_val_if_fail (trans, 0);
     return get_int (inst (trans), {SE, "seq"});
+}
+
+static void
+set_account_text (Account* account, const char* key, const std::string& value)
+{
+    if (get_string (inst (account), {SE, key}) == value)
+        return;
+    xaccAccountBeginEdit (account);
+    if (value.empty ())
+        delete_kvp (inst (account), {SE, key});
+    else
+        set_string (inst (account), {SE, key}, value);
+    qof_instance_set_dirty (inst (account));
+    xaccAccountCommitEdit (account);
+}
+
+std::string
+gnc_se_account_get_vat_box (const Account* account)
+{
+    g_return_val_if_fail (account, "");
+    return get_string (inst (account), {SE, "vat-box"});
+}
+
+bool
+gnc_se_account_set_vat_box (Account* account, const std::string& box)
+{
+    g_return_val_if_fail (account, false);
+    if (!box.empty () &&
+        (box.size () != 2 || !g_ascii_isdigit (box[0]) ||
+         !g_ascii_isdigit (box[1])))
+        return false;
+    set_account_text (account, "vat-box", box);
+    return true;
+}
+
+std::string
+gnc_se_account_get_reporting_code (const Account* account)
+{
+    g_return_val_if_fail (account, "");
+    return get_string (inst (account), {SE, "reporting-code"});
+}
+
+bool
+gnc_se_account_set_reporting_code (Account* account, const std::string& code)
+{
+    g_return_val_if_fail (account, false);
+    if (code.size () > GNC_SE_REPORTING_CODE_MOST_BYTES)
+        return false;
+    bool in_group = false;
+    for (auto c : code)
+    {
+        if (!g_ascii_isalnum (c) && (c != ' ' || !in_group))
+            return false;
+        in_group = c != ' ';
+    }
+    if (!code.empty () && !in_group)
+        return false;
+    set_account_text (account, "reporting-code", code);
+    return true;
 }
 
 int64_t
@@ -2436,6 +2501,22 @@ watched_account (const Account* account)
                               account_name (parent).c_str ())
                : text_printf ("%s (%s)", name.c_str (),
                               xaccAccountGetTypeStr (type))};
+    /* Only where there are any, so that an account without them is what
+     * it was to a history that began before there were such codes. */
+    if (auto box {gnc_se_account_get_vat_box (account)}; !box.empty ())
+    {
+        put (state, "vat-box");
+        put (state, box);
+        /* Translators: a box of the VAT return, after an account. */
+        text += text_printf (_(", VAT box %s"), box.c_str ());
+    }
+    if (auto code {gnc_se_account_get_reporting_code (account)}; !code.empty ())
+    {
+        put (state, "reporting-code");
+        put (state, code);
+        /* Translators: the codes of an account in tax forms, after it. */
+        text += text_printf (_(", reporting code %s"), code.c_str ());
+    }
     return {state, text};
 }
 

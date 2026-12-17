@@ -588,6 +588,26 @@ void gnc_se_trans_mark_result_transfer (Transaction* trans);
 bool gnc_se_trans_is_result_transfer (const Transaction* trans);
 /** @} */
 
+/** @name What an account is reported as
+ *
+ * The box of the VAT return that the account belongs to, two digits such
+ * as "10" or "48", and the codes that tax forms know it by, one or more
+ * with a space between (in a SIE file: #SRU). Empty if the account has
+ * none. Which boxes there are is for the caller to know. A change is
+ * recorded in the processing history, as a change of the account.
+ @{ */
+constexpr size_t GNC_SE_REPORTING_CODE_MOST_BYTES = 60;
+
+std::string gnc_se_account_get_vat_box (const Account* account);
+/** @return false if the box is neither empty nor two digits. */
+bool gnc_se_account_set_vat_box (Account* account, const std::string& box);
+std::string gnc_se_account_get_reporting_code (const Account* account);
+/** @return false if the code is something else than groups of letters a-z
+ *  and digits with one space between, or is too long. */
+bool gnc_se_account_set_reporting_code (Account* account,
+                                        const std::string& code);
+/** @} */
+
 /** @name The order of a voucher's lines
  *
  * The engine does not promise to keep a transaction's splits in the
