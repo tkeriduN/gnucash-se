@@ -48,7 +48,7 @@ of its own under which nothing in it can load or run anything.
 	{:else if showing === 'pdf' && pdfHere}
 		<iframe
 			class="h-[75vh] w-full rounded-lg border bg-muted"
-			src="{address}#view=FitH"
+			src="{address}#navpanes=0&view=FitH"
 			title={document.name}
 		></iframe>
 	{:else}

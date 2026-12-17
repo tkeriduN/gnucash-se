@@ -3,7 +3,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 The overview of a company: what it is, how far it is posted, what is
-waiting past its time limit, and the ways to what is done most.
+waiting past its time limit or in the inbox, and the ways to what is done most.
 -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
@@ -22,6 +22,8 @@ waiting past its time limit, and the ways to what is done most.
 	const to = $derived({ company: params.company });
 
 	let status = $state<Schemas['LockStatus'] | null>(null);
+	/** How many documents are not on a voucher: "3", or "100+". */
+	let waiting = $state('');
 	const overdue = $derived(status ? status.overdue.cash + status.overdue.other : 0);
 
 	/* Read once for the company shown; without it the page is still whole. */
@@ -34,6 +36,18 @@ waiting past its time limit, and the ways to what is done most.
 			(read) => (status = read),
 			() => (status = null)
 		);
+		waiting = '';
+		if (company.can('vouchers.read'))
+			unwrap(
+				api.GET('/companies/{company}/documents', {
+					params: { path: { company: id }, query: { inbox: true, limit: 100 } }
+				})
+			).then(
+				(read) => {
+					if (read.items.length > 0) waiting = `${read.items.length}${read.next ? '+' : ''}`;
+				},
+				() => {}
+			);
 	});
 </script>
 
@@ -64,6 +78,18 @@ waiting past its time limit, and the ways to what is done most.
 					<dd>{info.default_series}</dd>
 					<dt class="text-muted-foreground">{t.company.postedThrough}</dt>
 					<dd>{info.lock_date ?? t.company.nothingPosted}</dd>
+					{#if waiting}
+						<dt class="text-muted-foreground">{t.documents.waiting}</dt>
+						<dd>
+							<a
+								class="text-primary underline underline-offset-4"
+								href={resolve('/c/[company]/documents', to)}
+								aria-label="{t.documents.waiting}: {waiting}"
+							>
+								{waiting}
+							</a>
+						</dd>
+					{/if}
 				</dl>
 			</Card.Content>
 		</Card.Root>
