@@ -13,6 +13,7 @@ import {
 	isEmptyLine,
 	keepLineToWriteOn,
 	lineAmount,
+	objectText,
 	toNewVoucher,
 	totals,
 	validate,
@@ -306,5 +307,34 @@ describe('to and from the API', () => {
 				{ account: 'bank', amount: '-1150.00', text: 'Uttag' }
 			]
 		});
+	});
+
+	it('keeps what a line is about, and shows it with the name of its kind', () => {
+		const project = { dimension: '6', code: '47', name: 'Ombyggnad', dimension_name: 'Projekt' };
+		const line = { account_number: '', account_name: '' };
+		const made = fromVoucher({
+			id: 'v1',
+			etag: 'e1',
+			date: '2026-02-15',
+			text: '',
+			series: 'A',
+			posted: false,
+			entered_at: '2026-02-15T10:00:00Z',
+			sequence: 7,
+			lines: [
+				{ ...line, account: 'rent', amount: '100.00', objects: [project] },
+				{ ...line, account: 'bank', amount: '-100.00' }
+			]
+		});
+		expect(toNewVoucher(made, context).voucher.lines).toEqual([
+			{
+				account: 'rent',
+				amount: '100.00',
+				objects: [{ dimension: '6', code: '47', name: 'Ombyggnad' }]
+			},
+			{ account: 'bank', amount: '-100.00' }
+		]);
+		expect(objectText(project)).toBe('Projekt 47 Ombyggnad');
+		expect(objectText({ dimension: '30', code: 'X' })).toBe('30 X');
 	});
 });

@@ -1,0 +1,734 @@
+<!--
+SPDX-License-Identifier: AGPL-3.0-or-later
+SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+The import of SIE files. A file is chosen and checked: the page shows what
+is in it, what would be made of it and what there is to decide. It is
+imported as it was shown, or not at all. Below are the imports made before.
+-->
+<script lang="ts">
+	import { tick, untrack } from 'svelte';
+	import { toast } from 'svelte-sonner';
+	import { resolve } from '$app/paths';
+	import { api, ApiError, idempotencyKey, unwrap, type Schemas } from '#lib/api/client.js';
+	import { describeFailure } from '#lib/api/errors.js';
+	import NativeSelect from '#lib/components/app/native-select.svelte';
+	import SieChooser from '#lib/components/app/sie-chooser.svelte';
+	import SieFindings from '#lib/components/app/sie-findings.svelte';
+	import * as Alert from '#lib/components/ui/alert/index.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import * as Dialog from '#lib/components/ui/dialog/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { company } from '#lib/company.svelte.js';
+	import { localMoment, parseDateInput, today } from '#lib/dates.js';
+	import { contentAddress, formatSize } from '#lib/documents/files.js';
+	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { formatApi } from '#lib/money.js';
+	import {
+		checkSie,
+		choicesOf,
+		formOf,
+		importSie,
+		isChanged,
+		type Choices,
+		type Form,
+		type SieCheck,
+		type SieImport
+	} from '#lib/sie/import.js';
+	import type { PageProps } from './$types';
+
+	let { params }: PageProps = $props();
+
+	const t = $derived(i18n.t);
+	const s = $derived(t.sie);
+	const to = $derived({ company: params.company });
+	const mayImport = $derived(company.can('posting.lock'));
+	const show = (amount: string) => formatApi(amount, { language: i18n.language });
+	const encodings = ['cp437', 'utf-8', 'windows-1252'] as const;
+
+	/* --- What was imported before ---------------------------------------- */
+
+	let imports = $state<SieImport[] | null>(null);
+	let listFailure = $state('');
+	let series = $state<Schemas['Series'][]>([]);
+
+	async function loadImports(id: string) {
+		try {
+			const read = await unwrap(
+				api.GET('/companies/{company}/sie/imports', { params: { path: { company: id } } })
+			);
+			if (id !== params.company) return;
+			imports = read.items.toSorted((a, b) => b.number - a.number);
+			listFailure = '';
+		} catch (error) {
+			listFailure = describeFailure(error).message;
+		}
+	}
+
+	$effect(() => {
+		const id = params.company;
+		untrack(() => {
+			forget();
+			imports = null;
+			done = null;
+			void loadImports(id);
+			unwrap(api.GET('/companies/{company}/series', { params: { path: { company: id } } })).then(
+				(read) => (series = read.items),
+				() => (series = [])
+			);
+		});
+	});
+
+	/* --- Checking a file ------------------------------------------------- */
+
+	let name = $state('');
+	/* Read into memory: what is imported is then what was checked, also when
+	 * the file is written again in between. */
+	let file = $state.raw<Blob | null>(null);
+	let check = $state.raw<SieCheck | null>(null);
+	let chosen = $state.raw<Choices>({});
+	let form = $state<Form | null>(null);
+	let checking = $state(false);
+	let failure = $state('');
+	let dateProblem = $state('');
+	let confirmed = $state(false);
+	let confirmMissing = $state(false);
+	/** The same for as long as the same thing is asked for. */
+	let key = '';
+	let asked = 0;
+
+	const changed = $derived(check !== null && form !== null && isChanged(form, check, chosen));
+
+	function forget() {
+		++asked;
+		name = failure = '';
+		file = check = form = null;
+		chosen = {};
+		checking = false;
+	}
+
+	async function take(files: File[]) {
+		forget();
+		done = null;
+		if (files.length > 1) return void (failure = s.oneAtATime);
+		const [first] = files;
+		const limit = company.server?.max_document_size;
+		if (limit && first.size > limit)
+			return void (failure = s.tooLarge(formatSize(limit, i18n.language)));
+		name = first.name;
+		try {
+			file = new Blob([await first.arrayBuffer()]);
+		} catch {
+			return void (failure = i18n.error('document.file-unreadable'));
+		}
+		await look({});
+	}
+
+	async function look(choices: Choices) {
+		if (!file) return;
+		const mine = ++asked;
+		checking = true;
+		failure = dateProblem = '';
+		try {
+			const found = await checkSie(params.company, file, choices);
+			if (mine !== asked) return;
+			check = found;
+			chosen = choices;
+			form = formOf(found, choices);
+			confirmed = confirmMissing = false;
+			key = idempotencyKey();
+			await tick();
+			document.getElementById('sie-review')?.focus();
+		} catch (error) {
+			if (mine === asked) failure = describeFailure(error).message;
+		} finally {
+			if (mine === asked) checking = false;
+		}
+	}
+
+	function commitDate() {
+		if (!form) return;
+		const typed = form.lock_date.trim();
+		const date = typed ? parseDateInput(typed, check?.lock_date ?? today()) : '';
+		dateProblem = date === null ? i18n.error('date.invalid') : '';
+		if (date !== null) form.lock_date = date;
+	}
+
+	async function lookAgain(event: SubmitEvent) {
+		event.preventDefault();
+		if (!form || !check || checking || importing) return;
+		commitDate();
+		if (dateProblem) {
+			await tick();
+			return void document.getElementById('sie-lock-date')?.focus();
+		}
+		await look(choicesOf(form, check, chosen));
+	}
+
+	/* --- Importing it ---------------------------------------------------- */
+
+	let confirmOpen = $state(false);
+	let importing = $state(false);
+	let done = $state.raw<SieImport | null>(null);
+
+	function ask() {
+		if (!check || importing) return;
+		if (check.to_confirm && !confirmed) {
+			confirmMissing = true;
+			return void document.getElementById('sie-confirmed')?.focus();
+		}
+		if (check.kind === 'books') confirmOpen = true;
+		else void bringIn();
+	}
+
+	async function bringIn() {
+		confirmOpen = false;
+		if (!check || !file || importing) return;
+		importing = true;
+		failure = '';
+		const id = params.company;
+		try {
+			const made = await importSie(id, file, chosen, {
+				name,
+				etag: check.etag,
+				confirmed,
+				key
+			});
+			if (id !== params.company) return;
+			forget();
+			done = made;
+			// The books are another now: the rest of the client is told.
+			await Promise.all([company.open(id), loadImports(id)]);
+			await tick();
+			document.getElementById('sie-done')?.focus();
+		} catch (error) {
+			const problem = describeFailure(error);
+			if (problem.conflict) {
+				toast.error(s.planChanged);
+				await look(chosen);
+			} else
+				failure = error instanceof ApiError && error.status === 0 ? s.noAnswer : problem.message;
+		} finally {
+			importing = false;
+		}
+	}
+
+	const link = 'text-primary underline underline-offset-4';
+</script>
+
+<svelte:window
+	onbeforeunload={(event: BeforeUnloadEvent) => {
+		if (importing) event.preventDefault();
+	}}
+/>
+<svelte:head><title>{s.title} – {company.info?.name ?? t.app.name}</title></svelte:head>
+
+<div class="mx-auto flex max-w-4xl flex-col gap-6">
+	<div class="flex flex-col gap-2">
+		<h1 class="text-xl font-semibold">{s.title}</h1>
+		{#if mayImport}<p class="text-sm text-muted-foreground">{s.intro}</p>{/if}
+	</div>
+
+	{#if done}
+		<Alert.Root id="sie-done" role="status" tabindex={-1} class="outline-none">
+			<Alert.Title>{s.done(done.number)}</Alert.Title>
+			<Alert.Description class="flex flex-col gap-2">
+				<p>
+					{done.kind === 'books'
+						? s.doneBooks(done.vouchers + done.balance_vouchers, done.accounts)
+						: s.doneVouchers(done.vouchers)}
+				</p>
+				<ul class="flex list-outside list-disc flex-col gap-1 pl-5">
+					<li>
+						<a class={link} href={resolve('/c/[company]/vouchers', to)}>{s.next.vouchers}</a>
+					</li>
+					{#if done.kind === 'books'}
+						<li>
+							<a class={link} href={resolve('/c/[company]/reports/trial-balance', to)}>
+								{s.next.trialBalance}
+							</a>
+						</li>
+						<li>
+							<a class={link} href={resolve('/c/[company]/history', to)}>{s.next.check}</a>
+						</li>
+						{#if company.can('accounts.write')}
+							<li>
+								<a class={link} href={resolve('/c/[company]/accounts/vat-boxes', to)}>
+									{s.next.vatBoxes}
+								</a>
+							</li>
+						{/if}
+						<li>{s.next.nextYear}</li>
+					{/if}
+				</ul>
+			</Alert.Description>
+		</Alert.Root>
+	{/if}
+
+	{#if mayImport}
+		<SieChooser onfiles={take} again={check !== null} disabled={importing} />
+	{/if}
+
+	<p class={checking ? 'text-sm text-muted-foreground' : 'sr-only'} role="status">
+		{checking ? s.checking : ''}
+	</p>
+
+	{#if failure}
+		<Alert.Root variant="destructive" role="alert">
+			<Alert.Title>{t.showcase.errorTitle}</Alert.Title>
+			<Alert.Description>{failure}</Alert.Description>
+		</Alert.Root>
+	{/if}
+
+	{#if check && form}
+		<section class="flex flex-col gap-5" aria-labelledby="sie-review">
+			<h2 id="sie-review" tabindex="-1" class="text-base font-semibold break-words outline-none">
+				{s.reviewTitle(name)}
+			</h2>
+
+			{#if check.stopped}
+				<Alert.Root variant="destructive" role="note">
+					<Alert.Title>{s.stopsTitle}</Alert.Title>
+					<Alert.Description>
+						<SieFindings findings={check.findings} weight="stops" />
+					</Alert.Description>
+				</Alert.Root>
+			{/if}
+
+			{#if check.type || check.program || check.accounts > 0}
+				<div class="grid gap-5 sm:grid-cols-2">
+					{@render theFile(check)}
+					{@render thePlan(check)}
+				</div>
+				{@render theChoices(check, form)}
+			{/if}
+
+			{#if check.to_confirm}
+				<section
+					class="flex flex-col gap-3 rounded-lg border border-warning p-4"
+					aria-labelledby="sie-to-confirm"
+				>
+					<h3 id="sie-to-confirm" class="text-sm font-semibold">{s.confirmTitle}</h3>
+					<SieFindings findings={check.findings} weight="confirm" />
+					{#if !check.stopped}
+						<label class="flex items-start gap-2 text-sm font-medium">
+							<input
+								id="sie-confirmed"
+								type="checkbox"
+								class="mt-0.5 size-4 shrink-0"
+								aria-invalid={confirmMissing ? 'true' : undefined}
+								aria-describedby={confirmMissing ? 'sie-confirm-missing' : undefined}
+								bind:checked={confirmed}
+								onchange={() => (confirmMissing = false)}
+							/>
+							{s.confirm}
+						</label>
+						{#if confirmMissing}
+							<p id="sie-confirm-missing" class="text-sm text-destructive" role="alert">
+								{s.confirmFirst}
+							</p>
+						{/if}
+					{/if}
+				</section>
+			{/if}
+
+			{#if check.findings.some((one) => one.weight === 'remark') || check.more_findings > 0}
+				<section class="flex flex-col gap-2" aria-labelledby="sie-remarks">
+					<h3 id="sie-remarks" class="text-sm font-semibold">{s.remarksTitle}</h3>
+					<SieFindings findings={check.findings} weight="remark" />
+					{#if check.more_findings > 0}
+						<p class="text-sm text-muted-foreground">{s.more(check.more_findings)}</p>
+					{/if}
+				</section>
+			{/if}
+
+			{#if importing}
+				<div class="flex flex-col gap-2" role="status">
+					<label class="text-sm font-medium" for="sie-progress">{s.importing}</label>
+					<progress id="sie-progress" class="w-full max-w-sm accent-primary"></progress>
+					<p class="text-sm text-muted-foreground">{s.importingHelp}</p>
+				</div>
+			{:else if !check.stopped}
+				{#if changed}
+					<p class="text-sm text-muted-foreground">{s.changedFirst}</p>
+				{:else}
+					<div><Button type="button" disabled={checking} onclick={ask}>{s.import}</Button></div>
+				{/if}
+			{/if}
+		</section>
+	{/if}
+
+	<section class="flex flex-col gap-2" aria-labelledby="sie-imports">
+		<h2 id="sie-imports" class="text-base font-semibold">{s.importsTitle}</h2>
+		{#if listFailure}
+			<p class="text-sm text-destructive">{listFailure}</p>
+		{:else if imports === null}
+			<p class="text-sm text-muted-foreground" role="status">{t.app.loading}</p>
+		{:else if imports.length === 0}
+			<p class="text-sm text-muted-foreground">{s.noImports}</p>
+		{:else}
+			{@render theImports(imports)}
+		{/if}
+	</section>
+</div>
+
+{#snippet theFile(check: SieCheck)}
+	<section class="flex min-w-0 flex-col gap-2" aria-labelledby="sie-file">
+		<h3 id="sie-file" class="text-sm font-semibold">{s.file.title}</h3>
+		<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-1 text-sm break-words">
+			{#each [[s.file.company, check.company], [s.file.organisationNumber, check.organisation_number], [s.file.program, [check.program, check.program_version]
+						.filter(Boolean)
+						.join(' ')], [s.file.written, check.written], [s.file.type, check.type]] as const as [label, value] (label)}
+				{#if value}
+					<dt class="text-muted-foreground">{label}</dt>
+					<dd>{value}</dd>
+				{/if}
+			{/each}
+		</dl>
+	</section>
+{/snippet}
+
+{#snippet thePlan(check: SieCheck)}
+	<section class="flex min-w-0 flex-col gap-2" aria-labelledby="sie-plan">
+		<h3 id="sie-plan" class="text-sm font-semibold">{s.plan.title}</h3>
+		<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-1 text-sm">
+			{#if check.years.length > 0}
+				<dt class="text-muted-foreground">{s.plan.years}</dt>
+				<dd class="font-mono">
+					{#each check.years as year (year.start)}<div>{year.start} – {year.end}</div>{/each}
+				</dd>
+			{/if}
+			<dt class="text-muted-foreground">{s.plan.vouchers}</dt>
+			<dd data-testid="sie-vouchers">{check.vouchers}</dd>
+			{#if check.balance_vouchers > 0}
+				<dt class="text-muted-foreground">{s.plan.balanceVouchers}</dt>
+				<dd>{check.balance_vouchers}</dd>
+			{/if}
+			<dt class="text-muted-foreground">{s.plan.accounts}</dt>
+			<dd>{check.accounts}</dd>
+			<dt class="text-muted-foreground">{s.plan.newAccounts}</dt>
+			<dd>{check.new_accounts}</dd>
+		</dl>
+		{#if check.balance_vouchers > 0}
+			<p class="text-xs text-muted-foreground">{s.plan.balanceVouchersHelp}</p>
+		{/if}
+		{#if check.other_names.length > 0}
+			<details class="text-sm">
+				<summary class="cursor-pointer">{s.plan.otherNames(check.other_names.length)}</summary>
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+				<div
+					class="mt-2 max-h-64 overflow-auto rounded-lg border"
+					role="region"
+					aria-label={s.plan.otherNamesCaption}
+					tabindex="0"
+				>
+					<table class="w-full">
+						<caption class="sr-only">{s.plan.otherNamesCaption}</caption>
+						<thead class="bg-muted/50 text-left text-xs text-muted-foreground">
+							<tr class="border-b">
+								<th scope="col" class="px-3 py-1.5 font-medium">{t.common.account}</th>
+								<th scope="col" class="px-3 py-1.5 font-medium">{s.plan.here}</th>
+								<th scope="col" class="px-3 py-1.5 font-medium">{s.plan.inFile}</th>
+							</tr>
+						</thead>
+						<tbody>
+							{#each check.other_names as one (one.number)}
+								<tr class="border-b last:border-b-0">
+									<th scope="row" class="px-3 py-1 text-left font-mono font-normal">
+										{one.number}
+									</th>
+									<td class="px-3 py-1">{one.here}</td>
+									<td class="px-3 py-1">{one.in_file}</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			</details>
+		{/if}
+	</section>
+{/snippet}
+
+{#snippet theChoices(check: SieCheck, form: Form)}
+	<form
+		class="flex flex-col gap-5 rounded-lg border p-4"
+		aria-labelledby="sie-choices"
+		novalidate
+		onsubmit={lookAgain}
+	>
+		<h3 id="sie-choices" class="text-sm font-semibold">{s.choices.title}</h3>
+		<fieldset class="flex flex-col gap-2" disabled={importing}>
+			<legend class="mb-2 text-sm font-medium">{s.choices.kind}</legend>
+			{#each [['books', s.choices.books, s.choices.booksHelp], ['vouchers', s.choices.vouchers, s.choices.vouchersHelp]] as const as [kind, label, help] (kind)}
+				<div class="flex items-start gap-2 text-sm">
+					<input
+						id="sie-kind-{kind}"
+						type="radio"
+						name="kind"
+						value={kind}
+						class="mt-0.5 size-4 shrink-0"
+						aria-describedby="sie-kind-{kind}-help"
+						checked={form.kind === kind}
+						onchange={() => (form.kind = kind)}
+					/>
+					<div>
+						<label for="sie-kind-{kind}">{label}</label>
+						<p id="sie-kind-{kind}-help" class="text-xs text-muted-foreground">{help}</p>
+					</div>
+				</div>
+			{/each}
+		</fieldset>
+
+		<div class="flex flex-col gap-1.5">
+			<Label for="sie-encoding">{s.choices.encoding}</Label>
+			<NativeSelect
+				id="sie-encoding"
+				name="encoding"
+				class="max-w-64"
+				disabled={importing}
+				aria-describedby={check.samples.length > 0 ? 'sie-samples' : undefined}
+				bind:value={() => form.encoding, (value) => (form.encoding = value)}
+			>
+				{#each encodings as one (one)}
+					<option value={one}>{s.choices.encodings[one]}</option>
+				{/each}
+			</NativeSelect>
+			{#if check.samples.length > 0}
+				<p id="sie-samples" class="text-xs break-words text-muted-foreground">
+					{s.choices.samples}
+					<span class="text-foreground">{check.samples.slice(0, 5).join(' · ')}</span>
+				</p>
+			{/if}
+		</div>
+
+		<!-- What follows is about what the file was taken for when it was checked. -->
+		{#if form.kind === check.kind && form.encoding === check.encoding}
+			{#if check.series.length > 0}
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+				<div
+					class="overflow-x-auto rounded-lg border"
+					role="region"
+					aria-label={s.choices.seriesCaption}
+					tabindex="0"
+				>
+					<table class="w-full text-sm">
+						<caption class="sr-only">{s.choices.seriesCaption}</caption>
+						<thead class="bg-muted/50 text-left text-xs text-muted-foreground">
+							<tr class="border-b">
+								<th scope="col" class="px-3 py-2 font-medium">{s.choices.seriesInFile}</th>
+								<th scope="col" class="px-3 py-2 font-medium">{s.choices.seriesHere}</th>
+								<th scope="col" class="amount px-3 py-2 font-medium">{s.choices.count}</th>
+								<th scope="col" class="px-3 py-2 font-medium">{s.choices.numbers}</th>
+							</tr>
+						</thead>
+						<tbody>
+							{#each check.series as one, at (one.in_file)}
+								<tr class="border-b last:border-b-0">
+									<th scope="row" class="px-3 py-1.5 text-left font-normal">
+										{one.in_file || s.choices.noSeries}
+									</th>
+									<td class="px-3 py-1.5">
+										<div class="flex items-center gap-2">
+											{#if check.kind === 'vouchers' && series.some((here) => here.code === one.code)}
+												<NativeSelect
+													class="w-28"
+													disabled={importing}
+													aria-label={s.choices.seriesHereFor(one.in_file || s.choices.noSeries)}
+													bind:value={form.series[at]}
+												>
+													{#each series as here (here.code)}
+														<option value={here.code}>{here.code}</option>
+													{/each}
+												</NativeSelect>
+											{:else}
+												<Input
+													class="w-28"
+													maxlength={8}
+													autocomplete="off"
+													autocapitalize="none"
+													spellcheck="false"
+													disabled={importing}
+													aria-label={s.choices.seriesHereFor(one.in_file || s.choices.noSeries)}
+													bind:value={form.series[at]}
+												/>
+											{/if}
+											{#if one.is_new}<Badge variant="outline">{s.choices.newSeries}</Badge>{/if}
+										</div>
+									</td>
+									<td class="amount px-3 py-1.5">{one.vouchers}</td>
+									<td class="px-3 py-1.5">
+										{#if one.first}
+											<span class="font-mono">{one.first}–{one.last}</span>
+										{:else}
+											{s.choices.numberedLater}
+										{/if}
+										{#if one.renumbered}
+											<div class="text-xs text-muted-foreground">{s.choices.renumbered}</div>
+										{/if}
+										{#if one.gaps}
+											<div class="text-xs text-muted-foreground">{s.choices.gaps(one.gaps)}</div>
+										{/if}
+									</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			{/if}
+
+			{#if check.difference}
+				<div class="flex flex-col gap-1.5">
+					<Label for="sie-difference">{s.choices.differenceAccount(show(check.difference))}</Label>
+					<Input
+						id="sie-difference"
+						name="difference_account"
+						class="w-32 font-mono"
+						inputmode="numeric"
+						autocomplete="off"
+						spellcheck="false"
+						maxlength={64}
+						disabled={importing}
+						aria-describedby="sie-difference-help"
+						bind:value={form.difference_account}
+					/>
+					<p id="sie-difference-help" class="text-xs text-muted-foreground">
+						{s.choices.differenceHelp}
+					</p>
+				</div>
+			{/if}
+
+			{#if check.kind === 'books'}
+				<div class="flex flex-col gap-1.5">
+					<Label for="sie-lock-date">{s.choices.lockDate}</Label>
+					<Input
+						id="sie-lock-date"
+						name="lock_date"
+						class="w-40 font-mono"
+						autocomplete="off"
+						spellcheck="false"
+						disabled={importing}
+						aria-invalid={dateProblem ? 'true' : undefined}
+						aria-describedby="sie-lock-date-help{dateProblem ? ' sie-lock-date-problem' : ''}"
+						bind:value={form.lock_date}
+						onblur={commitDate}
+						oninput={() => (dateProblem = '')}
+					/>
+					{#if dateProblem}
+						<p id="sie-lock-date-problem" class="text-sm text-destructive">{dateProblem}</p>
+					{/if}
+					<p id="sie-lock-date-help" class="text-xs text-muted-foreground">
+						{s.choices.lockDateHelp}
+					</p>
+				</div>
+			{:else if check.in_posted_period > 0 && check.open_day}
+				<div class="flex items-start gap-2 text-sm">
+					<input
+						id="sie-redate"
+						type="checkbox"
+						name="redate"
+						class="mt-0.5 size-4 shrink-0"
+						disabled={importing}
+						aria-describedby="sie-redate-help"
+						bind:checked={form.redate}
+					/>
+					<div>
+						<label for="sie-redate">
+							{s.choices.redate(check.in_posted_period, check.open_day)}
+						</label>
+						<p id="sie-redate-help" class="text-xs text-muted-foreground">{s.choices.redateHelp}</p>
+					</div>
+				</div>
+			{/if}
+		{/if}
+
+		<div>
+			<Button
+				type="submit"
+				variant={changed ? 'default' : 'outline'}
+				disabled={checking || importing}
+			>
+				{s.choices.checkAgain}
+			</Button>
+		</div>
+	</form>
+{/snippet}
+
+{#snippet theImports(items: SieImport[])}
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+	<div
+		class="overflow-x-auto rounded-lg border"
+		role="region"
+		aria-label={s.importsCaption}
+		tabindex="0"
+	>
+		<table class="w-full text-sm">
+			<caption class="sr-only">{s.importsCaption}</caption>
+			<thead class="bg-muted/50 text-left text-xs text-muted-foreground">
+				<tr class="border-b">
+					<th scope="col" class="px-3 py-2 font-medium">{s.number}</th>
+					<th scope="col" class="px-3 py-2 font-medium">{s.time}</th>
+					<th scope="col" class="min-w-44 px-3 py-2 font-medium">{s.file.title}</th>
+					<th scope="col" class="px-3 py-2 font-medium">{s.kind}</th>
+					<th scope="col" class="px-3 py-2 font-medium">{s.year}</th>
+					<th scope="col" class="amount px-3 py-2 font-medium">{s.plan.vouchers}</th>
+					<th scope="col" class="px-3 py-2 font-medium">{s.series}</th>
+				</tr>
+			</thead>
+			<tbody>
+				{#each items as one (one.number)}
+					<tr class="border-b align-top last:border-b-0" id="import-{one.number}">
+						<th scope="row" class="px-3 py-2 text-left font-medium">{one.number}</th>
+						<td class="px-3 py-2 whitespace-nowrap">
+							<span class="font-mono">{localMoment(one.imported_at)}</span>
+							{#if one.imported_by}<div class="text-muted-foreground">{one.imported_by}</div>{/if}
+						</td>
+						<td class="px-3 py-2">
+							{#if one.document}
+								<!-- eslint-disable svelte/no-navigation-without-resolve -- a file of the API -->
+								<a
+									class="{link} wrap-anywhere"
+									href={contentAddress(params.company, one.document, true)}
+									download
+									data-sveltekit-reload
+									title="SHA-256: {one.sha256}"
+									aria-label={s.getFile(one.file_name)}
+								>
+									{one.file_name}
+								</a>
+								<!-- eslint-enable svelte/no-navigation-without-resolve -->
+							{:else}
+								{one.file_name}
+							{/if}
+							{#if one.program}<div class="text-muted-foreground">{one.program}</div>{/if}
+						</td>
+						<td class="px-3 py-2">{s.kinds[one.kind]}</td>
+						<td class="px-3 py-2 font-mono whitespace-nowrap">
+							{one.start && one.end ? `${one.start} – ${one.end}` : ''}
+						</td>
+						<td class="amount px-3 py-2">{one.vouchers + one.balance_vouchers}</td>
+						<td class="px-3 py-2">{one.series ?? ''}</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
+{/snippet}
+
+<Dialog.Root bind:open={confirmOpen}>
+	<Dialog.Content class="sm:max-w-md">
+		<Dialog.Header>
+			<Dialog.Title>{s.dialogTitle}</Dialog.Title>
+			<Dialog.Description>
+				{check ? s.dialogBody(check.vouchers + check.balance_vouchers, check.lock_date ?? '') : ''}
+			</Dialog.Description>
+		</Dialog.Header>
+		<Dialog.Footer>
+			<Button type="button" variant="outline" onclick={() => (confirmOpen = false)}>
+				{t.common.cancel}
+			</Button>
+			<Button type="button" onclick={bringIn}>{s.import}</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>

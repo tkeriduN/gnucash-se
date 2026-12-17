@@ -225,3 +225,20 @@ are shown when they matter. An empty company is offered it beside the charts of 
   to be told the same.
 - A voucher in the API has `origin` (its import, and its number, date and signature in the file), and
   its lines have `objects`.
+
+### 8.2 As built: the web client (`feat/web-sie`)
+
+- The page SIE import (`routes/c/[company]/sie`, the choices in `src/lib/sie/import.ts`) is in the menu for those
+  with `posting.lock`. A file is chosen or dropped, checked, and shown: what it is, what would be read in, the
+  choices, what stands in the way, what has to be confirmed and what is good to know.
+- **Only what was chosen is sent.** The form is filled in with the suggestions of the server; what differs from
+  them is a choice, and the rest is suggested again at the next check. Choosing another kind of file or another
+  character set lets go of the choices that belonged to the first one.
+- When a choice is changed there is no import button until the file has been checked again. What is imported is
+  therefore always what is shown; a plan that has changed on the server (412) is checked and shown again.
+- The file is read into memory when it is chosen, so that what is imported is what was checked.
+- If no answer comes to an import, the same key is used when it is asked for again, and it is not made twice.
+- There is a text in both languages for every finding; a test reads the codes in the source of the server.
+- A company without vouchers is offered an import on the overview, beside the charts of accounts.
+- A voucher shows its import, its number, date and signature in the file, and the objects of its lines. The
+  editor shows the objects and sends them back as they were; they cannot be changed in the client yet.

@@ -5,6 +5,7 @@ import BookOpenIcon from '@lucide/svelte/icons/book-open';
 import BookTextIcon from '@lucide/svelte/icons/book-text';
 import CalendarRangeIcon from '@lucide/svelte/icons/calendar-range';
 import ChartColumnIcon from '@lucide/svelte/icons/chart-column';
+import FileInputIcon from '@lucide/svelte/icons/file-input';
 import FilePlusIcon from '@lucide/svelte/icons/file-plus';
 import FileStackIcon from '@lucide/svelte/icons/file-stack';
 import HistoryIcon from '@lucide/svelte/icons/history';
@@ -158,6 +159,14 @@ export function destinations(company: string): Destination[] {
 			href: resolve('/c/[company]/history', { company }),
 			icon: HistoryIcon,
 			permission: 'history.read'
+		},
+		{
+			id: 'sie',
+			group: 'system',
+			label: (t) => t.nav.sie,
+			href: resolve('/c/[company]/sie', { company }),
+			icon: FileInputIcon,
+			permission: 'posting.lock'
 		},
 		{
 			id: 'settings',
