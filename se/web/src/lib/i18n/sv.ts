@@ -1028,6 +1028,10 @@ export const sv = {
 		'account.parent-not-found': 'Det överordnade kontot finns inte.',
 		'account.parent-invalid': 'Kontot kan inte ligga under det kontot.',
 		'account.in-template': 'Kontot används i en konteringsmall.',
+		'account.vat-box-unknown': 'Det finns ingen sådan momsruta för ett konto.',
+		'account.reporting-code-invalid':
+			'En redovisningskod består av bokstäver och siffror, med ett mellanslag mellan två koder.',
+		'vat.nothing-chosen': 'Inget konto är valt.',
 		'report-layout.unknown': 'Rapportuppställningen finns inte.',
 		'report-layout.invalid': 'Rapportuppställningen går inte att använda.',
 		'report-layout.missing': 'Servern saknar rapportuppställningar.',

@@ -1030,6 +1030,10 @@ export const en: Messages = {
 		'account.parent-not-found': 'The account above does not exist.',
 		'account.parent-invalid': 'The account cannot be placed under that account.',
 		'account.in-template': 'A voucher template uses the account.',
+		'account.vat-box-unknown': 'There is no such box of the VAT return for an account.',
+		'account.reporting-code-invalid':
+			'A reporting code is letters and digits, with one space between two codes.',
+		'vat.nothing-chosen': 'No account was chosen.',
 		'report-layout.unknown': 'There is no such layout of the reports.',
 		'report-layout.invalid': 'The layout of the reports cannot be used.',
 		'report-layout.missing': 'The server has no layouts of the reports.',

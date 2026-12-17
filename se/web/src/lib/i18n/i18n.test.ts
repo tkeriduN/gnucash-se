@@ -82,6 +82,7 @@ function serverCodes(): string[] {
 		'result',
 		'date',
 		'amount',
+		'vat',
 		'currency',
 		'upstream',
 		'link',
