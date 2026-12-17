@@ -12,9 +12,12 @@
 #include "log.hpp"
 #include "static.hpp"
 
+#include <vat.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <cstdio>
 #include <expected>
 #include <fstream>
@@ -141,6 +144,19 @@ status_for (const gcse::Error& error)
         {"correction.refused", 409},
         {"fiscal-year.refused", 409},
         {"result.nothing-to-enter", 409},
+        {"company.vat-start-fixed", 409},
+        {"vat.suggestions-missing", 503},
+        /* The period is in the address. */
+        {"vat.period-not-found", 404},
+        {"vat.period-not-ended", 409},
+        {"vat.unchanged", 409},
+        {"vat.moved-not-posted", 409},
+        {"vat.posting-refused", 409},
+        {"vat.settlement-account-missing", 409},
+        {"vat.rounding-account-missing", 409},
+        {"vat.currency-not-sek", 409},
+        {"vat.organisation-number-missing", 409},
+        {"vat.check-failed", 409},
         {"conflict", 412},
         {"request.too-large", 413},
         {"request.media-type", 415},
@@ -439,6 +455,39 @@ disposition (const std::string& name, bool shown)
         encoded;
 }
 
+/* The file for Skatteverket's e-service. It is always to be saved: what is
+ * in it is shown by the report. */
+Response
+vat_file_answer (const gcse::VatFile& file)
+{
+    Response response;
+    /* It says itself which character encoding it has. */
+    response.headers.emplace_back ("Content-Type", "application/xml");
+    response.headers.emplace_back ("Content-Disposition",
+                                   disposition (file.name, false));
+    response.headers.emplace_back ("Content-Security-Policy",
+                                   "default-src 'none'; frame-ancestors 'none'");
+    response.body = file.content;
+    return response;
+}
+
+/* The boxes of the VAT return to suggest for a company: those for the chart
+ * it was created from. */
+gcse::Result<const VatEntry*>
+vat_suggestions (gcse::Company& company, const Config& config)
+{
+    auto info {company.info ()};
+    if (!info)
+        return std::unexpected (info.error ());
+    auto entry {config.catalog ? config.catalog->vat_for_chart (info->chart_template)
+                               : nullptr};
+    if (!entry)
+        return std::unexpected (gcse::Error {
+            "vat.suggestions-missing",
+            "The server has no suggestions for the boxes of the VAT return.", ""});
+    return entry;
+}
+
 /* The content of a document. Only what a browser can show without running
  * anything is said to be what it is; the rest is bytes to be saved. And
  * whatever it is, nothing in it gets to load or run anything: the file
@@ -529,7 +578,7 @@ year_start (gcse::Company& company, const std::string& key)
         gcse::Error {"fiscal-year.not-found", "There is no such fiscal year.", ""});
 }
 
-const std::array<Route, 56> routes_table {{
+const std::array<Route, 63> routes_table {{
     {"GET", "/health", "getHealth", Permission::None, false, false, false,
      nullptr},
     {"GET", "/server", "getServer", Permission::None, false, false, false,
@@ -1350,6 +1399,133 @@ const std::array<Route, 56> routes_table {{
                      {"title", in_language (entry.title, context.config.language)}});
          return [items = std::move (items)] (gcse::Company&)
          { return json_response (200, json::object {{"items", items}}); };
+     }},
+
+    /* VAT. Design: docs/design/13-vat.md. */
+    {"GET", "/companies/{company}/vat/boxes", "listVatBoxes",
+     Permission::AccountsRead, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         json::array items;
+         bool english {context.config.language == "en"};
+         for (const auto& box : gcse::vat::boxes ())
+             items.push_back (json::object {
+                 {"number", box.number},
+                 {"section", box.section},
+                 {"title", english ? box.title_en : box.title_sv},
+                 {"for_accounts", gcse::vat::is_account_box (box.number)}});
+         return [items = std::move (items)] (gcse::Company&)
+         { return json_response (200, json::object {{"items", items}}); };
+     }},
+    {"GET", "/companies/{company}/vat/suggestions", "listVatSuggestions",
+     Permission::AccountsRead, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         return [&config = context.config] (gcse::Company& company)
+         {
+             auto from {vat_suggestions (company, config)};
+             if (!from)
+                 return problem (from.error ());
+             auto found {company.vat_box_suggestions ((*from)->suggestions)};
+             if (!found)
+                 return problem (found.error ());
+             auto body {list_json (found->items)};
+             json::array left_out;
+             for (const auto& one : (*from)->left_out)
+                 left_out.push_back (json::object {
+                     {"accounts", json::array (one.accounts.begin (),
+                                               one.accounts.end ())},
+                     {"why", in_language (one.why, config.language)}});
+             body["left_out"] = std::move (left_out);
+             body["title"] = in_language ((*from)->title, config.language);
+             body["etag"] = found->etag;
+             return json_response (200, body);
+         };
+     }},
+    {"POST", "/companies/{company}/vat/suggestions", "acceptVatSuggestions",
+     Permission::AccountsWrite, false, false, true,
+     [] (const Context& context) -> Made
+     {
+         auto wanted {read_vat_boxes_request (context.request.body)};
+         if (!wanted)
+             return refuse (wanted.error ());
+         return [wanted = *wanted, &config = context.config] (
+                    gcse::Company& company)
+         {
+             auto from {vat_suggestions (company, config)};
+             if (!from)
+                 return problem (from.error ());
+             auto changed {company.accept_vat_boxes (
+                 (*from)->suggestions, wanted.accounts, wanted.etag)};
+             if (!changed)
+                 return problem (changed.error ());
+             auto response {
+                 json_response (200, json::object {{"changed", *changed}})};
+             response.changed = {"accounts", "vat", "history"};
+             return response;
+         };
+     }},
+    {"GET", "/companies/{company}/vat/periods", "listVatPeriods",
+     Permission::ReportsRead, false, false, false,
+     [] (const Context&) -> Made
+     {
+         return [] (gcse::Company& company)
+         {
+             auto all {company.vat_periods ()};
+             if (!all)
+                 return problem (all.error ());
+             return json_response (200, list_json (*all));
+         };
+     }},
+    {"GET", "/companies/{company}/vat/periods/{period}", "getVatReport",
+     Permission::ReportsRead, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         auto posted {posted_only (context)};
+         if (!posted)
+             return bad_query ("posted", "true or false is expected.");
+         return [key = context.params[1], posted = *posted] (
+                    gcse::Company& company)
+         { return answer (company.vat_report (key, posted)); };
+     }},
+    {"POST", "/companies/{company}/vat/periods/{period}/returns",
+     "createVatReturn", Permission::PostingLock, false, true, true,
+     [] (const Context& context) -> Made
+     {
+         auto wanted {read_vat_return_request (context.request.body)};
+         if (!wanted)
+             return refuse (wanted.error ());
+         return [wanted = *wanted, key = context.params[1]] (
+                    gcse::Company& company)
+         {
+             auto response {answer (company.file_vat_return (
+                                        key, wanted.plan_etag,
+                                        wanted.without_transfer), 201)};
+             response.changed = {"vat", "lock", "company", "vouchers",
+                                 "fiscal-years", "history"};
+             return response;
+         };
+     }},
+    {"GET", "/companies/{company}/vat/periods/{period}/file", "getVatFile",
+     Permission::ReportsRead, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         /* The number of a return that was made; without it a draft. */
+         auto text {query (context, "return")};
+         int number = 0;
+         if (!text.empty ())
+         {
+             auto [end, failed] {std::from_chars (
+                 text.data (), text.data () + text.size (), number)};
+             if (failed != std::errc {} || end != text.data () + text.size () ||
+                 number < 1)
+                 return bad_query ("return", "The number of a return is expected.");
+         }
+         return [key = context.params[1], number] (gcse::Company& company)
+         {
+             auto file {company.vat_file (key, number)};
+             return file ? vat_file_answer (*file) : problem (file.error ());
+         };
      }},
 
     {"GET", "/companies/{company}/events", "streamEvents",

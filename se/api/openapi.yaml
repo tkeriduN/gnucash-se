@@ -49,6 +49,7 @@ tags:
   - name: fiscal years
   - name: history
   - name: reports
+  - name: vat
   - name: events
   - name: account
   - name: administration
@@ -1570,6 +1571,163 @@ paths:
               schema: { $ref: "#/components/schemas/ReportLayoutList" }
         default: { $ref: "#/components/responses/Problem" }
 
+  /companies/{company}/vat/boxes:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [vat]
+      operationId: listVatBoxes
+      summary: The boxes of the VAT return
+      description: >
+        In the order of the file for Skatteverket. An account belongs to at
+        most one (`vat_box`); box 49 is worked out from the others.
+      responses:
+        "200":
+          description: The boxes.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VatBoxList" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/vat/suggestions:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [vat]
+      operationId: listVatSuggestions
+      summary: Accounts whose numbers suggest another box than they have
+      description: >
+        The suggestions go with the chart of accounts that the company was
+        created from, or else with BAS. Nothing is changed by them before
+        someone accepts them.
+      responses:
+        "200":
+          description: The suggestions, and the accounts that there is none for.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VatSuggestions" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [vat]
+      operationId: acceptVatSuggestions
+      summary: Give accounts the boxes that are suggested
+      description: >
+        Those of the accounts that are named. The `etag` is that of the
+        suggestions that were looked at; if they are others by now, the
+        answer is 412 and nothing is changed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VatSuggestionsAccepted" }
+      responses:
+        "200":
+          description: How many accounts were changed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VatBoxesChanged" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/vat/periods:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [vat]
+      operationId: listVatPeriods
+      summary: The VAT periods and the returns that were made
+      description: >
+        From the day that VAT is reported from here through the period that
+        it is today, the first one first. Empty if the company has not
+        chosen how it reports VAT (`vat_period` of the company).
+      responses:
+        "200":
+          description: The periods.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VatPeriodList" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/vat/periods/{period}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/vatPeriod"
+    get:
+      tags: [vat]
+      operationId: getVatReport
+      summary: The VAT report for a period
+      description: >
+        Each box with its accounts. `amount` is what the accounts come to and
+        `declared` what is declared, in whole kronor. With the vouchers that
+        are not posted, which is the default, the report has `filing`, which
+        says what reporting the period would do.
+      parameters:
+        - $ref: "#/components/parameters/postedOnly"
+      responses:
+        "200":
+          description: The report.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VatReport" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/vat/periods/{period}/returns:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/vatPeriod"
+    post:
+      tags: [vat]
+      operationId: createVatReturn
+      summary: Report a period
+      description: >
+        Makes the voucher that moves the VAT to the settlement account, posts
+        everything through the last day of the period and keeps what was
+        declared, all or nothing. It cannot be undone; a period that was
+        reported before gets another return, which replaces the last one. The
+        request names the `etag` of the `filing` that it was decided on; if
+        anything has changed since, the answer is 412 and nothing is done.
+        Nothing is sent to Skatteverket: the file is to be uploaded and
+        signed there.
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewVatReturn" }
+      responses:
+        "201":
+          description: The return, and what was done.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VatFiled" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/vat/periods/{period}/file:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/vatPeriod"
+    get:
+      tags: [vat]
+      operationId: getVatFile
+      summary: The file for Skatteverket's e-service
+      description: >
+        That of a return is the same each time. Without `return` it is a
+        draft, with what would be declared now.
+      parameters:
+        - name: return
+          in: query
+          description: The number of a return of the period.
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: The file, in ISO 8859-1.
+          headers:
+            Content-Disposition: { $ref: "#/components/headers/Content-Disposition" }
+            Content-Security-Policy: { $ref: "#/components/headers/Content-Security-Policy" }
+          content:
+            application/xml: { schema: { type: string, format: binary } }
+        default: { $ref: "#/components/responses/Problem" }
+
   /companies/{company}/events:
     parameters:
       - $ref: "#/components/parameters/company"
@@ -1640,6 +1798,11 @@ components:
       required: true
       description: The key of a fiscal year.
       schema: { type: string, minLength: 1, maxLength: 16 }
+    vatPeriod:
+      name: period
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/VatPeriodKey" }
     postedOnly:
       name: posted
       in: query
@@ -2128,6 +2291,21 @@ components:
         chart_template:
           type: string
           description: The template that the chart of accounts was read from, if it was.
+        vat_period:
+          enum: [none, month, quarter, year]
+          description: How often VAT is reported; `year` is the fiscal year. Absent if nothing has been chosen.
+        vat_start:
+          $ref: "#/components/schemas/Date"
+          description: The first day whose VAT is reported from these books, the first of a month. Absent if nothing has been chosen.
+        vat_above_40_million:
+          type: boolean
+          description: The taxable amount of a year is above 40 million kronor, which brings the due date forward. Absent if it is not.
+        vat_settlement_account:
+          $ref: "#/components/schemas/Id"
+          description: The account that the VAT is moved to when a period is reported; the one with the number 2650 if absent.
+        vat_rounding_account:
+          $ref: "#/components/schemas/Id"
+          description: The account for the öre that are not declared; the one with the number 3740 if absent.
         etag: { $ref: "#/components/schemas/ETagValue" }
 
     CompanyChange:
@@ -2140,6 +2318,25 @@ components:
         default_series: { $ref: "#/components/schemas/SeriesCode" }
         deferral: { enum: [month, quarter] }
         report_layout: { type: string, pattern: "^[a-z0-9-]{1,40}$", description: The `id` of a layout of the reports. }
+        vat_period:
+          enum: [none, month, quarter, year]
+          description: How often VAT is reported; `year` is the fiscal year. Chosen without a start, it starts with the fiscal year that it is today.
+        vat_start:
+          $ref: "#/components/schemas/Date"
+          description: The first day whose VAT is reported from these books, the first of a month. It is settled once a return has been made.
+        vat_above_40_million:
+          type: boolean
+          description: The taxable amount of a year is above 40 million kronor, which brings the due date forward. 
+        vat_settlement_account:
+          description: Empty for the one with the number 2650.
+          anyOf:
+            - { $ref: "#/components/schemas/Id" }
+            - { const: "" }
+        vat_rounding_account:
+          description: Empty for the one with the number 3740.
+          anyOf:
+            - { $ref: "#/components/schemas/Id" }
+            - { const: "" }
 
     Series:
       type: object
@@ -2192,6 +2389,13 @@ components:
         description: { type: string }
         placeholder: { type: boolean, description: "A heading: no vouchers on it." }
         hidden: { type: boolean }
+        vat_box:
+          description: The box of the VAT return that the account belongs to. Absent if it belongs to none.
+          $ref: "#/components/schemas/VatBoxNumber"
+        reporting_code:
+          type: string
+          maxLength: 100
+          description: "Codes for the income tax return (SRU) and the like: letters and digits, several with a space between. Absent if there are none."
         etag: { $ref: "#/components/schemas/ETagValue" }
 
     NewAccount:
@@ -2206,6 +2410,13 @@ components:
         parent: { $ref: "#/components/schemas/Id" }
         description: { type: string, maxLength: 1000 }
         placeholder: { type: boolean, default: false }
+        vat_box:
+          description: The box of the VAT return that the account belongs to.
+          $ref: "#/components/schemas/VatBoxNumber"
+        reporting_code:
+          type: string
+          maxLength: 100
+          description: "Codes for the income tax return (SRU) and the like: letters and digits, several with a space between."
 
     AccountChange:
       type: object
@@ -2223,6 +2434,15 @@ components:
         description: { type: string, maxLength: 1000 }
         placeholder: { type: boolean }
         hidden: { type: boolean }
+        vat_box:
+          description: The box of the VAT return that the account belongs to. Empty for none.
+          anyOf:
+            - { $ref: "#/components/schemas/VatBoxNumber" }
+            - { const: "" }
+        reporting_code:
+          type: string
+          maxLength: 100
+          description: "Codes for the income tax return (SRU) and the like: letters and digits, several with a space between. Empty for none."
 
     ChartTemplate:
       type: object
@@ -2312,6 +2532,11 @@ components:
         series:
           $ref: "#/components/schemas/SeriesCode"
           description: The company's default series if absent.
+        vat_period:
+          $ref: "#/components/schemas/VatPeriodKey"
+          description: >
+            The VAT period that the voucher belongs to, where that is not the
+            one of its date: it puts right a period that has been reported.
         lines:
           type: array
           minItems: 2
@@ -2341,6 +2566,12 @@ components:
         replaces: { $ref: "#/components/schemas/Id", description: The voucher that this one replaces. }
         signature: { type: string, description: Who made the correction. }
         reason: { type: string, description: Why the correction was made. }
+        vat_period:
+          $ref: "#/components/schemas/VatPeriodKey"
+          description: The VAT period that the voucher belongs to, where it was said to be another than that of its date.
+        vat_transfer:
+          $ref: "#/components/schemas/VatPeriodKey"
+          description: The VAT period whose VAT the voucher moves to the settlement account.
         documents:
           type: array
           description: The supporting documents, in the order they were put there. Absent if there are none.
@@ -2547,6 +2778,9 @@ components:
         date: { $ref: "#/components/schemas/Date" }
         reason: { type: string, minLength: 1, maxLength: 1000 }
         with_replacement: { type: boolean, default: false }
+        vat_period:
+          $ref: "#/components/schemas/VatPeriodKey"
+          description: As in a new voucher; also for the replacement.
 
     Correction:
       type: object
@@ -2801,6 +3035,291 @@ components:
             The balance report only: assets less equity and liabilities for
             each column; zero when the books balance.
           items: { $ref: "#/components/schemas/Amount" }
+
+    VatBoxNumber:
+      type: string
+      pattern: "^[0-9]{2}$"
+      description: The number of a box of the VAT return, e.g. `05` or `48`.
+
+    VatPeriodKey:
+      type: string
+      pattern: "^[0-9]{6}$"
+      description: The year and the last month of a VAT period, e.g. `202603`.
+
+    WholeAmount:
+      type: string
+      pattern: "^-?[0-9]+$"
+      description: Whole kronor.
+
+    VatBox:
+      type: object
+      required: [number, section, title, for_accounts]
+      additionalProperties: false
+      properties:
+        number: { $ref: "#/components/schemas/VatBoxNumber" }
+        section: { $ref: "#/components/schemas/VatSection" }
+        title: { type: string }
+        for_accounts: { type: boolean, description: "False for box 49, which is worked out." }
+
+    VatSection:
+      description: The part of the form that a box is in.
+      enum: [sales, output, purchases, purchases-output, exempt, import, import-output, input, total]
+
+    VatBoxList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/VatBox" }
+
+    VatSuggestion:
+      type: object
+      required: [account, number, name, suggested]
+      additionalProperties: false
+      properties:
+        account: { $ref: "#/components/schemas/Id" }
+        number: { type: string }
+        name: { type: string }
+        current:
+          $ref: "#/components/schemas/VatBoxNumber"
+          description: The box that the account has. Absent if it has none.
+        suggested: { $ref: "#/components/schemas/VatBoxNumber" }
+
+    VatLeftOut:
+      type: object
+      required: [accounts, why]
+      additionalProperties: false
+      properties:
+        accounts:
+          type: array
+          description: Their numbers.
+          items: { type: string }
+        why: { type: string }
+
+    VatSuggestions:
+      type: object
+      required: [title, items, left_out, etag]
+      additionalProperties: false
+      properties:
+        title: { type: string, description: "Where the suggestions come from." }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/VatSuggestion" }
+        left_out:
+          type: array
+          description: Accounts that get no suggestion, and why not, whether the company has them or not.
+          items: { $ref: "#/components/schemas/VatLeftOut" }
+        etag: { $ref: "#/components/schemas/ETagValue" }
+
+    VatSuggestionsAccepted:
+      type: object
+      required: [accounts, etag]
+      additionalProperties: false
+      properties:
+        accounts:
+          type: array
+          minItems: 1
+          maxItems: 5000
+          items: { $ref: "#/components/schemas/Id" }
+        etag: { type: string, description: The `etag` of the suggestions. }
+
+    VatBoxesChanged:
+      type: object
+      required: [changed]
+      additionalProperties: false
+      properties:
+        changed: { type: integer, minimum: 0 }
+
+    VatDeclared:
+      type: object
+      required: [number, declared]
+      additionalProperties: false
+      properties:
+        number: { $ref: "#/components/schemas/VatBoxNumber" }
+        declared: { $ref: "#/components/schemas/WholeAmount" }
+
+    VatReturn:
+      type: object
+      required: [number, made_at, organisation_number, sha256, boxes]
+      additionalProperties: false
+      properties:
+        number: { type: integer, minimum: 1, description: "1 for the first one of the period; a later one replaces those before it." }
+        made_at: { $ref: "#/components/schemas/Time" }
+        made_by: { type: string }
+        organisation_number: { type: string, description: As it is in the file. }
+        sha256: { type: string, pattern: "^[0-9a-f]{64}$", description: The checksum of the file. }
+        voucher:
+          $ref: "#/components/schemas/Id"
+          description: The voucher that moved the VAT. Absent if none did.
+        boxes:
+          type: array
+          description: What was declared. Boxes with nothing in them are absent, except 49.
+          items: { $ref: "#/components/schemas/VatDeclared" }
+
+    VatPeriod:
+      type: object
+      required: [key, start, end, ended, state, to_pay, returns]
+      additionalProperties: false
+      properties:
+        key: { $ref: "#/components/schemas/VatPeriodKey" }
+        start: { $ref: "#/components/schemas/Date" }
+        end: { $ref: "#/components/schemas/Date" }
+        due:
+          $ref: "#/components/schemas/Date"
+          description: >
+            When the return is to be with Skatteverket and the tax paid. Absent
+            for a year, where it depends on the form of the company. A date
+            that is not a working day is not moved.
+        ended: { type: boolean, description: Its last day has passed. }
+        state:
+          enum: [open, reported, changed]
+          description: "`changed`: reported, but the books say something else since."
+        to_pay:
+          $ref: "#/components/schemas/WholeAmount"
+          description: Box 49 as it is now, with the vouchers that are not posted. Negative for VAT to be refunded.
+        returns:
+          type: array
+          description: The first one first.
+          items: { $ref: "#/components/schemas/VatReturn" }
+
+    VatPeriodList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/VatPeriod" }
+
+    VatAccount:
+      type: object
+      required: [account, number, name, amount]
+      additionalProperties: false
+      properties:
+        account: { $ref: "#/components/schemas/Id" }
+        number: { type: string }
+        name: { type: string }
+        amount: { $ref: "#/components/schemas/Amount" }
+
+    VatReportBox:
+      type: object
+      required: [number, section, title, amount, declared, accounts]
+      additionalProperties: false
+      properties:
+        number: { $ref: "#/components/schemas/VatBoxNumber" }
+        section: { $ref: "#/components/schemas/VatSection" }
+        title: { type: string }
+        amount: { $ref: "#/components/schemas/Amount", description: "What the accounts come to, with the sign of the box." }
+        declared: { $ref: "#/components/schemas/WholeAmount", description: What is declared; the öre are dropped. }
+        accounts:
+          type: array
+          items: { $ref: "#/components/schemas/VatAccount" }
+
+    VatRemark:
+      type: object
+      required: [code, stops, text, accounts]
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          description: >
+            The id of one of Skatteverket's checks, e.g. `FK001`, or
+            `tax-without-box`, `sales-without-box`, `preliminary` or
+            `earlier-not-reported`.
+        stops: { type: boolean, description: The period cannot be reported as it is. }
+        text: { type: string }
+        accounts:
+          type: array
+          description: The accounts that it is about, if it is about accounts; a positive amount is debit.
+          items: { $ref: "#/components/schemas/VatAccount" }
+        count: { type: integer, minimum: 1, description: "How many vouchers, or periods, it is about." }
+
+    VatVoucher:
+      type: object
+      required: [id, date, text, posted]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        voucher: { type: string, description: "E.g. `A 12`, once posted." }
+        date: { $ref: "#/components/schemas/Date" }
+        text: { type: string }
+        posted: { type: boolean }
+
+    VatHindrance:
+      type: object
+      required: [code, detail]
+      additionalProperties: false
+      properties:
+        code: { type: string, description: The code that reporting the period is refused with. }
+        detail: { type: string }
+
+    VatFiling:
+      type: object
+      required: [hindrances, to_post, transfer, etag]
+      additionalProperties: false
+      properties:
+        hindrances:
+          type: array
+          description: Why the period cannot be reported now, besides the remarks that stop it.
+          items: { $ref: "#/components/schemas/VatHindrance" }
+        to_post: { type: integer, minimum: 0, description: "How many vouchers would be posted, without the one that is made." }
+        transfer_date:
+          $ref: "#/components/schemas/Date"
+          description: The date of the voucher that would move the VAT. Absent if there is nothing to move.
+        transfer:
+          type: array
+          description: The lines of that voucher; a positive amount is debit.
+          items: { $ref: "#/components/schemas/VatAccount" }
+        etag: { $ref: "#/components/schemas/ETagValue" }
+
+    VatReport:
+      type: object
+      required: [period, currency, posted_only, boxes, remarks, transfers, moved]
+      additionalProperties: false
+      properties:
+        period: { $ref: "#/components/schemas/VatPeriod" }
+        currency: { type: string }
+        posted_only: { type: boolean }
+        boxes:
+          type: array
+          description: All of them, in the order of the file.
+          items: { $ref: "#/components/schemas/VatReportBox" }
+        remarks:
+          type: array
+          items: { $ref: "#/components/schemas/VatRemark" }
+        transfers:
+          type: array
+          description: Vouchers that move VAT to the settlement account; they are not counted.
+          items: { $ref: "#/components/schemas/VatVoucher" }
+        moved:
+          type: array
+          description: Vouchers with another date that belong to the period; they are counted.
+          items: { $ref: "#/components/schemas/VatVoucher" }
+        filing:
+          $ref: "#/components/schemas/VatFiling"
+          description: What reporting the period would do. Absent with `posted`.
+
+    NewVatReturn:
+      type: object
+      required: [plan_etag]
+      additionalProperties: false
+      properties:
+        plan_etag: { type: string, description: The `etag` of the `filing` in the report. }
+        without_transfer:
+          type: boolean
+          default: false
+          description: The VAT is moved by hand, so that no voucher is made.
+
+    VatFiled:
+      type: object
+      required: [return, posted]
+      additionalProperties: false
+      properties:
+        return: { $ref: "#/components/schemas/VatReturn" }
+        posted: { type: integer, minimum: 0, description: How many vouchers were posted. }
+        transfer: { $ref: "#/components/schemas/Voucher" }
 
     LedgerLine:
       type: object

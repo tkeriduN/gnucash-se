@@ -18,6 +18,7 @@ Exits with 77 (skipped) where PyYAML or jsonschema is missing, unless
 GCSE_REQUIRE_CONTRACT is set.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -575,6 +576,108 @@ def books(host, client):
          headers={"If-Match": get(f"/accounts/{accounts['1930']}").headers["etag"]})
     post("/lock", {"date": "2026-01-31", "plan_etag": "stale"}, expect=412)
     post("/vouchers", voucher("2026-03-01", "5.00"), expect=422, headers={"Idempotency-Key": "voucher-0001"})
+
+    vat(client, accounts)
+
+
+def vat(client, accounts):
+    """VAT: the boxes of the accounts, a period reported, and put right."""
+    get, post, call = client.get, client.post, client.call
+    boxes = get("/vat/boxes").json["items"]
+    assert len(boxes) == 29, boxes
+    assert [box["number"] for box in boxes if not box["for_accounts"]] == ["49"]
+    for number, name, kind in (("2611", "Utgående moms på försäljning, 25 %", "liability"),
+                               ("2641", "Debiterad ingående moms", "asset"),
+                               ("2650", "Redovisningskonto för moms", "liability"),
+                               ("3740", "Öres- och kronutjämning", "income")):
+        accounts[number] = post("/accounts", {"number": number, "name": name, "type": kind}).json["id"]
+    # One with its codes from the start, and changed.
+    goods = post("/accounts", {"number": "3002", "name": "Försäljning varor", "type": "income", "vat_box": "05",
+                               "reporting_code": "7410"})
+    assert (goods.json["vat_box"], goods.json["reporting_code"]) == ("05", "7410"), goods.json
+    bare = call("PATCH", f"/accounts/{goods.json['id']}", {"vat_box": "", "reporting_code": "7410 R1"},
+                headers={"If-Match": goods.headers["etag"]}, expect=200)
+    assert "vat_box" not in bare.json and bare.json["reporting_code"] == "7410 R1", bare.json
+    call("PATCH", f"/accounts/{goods.json['id']}", {"vat_box": "49"}, headers={"If-Match": bare.headers["etag"]},
+         expect=422)
+    # What the numbers suggest, and the choice of some of them.
+    suggested = get("/vat/suggestions").json
+    offered = {item["number"]: item["suggested"] for item in suggested["items"]}
+    assert (offered["3001"], offered["2611"], offered["2641"]) == ("05", "10", "48"), offered
+    assert suggested["left_out"]
+    wanted = {"accounts": [accounts["3001"], accounts["2611"], accounts["2641"]], "etag": suggested["etag"]}
+    assert post("/vat/suggestions", wanted, expect=200).json == {"changed": 3}
+    post("/vat/suggestions", wanted, expect=412)
+    post("/vat/suggestions", {"accounts": [], "etag": "x"}, expect=400)
+
+    # Nothing is reported until the company has said how.
+    assert get("/vat/periods").json["items"] == []
+    company = get("")
+    chosen = call("PATCH", "", {"vat_period": "month", "vat_start": "2026-01-01", "vat_above_40_million": True,
+                                "vat_settlement_account": accounts["2650"], "vat_rounding_account": ""},
+                  headers={"If-Match": company.json["etag"]}, expect=200)
+    assert (chosen.json["vat_period"], chosen.json["vat_start"]) == ("month", "2026-01-01"), chosen.json
+    call("PATCH", "", {"vat_start": "2026-01-02"}, headers={"If-Match": chosen.json["etag"]}, expect=422)
+
+    def sale(date, amount, tax, **more):
+        return {"date": date, "text": "Försäljning",
+                "lines": [{"account": accounts["1930"], "amount": f"{amount + tax:.2f}"},
+                          {"account": accounts["3001"], "amount": f"-{amount:.2f}"},
+                          {"account": accounts["2611"], "amount": f"-{tax:.2f}"}], **more}
+
+    post("/vouchers", sale("2026-01-20", 1000.50, 250.13))
+    first = get("/vat/periods").json["items"][0]
+    assert (first["key"], first["state"], first["to_pay"], first["returns"]) == ("202601", "open", "250", []), first
+    posted = get("/vat/periods/202601?posted=true").json
+    assert "filing" not in posted and posted["posted_only"]
+    report = get("/vat/periods/202601?posted=false").json
+    amounts = {box["number"]: (box["amount"], box["declared"]) for box in report["boxes"]}
+    assert (amounts["05"], amounts["10"]) == (("1000.50", "1000"), ("250.13", "250")), amounts
+    assert amounts["49"][1] == "250", amounts
+    assert report["filing"]["hindrances"] == [], report["filing"]
+    assert [(line["number"], line["amount"]) for line in report["filing"]["transfer"]] == [
+        ("2611", "250.13"), ("2650", "-250.00"), ("3740", "-0.13")], report["filing"]
+    draft = get("/vat/periods/202601/file")
+    assert draft.headers["content-disposition"] == "attachment; filename*=UTF-8''moms-202601-draft.xml"
+    assert b"<MomsUtgHog>250</MomsUtgHog>" in draft.body, draft.body
+    returns = "/vat/periods/202601/returns"
+    post("/vouchers", sale("2026-02-02", 1.00, 0.25, vat_period="202601"), expect=422)
+    post(returns, {"plan_etag": "stale"}, expect=412)
+    post(returns, {}, expect=400)
+    filed = post(returns, {"plan_etag": report["filing"]["etag"]}, headers={"Idempotency-Key": "vat-202601-0001"})
+    assert (filed.json["return"]["number"], filed.json["posted"]) == (1, 2), filed.json
+    assert filed.json["transfer"]["vat_transfer"] == "202601", filed.json
+    assert filed.json["return"]["voucher"] == filed.json["transfer"]["id"], filed.json
+    assert post(returns, {"plan_etag": report["filing"]["etag"]},
+                headers={"Idempotency-Key": "vat-202601-0001"}).json == filed.json
+    kept = get("/vat/periods/202601/file?return=1")
+    assert kept.body == draft.body
+    assert hashlib.sha256(kept.body).hexdigest() == filed.json["return"]["sha256"]
+    get("/vat/periods/202601/file?return=2", expect=404)
+    get("/vat/periods/202601/file?return=first", expect=400)
+    get("/vat/periods/209901", expect=404)
+    again = get("/vat/periods/202601").json["filing"]
+    assert [one["code"] for one in again["hindrances"]] == ["vat.unchanged"], again
+    post(returns, {"plan_etag": again["etag"]}, expect=409)
+
+    # Found afterwards: a later voucher that belongs to the period.
+    late = post("/vouchers", sale("2026-02-02", 400.00, 100.00, vat_period="202601"))
+    assert late.json["vat_period"] == "202601", late.json
+    changed = get("/vat/periods").json["items"][0]
+    assert (changed["state"], changed["to_pay"]) == ("changed", "350"), changed
+    report = get("/vat/periods/202601").json
+    assert [one["id"] for one in report["moved"]] == [late.json["id"]], report["moved"]
+    assert "vat.moved-not-posted" in [one["code"] for one in report["filing"]["hindrances"]]
+    plan = get("/lock/plan?date=2026-02-02").json
+    post("/lock", {"date": "2026-02-02", "plan_etag": plan["etag"]}, expect=200)
+    report = get("/vat/periods/202601").json
+    second = post(returns, {"plan_etag": report["filing"]["etag"], "without_transfer": True})
+    assert second.json["return"]["number"] == 2 and "transfer" not in second.json, second.json
+    # A correction can belong to it too.
+    fixed = post(f"/vouchers/{late.json['id']}/correction",
+                 {"date": "2026-02-10", "reason": "Dubbelt", "vat_period": "202601"})
+    assert fixed.json["correction"]["vat_period"] == "202601", fixed.json
+    assert call("POST", "/verify", expect=200).json == {"issues": []}
 
 
 def main():

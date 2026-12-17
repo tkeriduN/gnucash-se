@@ -44,6 +44,11 @@ boost::json::object to_json (const gcse::TrialBalance& balance);
 boost::json::object to_json (const gcse::Ledger& ledger);
 boost::json::object to_json (const gcse::GeneralLedger& ledger);
 boost::json::object to_json (const gcse::Report& report);
+boost::json::object to_json (const gcse::VatBoxSuggestion& suggestion);
+boost::json::object to_json (const gcse::VatReturn& made);
+boost::json::object to_json (const gcse::VatPeriod& period);
+boost::json::object to_json (const gcse::VatReport& report);
+boost::json::object to_json (const gcse::VatFiled& filed);
 
 /** {"items": [...]}, and "next" when there is another page. */
 template <typename T>
@@ -89,6 +94,21 @@ struct LockRequest
     std::string plan_etag;
 };
 Read<LockRequest> read_lock_request (const std::string& body);
+
+/** Which of the suggested boxes of the VAT return to accept. */
+struct VatBoxesRequest
+{
+    std::vector<std::string> accounts; ///< Their ids.
+    std::string etag;                  ///< Of the suggestions looked at.
+};
+Read<VatBoxesRequest> read_vat_boxes_request (const std::string& body);
+
+struct VatReturnRequest
+{
+    std::string plan_etag; ///< Of the filing in the report looked at.
+    bool without_transfer;
+};
+Read<VatReturnRequest> read_vat_return_request (const std::string& body);
 
 struct NewFiscalYear
 {
