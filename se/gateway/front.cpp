@@ -1458,8 +1458,13 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                              caller.session ? caller.session->handle : std::string {},
                              caller.key ? caller.key->id : std::string {}, id};
 
+        /* Reading in a company's books is one request, and the book host does
+         * nothing else until all of it is there. */
+        auto limits {settings.upstream};
+        if (request.path.ends_with ("/sie/imports"))
+            limits.answer = limits.sie_import;
         ask_book_host (
-            net, std::move (upstream), settings.upstream,
+            net, std::move (upstream), limits,
             [self = shared_from_this (), turn, id, changes] (UpstreamAnswer answer)
             {
                 self->leave (self->in_flight, id);

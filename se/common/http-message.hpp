@@ -63,7 +63,7 @@ struct Response
 };
 
 /** Whether the request is to bring a file, whose body may be larger than
- *  others: POST /api/v1/companies/{company}/documents. */
+ *  others: POST to documents, sie/check or sie/imports of a company. */
 bool is_upload (const Request& request);
 
 /** A problem answer (RFC 9457). */

@@ -39,6 +39,8 @@ struct UpstreamLimits
     /** For the whole answer: a book host has no limit of its own while
      *  the engine works. */
     std::chrono::milliseconds answer {120000};
+    /** For the answer to an import of a company's books. */
+    std::chrono::milliseconds sie_import {1800000};
     size_t body = 64 * 1024 * 1024;
 };
 

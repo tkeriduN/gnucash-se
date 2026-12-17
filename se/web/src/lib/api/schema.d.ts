@@ -1050,6 +1050,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/companies/{company}/sie/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What importing a SIE file would do
+         * @description The body is the file itself, of SIE type 1 to 4, as for `uploadDocument`. What is in it, what would become of it here and what there is to look at; nothing is changed, and the file is not kept. What is not chosen in the address is suggested, and the answer says what it is. `importSieFile` is given the `etag` of the answer.
+         */
+        post: operations["checkSieFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/sie/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /** The imports that were made, the first one first */
+        get: operations["listSieImports"];
+        put?: never;
+        /**
+         * Import a SIE file
+         * @description All of it is read in, or nothing. The body is the same file, and the address has the same choices, as when it was checked; `plan_etag` is the `etag` of that answer, and if the same thing would not be done any more, the answer is 412 and nothing is done. The vouchers of a company's books are posted with the numbers of the file, which cannot be undone; vouchers from another system are preliminary. The file is kept among the supporting documents. It can take minutes, and the company answers nobody else while it goes on.
+         */
+        post: operations["importSieFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/companies/{company}/vat/boxes": {
         parameters: {
             query?: never;
@@ -1627,6 +1672,8 @@ export interface components {
             /** @description Needed on an account in another currency, and only there: the amount in the account's currency, with the same sign. */
             foreign_amount?: components["schemas"]["Amount"];
             text?: string;
+            /** @description What the line is about. A line that is written again without them has none. */
+            objects?: components["schemas"]["LineObject"][];
         };
         VoucherLine: {
             account: components["schemas"]["Id"];
@@ -1635,6 +1682,28 @@ export interface components {
             amount: components["schemas"]["Amount"];
             foreign_amount?: components["schemas"]["Amount"];
             text?: string;
+            /** @description What the line is about. Absent if nothing was said. */
+            objects?: components["schemas"]["LineObject"][];
+        };
+        /** @description A cost centre, a project or the like, as SIE has them. */
+        LineObject: {
+            /** @description E.g. `1` for cost centres, `6` for projects. */
+            dimension: string;
+            code: string;
+            name?: string;
+            /** @description The company's name for the dimension. Not read when written. */
+            dimension_name?: string;
+        };
+        /** @description Where the voucher was before it was imported. */
+        VoucherOrigin: {
+            /** @description The number of the import. */
+            import: number;
+            /** @description Series and number in the file, e.g. `A 12`; or `#IB` and the like for what was made from balances. */
+            voucher?: string;
+            /** @description The day that it was entered there. */
+            entered?: components["schemas"]["Date"];
+            /** @description Who entered it there. */
+            signature?: string;
         };
         NewVoucher: {
             date: components["schemas"]["Date"];
@@ -1676,6 +1745,7 @@ export interface components {
             vat_period?: components["schemas"]["VatPeriodKey"];
             /** @description The VAT period whose VAT the voucher moves to the settlement account. */
             vat_transfer?: components["schemas"]["VatPeriodKey"];
+            origin?: components["schemas"]["VoucherOrigin"];
             /** @description The supporting documents, in the order they were put there. Absent if there are none. */
             documents?: components["schemas"]["VoucherDocument"][];
             etag: components["schemas"]["ETagValue"];
@@ -1709,6 +1779,8 @@ export interface components {
             note?: string;
             added_at: components["schemas"]["Time"];
             added_by?: string;
+            /** @description The SIE import that moved the books here with this file. It cannot be deleted. */
+            import?: number;
             /** @description The vouchers that it is on. Empty in the inbox. */
             vouchers: components["schemas"]["DocumentVoucher"][];
             /** @description Other documents with the very same file. Absent if there are none. */
@@ -1895,6 +1967,115 @@ export interface components {
             number?: number;
             voucher?: components["schemas"]["Id"];
             document?: components["schemas"]["Id"];
+        };
+        SieFinding: {
+            /**
+             * @description `stops`: it cannot be imported as it is. `confirm`: somebody has to say that it is right. `remark`: good to know.
+             * @enum {unknown}
+             */
+            weight: "stops" | "confirm" | "remark";
+            /** @description Stable; e.g. `sie.voucher-not-balanced`. */
+            code: string;
+            /** @description The line in the file, if it is about one. */
+            line?: number;
+            /** @description What it is about. */
+            detail?: string;
+        };
+        SieSeries: {
+            /** @description May be empty. */
+            in_file: string;
+            /** @description The series here. */
+            code: string;
+            /** @description It would be made. */
+            is_new: boolean;
+            vouchers: number;
+            /** @description The first number. Absent for vouchers that are not posted. */
+            first?: number;
+            last?: number;
+            /** @description Numbers that the file does not have: `5-7, 12`. */
+            gaps?: string;
+            /** @description The numbers of the file cannot be kept. */
+            renumbered: boolean;
+        };
+        SieCheck: {
+            sha256: string;
+            /** @enum {unknown} */
+            encoding: "cp437" | "utf-8" | "windows-1252";
+            /** @description Texts of the file with letters beyond a to z, as they are read. */
+            samples: string[];
+            /** @description The SIE type. */
+            type?: number;
+            program?: string;
+            program_version?: string;
+            written?: components["schemas"]["Date"];
+            /** @description The company's name in the file. */
+            company?: string;
+            organisation_number?: string;
+            /** @enum {unknown} */
+            kind: "books" | "vouchers";
+            /** @description Fiscal years that are read in, the first one first. */
+            years: {
+                start: components["schemas"]["Date"];
+                end: components["schemas"]["Date"];
+            }[];
+            /** @description Accounts in the file. */
+            accounts: number;
+            /** @description Those that would be made. */
+            new_accounts: number;
+            /** @description Accounts that are here under another name, which they keep. */
+            other_names: {
+                number: string;
+                here: string;
+                in_file: string;
+            }[];
+            series: components["schemas"]["SieSeries"][];
+            /** @description Vouchers of the file that would be read in. */
+            vouchers: number;
+            /** @description Vouchers that would be made from balances: opening balances, and years that the file has no vouchers for. */
+            balance_vouchers: number;
+            /** @description What the opening balances come to. Absent if that is zero. */
+            difference?: components["schemas"]["Amount"];
+            /** @description The number of the account that it would be put on. */
+            difference_account?: string;
+            /** @description The books would be posted through this day. */
+            lock_date?: components["schemas"]["Date"];
+            /** @description Vouchers with a date in a posted period. */
+            in_posted_period: number;
+            /** @description The first day that can be entered on. */
+            open_day?: components["schemas"]["Date"];
+            findings: components["schemas"]["SieFinding"][];
+            /** @description Findings beyond those that are listed. */
+            more_findings: number;
+            /** @description It cannot be imported as it is. */
+            stopped: boolean;
+            /** @description `confirmed` is needed. */
+            to_confirm: boolean;
+            etag: components["schemas"]["ETagValue"];
+        };
+        SieImport: {
+            number: number;
+            imported_at: components["schemas"]["Time"];
+            imported_by?: string;
+            /** @enum {unknown} */
+            kind: "books" | "vouchers";
+            file_name: string;
+            sha256: string;
+            /** @description The file, among the supporting documents. */
+            document?: components["schemas"]["Id"];
+            /** @description The program that wrote the file. */
+            program?: string;
+            /** @description The fiscal year of the file, for `books`. */
+            start?: components["schemas"]["Date"];
+            end?: components["schemas"]["Date"];
+            vouchers: number;
+            balance_vouchers: number;
+            /** @description Accounts that were made. */
+            accounts: number;
+            /** @description E.g. `A 1-295, B 1-12`. */
+            series?: string;
+        };
+        SieImportList: {
+            items: components["schemas"]["SieImport"][];
         };
         VerifyResult: {
             issues: components["schemas"]["Issue"][];
@@ -2226,6 +2407,18 @@ export interface components {
         after: string;
         /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
         csrf: string;
+        /** @description The character set of the file. Guessed if it is not given. */
+        sieEncoding: "cp437" | "utf-8" | "windows-1252";
+        /** @description `books`: the books of the company, posted with the numbers of the file. `vouchers`: vouchers from another system, entered as preliminary. Judged by what is in the file if it is not given. */
+        sieKind: "books" | "vouchers";
+        /** @description The series here for series in the file, as a JSON object: `{"A": "V"}`. Those that are not in it get the one that is suggested. */
+        sieSeries: string;
+        /** @description The number of the account for what the opening balances do not come to. */
+        sieDifferenceAccount: string;
+        /** @description Post the books through this day. For `books`. */
+        sieLockDate: components["schemas"]["Date"];
+        /** @description Date vouchers in a posted period the first open day, and say in their text what their date was. For `vouchers`. */
+        sieRedate: boolean;
         /** @description The `ETag` of the resource as the client last read it. */
         ifMatch: string;
         ifNoneMatch: string;
@@ -4249,6 +4442,118 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReportLayoutList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    checkSieFile: {
+        parameters: {
+            query?: {
+                /** @description The character set of the file. Guessed if it is not given. */
+                encoding?: components["parameters"]["sieEncoding"];
+                /** @description `books`: the books of the company, posted with the numbers of the file. `vouchers`: vouchers from another system, entered as preliminary. Judged by what is in the file if it is not given. */
+                kind?: components["parameters"]["sieKind"];
+                /** @description The series here for series in the file, as a JSON object: `{"A": "V"}`. Those that are not in it get the one that is suggested. */
+                series?: components["parameters"]["sieSeries"];
+                /** @description The number of the account for what the opening balances do not come to. */
+                difference_account?: components["parameters"]["sieDifferenceAccount"];
+                /** @description Post the books through this day. For `books`. */
+                lock_date?: components["parameters"]["sieLockDate"];
+                /** @description Date vouchers in a posted period the first open day, and say in their text what their date was. For `vouchers`. */
+                redate?: components["parameters"]["sieRedate"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description What was found, also when the file cannot be imported. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SieCheck"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listSieImports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The imports. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SieImportList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    importSieFile: {
+        parameters: {
+            query: {
+                /** @description The name of the file. A path before it is left out. */
+                name: string;
+                /** @description The `etag` of the check that the import was decided on. */
+                plan_etag: components["schemas"]["ETagValue"];
+                /** @description Everything that the check said has to be confirmed is right. Needed if there was such a thing. */
+                confirmed?: boolean;
+                /** @description The character set of the file. Guessed if it is not given. */
+                encoding?: components["parameters"]["sieEncoding"];
+                /** @description `books`: the books of the company, posted with the numbers of the file. `vouchers`: vouchers from another system, entered as preliminary. Judged by what is in the file if it is not given. */
+                kind?: components["parameters"]["sieKind"];
+                /** @description The series here for series in the file, as a JSON object: `{"A": "V"}`. Those that are not in it get the one that is suggested. */
+                series?: components["parameters"]["sieSeries"];
+                /** @description The number of the account for what the opening balances do not come to. */
+                difference_account?: components["parameters"]["sieDifferenceAccount"];
+                /** @description Post the books through this day. For `books`. */
+                lock_date?: components["parameters"]["sieLockDate"];
+                /** @description Date vouchers in a posted period the first open day, and say in their text what their date was. For `vouchers`. */
+                redate?: components["parameters"]["sieRedate"];
+            };
+            header?: {
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description The import. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SieImport"];
                 };
             };
             default: components["responses"]["Problem"];

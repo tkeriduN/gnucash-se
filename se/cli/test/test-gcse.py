@@ -141,6 +141,51 @@ class TheDocuments(Cli):
         self.assertEqual(self.gcse("document", "add", "/nowhere/at/all")[0], 2)
 
 
+class TheSie(Cli):
+    def file(self, name, *lines):
+        path = os.path.join(self.host.directory, name)
+        with open(path, "wb") as file:
+            file.write("\r\n".join(lines + ("",)).encode("cp437"))
+        return path
+
+    def test_a_company_moves_in_and_vouchers_follow(self):
+        books = self.file(
+            "bok.se", "#FLAGGA 0", '#PROGRAM "Gamla programmet" 3', "#SIETYP 4", '#FNAMN "Testbolaget AB"',
+            "#RAR 0 20250101 20251231", "#KONTO 1930 Bank", '#KONTO 2440 "Leverantörsskulder"', "#KONTO 5010 Hyra",
+            "#IB 0 1930 100", "#DIM 1 Avdelning", "#OBJEKT 1 N Norr",
+            "#VER V 1 20250115 Hyra 20250116 eva", "{", "#TRANS 5010 {1 N} 50", "#TRANS 1930 {} -50", "}",
+            "#VER V 3 20250215 Hyra", "{", "#TRANS 5010 {} 50", "#TRANS 1930 {} -50", "}")
+        code, out, _ = self.gcse("sie", "check", books)
+        self.assertEqual(code, 0, out)
+        for part in ("Gamla programmet 3", "cp437", "books", "2025-01-01 to 2025-12-31", "sie.opening-not-balanced"):
+            self.assertIn(part, out)
+        # What has to be confirmed is not confirmed by --yes.
+        self.assertEqual(self.gcse("sie", "import", books)[0], 2)
+        code, _, error = self.gcse("sie", "import", books, "--yes")
+        self.assertEqual(code, 1)
+        self.assertIn("--confirmed", error)
+        self.assertEqual(self.json("SieImportList", "sie", "list"), {"items": []})
+        made = self.json("SieImport", "sie", "import", books, "--yes", "--confirmed", "--series", "V:A",
+                         "--difference-account", "2091", "--lock-date", "2025-01-31")
+        self.assertEqual((made["vouchers"], made["series"]), (2, "A 1-3"))
+        self.assertIn("bok.se", self.ok("sie", "list"))
+        vouchers = {one["voucher"]: one["id"] for one in self.json("VoucherPage", "voucher", "list")["items"]}
+        shown = self.ok("voucher", "show", vouchers["A 1"])
+        self.assertIn("V 1, import 1, entered there 2025-01-16 by eva", shown)
+        self.assertIn("1 N Norr", shown)
+        self.assertIn("2025-01-31", self.ok("lock", "status"))
+        self.assertIn("The books are in order.", self.ok("verify"))
+
+        pay = self.file("lön.si", "#FLAGGA 0", "#SIETYP 4", '#VER L 1 20250125 "Löner"', "{", "#TRANS 5010 {} 10",
+                        "#TRANS 1930 {} -10", "}")
+        code, out, _ = self.gcse("sie", "check", pay)
+        self.assertEqual(code, 1)
+        self.assertIn("sie.date-in-posted-period", out)
+        self.assertIn("Import 2 made", self.ok("sie", "import", pay, "--redate", "--yes"))
+        self.assertEqual(self.gcse("sie", "check", pay, "--series", "L")[0], 2)
+        self.assertEqual(self.gcse("sie", "check", self.file("x.txt", "Hej"))[0], 1)
+
+
 class TheVat(Cli):
     def test_vat_from_the_boxes_to_the_file(self):
         self.add_accounts()

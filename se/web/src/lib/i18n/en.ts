@@ -1250,6 +1250,8 @@ export const en: Messages = {
 		'sie.stopped': 'The file cannot be imported as it is. Check it again to see why.',
 		'sie.not-confirmed': 'There is something in the file to confirm before it is imported.',
 		'sie.import-failed': 'The import could not be carried out. Nothing was changed.',
+		'sie.chart-missing':
+			'The server has no chart of accounts to take the types of the accounts from.',
 		'document.reason-missing': 'Say why the document is the wrong one.',
 		'template.not-found': 'There is no such voucher template.',
 		'template.name-missing': 'The template needs a name.',

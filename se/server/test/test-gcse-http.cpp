@@ -369,7 +369,7 @@ TEST (Http, Journal)
 TEST (Http, RouteTable)
 {
     auto routes {App::routes ()};
-    EXPECT_EQ (routes.size (), 63U);
+    EXPECT_EQ (routes.size (), 66U);
     std::set<std::string> operations;
     for (const auto& route : routes)
     {
@@ -685,6 +685,8 @@ TEST_F (HttpTest, RoleMatrix)
         {"acceptVatSuggestions", "ar"}, {"listVatPeriods", "arcl"},
         {"getVatReport", "arcl"},     {"createVatReturn", "ar"},
         {"getVatFile", "arcl"},
+        {"checkSieFile", "ar"},       {"importSieFile", "ar"},
+        {"listSieImports", "arcl"},
         {"getHealth", "arcl"},       {"getServer", "arcl"},
         {"getOpenApi", "arcl"},      {"createSession", "arcl"},
         {"createSessionCode", "arcl"}, {"getSession", "arcl"},
