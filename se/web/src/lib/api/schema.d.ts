@@ -1050,6 +1050,145 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/companies/{company}/vat/boxes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The boxes of the VAT return
+         * @description In the order of the file for Skatteverket. An account belongs to at most one (`vat_box`); box 49 is worked out from the others.
+         */
+        get: operations["listVatBoxes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/vat/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Accounts whose numbers suggest another box than they have
+         * @description The suggestions go with the chart of accounts that the company was created from, or else with BAS. Nothing is changed by them before someone accepts them.
+         */
+        get: operations["listVatSuggestions"];
+        put?: never;
+        /**
+         * Give accounts the boxes that are suggested
+         * @description Those of the accounts that are named. The `etag` is that of the suggestions that were looked at; if they are others by now, the answer is 412 and nothing is changed.
+         */
+        post: operations["acceptVatSuggestions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/vat/periods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The VAT periods and the returns that were made
+         * @description From the day that VAT is reported from here through the period that it is today, the first one first. Empty if the company has not chosen how it reports VAT (`vat_period` of the company).
+         */
+        get: operations["listVatPeriods"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/vat/periods/{period}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                period: components["parameters"]["vatPeriod"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The VAT report for a period
+         * @description Each box with its accounts. `amount` is what the accounts come to and `declared` what is declared, in whole kronor. With the vouchers that are not posted, which is the default, the report has `filing`, which says what reporting the period would do.
+         */
+        get: operations["getVatReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/vat/periods/{period}/returns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                period: components["parameters"]["vatPeriod"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report a period
+         * @description Makes the voucher that moves the VAT to the settlement account, posts everything through the last day of the period and keeps what was declared, all or nothing. It cannot be undone; a period that was reported before gets another return, which replaces the last one. The request names the `etag` of the `filing` that it was decided on; if anything has changed since, the answer is 412 and nothing is done. Nothing is sent to Skatteverket: the file is to be uploaded and signed there.
+         */
+        post: operations["createVatReturn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/vat/periods/{period}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                period: components["parameters"]["vatPeriod"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The file for Skatteverket's e-service
+         * @description That of a return is the same each time. Without `return` it is a draft, with what would be declared now.
+         */
+        get: operations["getVatFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/companies/{company}/events": {
         parameters: {
             query?: never;
@@ -1350,6 +1489,19 @@ export interface components {
             report_layout?: string;
             /** @description The template that the chart of accounts was read from, if it was. */
             chart_template?: string;
+            /**
+             * @description How often VAT is reported; `year` is the fiscal year. Absent if nothing has been chosen.
+             * @enum {unknown}
+             */
+            vat_period?: "none" | "month" | "quarter" | "year";
+            /** @description The first day whose VAT is reported from these books, the first of a month. Absent if nothing has been chosen. */
+            vat_start?: components["schemas"]["Date"];
+            /** @description The taxable amount of a year is above 40 million kronor, which brings the due date forward. Absent if it is not. */
+            vat_above_40_million?: boolean;
+            /** @description The account that the VAT is moved to when a period is reported; the one with the number 2650 if absent. */
+            vat_settlement_account?: components["schemas"]["Id"];
+            /** @description The account for the öre that are not declared; the one with the number 3740 if absent. */
+            vat_rounding_account?: components["schemas"]["Id"];
             etag: components["schemas"]["ETagValue"];
         };
         CompanyChange: {
@@ -1360,6 +1512,19 @@ export interface components {
             deferral?: "month" | "quarter";
             /** @description The `id` of a layout of the reports. */
             report_layout?: string;
+            /**
+             * @description How often VAT is reported; `year` is the fiscal year. Chosen without a start, it starts with the fiscal year that it is today.
+             * @enum {unknown}
+             */
+            vat_period?: "none" | "month" | "quarter" | "year";
+            /** @description The first day whose VAT is reported from these books, the first of a month. It is settled once a return has been made. */
+            vat_start?: components["schemas"]["Date"];
+            /** @description The taxable amount of a year is above 40 million kronor, which brings the due date forward. */
+            vat_above_40_million?: boolean;
+            /** @description Empty for the one with the number 2650. */
+            vat_settlement_account?: components["schemas"]["Id"] | "";
+            /** @description Empty for the one with the number 3740. */
+            vat_rounding_account?: components["schemas"]["Id"] | "";
         };
         Series: {
             code: components["schemas"]["SeriesCode"];
@@ -1398,6 +1563,10 @@ export interface components {
             /** @description A heading: no vouchers on it. */
             placeholder: boolean;
             hidden: boolean;
+            /** @description The box of the VAT return that the account belongs to. Absent if it belongs to none. */
+            vat_box?: components["schemas"]["VatBoxNumber"];
+            /** @description Codes for the income tax return (SRU) and the like: letters and digits, several with a space between. Absent if there are none. */
+            reporting_code?: string;
             etag: components["schemas"]["ETagValue"];
         };
         NewAccount: {
@@ -1410,6 +1579,10 @@ export interface components {
             description?: string;
             /** @default false */
             placeholder?: boolean;
+            /** @description The box of the VAT return that the account belongs to. */
+            vat_box?: components["schemas"]["VatBoxNumber"];
+            /** @description Codes for the income tax return (SRU) and the like: letters and digits, several with a space between. */
+            reporting_code?: string;
         };
         AccountChange: {
             number?: string;
@@ -1420,6 +1593,10 @@ export interface components {
             description?: string;
             placeholder?: boolean;
             hidden?: boolean;
+            /** @description The box of the VAT return that the account belongs to. Empty for none. */
+            vat_box?: components["schemas"]["VatBoxNumber"] | "";
+            /** @description Codes for the income tax return (SRU) and the like: letters and digits, several with a space between. Empty for none. */
+            reporting_code?: string;
         };
         ChartTemplate: {
             id: string;
@@ -1464,6 +1641,8 @@ export interface components {
             text?: string;
             /** @description The company's default series if absent. */
             series?: components["schemas"]["SeriesCode"];
+            /** @description The VAT period that the voucher belongs to, where that is not the one of its date: it puts right a period that has been reported. */
+            vat_period?: components["schemas"]["VatPeriodKey"];
             lines: components["schemas"]["NewVoucherLine"][];
         };
         Voucher: {
@@ -1493,6 +1672,10 @@ export interface components {
             signature?: string;
             /** @description Why the correction was made. */
             reason?: string;
+            /** @description The VAT period that the voucher belongs to, where it was said to be another than that of its date. */
+            vat_period?: components["schemas"]["VatPeriodKey"];
+            /** @description The VAT period whose VAT the voucher moves to the settlement account. */
+            vat_transfer?: components["schemas"]["VatPeriodKey"];
             /** @description The supporting documents, in the order they were put there. Absent if there are none. */
             documents?: components["schemas"]["VoucherDocument"][];
             etag: components["schemas"]["ETagValue"];
@@ -1629,6 +1812,8 @@ export interface components {
             reason: string;
             /** @default false */
             with_replacement?: boolean;
+            /** @description As in a new voucher; also for the replacement. */
+            vat_period?: components["schemas"]["VatPeriodKey"];
         };
         Correction: {
             correction: components["schemas"]["Voucher"];
@@ -1780,6 +1965,175 @@ export interface components {
             /** @description The balance report only: assets less equity and liabilities for each column; zero when the books balance. */
             difference?: components["schemas"]["Amount"][];
         };
+        /** @description The number of a box of the VAT return, e.g. `05` or `48`. */
+        VatBoxNumber: string;
+        /** @description The year and the last month of a VAT period, e.g. `202603`. */
+        VatPeriodKey: string;
+        /** @description Whole kronor. */
+        WholeAmount: string;
+        VatBox: {
+            number: components["schemas"]["VatBoxNumber"];
+            section: components["schemas"]["VatSection"];
+            title: string;
+            /** @description False for box 49, which is worked out. */
+            for_accounts: boolean;
+        };
+        /**
+         * @description The part of the form that a box is in.
+         * @enum {unknown}
+         */
+        VatSection: "sales" | "output" | "purchases" | "purchases-output" | "exempt" | "import" | "import-output" | "input" | "total";
+        VatBoxList: {
+            items: components["schemas"]["VatBox"][];
+        };
+        VatSuggestion: {
+            account: components["schemas"]["Id"];
+            number: string;
+            name: string;
+            /** @description The box that the account has. Absent if it has none. */
+            current?: components["schemas"]["VatBoxNumber"];
+            suggested: components["schemas"]["VatBoxNumber"];
+        };
+        VatLeftOut: {
+            /** @description Their numbers. */
+            accounts: string[];
+            why: string;
+        };
+        VatSuggestions: {
+            /** @description Where the suggestions come from. */
+            title: string;
+            items: components["schemas"]["VatSuggestion"][];
+            /** @description Accounts that get no suggestion, and why not, whether the company has them or not. */
+            left_out: components["schemas"]["VatLeftOut"][];
+            etag: components["schemas"]["ETagValue"];
+        };
+        VatSuggestionsAccepted: {
+            accounts: components["schemas"]["Id"][];
+            /** @description The `etag` of the suggestions. */
+            etag: string;
+        };
+        VatBoxesChanged: {
+            changed: number;
+        };
+        VatDeclared: {
+            number: components["schemas"]["VatBoxNumber"];
+            declared: components["schemas"]["WholeAmount"];
+        };
+        VatReturn: {
+            /** @description 1 for the first one of the period; a later one replaces those before it. */
+            number: number;
+            made_at: components["schemas"]["Time"];
+            made_by?: string;
+            /** @description As it is in the file. */
+            organisation_number: string;
+            /** @description The checksum of the file. */
+            sha256: string;
+            /** @description The voucher that moved the VAT. Absent if none did. */
+            voucher?: components["schemas"]["Id"];
+            /** @description What was declared. Boxes with nothing in them are absent, except 49. */
+            boxes: components["schemas"]["VatDeclared"][];
+        };
+        VatPeriod: {
+            key: components["schemas"]["VatPeriodKey"];
+            start: components["schemas"]["Date"];
+            end: components["schemas"]["Date"];
+            /** @description When the return is to be with Skatteverket and the tax paid. Absent for a year, where it depends on the form of the company. A date that is not a working day is not moved. */
+            due?: components["schemas"]["Date"];
+            /** @description Its last day has passed. */
+            ended: boolean;
+            /**
+             * @description `changed`: reported, but the books say something else since.
+             * @enum {unknown}
+             */
+            state: "open" | "reported" | "changed";
+            /** @description Box 49 as it is now, with the vouchers that are not posted. Negative for VAT to be refunded. */
+            to_pay: components["schemas"]["WholeAmount"];
+            /** @description The first one first. */
+            returns: components["schemas"]["VatReturn"][];
+        };
+        VatPeriodList: {
+            items: components["schemas"]["VatPeriod"][];
+        };
+        VatAccount: {
+            account: components["schemas"]["Id"];
+            number: string;
+            name: string;
+            amount: components["schemas"]["Amount"];
+        };
+        VatReportBox: {
+            number: components["schemas"]["VatBoxNumber"];
+            section: components["schemas"]["VatSection"];
+            title: string;
+            /** @description What the accounts come to, with the sign of the box. */
+            amount: components["schemas"]["Amount"];
+            /** @description What is declared; the öre are dropped. */
+            declared: components["schemas"]["WholeAmount"];
+            accounts: components["schemas"]["VatAccount"][];
+        };
+        VatRemark: {
+            /** @description The id of one of Skatteverket's checks, e.g. `FK001`, or `tax-without-box`, `sales-without-box`, `preliminary` or `earlier-not-reported`. */
+            code: string;
+            /** @description The period cannot be reported as it is. */
+            stops: boolean;
+            text: string;
+            /** @description The accounts that it is about, if it is about accounts; a positive amount is debit. */
+            accounts: components["schemas"]["VatAccount"][];
+            /** @description How many vouchers, or periods, it is about. */
+            count?: number;
+        };
+        VatVoucher: {
+            id: components["schemas"]["Id"];
+            /** @description E.g. `A 12`, once posted. */
+            voucher?: string;
+            date: components["schemas"]["Date"];
+            text: string;
+            posted: boolean;
+        };
+        VatHindrance: {
+            /** @description The code that reporting the period is refused with. */
+            code: string;
+            detail: string;
+        };
+        VatFiling: {
+            /** @description Why the period cannot be reported now, besides the remarks that stop it. */
+            hindrances: components["schemas"]["VatHindrance"][];
+            /** @description How many vouchers would be posted, without the one that is made. */
+            to_post: number;
+            /** @description The date of the voucher that would move the VAT. Absent if there is nothing to move. */
+            transfer_date?: components["schemas"]["Date"];
+            /** @description The lines of that voucher; a positive amount is debit. */
+            transfer: components["schemas"]["VatAccount"][];
+            etag: components["schemas"]["ETagValue"];
+        };
+        VatReport: {
+            period: components["schemas"]["VatPeriod"];
+            currency: string;
+            posted_only: boolean;
+            /** @description All of them, in the order of the file. */
+            boxes: components["schemas"]["VatReportBox"][];
+            remarks: components["schemas"]["VatRemark"][];
+            /** @description Vouchers that move VAT to the settlement account; they are not counted. */
+            transfers: components["schemas"]["VatVoucher"][];
+            /** @description Vouchers with another date that belong to the period; they are counted. */
+            moved: components["schemas"]["VatVoucher"][];
+            /** @description What reporting the period would do. Absent with `posted`. */
+            filing?: components["schemas"]["VatFiling"];
+        };
+        NewVatReturn: {
+            /** @description The `etag` of the `filing` in the report. */
+            plan_etag: string;
+            /**
+             * @description The VAT is moved by hand, so that no voucher is made.
+             * @default false
+             */
+            without_transfer?: boolean;
+        };
+        VatFiled: {
+            return: components["schemas"]["VatReturn"];
+            /** @description How many vouchers were posted. */
+            posted: number;
+            transfer?: components["schemas"]["Voucher"];
+        };
         LedgerLine: {
             voucher_id: components["schemas"]["Id"];
             /** @description E.g. `A 12`; absent for one that is not posted. */
@@ -1859,6 +2213,7 @@ export interface components {
         template: components["schemas"]["Id"];
         /** @description The key of a fiscal year. */
         year: string;
+        vatPeriod: components["schemas"]["VatPeriodKey"];
         /** @description `true` leaves out the vouchers that are not posted. Without it, and with `false`, everything that is entered counts. */
         postedOnly: boolean;
         /** @description `previous-year` adds columns for the same period a year earlier. */
@@ -3894,6 +4249,189 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReportLayoutList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listVatBoxes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The boxes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VatBoxList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listVatSuggestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The suggestions, and the accounts that there is none for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VatSuggestions"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    acceptVatSuggestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VatSuggestionsAccepted"];
+            };
+        };
+        responses: {
+            /** @description How many accounts were changed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VatBoxesChanged"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listVatPeriods: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The periods. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VatPeriodList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getVatReport: {
+        parameters: {
+            query?: {
+                /** @description `true` leaves out the vouchers that are not posted. Without it, and with `false`, everything that is entered counts. */
+                posted?: components["parameters"]["postedOnly"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                period: components["parameters"]["vatPeriod"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The report. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VatReport"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createVatReturn: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                period: components["parameters"]["vatPeriod"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewVatReturn"];
+            };
+        };
+        responses: {
+            /** @description The return, and what was done. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VatFiled"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getVatFile: {
+        parameters: {
+            query?: {
+                /** @description The number of a return of the period. */
+                return?: number;
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                period: components["parameters"]["vatPeriod"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file, in ISO 8859-1. */
+            200: {
+                headers: {
+                    "Content-Disposition": components["headers"]["Content-Disposition"];
+                    "Content-Security-Policy": components["headers"]["Content-Security-Policy"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": string;
                 };
             };
             default: components["responses"]["Problem"];
