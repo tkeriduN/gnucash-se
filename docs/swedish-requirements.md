@@ -583,7 +583,7 @@ The format is **Inline XBRL (iXBRL, XHTML)** with an instance document. Taxonomi
 
   Two variants: (a) a central "broker" that is run by a legal entity, for example an association or a limited company, and that has the agreement and the keys, with GnuCash as the client; (b) that the users themselves, with their own limited company or their own sole-trader business with F-skatt and VAT registration, sign an agreement of their own and register their own keys and redirect URI. The terms do not exclude (b) in words, but whether Skatteverket accepts it is **[EJ VERIFIERAT]**.
 - **Alternatives that work without an agreement today:**
-  - **VAT:** XML upload in the e-service (the format spec is missing, see D2)
+  - **VAT:** XML upload in the e-service (the format is described in D2)
   - **income tax return:** SRU file transfer
   - **annual report:** paper
   - Signing always takes place at the authority with the user's own e-ID, so GnuCash does not need to be a BankID relying party.
@@ -645,7 +645,7 @@ The format is **Inline XBRL (iXBRL, XHTML)** with an instance document. Taxonomi
 | **BAS SRU mapping** (BAS's work, latest INK2 table 2024) | Build the mapping ourselves from Skatteverket's public field name tables (the zip file for 2026P4). The user confirms the SRU code per account. |
 | **SIE approval and logotype** (members only) | Implement the whole spec and write "läser och skriver SIE typ 1–4 enligt 4C" (reads and writes SIE types 1–4 according to 4C) without the logotype. Validate against sietest.sie.se. Find out whether a project or an association can become a member [EJ VERIFIERAT]. |
 | **Skatteverket's APIs** (agreement, secret keys, registered software company, EU/EEA) | (1) A file instead: VAT XML in the e-service and SRU via Filöverföring. (2) An optional broker that a legal entity runs with an agreement. (3) Ask Skatteverket (icc@skatteverket.se) whether users can register their own keys. |
-| **The eSKD DTD unavailable** (404) | Request the current specification from Skatteverket. Test against the e-service. |
+| **The eSKD DTD unavailable** (404) | Not needed: Skatteverket's page describes the file, without a DOCTYPE (D2). Test against the e-service. |
 | **Bolagsverket's API** (legal entities only, review for months, IP allowlist, queue until 2027) | Filing on paper (which still appears to be permitted), or export of iXBRL to an approved third-party service, or a legal entity of our own that goes through the connection process. |
 | **Unknown authentication details at Bolagsverket** (client certificate?) | Read "Anslutningsanvisningar" 1.8 and "Tekniskt ramverk" 1.2 manually in a web browser (CAPTCHA). |
 | **Rättslig vägledning 3205** unread | Open manually. |

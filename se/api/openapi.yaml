@@ -2779,8 +2779,12 @@ components:
         reason: { type: string, minLength: 1, maxLength: 1000 }
         with_replacement: { type: boolean, default: false }
         vat_period:
-          $ref: "#/components/schemas/VatPeriodKey"
-          description: As in a new voucher; also for the replacement.
+          type: string
+          pattern: "^([0-9]{6})?$"
+          description: >
+            As in a new voucher; also for the replacement. Without it they
+            belong to the period that the voucher was said to belong to, if it
+            was. Empty for the one of their date.
 
     Correction:
       type: object

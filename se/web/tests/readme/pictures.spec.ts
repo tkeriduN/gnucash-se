@@ -184,6 +184,16 @@ test('the pictures of the README', async ({ browser }) => {
 		await table();
 		await picture(page, 'balance-report');
 
+		// VAT is reported by the quarter. The chart has come with the boxes.
+		await page.goto(`${at}/settings`);
+		await page.getByLabel('VAT is reported').selectOption('quarter');
+		await page.locator('#company-vat-start').fill('2026-01-01');
+		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect(page.getByText('There are changes that are not saved.')).toHaveCount(0);
+		await page.goto(`${at}/vat/202603`);
+		await expect(page.locator('[data-box="49"]')).toBeVisible();
+		await picture(page, 'vat-report');
+
 		await page.goto(`${at}/posting`);
 		await page.locator('#posting-date').fill('2026-04-30');
 		await page.locator('#posting-date').press('Enter');

@@ -38,12 +38,13 @@ interfaces still change, and it is not ready to keep a company's real books.
 
 | Built | Next, in this order |
 |---|---|
-| Fixed locks, voucher numbering, corrections, processing history and fiscal years in the engine | VAT: codes per account, VAT report, file for the Swedish Tax Agency (eSKD) |
-| A book host per company with API v1 (73 operations) and the command-line client `gcse` | SIE import, then PDF and e-mail |
+| Fixed locks, voucher numbering, corrections, processing history and fiscal years in the engine | SIE import |
+| A book host per company with API v1 (80 operations) and the command-line client `gcse` | PDF and e-mail |
 | The web client: registration, voucher list and search, general ledger, trial balance, journal, balance and result reports, posting, corrections, history, fiscal years, settings | Customer and supplier invoices |
 | The gateway: sign-in, sessions, API keys, roles per company, several companies, administration in the web client | SIE export, single sign-on, installers, bank import, tax forms (SRU), annual reports (iXBRL) |
 | Charts of accounts from BAS 2026 (limited companies, sole traders) and report layouts that follow the chart | |
 | Supporting documents: an inbox, and the document beside the voucher | |
+| VAT: a box in the VAT return per account, the report of a period, and the file for Skatteverket, the Swedish Tax Agency. The file has not been tried in Skatteverket's e-service yet | |
 
 The plan in full is in [`docs/roadmap.md`](docs/roadmap.md).
 
@@ -90,6 +91,12 @@ left out unless asked for.
 program. The result report is built the same way.
 
 ![The balance report for the first quarter](docs/images/balance-report.png)
+
+**VAT.** The VAT of a period, box by box as in the Swedish VAT return, with the accounts behind each amount.
+When the period is reported, the VAT is transferred to the settlement account, the period is posted, and
+there is a file to upload in Skatteverket's e-service. The program sends nothing by itself.
+
+![The VAT report for the first quarter with its boxes and accounts](docs/images/vat-report.png)
 
 **Posting.** Before anything is posted the program shows what will happen: which vouchers get which numbers.
 Posting locks the period.

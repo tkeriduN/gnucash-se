@@ -1187,7 +1187,8 @@ export const en: Messages = {
 		'company.deferral-unknown': 'There is no such deferral rule.',
 		'company.vat-period-unknown':
 			'VAT is reported by month, quarter or fiscal year, or not at all.',
-		'company.vat-start-invalid': 'VAT is reported from the first day of a month.',
+		'company.vat-start-invalid':
+			'VAT is reported from the first day of a month, in 1970 at the earliest.',
 		'company.vat-start-fixed': 'A VAT return has been made, so the first day cannot be changed.',
 		'company.vat-account-invalid':
 			'The account cannot be used here: it is a heading, is kept in another currency, belongs to a box of the VAT return itself, or is not a balance sheet account.',
@@ -1215,9 +1216,9 @@ export const en: Messages = {
 			'A voucher that belongs to the period but has another date is not posted. Post it first.',
 		'vat.posting-refused': 'The period cannot be posted.',
 		'vat.settlement-account-missing':
-			'There is no account to move the VAT to. Choose one in the settings or add account 2650.',
+			'There is no account that the VAT can be moved to. Choose one in the settings or add account 2650.',
 		'vat.rounding-account-missing':
-			'There is no account for the rounding. Choose one in the settings or add account 3740.',
+			'There is no account that the rounding can go to. Choose one in the settings or add account 3740.',
 		'vat.currency-not-sek': 'The company does not keep its books in Swedish kronor.',
 		'vat.organisation-number-missing':
 			'The organisation number is missing or does not have ten digits. Enter it in the settings.',
@@ -1262,6 +1263,8 @@ export const en: Messages = {
 		'voucher.unbalanced': 'Debit and credit are not equal.',
 		'voucher.too-few-lines': 'A voucher needs at least two lines.',
 		'voucher.zero-line': 'A line has no amount.',
+		'voucher.of-vat-return':
+			'The voucher moves the VAT of a period that has been reported. It is posted as it is and can be corrected after that.',
 		'voucher.vat-period-not-reported':
 			'VAT has not been reported for that period. The date of the voucher settles it.',
 		'voucher.heading-account': 'Nothing can be entered on a heading account.',

@@ -2042,7 +2042,7 @@ private:
 
     std::string vat_path (size_t place = 0) const
     {
-        return "/vat/periods/" + argument (place, "which VAT period");
+        return "/vat/periods/" + encoded (argument (place, "which VAT period"));
     }
 
     void show_vat_report (const json::value& report)
@@ -2098,7 +2098,7 @@ private:
         no_more (1);
         auto where {need ("output")};
         if (has ("return"))
-            path += "?return=" + option ("return");
+            path += "?return=" + encoded (option ("return"));
         return write_out (call ("GET", base () + path).body, where);
     }
 

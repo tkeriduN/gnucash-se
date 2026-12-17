@@ -152,6 +152,23 @@ Stop the service, replace the programs (`gcse-gateway`, `gcse-server`, the web c
 control database is brought to the new version at start; a gateway of an older version refuses to open a
 database of a newer one. Take a backup first.
 
+**Companies from before there was VAT in the program** open as they are, and nothing in their books is changed
+by it. Until somebody chooses how often VAT is reported, they have no VAT periods. The company's administrator
+then does two things in the web client (an accountant can do the first one):
+
+1. *Chart of accounts → VAT boxes*: look at the boxes that the account numbers suggest, and accept them.
+   Companies that are set up with a BAS chart from now on have them from the start.
+2. *Settings → VAT*: how often VAT is reported, and from which day it is reported here. Earlier periods were
+   reported elsewhere and are not shown.
+
+The same from the command line:
+
+```sh
+gcse vat suggest                       # what is suggested
+gcse vat suggest --accept --all
+gcse company set --vat-period quarter --vat-start 2026-01-01
+```
+
 ## 6. Logs
 
 The gateway and the book hosts write one line of JSON per event on standard error, that is to the journal
@@ -192,5 +209,7 @@ history.
 | `storage.locked` in the journal | Something else has the book open (an ordinary GnuCash that is inspecting it). The gateway only breaks locks that its own book hosts have left behind |
 | A supporting document cannot be opened, `document.file-*` | Its file is missing or is not what it was. *Processing history → Check the books* says which; put the file back from a backup, under the same name |
 | Supporting documents cannot be added, 413 | The file is larger than `[documents] max-size`, or than the proxy lets through (section 7) |
+| A VAT period cannot be reported | The page of the period says what stands in the way, and `gcse vat report PERIOD` does too. `vat.*` in the answer of the API is the same |
+| Skatteverket does not accept the VAT file | The program sends nothing to Skatteverket, so the message is in the e-service. What has been uploaded there is not a return until it is signed and can be taken away again. The file has not been tried in the e-service yet ([design 13](design/13-vat.md), section 7): report what it says |
 | A user cannot get in | Disabled, or too many failed attempts (wait, at most a quarter of an hour). New link: Users in the web client or `gcse-gateway user link NAME` |
 | No administrator can get in | `gcse-gateway user link NAME` on the server gives a new link; `user set NAME --administrator yes` gives the role |

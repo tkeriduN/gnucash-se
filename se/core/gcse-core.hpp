@@ -519,8 +519,10 @@ struct CorrectionRequest
     std::string date;
     std::string reason;
     bool with_replacement = false; ///< Also make a copy to put right.
-    /** As in NewVoucher, for the correcting voucher and the copy. */
-    std::string vat_period {};
+    /** As in NewVoucher, for the correcting voucher and the copy. Without
+     *  it they belong to the period that the voucher was said to belong to,
+     *  if it was; empty for the one of their date. */
+    std::optional<std::string> vat_period {};
 };
 
 struct Correction

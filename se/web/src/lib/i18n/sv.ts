@@ -1179,7 +1179,8 @@ export const sv = {
 		'company.deferral-unknown': 'Anståndsregeln finns inte.',
 		'company.vat-period-unknown':
 			'Momsen redovisas per månad, kvartal eller räkenskapsår, eller inte alls.',
-		'company.vat-start-invalid': 'Momsen redovisas från den första dagen i en månad.',
+		'company.vat-start-invalid':
+			'Momsen redovisas från den första dagen i en månad, tidigast 1970.',
 		'company.vat-start-fixed': 'En momsdeklaration har tagits fram, så startdagen kan inte ändras.',
 		'company.vat-account-invalid':
 			'Kontot går inte att använda här: det är en rubrik, förs i en annan valuta, hör själv till en momsruta eller är inget balanskonto.',
@@ -1207,9 +1208,9 @@ export const sv = {
 			'En verifikation som hör till perioden men har ett annat datum är inte bokförd. Bokför den först.',
 		'vat.posting-refused': 'Perioden kan inte bokföras.',
 		'vat.settlement-account-missing':
-			'Det finns inget konto att föra momsen till. Välj ett i inställningarna eller lägg upp konto 2650.',
+			'Det finns inget konto som momsen kan föras till. Välj ett i inställningarna eller lägg upp konto 2650.',
 		'vat.rounding-account-missing':
-			'Det finns inget konto för öresutjämning. Välj ett i inställningarna eller lägg upp konto 3740.',
+			'Det finns inget konto som öresutjämningen kan föras till. Välj ett i inställningarna eller lägg upp konto 3740.',
 		'vat.currency-not-sek': 'Företaget har inte svenska kronor som valuta.',
 		'vat.organisation-number-missing':
 			'Organisationsnumret saknas eller har inte tio siffror. Ange det i inställningarna.',
@@ -1255,6 +1256,8 @@ export const sv = {
 		'voucher.unbalanced': 'Debet och kredit är inte lika.',
 		'voucher.too-few-lines': 'En verifikation behöver minst två rader.',
 		'voucher.zero-line': 'En rad saknar belopp.',
+		'voucher.of-vat-return':
+			'Verifikationen för om momsen för en redovisad period. Den bokförs som den är och kan sedan rättas.',
 		'voucher.vat-period-not-reported':
 			'Momsen är inte redovisad för den perioden. Då gäller verifikationens datum.',
 		'voucher.heading-account': 'Det går inte att bokföra på ett rubrikkonto.',

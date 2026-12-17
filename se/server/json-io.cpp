@@ -908,7 +908,7 @@ read_correction_request (const std::string& body)
                 in.fail ("reason", "A correction says why it is made.");
             out.with_replacement =
                 in.optional_bool ("with_replacement").value_or (false);
-            out.vat_period = in.string ("vat_period", false, 6);
+            out.vat_period = in.optional_string ("vat_period", 6);
         });
 }
 
