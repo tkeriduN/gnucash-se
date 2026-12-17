@@ -151,6 +151,7 @@ What is being written is kept in the browser until it is saved.
 		bind:draft
 		{context}
 		series={books.series}
+		vatPeriods={books.vatPeriods}
 		onsaved={saved}
 	>
 		{#snippet actions()}

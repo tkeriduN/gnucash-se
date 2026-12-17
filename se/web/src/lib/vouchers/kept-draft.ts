@@ -19,6 +19,7 @@ export function keptDraft(key: string, books: Books): Draft | null {
 				? kept.series
 				: books.defaultSeries,
 			text: kept.text ?? '',
+			...(kept.vatPeriod ? { vatPeriod: kept.vatPeriod } : {}),
 			lines
 		};
 	} catch {

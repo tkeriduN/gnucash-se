@@ -11,6 +11,7 @@ stands on each account so far this fiscal year.
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import { tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { resolve } from '$app/paths';
 	import { api, idempotencyKey, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
 	import NativeSelect from '#lib/components/app/native-select.svelte';
@@ -149,6 +150,22 @@ stands on each account so far this fiscal year.
 		}
 	}
 
+	/* --- The boxes of the VAT return ----------------------------------- */
+
+	/* Those that an account can be given; read when the form is first
+	 * opened. Without them the box that an account has is still shown. */
+	let vatBoxes = $state<Schemas['VatBox'][]>([]);
+
+	async function readVatBoxes() {
+		if (vatBoxes.length > 0) return;
+		try {
+			const read = await unwrap(api.GET('/companies/{company}/vat/boxes', path));
+			vatBoxes = read.items.filter((box) => box.for_accounts);
+		} catch {
+			// The rest of the form can be used as it is.
+		}
+	}
+
 	/* --- Adding and changing ------------------------------------------ */
 
 	type Form = {
@@ -160,6 +177,8 @@ stands on each account so far this fiscal year.
 		description: string;
 		placeholder: boolean;
 		hidden: boolean;
+		vat_box: string;
+		reporting_code: string;
 	};
 	const empty: Form = {
 		number: '',
@@ -169,7 +188,9 @@ stands on each account so far this fiscal year.
 		parent: '',
 		description: '',
 		placeholder: false,
-		hidden: false
+		hidden: false,
+		vat_box: '',
+		reporting_code: ''
 	};
 
 	let formOpen = $state(false);
@@ -190,12 +211,15 @@ stands on each account so far this fiscal year.
 					parent: account.parent ?? '',
 					description: account.description ?? '',
 					placeholder: account.placeholder,
-					hidden: account.hidden
+					hidden: account.hidden,
+					vat_box: account.vat_box ?? '',
+					reporting_code: account.reporting_code ?? ''
 				}
 			: { ...empty };
 		errors = {};
 		formFailure = '';
 		formOpen = true;
+		void readVatBoxes();
 	}
 
 	/** An account cannot be placed under itself or under what is below it. */
@@ -241,6 +265,9 @@ stands on each account so far this fiscal year.
 				if (form.description !== (editing.description ?? '')) change.description = form.description;
 				if (form.placeholder !== editing.placeholder) change.placeholder = form.placeholder;
 				if (form.hidden !== editing.hidden) change.hidden = form.hidden;
+				if (form.vat_box !== (editing.vat_box ?? '')) change.vat_box = form.vat_box;
+				if (form.reporting_code.trim() !== (editing.reporting_code ?? ''))
+					change.reporting_code = form.reporting_code.trim();
 				if (Object.keys(change).length > 0)
 					await unwrap(
 						api.PATCH('/companies/{company}/accounts/{account}', {
@@ -262,6 +289,8 @@ stands on each account so far this fiscal year.
 				if (form.currency) account.currency = form.currency.toUpperCase();
 				if (form.parent) account.parent = form.parent;
 				if (form.description) account.description = form.description;
+				if (form.vat_box) account.vat_box = form.vat_box;
+				if (form.reporting_code.trim()) account.reporting_code = form.reporting_code.trim();
 				await unwrap(
 					api.POST('/companies/{company}/accounts', {
 						params: {
@@ -337,10 +366,20 @@ stands on each account so far this fiscal year.
 	<div class="flex flex-wrap items-center justify-between gap-2">
 		<h1 class="text-xl font-semibold">{a.title}</h1>
 		{#if mayWrite}
-			<Button onclick={() => openForm(null)}>
-				<PlusIcon aria-hidden="true" />
-				{a.add}
-			</Button>
+			<div class="flex flex-wrap gap-2">
+				{#if accounts.length > 0}
+					<Button
+						variant="outline"
+						href={resolve('/c/[company]/accounts/vat-boxes', { company: params.company })}
+					>
+						{a.reviewVatBoxes}
+					</Button>
+				{/if}
+				<Button onclick={() => openForm(null)}>
+					<PlusIcon aria-hidden="true" />
+					{a.add}
+				</Button>
+			</div>
 		{/if}
 	</div>
 
@@ -445,6 +484,8 @@ stands on each account so far this fiscal year.
 						<Table.Head scope="col">{a.name}</Table.Head>
 						<Table.Head scope="col" class="w-44">{a.type}</Table.Head>
 						<Table.Head scope="col" class="w-20">{a.currency}</Table.Head>
+						<Table.Head scope="col" class="w-24">{a.vatBox}</Table.Head>
+						<Table.Head scope="col" class="w-24">{a.reportingCodeShort}</Table.Head>
 						<Table.Head scope="col" class="amount w-40">{a.balance}</Table.Head>
 						{#if mayWrite}
 							<Table.Head scope="col" class="w-20">
@@ -466,6 +507,8 @@ stands on each account so far this fiscal year.
 							</Table.Cell>
 							<Table.Cell>{a.types[account.type]}</Table.Cell>
 							<Table.Cell>{account.currency}</Table.Cell>
+							<Table.Cell class="font-mono">{account.vat_box ?? ''}</Table.Cell>
+							<Table.Cell class="font-mono">{account.reporting_code ?? ''}</Table.Cell>
 							<Table.Cell class="amount">
 								{#if !account.placeholder}
 									{formatApi(balances[account.id] ?? '0', { language: i18n.language })}
@@ -502,7 +545,8 @@ stands on each account so far this fiscal year.
 </div>
 
 <Dialog.Root bind:open={formOpen}>
-	<Dialog.Content class="sm:max-w-lg">
+	<!-- Higher than a low screen: then it scrolls inside itself. -->
+	<Dialog.Content class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
 		<Dialog.Header>
 			<Dialog.Title>{editing ? a.editTitle(label(editing)) : a.addTitle}</Dialog.Title>
 			<Dialog.Description>{a.formDescription}</Dialog.Description>
@@ -604,6 +648,55 @@ stands on each account so far this fiscal year.
 				</NativeSelect>
 				{#if errors.parent}
 					<p id="account-parent-error" class="text-xs text-destructive">{errors.parent}</p>
+				{/if}
+			</div>
+			<div class="flex flex-col gap-1.5 sm:col-span-2">
+				<Label for="account-vat-box">{a.vatBox}</Label>
+				<NativeSelect
+					id="account-vat-box"
+					name="vat_box"
+					aria-invalid={errors.vat_box ? 'true' : undefined}
+					aria-describedby={errors.vat_box ? 'account-vat-box-error' : 'account-vat-box-help'}
+					bind:value={form.vat_box}
+				>
+					<option value="">{a.noVatBox}</option>
+					{#each vatBoxes as box (box.number)}
+						<option value={box.number}>{box.number} – {box.title}</option>
+					{/each}
+					{#if form.vat_box && !vatBoxes.some((box) => box.number === form.vat_box)}
+						<option value={form.vat_box}>{form.vat_box}</option>
+					{/if}
+				</NativeSelect>
+				{#if errors.vat_box}
+					<p id="account-vat-box-error" class="text-xs text-destructive">{errors.vat_box}</p>
+				{:else}
+					<p id="account-vat-box-help" class="text-xs text-muted-foreground">{a.vatBoxHelp}</p>
+				{/if}
+			</div>
+			<div class="flex flex-col gap-1.5 sm:col-span-2">
+				<Label for="account-reporting-code">{a.reportingCode}</Label>
+				<Input
+					id="account-reporting-code"
+					name="reporting_code"
+					class="font-mono"
+					autocomplete="off"
+					spellcheck="false"
+					maxlength={100}
+					aria-invalid={errors.reporting_code ? 'true' : undefined}
+					aria-describedby={errors.reporting_code
+						? 'account-reporting-code-error'
+						: 'account-reporting-code-help'}
+					bind:value={form.reporting_code}
+					oninput={() => (errors.reporting_code = '')}
+				/>
+				{#if errors.reporting_code}
+					<p id="account-reporting-code-error" class="text-xs text-destructive">
+						{errors.reporting_code}
+					</p>
+				{:else}
+					<p id="account-reporting-code-help" class="text-xs text-muted-foreground">
+						{a.reportingCodeHelp}
+					</p>
 				{/if}
 			</div>
 			<div class="flex flex-col gap-1.5 sm:col-span-2">

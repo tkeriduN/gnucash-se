@@ -29,6 +29,7 @@ export const sv = {
 		trialBalance: 'Saldobalans',
 		balanceReport: 'Balansrapport',
 		resultReport: 'Resultatrapport',
+		vat: 'Moms',
 		journal: 'Grundbok',
 		history: 'Behandlingshistorik',
 		fiscalYears: 'Räkenskapsår',
@@ -127,6 +128,14 @@ export const sv = {
 		hiddenHelp: 'Ett dolt konto visas inte när man väljer konto.',
 		numberHelp: 'Till exempel 1930.',
 		currencyHelp: 'Lämna tomt för företagets valuta. Kan inte ändras i efterhand.',
+		vatBox: 'Momsruta',
+		noVatBox: 'Ingen',
+		vatBoxHelp: 'Den ruta i momsdeklarationen som kontots belopp räknas till.',
+		reportingCode: 'Redovisningskod (SRU)',
+		reportingCodeShort: 'SRU',
+		reportingCodeHelp:
+			'Koder för inkomstdeklarationen, till exempel 7410. Flera skiljs åt med mellanslag.',
+		reviewVatBoxes: 'Momsrutor',
 		headingBadge: 'Rubrik',
 		hiddenBadge: 'Dolt',
 		edit: (account: string) => `Ändra ${account}`,
@@ -465,6 +474,139 @@ export const sv = {
 			shown: (count: number) => `${count} verifikationer visas`
 		}
 	},
+	vat: {
+		title: 'Moms',
+		intro:
+			'Momsen räknas fram ur kontonas momsrutor, period för period. När en period redovisas förs momsen om till ett avräkningskonto, perioden bokförs och beloppen sparas tillsammans med filen till Skatteverket.',
+		notChosenTitle: 'Momsperioden är inte vald',
+		notChosen:
+			'Välj i inställningarna hur ofta företaget redovisar moms och från vilken dag den redovisas här.',
+		notChosenAsk: 'En administratör väljer i inställningarna hur ofta företaget redovisar moms.',
+		noVatTitle: 'Företaget redovisar inte moms',
+		noVat: 'Det är valt i inställningarna.',
+		toSettings: 'Till inställningarna',
+		suggestionsWaiting: (count: number) =>
+			count === 1
+				? '1 konto har en annan momsruta än den som föreslås, eller ingen.'
+				: `${count} konton har en annan momsruta än den som föreslås, eller ingen.`,
+		seeSuggestions: 'Granska förslagen',
+		caption: 'Momsperioder, senaste först',
+		period: 'Period',
+		due: 'Ska vara inne',
+		dueWithTaxReturn: 'Följer inkomstdeklarationen',
+		dueHelp:
+			'Infaller dagen på en helgdag eller lördag gäller nästa vardag; det är inte inräknat. För helårsmoms beror dagen på företagsformen.',
+		state: 'Läge',
+		states: {
+			open: 'Inte redovisad',
+			reported: 'Redovisad',
+			changed: 'Ändrad efter redovisningen'
+		},
+		running: 'Pågår',
+		toPay: 'Att betala',
+		toPayHelp: 'Beloppen räknar med preliminära verifikationer. Minus är moms att få tillbaka.',
+		empty: 'Inga momsperioder än.',
+		backToList: 'Till momsperioderna',
+		reportTitle: (period: string) => `Moms ${period}`,
+		reportCaption: (period: string) => `Momsrapport för ${period}`,
+		days: 'Perioden',
+		box: 'Ruta',
+		item: 'Rad i deklarationen',
+		amount: 'Enligt bokföringen',
+		declared: 'Deklareras',
+		declaredHelp: 'hela kronor',
+		allBoxes: 'Visa tomma rutor',
+		sections: {
+			sales: 'Momspliktig försäljning eller uttag exklusive moms',
+			output: 'Utgående moms på försäljning eller uttag',
+			purchases: 'Momspliktiga inköp vid omvänd skattskyldighet',
+			'purchases-output': 'Utgående moms på inköpen',
+			exempt: 'Försäljning med mera som är undantagen från moms',
+			import: 'Beskattningsunderlag vid import',
+			'import-output': 'Utgående moms på import',
+			input: 'Ingående moms',
+			total: 'Moms att betala eller få tillbaka'
+		},
+		remarksTitle: 'Att se över',
+		stopsTitle: 'Hindrar redovisningen',
+		remarkCount: (count: number) => `Antal: ${count}.`,
+		transfersTitle: 'Omföringar som inte räknas med',
+		transfersHelp: 'De flyttar momsen till avräkningskontot och ändrar inte vad som deklareras.',
+		movedTitle: 'Verifikationer med annat datum',
+		movedHelp: 'De hör till den här perioden och räknas med.',
+		report: {
+			title: 'Redovisa perioden',
+			again: 'Redovisa perioden igen',
+			intro:
+				'Momsen förs om till avräkningskontot, allt till och med periodens sista dag bokförs och beloppen sparas. Ingenting skickas till Skatteverket.',
+			changed:
+				'Bokföringen säger något annat än det som är redovisat. En rättelsedeklaration ersätter den förra i sin helhet.',
+			notYet: (end: string) => `Perioden kan redovisas när den är slut, efter ${end}.`,
+			unchanged: 'Perioden är redovisad och bokföringen har inte ändrats sedan dess.',
+			hindered: 'Det här måste ordnas först:',
+			open: 'Redovisa …',
+			confirmTitle: (period: string) => `Redovisa momsen för ${period}?`,
+			confirmBody: 'Det går inte att ångra. Fel som hittas senare rättas med en ny deklaration.',
+			toPay: (amount: string) => `Att betala: ${amount} kr`,
+			toReceive: (amount: string) => `Att få tillbaka: ${amount} kr`,
+			nothing: 'Ingen moms att betala eller få tillbaka.',
+			posts: (count: number, end: string) =>
+				count === 0
+					? `Bokföringen låses till och med ${end}.`
+					: `${count === 1 ? '1 preliminär verifikation' : `${count} preliminära verifikationer`} bokförs, och bokföringen låses till och med ${end}.`,
+			transfer: (date: string) => `Omföringen av momsen, daterad ${date}`,
+			noTransfer: 'Det finns ingen moms att föra om.',
+			notFiled:
+				'Ingenting skickas till Skatteverket. Deklarationen är lämnad först när filen är uppladdad i e-tjänsten Momsdeklaration och underskriven där.',
+			confirm: 'Redovisa',
+			done: (period: string) => `Momsen för ${period} är redovisad i bokföringen`,
+			nextStep:
+				'Deklarationen är inte lämnad än. Hämta filen, ladda upp den i Skatteverkets e-tjänst Momsdeklaration och skriv under där.',
+			planChanged: 'Något har registrerats eller ändrats sedan rapporten visades. Här är den nya.'
+		},
+		returnsTitle: 'Redovisat',
+		returnsCaption: 'Momsdeklarationer för perioden',
+		returnsHelp:
+			'Programmet vet att en fil har tagits fram, inte att den är inlämnad. Deklarationen är lämnad när filen är uppladdad och underskriven hos Skatteverket.',
+		returnNumber: 'Nr',
+		madeAt: 'Redovisad',
+		madeBy: 'Av',
+		voucher: 'Omföring',
+		openTransfer: (number: number) => `Omföring för deklaration ${number}`,
+		file: 'Fil',
+		getFile: 'Hämta filen',
+		getFileOf: (number: number) => `Hämta filen till deklaration ${number}`,
+		replaced: 'ersatt',
+		draftFile: 'Hämta ett utkast till filen',
+		howToUpload: 'Så laddar du upp filen (skatteverket.se)',
+		next: 'Moms',
+		nextOpen: (period: string, due: string) => (due ? `${period}, ska vara inne ${due}` : period),
+		belongsTo: 'Hör till momsperiod',
+		belongsToDate: 'Den som datumet ligger i',
+		belongsToHelp:
+			'För det som hör till en period som redan är redovisad. Perioden visas sedan som ändrad och redovisas igen.',
+		movesVatOf: 'För om momsen för',
+		suggestions: {
+			title: 'Momsrutor för kontona',
+			intro: (source: string) =>
+				`Förslagen följer kontonumren i ${source}. Inget ändras förrän du har godkänt det. Se efter att kontona används så som deras namn säger.`,
+			caption: 'Konton där förslaget skiljer sig från vad kontot har',
+			choose: 'Välj',
+			chooseOne: (account: string) => `Välj ${account}`,
+			chooseAll: 'Välj alla',
+			current: 'Har nu',
+			none: 'ingen',
+			suggested: 'Förslag',
+			accept: (count: number) => (count === 1 ? 'Godkänn 1 förslag' : `Godkänn ${count} förslag`),
+			accepted: (count: number) =>
+				count === 1 ? '1 konto fick sin momsruta.' : `${count} konton fick sina momsrutor.`,
+			changed: 'Kontoplanen har ändrats under tiden. Här är förslagen som de är nu.',
+			nothing: 'Kontona har redan de momsrutor som föreslås.',
+			leftOutTitle: 'Konton utan förslag',
+			leftOutHelp: 'De har med moms eller försäljning att göra men får ingen ruta av sig själva.',
+			backToAccounts: 'Till kontoplanen'
+		}
+	},
 	settings: {
 		title: 'Inställningar',
 		detailsTitle: 'Företagets uppgifter',
@@ -480,6 +622,23 @@ export const sv = {
 		layoutDefault: 'Förvald (efter kontotyp)',
 		layoutHelp:
 			'Uppställningen bestämmer rubrikerna i balansrapporten och resultatrapporten. Den hör till kontoplanen.',
+		vatTitle: 'Moms',
+		vatPeriod: 'Momsen redovisas',
+		vatPeriods: {
+			none: 'Inte alls',
+			month: 'Varje månad',
+			quarter: 'Varje kvartal',
+			year: 'En gång per räkenskapsår'
+		},
+		vatNotChosen: 'Inte valt',
+		vatStart: 'Från och med',
+		vatStartHelp:
+			'Den första dagen i en månad. Det som är daterat tidigare är redovisat på annat håll. Lämna tomt för det räkenskapsår som pågår.',
+		vatAbove40Million: 'Beskattningsunderlaget är över 40 miljoner kronor per år',
+		vatAbove40MillionHelp: 'Då ska deklarationen vara inne tidigare.',
+		vatSettlementAccount: 'Avräkningskonto för moms',
+		vatRoundingAccount: 'Konto för öresutjämning',
+		vatAccountDefault: (number: string) => `Lämna tomt för konto ${number}.`,
 		saved: 'Inställningarna är sparade.',
 		unsaved: 'Det finns ändringar som inte är sparade.',
 		reset: 'Återställ',

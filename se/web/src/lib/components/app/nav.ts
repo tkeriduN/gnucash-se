@@ -13,6 +13,7 @@ import LandmarkIcon from '@lucide/svelte/icons/landmark';
 import LayoutDashboardIcon from '@lucide/svelte/icons/layout-dashboard';
 import ListTreeIcon from '@lucide/svelte/icons/list-tree';
 import LockIcon from '@lucide/svelte/icons/lock';
+import ReceiptTextIcon from '@lucide/svelte/icons/receipt-text';
 import ScaleIcon from '@lucide/svelte/icons/scale';
 import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 import SettingsIcon from '@lucide/svelte/icons/settings';
@@ -116,6 +117,14 @@ export function destinations(company: string): Destination[] {
 			label: (t) => t.nav.resultReport,
 			href: resolve('/c/[company]/reports/result', { company }),
 			icon: ChartColumnIcon,
+			permission: 'reports.read'
+		},
+		{
+			id: 'vat',
+			group: 'reports',
+			label: (t) => t.nav.vat,
+			href: resolve('/c/[company]/vat', { company }),
+			icon: ReceiptTextIcon,
 			permission: 'reports.read'
 		},
 		{

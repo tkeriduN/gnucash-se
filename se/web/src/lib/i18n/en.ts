@@ -28,6 +28,7 @@ export const en: Messages = {
 		trialBalance: 'Trial balance',
 		balanceReport: 'Balance report',
 		resultReport: 'Result report',
+		vat: 'VAT',
 		journal: 'Journal',
 		history: 'Processing history',
 		fiscalYears: 'Fiscal years',
@@ -127,6 +128,14 @@ export const en: Messages = {
 		hiddenHelp: 'A hidden account is not offered when an account is chosen.',
 		numberHelp: 'For example 1930.',
 		currencyHelp: "Leave empty for the company's currency. Cannot be changed afterwards.",
+		vatBox: 'VAT box',
+		noVatBox: 'None',
+		vatBoxHelp: 'The box of the VAT return that the amounts of the account are counted in.',
+		reportingCode: 'Reporting code (SRU)',
+		reportingCodeShort: 'SRU',
+		reportingCodeHelp:
+			'Codes for the income tax return, e.g. 7410. Several are separated by spaces.',
+		reviewVatBoxes: 'VAT boxes',
 		headingBadge: 'Heading',
 		hiddenBadge: 'Hidden',
 		edit: (account: string) => `Change ${account}`,
@@ -468,6 +477,144 @@ export const en: Messages = {
 			shown: (count: number) => `${count} vouchers are shown`
 		}
 	},
+	vat: {
+		title: 'VAT',
+		intro:
+			'The VAT is worked out from the VAT boxes of the accounts, period by period. When a period is reported the VAT is moved to a settlement account, the period is posted, and the amounts are kept together with the file for the Swedish Tax Agency.',
+		notChosenTitle: 'The VAT period is not chosen',
+		notChosen:
+			'Choose in the settings how often the company reports VAT and from which day it is reported here.',
+		notChosenAsk: 'An administrator chooses in the settings how often the company reports VAT.',
+		noVatTitle: 'The company does not report VAT',
+		noVat: 'That is chosen in the settings.',
+		toSettings: 'To the settings',
+		suggestionsWaiting: (count: number) =>
+			count === 1
+				? '1 account has another VAT box than the one suggested, or none.'
+				: `${count} accounts have another VAT box than the one suggested, or none.`,
+		seeSuggestions: 'Look at the suggestions',
+		caption: 'VAT periods, the latest first',
+		period: 'Period',
+		due: 'Due',
+		dueWithTaxReturn: 'Goes with the income tax return',
+		dueHelp:
+			'If the day is a holiday or a Saturday, the next working day applies; that is not taken into account. For yearly VAT the day depends on the form of the company.',
+		state: 'Status',
+		states: {
+			open: 'Not reported',
+			reported: 'Reported',
+			changed: 'Changed since it was reported'
+		},
+		running: 'Running',
+		toPay: 'To pay',
+		toPayHelp: 'The amounts count preliminary vouchers. Minus is VAT to be refunded.',
+		empty: 'No VAT periods yet.',
+		backToList: 'To the VAT periods',
+		reportTitle: (period: string) => `VAT ${period}`,
+		reportCaption: (period: string) => `VAT report for ${period}`,
+		days: 'The period',
+		box: 'Box',
+		item: 'Line of the return',
+		amount: 'In the books',
+		declared: 'Declared',
+		declaredHelp: 'whole kronor',
+		allBoxes: 'Show empty boxes',
+		sections: {
+			sales: 'Taxable sales or withdrawals, VAT excluded',
+			output: 'Output VAT on sales or withdrawals',
+			purchases: 'Taxable purchases with reverse charge',
+			'purchases-output': 'Output VAT on the purchases',
+			exempt: 'Sales and the like that are exempt from VAT',
+			import: 'Taxable amount of imports',
+			'import-output': 'Output VAT on imports',
+			input: 'Input VAT',
+			total: 'VAT to pay or be refunded'
+		},
+		remarksTitle: 'To look over',
+		stopsTitle: 'Keeps the period from being reported',
+		remarkCount: (count: number) => `Number: ${count}.`,
+		transfersTitle: 'Transfers that are not counted',
+		transfersHelp:
+			'They move the VAT to the settlement account and do not change what is declared.',
+		movedTitle: 'Vouchers with another date',
+		movedHelp: 'They belong to this period and are counted.',
+		report: {
+			title: 'Report the period',
+			again: 'Report the period again',
+			intro:
+				'The VAT is moved to the settlement account, everything through the last day of the period is posted, and the amounts are kept. Nothing is sent to the Swedish Tax Agency.',
+			changed:
+				'The books say something else than what was reported. A correcting return replaces the last one as a whole.',
+			notYet: (end: string) => `The period can be reported when it has ended, after ${end}.`,
+			unchanged: 'The period has been reported, and the books have not changed since.',
+			hindered: 'This has to be settled first:',
+			open: 'Report …',
+			confirmTitle: (period: string) => `Report the VAT for ${period}?`,
+			confirmBody:
+				'It cannot be undone. What is found to be wrong later is put right with a new return.',
+			toPay: (amount: string) => `To pay: ${amount} kr`,
+			toReceive: (amount: string) => `To be refunded: ${amount} kr`,
+			nothing: 'No VAT to pay or be refunded.',
+			posts: (count: number, end: string) =>
+				count === 0
+					? `The books are locked through ${end}.`
+					: `${count === 1 ? '1 preliminary voucher is' : `${count} preliminary vouchers are`} posted, and the books are locked through ${end}.`,
+			transfer: (date: string) => `The transfer of the VAT, dated ${date}`,
+			noTransfer: 'There is no VAT to move.',
+			notFiled:
+				'Nothing is sent to the Swedish Tax Agency. The return is filed only when the file has been uploaded in the e-service Momsdeklaration and signed there.',
+			confirm: 'Report',
+			done: (period: string) => `The VAT for ${period} is reported in the books`,
+			nextStep:
+				'The return is not filed yet. Get the file, upload it in the e-service Momsdeklaration of the Swedish Tax Agency, and sign it there.',
+			planChanged:
+				'Something has been entered or changed since the report was shown. Here is the new one.'
+		},
+		returnsTitle: 'Reported',
+		returnsCaption: 'VAT returns for the period',
+		returnsHelp:
+			'The program knows that a file was made, not that it was filed. The return is filed when the file has been uploaded and signed at the Swedish Tax Agency.',
+		returnNumber: 'No.',
+		madeAt: 'Reported',
+		madeBy: 'By',
+		voucher: 'Transfer',
+		openTransfer: (number: number) => `Transfer for return ${number}`,
+		file: 'File',
+		getFile: 'Get the file',
+		getFileOf: (number: number) => `Get the file of return ${number}`,
+		replaced: 'replaced',
+		draftFile: 'Get a draft of the file',
+		howToUpload: 'How to upload the file (skatteverket.se, in Swedish)',
+		next: 'VAT',
+		nextOpen: (period: string, due: string) => (due ? `${period}, due ${due}` : period),
+		belongsTo: 'Belongs to the VAT period',
+		belongsToDate: 'The one that the date is in',
+		belongsToHelp:
+			'For what belongs to a period that has been reported already. The period is then shown as changed and is reported again.',
+		movesVatOf: 'Moves the VAT for',
+		suggestions: {
+			title: 'VAT boxes of the accounts',
+			intro: (source: string) =>
+				`The suggestions go by the account numbers of ${source}. Nothing is changed until you accept it. See that the accounts are used as their names say.`,
+			caption: 'Accounts where the suggestion differs from what the account has',
+			choose: 'Choose',
+			chooseOne: (account: string) => `Choose ${account}`,
+			chooseAll: 'Choose all',
+			current: 'Has now',
+			none: 'none',
+			suggested: 'Suggested',
+			accept: (count: number) =>
+				count === 1 ? 'Accept 1 suggestion' : `Accept ${count} suggestions`,
+			accepted: (count: number) =>
+				count === 1 ? '1 account got its VAT box.' : `${count} accounts got their VAT boxes.`,
+			changed:
+				'The chart of accounts has changed meanwhile. Here are the suggestions as they are now.',
+			nothing: 'The accounts already have the VAT boxes that are suggested.',
+			leftOutTitle: 'Accounts without a suggestion',
+			leftOutHelp: 'They have to do with VAT or sales but get no box by themselves.',
+			backToAccounts: 'To the chart of accounts'
+		}
+	},
 	settings: {
 		title: 'Settings',
 		detailsTitle: 'The company',
@@ -483,6 +630,23 @@ export const en: Messages = {
 		layoutDefault: 'The default (by account type)',
 		layoutHelp:
 			'The layout gives the headings of the balance report and the result report. It belongs to the chart of accounts.',
+		vatTitle: 'VAT',
+		vatPeriod: 'VAT is reported',
+		vatPeriods: {
+			none: 'Not at all',
+			month: 'Every month',
+			quarter: 'Every quarter',
+			year: 'Once a fiscal year'
+		},
+		vatNotChosen: 'Not chosen',
+		vatStart: 'From',
+		vatStartHelp:
+			'The first day of a month. What is dated earlier is reported elsewhere. Leave it empty for the fiscal year that is running.',
+		vatAbove40Million: 'The taxable amount is above 40 million kronor a year',
+		vatAbove40MillionHelp: 'The return is then due earlier.',
+		vatSettlementAccount: 'Settlement account for VAT',
+		vatRoundingAccount: 'Account for rounding',
+		vatAccountDefault: (number: string) => `Leave it empty for account ${number}.`,
 		saved: 'The settings are saved.',
 		unsaved: 'There are changes that are not saved.',
 		reset: 'Reset',
