@@ -122,7 +122,7 @@ struct GncSeEvent
     std::string type;      ///< "start", "lock", "correction", "settings",
                            ///< "fiscal-year", "account", "tax-table",
                            ///< "program", "check", "document",
-                           ///< "document-removed" or "document-link".
+                           ///< "document-removed", "document-link" or "vat".
     std::string signature; ///< Who did it, where that was asked for.
     std::string text;      ///< What happened, in the language of the user.
 };
@@ -215,6 +215,8 @@ enum class GncSeIssueType
     DOCUMENT_FILE_MISSING, ///< The file of a document is not there. Found by
                            ///< the one who keeps the files, not here.
     DOCUMENT_FILE_CHANGED, ///< It is not what it was. Likewise.
+    VAT_RETURN_CHANGED,    ///< A VAT return that was made is not what the
+                           ///< processing history says, or is gone.
 };
 
 /** Something gnc_se_verify() found. */
@@ -222,10 +224,11 @@ struct GncSeIssue
 {
     GncSeIssueType type;
     std::string series;  ///< Empty when the issue is not about a series.
-    std::string period;  ///< The period within the series, e.g. "2026".
+    std::string period;  ///< The period within the series, e.g. "2026". For
+                         ///< VAT_RETURN_CHANGED: the period of the return.
     int64_t number;      ///< The (first) number concerned, or 0. For
                          ///< HISTORY_CHANGED: the number of the entry; for
-                         ///< a document: its number.
+                         ///< a document or a VAT return: its number.
     int64_t count;       ///< For GAP and DOCUMENT_MISSING: how many are
                          ///< missing.
     GncGUID guid;        ///< The transaction concerned, or the null GUID.
@@ -547,6 +550,37 @@ std::string gnc_se_book_set_template (QofBook* book, const std::string& id,
 
 /** @return false if the book has no such template. */
 bool gnc_se_book_remove_template (QofBook* book, const std::string& id);
+/** @} */
+
+/** @name VAT returns that have been made
+ *
+ * The engine keeps them for whoever uses the book and does not read them:
+ * @a body is the program's own text. Each is one slot of the book, which is
+ * never changed or removed. That it was made is recorded in the processing
+ * history as an entry of type "vat", whose text ends with the SHA-256 of
+ * the file for Skatteverket; gnc_se_verify() holds the two against each
+ * other.
+ @{ */
+struct GncSeVatReturn
+{
+    std::string period;  ///< The year and the last month: "202603".
+    int number;          ///< 1 for the first one of the period, then 2, ...
+    std::string sha256;  ///< Of the file: 64 hexadecimal digits.
+    std::string body;
+};
+
+constexpr size_t GNC_SE_VAT_RETURN_MOST_BYTES = 3500;
+
+/** By period, and those of a period in the order they were made. */
+std::vector<GncSeVatReturn> gnc_se_book_get_vat_returns (const QofBook* book);
+
+/** Keep one more for @a period. @a text is what the history says of it.
+ *  @return its number, or 0 if the period or the checksum is not one, or if
+ *  @a body is too large or holds a control character. */
+int gnc_se_book_add_vat_return (QofBook* book, const std::string& period,
+                                const std::string& sha256,
+                                const std::string& body,
+                                const std::string& text);
 /** @} */
 
 /** The transaction's place in the order of entry: a running number from

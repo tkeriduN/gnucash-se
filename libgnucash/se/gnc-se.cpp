@@ -27,6 +27,7 @@
 #include <map>
 #include <set>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 #include "gnc-se.hpp"
@@ -964,6 +965,92 @@ set_vat_slot (Transaction* trans, const char* key, const std::string& period)
     qof_instance_set_dirty (inst (trans));
     xaccTransCommitEdit (trans);
     return get_string (inst (trans), {SE, key}) == period;
+}
+
+/* --- Returns that have been made --- */
+
+static const char* const VAT_RETURN {"vat-return"};
+static const char* const EVENT_VAT {"vat"};
+static constexpr size_t SHA256_LENGTH {64};
+
+static bool
+is_sha256 (const std::string& text)
+{
+    return text.size () == SHA256_LENGTH &&
+        std::all_of (text.begin (), text.end (),
+                     [] (unsigned char c)
+                     { return g_ascii_isxdigit (c) && !g_ascii_isupper (c); });
+}
+
+std::vector<GncSeVatReturn>
+gnc_se_book_get_vat_returns (const QofBook* book)
+{
+    std::vector<GncSeVatReturn> result;
+    g_return_val_if_fail (book, result);
+    /* The key is the period, a hyphen and the number; the slot holds the
+     * checksum, a colon and the body. */
+    for (const auto& key : child_keys (inst (book), {SE, VAT_RETURN}))
+    {
+        auto stored {get_string (inst (book), {SE, VAT_RETURN, key})};
+        if (key.size () < 8 || key.size () > 12 || key[6] != '-' ||
+            !is_vat_period (key.substr (0, 6)) ||
+            !std::all_of (key.begin () + 7, key.end (),
+                          [] (char c) { return c >= '0' && c <= '9'; }) ||
+            stored.size () <= SHA256_LENGTH || stored[SHA256_LENGTH] != ':')
+            continue;
+        result.push_back ({key.substr (0, 6), std::stoi (key.substr (7)),
+                           stored.substr (0, SHA256_LENGTH),
+                           stored.substr (SHA256_LENGTH + 1)});
+    }
+    std::sort (result.begin (), result.end (),
+               [] (const GncSeVatReturn& a, const GncSeVatReturn& b)
+               {
+                   return std::tie (a.period, a.number) <
+                       std::tie (b.period, b.number);
+               });
+    return result;
+}
+
+int
+gnc_se_book_add_vat_return (QofBook* book, const std::string& period,
+                            const std::string& sha256, const std::string& body,
+                            const std::string& text)
+{
+    g_return_val_if_fail (book, 0);
+    if (!is_vat_period (period) || !is_sha256 (sha256) ||
+        has_control_character (body) ||
+        body.size () > GNC_SE_VAT_RETURN_MOST_BYTES)
+        return 0;
+    int number {1};
+    for (const auto& made : gnc_se_book_get_vat_returns (book))
+        if (made.period == period)
+            number = made.number + 1;
+    BookEdit edit {book};
+    set_string (inst (book), {SE, VAT_RETURN,
+                              period + "-" + std::to_string (number)},
+                sha256 + ":" + body);
+    qof_instance_set_dirty (inst (book));
+    mark_book (book);
+    history_append (book, EVENT_VAT, "", text + " " + sha256);
+    return number;
+}
+
+/* The returns that there are against those that the history knows of. */
+static void
+verify_vat_returns (QofBook* book, std::vector<GncSeIssue>& issues)
+{
+    std::map<std::string, int> expected;
+    for (const auto& event : gnc_se_book_get_history (book))
+        if (event.type == EVENT_VAT && event.text.size () >= SHA256_LENGTH)
+            ++expected[event.text.substr (event.text.size () - SHA256_LENGTH)];
+    for (const auto& made : gnc_se_book_get_vat_returns (book))
+        if (--expected[made.sha256] < 0)
+            issues.push_back ({GncSeIssueType::VAT_RETURN_CHANGED, "",
+                               made.period, made.number, 0, *guid_null ()});
+    for (const auto& [sha256, missing] : expected)
+        if (missing > 0)
+            issues.push_back ({GncSeIssueType::VAT_RETURN_CHANGED, "", "", 0,
+                               missing, *guid_null ()});
 }
 
 bool
@@ -3030,6 +3117,7 @@ issue_code (GncSeIssueType type)
     case GncSeIssueType::DOCUMENT_LINK_BROKEN: return "document-link-broken";
     case GncSeIssueType::DOCUMENT_FILE_MISSING: return "document-file-missing";
     case GncSeIssueType::DOCUMENT_FILE_CHANGED: return "document-file-changed";
+    case GncSeIssueType::VAT_RETURN_CHANGED: return "vat-return-changed";
     }
     return "unknown";
 }
@@ -3050,6 +3138,8 @@ gnc_se_history_record_issues (QofBook* book,
         list += issue_code (found.type);
         if (!found.series.empty ())
             list += " " + found.series + " " + found.period;
+        else if (!found.period.empty ())
+            list += " " + found.period;
         if (found.number > 0)
             list += " " + std::to_string (found.number);
         if (!guid_equal (&found.guid, guid_null ()))
@@ -3323,6 +3413,7 @@ gnc_se_verify (QofBook* book)
         get_string (inst (book), {SE, HISTORY, "head"}) != previous_hash)
         issues.push_back (issue (GncSeIssueType::HISTORY_CHANGED, {},
                                  next_event - 1, 0, nullptr));
+    verify_vat_returns (book, issues);
     gnc_se_documents_verify (book, issues);
     return issues;
 }
