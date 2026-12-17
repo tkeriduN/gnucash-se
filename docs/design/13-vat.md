@@ -1,0 +1,132 @@
+# Design 13 – VAT (step 8)
+
+Status: plan approved 2026-12-17 (step 8 in [the roadmap](../roadmap.md)); built branch by branch. What has
+been built is under "As built" in each section, and where that differs from the plan above it, "As built" is
+what holds. Builds on [design 01](01-locks-and-numbering.md) (locks), [design 02](02-corrections.md)
+(corrections), [design 07](07-command-layer.md) (registers) and
+[design 10](10-reports-and-closing.md) (reports, data that belongs to the chart of accounts).
+
+## 1. What the step builds
+
+Which box of the VAT return (momsruta) and which reporting codes an account belongs to; the VAT report for a
+period; reporting the period, which posts it and moves the VAT to the settlement account; and the file that is
+uploaded in Skatteverket's e-service (eSKD). The rules are in [the requirements](../swedish-requirements.md),
+section D.
+
+Isak's decisions 2026-12-17:
+
+- **Reporting a period posts it**: everything through its last day is locked in the same step.
+- **The transfer** to the settlement account (2650) is shown beforehand and made by itself in the same step.
+- **Reporting codes** (SRU codes) are kept, shown and changed. Filling them in for the user comes with step 19.
+
+Not in the step: Skatteverket's API (it needs an agreement), the EC sales list (periodisk sammanställning),
+the One Stop Shop, PDF. Nothing is sent to Skatteverket by the program.
+
+## 2. Boxes and codes of an account
+
+| What | Where |
+|---|---|
+| The boxes: number, element in the file, section of the form, sign, titles | `se/core/vat.cpp`. The rules of section 5 speak of them by number, so they are code and not data |
+| The box of an account, the slot `se-vat-box` | the account. At most one; box 49 is worked out and belongs to no account |
+| The reporting codes, the slot `se-reporting-code` | the account. Letters and digits, several with a space between, as a SIE file may have several `#SRU` for an account |
+| Which box an account of BAS 2026 belongs to by its number | `se/data/vat/bas-2026.json`, data that belongs to the chart, named by `se/data/charts.json` |
+
+- **The box decides**, never the name of the account or a rate. When the rate of a kind of goods changes, as
+  for food from April 2026 through 2027, other accounts are used and nothing here has to change.
+- A change is recorded in the processing history as a change of the account. An account without codes is
+  written there as it was before there were any, so that an older book gets no entries by being opened.
+- **A new company** gets the boxes with its chart of accounts, in the same entry in the history.
+- **A company that has a chart already** is given suggestions: the accounts whose box differs from that of
+  their number. Nothing is set until someone has looked at them and chosen which to accept.
+- There is no official table from BAS account to box. The suggestions are worked out from the names of the
+  accounts and Skatteverket's description of the boxes. Where that does not settle it the account gets no
+  box, and the file says why (`left_out`): deferred VAT, the settlement account, OSS, freight that follows
+  what was sold, purchases that are exempt.
+- Box 07 is sales less what the goods cost (3211 and 4211). Accounts for a negative margin are left out, since
+  a negative margin is reported as 0.
+
+### 2.1 As built (`feat/account-codes`)
+
+- `gnc_se_account_get/set_vat_box()` and `gnc_se_account_get/set_reporting_code()` in the SE module;
+  `Account`, `NewAccount` and `AccountChange` have `vat_box` and `reporting_code`;
+  `Company::vat_box_suggestions()` and `accept_vat_boxes()`, the latter one entry in the history that lists the
+  accounts; `ChartSource::vat`; `Catalog::vat_for_chart()`.
+- `test-gcse-vat-data` holds the data against the three charts: each account whose name speaks of VAT has a
+  box or a reason, the rate in the name agrees with the box, and each account that is named exists.
+
+## 3. Periods
+
+The company chooses month, quarter, year (its fiscal year) or none, and the date from which VAT is reported
+here. Both are settings, and so is whether the taxable amount is above 40 million, which changes the due date
+for months. A period is known by its last day; Skatteverket writes it YYYYMM, the last month.
+
+The due date is shown for months and quarters, as in the requirements, section D3. For a full year it depends
+on the form of the company and on trade with other EU countries, and the page says so instead of giving a date.
+A due date on a Saturday, a Sunday or a holiday is not moved to the next weekday; the date shown is then early
+and never late.
+
+## 4. The report
+
+For each box: what its accounts come to in the period, with the sign of the box, and the accounts under it. The
+amount to declare is whole kronor with the öre dropped, also for a negative amount. For tax that follows from
+SFF ch. 22 § 1 ("så att öretal faller bort"); for taxable amounts no rule has been found, and they are treated
+the same. Box 49 is worked out from the amounts to declare: 10–12, 30–32 and 60–62 less 48.
+
+**What is left out:**
+
+- **Transfers.** A voucher that moves VAT to the settlement account would take the period's VAT back to
+  nothing. Those the program makes are marked. One made by hand, or imported, is known by its lines: all of
+  them are on accounts with a box for VAT (10–12, 30–32, 48, 60–62), on the settlement accounts (the chosen
+  one, 2650, 1650) or on the one for rounding (the chosen one, 3740), with at least one of each of the first
+  two. They are listed under the report.
+- **Vouchers that belong to another VAT period** (section 6.2) are counted there and not by their date.
+
+The report takes its sums from the registers of design 07 section 9, where these two are kinds of their own
+beside "posted" and "carries the year's result".
+
+## 5. Checks
+
+Skatteverket checks a return in two ways (service description of the VAT return API, section 4.1.1.5). The
+formal checks stop it from being signed, and here they stop the period from being reported: FK001–FK006 (an
+amount in one section of the form needs one in the other) and FK009 (box 49 agrees). The reasonableness
+checks are warnings: RK002–RK009 and RK011.
+
+Warnings of our own: amounts on accounts for VAT that have no box, sales on accounts that have none,
+preliminary vouchers in the period, and an earlier period that has not been reported.
+
+## 6. Reporting
+
+### 6.1 A period for the first time
+
+One command, all or nothing, made from a plan that was looked at: the plan's etag is sent along, and if
+anything has changed since, the command is refused.
+
+1. The transfer is made with the last day of the period: each VAT account is emptied, box 49 goes to the
+   settlement account and the öre to the account for rounding. If that day is already locked, it is dated the
+   first open day. What a transfer made by hand in the period has moved already is not moved again, and the
+   transfer can be left out altogether.
+2. Everything through the last day is locked (design 01).
+3. The amounts are saved with who, when and the SHA-256 of the file, in one slot per return
+   (`se-vat-return:…`) and in the processing history. The file is made again from what was saved, the same
+   byte for byte.
+
+A period that has not ended is not reported. One without any VAT can be: the file then says 0.
+
+The program knows that a file was made, not that it was signed. The page says that the return is filed only
+when it has been uploaded and signed at Skatteverket.
+
+### 6.2 What is found afterwards
+
+The period is locked, so what puts it right has a later date. Skatteverket wants it in the period it belongs
+to. A voucher can therefore say that it **belongs to a VAT period** that has been reported (`se-vat-period`).
+It is set while the voucher is preliminary and cannot be changed after that. The report of that period then
+differs from what was reported, which is shown, and a **correcting return** is made: a whole new file, and a
+transfer of the difference. The vouchers it takes in are to be posted first. Earlier returns are kept.
+
+## 7. The file
+
+From Skatteverket's page on the file: ISO 8859-1, `<eSKDUpload Version="6.0">`, no DOCTYPE, `OrgNr` with a
+hyphen, `Period` as YYYYMM, whole kronor with a minus sign directly before a negative amount, empty boxes left
+out, `MomsBetala` always there. The elements are in the order of the page's table. The page's own examples are
+not all in that order, so it seems not to matter, but **only an upload in the e-service can tell**; that is yet
+to be done.
