@@ -23,6 +23,8 @@
 #ifndef GCSE_CORE_HPP
 #define GCSE_CORE_HPP
 
+#include "document-files.hpp"
+
 #include <cstdint>
 #include <expected>
 #include <map>
@@ -123,6 +125,10 @@ struct OpenOptions
      *  is gone. Whoever asks for this must know that no other process
      *  has the company open. */
     bool break_lock = false;
+    /** The directory of the files of the supporting documents. Without
+     *  one, what is known of the documents can be read and no more:
+     *  "documents.unavailable". */
+    std::string documents;
 };
 
 /** @a deferral is how long posting may be put off: "month" (50 days
@@ -243,6 +249,20 @@ struct NewVoucher
     std::vector<VoucherLine> lines;
 };
 
+/** A supporting document on a voucher. One that was struck out was the
+ *  wrong one, and is still there. */
+struct VoucherDocument
+{
+    std::string id;
+    std::string name;
+    std::string kind;        ///< E.g. "application/pdf".
+    int64_t size;
+    bool struck;
+    std::string struck_by;
+    int64_t struck_at;       ///< 0 if it is not struck out.
+    std::string reason;
+};
+
 struct Voucher
 {
     std::string id;
@@ -261,6 +281,7 @@ struct Voucher
     std::string replaces;      ///< The voucher this one replaces.
     std::string signature;     ///< Who made the correction.
     std::string reason;        ///< Why the correction was made.
+    std::vector<VoucherDocument> documents; ///< In the order they were put there.
     std::string etag;
 };
 
@@ -286,6 +307,66 @@ struct VoucherQuery
     std::string voucher;
     /** Only vouchers with a line of this amount, debit or credit. */
     std::string amount;
+    /** Only vouchers that have a document that is not struck out, or only
+     *  those that have none. */
+    std::optional<bool> documents;
+};
+
+/* --- Supporting documents --------------------------------------------- */
+
+/** A voucher that a document is on. */
+struct DocumentVoucher
+{
+    std::string id;
+    std::string voucher;     ///< "A 12"; empty until posted.
+    std::string date;
+    std::string text;
+    bool posted;
+    bool struck;
+    std::string struck_by;
+    int64_t struck_at;
+    std::string reason;
+};
+
+struct Document
+{
+    std::string id;
+    int64_t number;          ///< 1, 2, 3, ... in the order they came in.
+    std::string name;
+    std::string kind;
+    int64_t size;
+    std::string sha256;
+    std::string note;
+    int64_t added;
+    std::string added_by;
+    std::vector<DocumentVoucher> vouchers;
+    /** Other documents with the same file: it has come in twice. */
+    std::vector<std::string> same_file;
+    std::string etag;
+};
+
+/** A document whose file is in place (DocumentFiles::store()). */
+struct NewDocument
+{
+    std::string name;
+    std::string note;
+    StoredFile file;
+};
+
+struct DocumentChange
+{
+    std::optional<std::string> name;
+    std::optional<std::string> note;
+};
+
+struct DocumentQuery
+{
+    /** Only those that are on no voucher, or only those that are. */
+    std::optional<bool> inbox;
+    std::string text;        ///< In the name or the note, whatever the case.
+    int limit = 100;
+    std::string after;       ///< The cursor from the page before.
+    bool descending = false; ///< The latest first.
 };
 
 /* --- Voucher templates ------------------------------------------------ */
@@ -404,6 +485,7 @@ struct Issue
     std::string period;
     int64_t number;
     std::string voucher;     ///< The voucher concerned, if one is.
+    std::string document;    ///< The supporting document, if one is.
 };
 
 /* --- Reports ---------------------------------------------------------- */
@@ -667,6 +749,32 @@ public:
                                     const std::string& etag);
     Result<void> delete_voucher (const std::string& id, const std::string& etag);
 
+    /** The supporting documents. Their files are kept in the directory
+     *  that the company was opened with; whoever adds a document has put
+     *  its file there first, which needs neither this class nor its
+     *  thread. */
+    const DocumentFiles* document_files () const;
+    Result<Page<Document>> documents (const DocumentQuery& query) const;
+    Result<Document> document (const std::string& id) const;
+    Result<Document> add_document (const NewDocument& document);
+    Result<Document> update_document (const std::string& id,
+                                      const DocumentChange& change,
+                                      const std::string& etag);
+    /** Refused for one that is on a posted voucher ("document.posted").
+     *  Its file goes too, unless another document has the same. */
+    Result<void> delete_document (const std::string& id, const std::string& etag);
+    /** Each of these gives the voucher as it is then. */
+    Result<Voucher> link_document (const std::string& id,
+                                   const std::string& voucher);
+    Result<Voucher> unlink_document (const std::string& id,
+                                     const std::string& voucher);
+    Result<Voucher> strike_document (const std::string& id,
+                                     const std::string& voucher,
+                                     const std::string& reason);
+    /** The files that there are to be, each once: for reading them all
+     *  through, which is not for the engine's thread. */
+    Result<std::vector<StoredFile>> document_list () const;
+
     static constexpr size_t most_template_lines = 40;
 
     /** The company's voucher templates, by name. */
@@ -709,9 +817,10 @@ public:
     Result<Page<Event>> history (int limit = 100,
                                  const std::string& after = "",
                                  bool descending = false) const;
-    /** Check the series and the processing history. What is found is
-     *  recorded in the history, unless it is what was found the last
-     *  time. */
+    /** Check the series, the processing history and the supporting
+     *  documents, whose files are to be there and of the right size. What
+     *  is found is recorded in the history, unless it is what was found
+     *  the last time. */
     Result<std::vector<Issue>> verify ();
 
     /** With @a posted_only, vouchers that are not posted are left out. */

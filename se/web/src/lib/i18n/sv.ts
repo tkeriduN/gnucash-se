@@ -490,6 +490,9 @@ export const sv = {
 			settings: 'Inställning',
 			account: 'Kontoplan',
 			'tax-table': 'Momstabell',
+			document: 'Underlag tillagt',
+			'document-removed': 'Underlag raderat',
+			'document-link': 'Underlag',
 			template: 'Konteringsmall',
 			lock: 'Bokföring',
 			correction: 'Rättelse',
@@ -526,6 +529,11 @@ export const sv = {
 				'En rättelseverifikation pekar på en verifikation som inte finns.',
 			'history-changed': 'Behandlingshistoriken har ändrats i efterhand.',
 			'period-mismatch': 'En bokförd verifikation ligger i fel period.',
+			'document-changed': 'Uppgifterna om ett underlag stämmer inte med behandlingshistoriken.',
+			'document-missing': 'Ett underlag som finns i behandlingshistoriken saknas.',
+			'document-link-broken': 'En koppling mellan underlag och verifikation leder ingenstans.',
+			'document-file-missing': 'Filen till ett underlag saknas.',
+			'document-file-changed': 'Filen till ett underlag har ändrats eller kapats.',
 			unknown: 'Ett fel av ett slag som den här klienten inte känner till.'
 		}
 	},
@@ -946,6 +954,18 @@ export const sv = {
 		'chart.template-unknown': 'Den kontoplanen finns inte att läsa in.',
 		'chart.template-unreadable': 'Kontoplanens fil går inte att läsa på servern.',
 		'chart.template-invalid': 'Kontoplanens fil innehåller något som inte går att läsa in.',
+		'documents.unavailable': 'Företaget har ingen plats för underlag på servern.',
+		'document.not-found': 'Underlaget finns inte.',
+		'document.name-missing': 'Underlaget behöver ett namn.',
+		'document.file-missing': 'Filen kom inte på plats. Försök ladda upp den igen.',
+		'document.linked': 'Underlaget hör redan till verifikationen.',
+		'document.not-linked': 'Underlaget hör inte till den verifikationen.',
+		'document.posted':
+			'Underlaget hör till en bokförd verifikation och sparas med den. Det kan markeras som felaktigt där.',
+		'document.not-posted':
+			'Verifikationen är inte bokförd. Koppla loss underlaget från den i stället.',
+		'document.struck': 'Underlaget är redan markerat som felaktigt där.',
+		'document.reason-missing': 'Skriv varför underlaget är fel.',
 		'template.not-found': 'Konteringsmallen finns inte.',
 		'template.name-missing': 'Mallen behöver ett namn.',
 		'template.name-invalid':

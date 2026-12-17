@@ -32,6 +32,7 @@
 #include "gnc-sql-object-backend.hpp"
 
 class GncSeHistoryStore;
+class GncSeDocumentStore;
 
 class GncSqlSeHistoryBackend : public GncSqlObjectBackend
 {
@@ -52,13 +53,19 @@ public:
     {
         m_store = store;
     }
+    void set_store (const std::shared_ptr<GncSeDocumentStore>& store)
+    {
+        m_documents = store;
+    }
 
 private:
     std::weak_ptr<GncSeHistoryStore> m_store;
+    std::weak_ptr<GncSeDocumentStore> m_documents;
 };
 
-/** Called first in GncSqlBackend::sync(): takes the processing history
- *  out of the book's slots before the book is written. */
+/** Called first in GncSqlBackend::sync(): takes the processing history and
+ *  the supporting documents out of the book's slots before the book is
+ *  written. */
 void gnc_sql_se_before_sync (GncSqlBackend* sql_be, QofBook* book);
 
 #endif /* GNC_SE_SQL_H */

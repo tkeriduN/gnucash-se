@@ -54,12 +54,37 @@ check tells of it: after a restore with an older database those files are the la
 - A document can belong to several vouchers (an invoice and its payment).
 - When a preliminary voucher is deleted its documents go back to the inbox. A correction with a copy to put
   right gives the copy the documents of the original.
-- A file that is there already is taken again, and the answer says where it is: that catches a receipt that
+- A file that is there already is taken again, and the answer says where it is (`Document::same_file`): that catches a receipt that
   is about to be entered twice.
 - Uploading, linking, striking out and deleting are written in the processing history. The entry of an upload
   has the SHA-256 of the file, so the chain of the history also shows a file that has been exchanged.
 - The permissions are those of the vouchers (`vouchers.read`, `vouchers.write`); striking out needs
   `posting.correct`.
+
+### 3.1 As built (`feat/document-store`)
+
+- **The SE module** (`libgnucash/se/gnc-se-documents.*`): `GncSeDocumentStore` has all of what is known in
+  memory and is told of each change; one kind of it writes to the tables, one to the slots of an XML book.
+  The tables share the code and the hook of the history (`GncSqlSeHistoryBackend`), so no new hook was
+  needed. A book from before gets the tables when it is opened.
+- A document has a running number in the order they came in, which is not given again.
+- **The history** has the kinds `document` (added), `document-removed` and `document-link` (put on a voucher,
+  taken off it, struck out, renamed). The first two end with the SHA-256.
+- **The check** (`gnc_se_verify()`) finds `document-changed` and `document-missing` (what is known is not
+  what the history says was added and removed) and `document-link-broken`. The command layer adds
+  `document-file-missing` and `document-file-changed`, by the size of the files. That a link to a posted
+  voucher has been taken out of the table behind the back of the program is not found, since the history
+  names vouchers as people do; nor is it found that a file of the right size has other contents: that is seen
+  when it is read, or by the check that reads all of them.
+- **The command layer:** `Company::documents()`, `document()`, `add_document()`, `update_document()`,
+  `delete_document()`, `link_document()`, `unlink_document()`, `strike_document()`, `document_list()`;
+  `Voucher::documents` and `VoucherQuery::documents`. A document on a voucher is part of the voucher's etag.
+- **The files** (`se/core/document-files.*`) know nothing of the engine and can be used from any thread.
+  `add_document()` makes sure that the file is in place before it saves the row, and the file of a deleted
+  document is removed on the engine's thread, so a file is never removed between the two.
+- A document that is struck out on its only voucher is not in the inbox: it has been dealt with. It can still
+  be put on another voucher.
+- `OpenOptions::documents` is the directory. Without it the documents can be read about and no more.
 
 ## 4. Kinds of files
 

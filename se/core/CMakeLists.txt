@@ -5,7 +5,10 @@
 # engine; everything above it sees gcse-core.hpp alone.
 # Design: docs/design/07-command-layer.md.
 
-add_library (gcse-core STATIC gcse-core.cpp gcse-core.hpp)
+# document-files keeps the files of the supporting documents and knows nothing
+# of the engine.
+add_library (gcse-core STATIC gcse-core.cpp gcse-core.hpp
+  document-files.cpp document-files.hpp)
 set_target_properties (gcse-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories (gcse-core
   PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}

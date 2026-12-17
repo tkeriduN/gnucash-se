@@ -121,7 +121,8 @@ struct GncSeEvent
     time64 time;           ///< When it was recorded.
     std::string type;      ///< "start", "lock", "correction", "settings",
                            ///< "fiscal-year", "account", "tax-table",
-                           ///< "program" or "check".
+                           ///< "program", "check", "document",
+                           ///< "document-removed" or "document-link".
     std::string signature; ///< Who did it, where that was asked for.
     std::string text;      ///< What happened, in the language of the user.
 };
@@ -206,6 +207,14 @@ enum class GncSeIssueType
     HISTORY_CHANGED,       ///< An entry in the processing history is missing or changed.
     PERIOD_MISMATCH,       ///< A posted transaction is numbered in another
                            ///< fiscal year than the one its date lies in.
+    DOCUMENT_CHANGED,      ///< What is known of a supporting document is not
+                           ///< what the processing history says.
+    DOCUMENT_MISSING,      ///< The history knows of documents that are gone.
+    DOCUMENT_LINK_BROKEN,  ///< A document belongs to a transaction that is
+                           ///< gone, or the other way round.
+    DOCUMENT_FILE_MISSING, ///< The file of a document is not there. Found by
+                           ///< the one who keeps the files, not here.
+    DOCUMENT_FILE_CHANGED, ///< It is not what it was. Likewise.
 };
 
 /** Something gnc_se_verify() found. */
@@ -215,8 +224,10 @@ struct GncSeIssue
     std::string series;  ///< Empty when the issue is not about a series.
     std::string period;  ///< The period within the series, e.g. "2026".
     int64_t number;      ///< The (first) number concerned, or 0. For
-                         ///< HISTORY_CHANGED: the number of the entry.
-    int64_t count;       ///< For GAP: how many numbers are missing.
+                         ///< HISTORY_CHANGED: the number of the entry; for
+                         ///< a document: its number.
+    int64_t count;       ///< For GAP and DOCUMENT_MISSING: how many are
+                         ///< missing.
     GncGUID guid;        ///< The transaction concerned, or the null GUID.
 };
 
@@ -429,6 +440,11 @@ GncSeOverdue gnc_se_overdue (QofBook* book, const GDate& today);
 
 /** The entries, oldest first. */
 std::vector<GncSeEvent> gnc_se_book_get_history (const QofBook* book);
+
+/** Add an entry, signed by the one who acts (gnc_se_set_actor()): for
+ *  what the other parts of GnuCash SE in the engine do. */
+void gnc_se_history_record (QofBook* book, const char* type,
+                            const std::string& text);
 
 /** Record what has changed without being noticed as it happened: a new
  *  program version, and accounts and tax tables changed while events

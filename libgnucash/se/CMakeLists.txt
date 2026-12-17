@@ -7,5 +7,6 @@
 
 add_subdirectory(test)
 
-set_local_dist(se_DIST_local CMakeLists.txt gnc-se.cpp gnc-se.h gnc-se.hpp)
+set_local_dist(se_DIST_local CMakeLists.txt gnc-se.cpp gnc-se.h gnc-se.hpp
+  gnc-se-documents.cpp gnc-se-documents.hpp)
 set(se_DIST ${se_DIST_local} ${test_se_DIST} PARENT_SCOPE)

@@ -14,6 +14,7 @@
 #include <glib/gi18n.h>
 
 #include <gnc-se.hpp>
+#include <gnc-se-documents.hpp>
 
 #include <Account.h>
 #include <Account.hpp>
@@ -407,6 +408,11 @@ issue_code (GncSeIssueType type)
     case GncSeIssueType::CORRECTION_WITHOUT_ORIGINAL: return "correction-without-original";
     case GncSeIssueType::HISTORY_CHANGED: return "history-changed";
     case GncSeIssueType::PERIOD_MISMATCH: return "period-mismatch";
+    case GncSeIssueType::DOCUMENT_CHANGED: return "document-changed";
+    case GncSeIssueType::DOCUMENT_MISSING: return "document-missing";
+    case GncSeIssueType::DOCUMENT_LINK_BROKEN: return "document-link-broken";
+    case GncSeIssueType::DOCUMENT_FILE_MISSING: return "document-file-missing";
+    case GncSeIssueType::DOCUMENT_FILE_CHANGED: return "document-file-changed";
     }
     return "unknown";
 }
@@ -983,6 +989,7 @@ struct Company::Impl
     bool whole_file {false}; /* XML: stored when the whole file is saved. */
     bool broken {false};
     std::string actor;
+    std::unique_ptr<DocumentFiles> files; /* None: no directory for them. */
     /* What is kept beside the books; brought up to date when something
      * is asked, which changes nothing that a caller can see. */
     mutable Registers registers;
@@ -1148,6 +1155,12 @@ struct Company::Impl
         result.replaces = link (gnc_se_trans_get_replaced (trans));
         result.signature = gnc_se_trans_get_signature (trans);
         result.reason = gnc_se_trans_get_reason (trans);
+        const auto& documents {gnc_se_book_get_documents (book)};
+        for (auto link : documents.links_of_trans (result.id))
+            if (auto document {documents.document (link->document)})
+                result.documents.push_back (
+                    {document->id, document->name, document->kind, document->size,
+                     link->struck != 0, link->struck_by, link->struck, link->reason});
 
         Digest digest;
         for (const auto& field :
@@ -1159,8 +1172,99 @@ struct Company::Impl
             for (const auto& field :
                  {line.account, line.amount, line.foreign_amount, line.text})
                 digest.add (field);
+        for (const auto& document : result.documents)
+            for (const auto& field :
+                 {document.id, document.name, document.struck_by, document.reason,
+                  std::to_string (document.struck_at)})
+                digest.add (field);
         result.etag = digest.etag ();
         return result;
+    }
+
+    Document to_document (const GncSeDocument& found) const
+    {
+        Document result {found.id, found.number, found.name, found.kind,
+                         found.size, found.sha256, found.note, found.added,
+                         found.added_by, {}, {}, ""};
+        const auto& store {gnc_se_book_get_documents (book)};
+        for (auto link : store.links_of_document (found.id))
+        {
+            auto trans {find_voucher (link->trans)};
+            if (!trans)
+                continue;
+            result.vouchers.push_back (
+                {link->trans, gnc_se_trans_get_voucher (trans),
+                 format_date (xaccTransGetDatePostedGDate (trans)),
+                 text (xaccTransGetDescription (trans)),
+                 gnc_se_trans_is_locked (trans) != 0, link->struck != 0,
+                 link->struck_by, link->struck, link->reason});
+        }
+        for (const auto& [id, other] : store.documents ())
+            if (other.sha256 == found.sha256 && id != found.id)
+                result.same_file.push_back (id);
+        /* What the caller can change, and where it is: not what happens
+         * to the vouchers it is on. */
+        Digest digest;
+        for (const auto& field : {found.id, found.name, found.note})
+            digest.add (field);
+        for (const auto& voucher : result.vouchers)
+            for (const auto& field :
+                 {voucher.id, voucher.voucher, std::to_string (voucher.struck_at)})
+                digest.add (field);
+        result.etag = digest.etag ();
+        return result;
+    }
+
+    /* Why a document could not be dealt with as was asked. */
+    static std::unexpected<Error> document_refused (GncSeDocumentFault fault)
+    {
+        switch (fault)
+        {
+        case GncSeDocumentFault::NAME_MISSING:
+            return refuse ("document.name-missing", "The document needs a name.",
+                           "name");
+        case GncSeDocumentFault::REASON_MISSING:
+            return refuse ("document.reason-missing",
+                           "Say why the document is struck out.", "reason");
+        case GncSeDocumentFault::LINKED_ALREADY:
+            return refuse ("document.linked", "The document is on the voucher "
+                                              "already.");
+        case GncSeDocumentFault::POSTED:
+            return refuse ("document.posted",
+                           "The document belongs to a posted voucher and is kept "
+                           "with it. It can be struck out there.");
+        case GncSeDocumentFault::NOT_POSTED:
+            return refuse ("document.not-posted",
+                           "The voucher is not posted: take the document off "
+                           "it instead.");
+        case GncSeDocumentFault::STRUCK_ALREADY:
+            return refuse ("document.struck", "The document is struck out there "
+                                              "already.");
+        case GncSeDocumentFault::UNKNOWN:
+        case GncSeDocumentFault::NONE: break;
+        }
+        return refuse ("document.not-linked", "The document is not on that "
+                                              "voucher.");
+    }
+
+    /* Does something about a document on a voucher, and gives the voucher
+     * as it is then. */
+    template <typename Work>
+    Result<Voucher> on_voucher (const std::string& id, const std::string& voucher,
+                                Work&& work)
+    {
+        if (broken)
+            return reload ();
+        if (!gnc_se_book_get_documents (book).document (id))
+            return refuse ("document.not-found", "There is no such document.");
+        auto trans {find_voucher (voucher)};
+        if (!trans)
+            return refuse ("voucher.not-found", "There is no such voucher.");
+        return run ([&] () -> Result<Voucher> {
+            if (auto fault {work (trans)}; fault != GncSeDocumentFault::NONE)
+                return document_refused (fault);
+            return to_voucher (trans);
+        });
     }
 
     FiscalYear to_year (const GncSeFiscalYear& year) const
@@ -2268,6 +2372,7 @@ struct Company::Impl
         ::Account* account {nullptr};
         /* What is searched for; empty for nothing. */
         std::function<bool (const Transaction*)> matches;
+        std::optional<bool> documents; /* Whether it has any. */
         std::optional<VoucherKey> after; /* The cursor. */
         bool descending {false};
         bool by_entry {false};
@@ -2311,6 +2416,16 @@ struct Company::Impl
             return false;
         if (wanted.account && !xaccTransFindSplitByAccount (trans, wanted.account))
             return false;
+        if (wanted.documents)
+        {
+            auto links {gnc_se_book_get_documents (book).links_of_trans (
+                id_of (xaccTransGetGUID (trans)))};
+            if (*wanted.documents !=
+                std::any_of (links.begin (), links.end (),
+                             [] (const GncSeDocumentLink* link)
+                             { return link->struck == 0; }))
+                return false;
+        }
         return !wanted.matches || wanted.matches (trans);
     }
 
@@ -2697,6 +2812,11 @@ Company::open (const std::string& uri, const OpenOptions& options)
         return refuse ("company.language-mismatch",
                        "The process runs in another language than the "
                        "company's (" + language + ").");
+    if (!options.documents.empty ())
+    {
+        impl->files = std::make_unique<DocumentFiles> (options.documents);
+        impl->files->remove_drafts ();
+    }
     auto accounts {gnc_account_get_descendants (impl->root ())};
     for (auto node = accounts; node; node = node->next)
         Impl::without_running_balances (static_cast<::Account*> (node->data));
@@ -3198,6 +3318,7 @@ Company::vouchers (const VoucherQuery& query) const
     wanted.posted = query.posted;
     wanted.series = query.series;
     wanted.account = account;
+    wanted.documents = query.documents;
     if (wanted_number > 0 || !wanted_text.empty () || wanted_amount)
         wanted.matches = matches;
     wanted.descending = query.descending;
@@ -3281,11 +3402,199 @@ Company::delete_voucher (const std::string& id, const std::string& etag)
                                    "else.");
 
     return m->run ([&] () -> Result<void> {
+        /* Its documents are in the inbox again. */
+        gnc_se_trans_drop_documents (found);
         xaccTransBeginEdit (found);
         xaccTransDestroy (found);
         xaccTransCommitEdit (found);
         return {};
     });
+}
+
+/* --- Supporting documents --------------------------------------------- */
+
+const DocumentFiles*
+Company::document_files () const
+{
+    return m->files.get ();
+}
+
+Result<Page<Document>>
+Company::documents (const DocumentQuery& query) const
+{
+    if (m->broken)
+        return Impl::reload ();
+    int64_t after = 0;
+    if (!query.after.empty ())
+    {
+        gchar* end = nullptr;
+        after = g_ascii_strtoll (query.after.c_str (), &end, 10);
+        if (!end || *end != '\0' || after < 1)
+            return refuse ("cursor.invalid", "The cursor is not one of ours.",
+                           "after");
+    }
+    auto folded {[] (const std::string& value)
+                 {
+                     auto fold {g_utf8_casefold (value.c_str (), -1)};
+                     std::string result {fold};
+                     g_free (fold);
+                     return result;
+                 }};
+    auto wanted {folded (query.text)};
+    const auto& store {gnc_se_book_get_documents (m->book)};
+    std::vector<const GncSeDocument*> found;
+    for (const auto& [id, document] : store.documents ())
+    {
+        if (after && (query.descending ? document.number >= after
+                                       : document.number <= after))
+            continue;
+        if (query.inbox && *query.inbox != store.links_of_document (id).empty ())
+            continue;
+        if (!wanted.empty () &&
+            folded (document.name).find (wanted) == std::string::npos &&
+            folded (document.note).find (wanted) == std::string::npos)
+            continue;
+        found.push_back (&document);
+    }
+    std::sort (found.begin (), found.end (),
+               [&query] (const GncSeDocument* a, const GncSeDocument* b)
+               {
+                   return query.descending ? a->number > b->number
+                                           : a->number < b->number;
+               });
+    auto limit {static_cast<size_t> (std::clamp (query.limit, 1, 1000))};
+    Page<Document> page;
+    for (size_t i = 0; i < found.size () && i < limit; ++i)
+        page.items.push_back (m->to_document (*found[i]));
+    if (found.size () > limit)
+        page.next = std::to_string (page.items.back ().number);
+    return page;
+}
+
+Result<Document>
+Company::document (const std::string& id) const
+{
+    if (m->broken)
+        return Impl::reload ();
+    auto found {gnc_se_book_get_documents (m->book).document (id)};
+    if (!found)
+        return refuse ("document.not-found", "There is no such document.");
+    return m->to_document (*found);
+}
+
+Result<Document>
+Company::add_document (const NewDocument& document)
+{
+    if (m->broken)
+        return Impl::reload ();
+    if (!m->files)
+        return refuse ("documents.unavailable",
+                       "The company has no directory for documents.");
+    auto name {clean_file_name (document.name)};
+    if (name.empty ())
+        return refuse ("document.name-missing", "The document needs a name.",
+                       "name");
+    /* The file was put in place by someone else, and a document with the
+     * same file may have been deleted since. Never a row without it. */
+    if (m->files->size (document.file.sha256) != document.file.size)
+        return refuse ("document.file-missing",
+                       "The file of the document is not in place.");
+    return m->run ([&] () -> Result<Document> {
+        GncSeDocument made;
+        made.name = name;
+        made.kind = document.file.kind;
+        made.size = document.file.size;
+        made.sha256 = document.file.sha256;
+        made.note = document.note;
+        auto added {gnc_se_document_add (m->book, made)};
+        if (!added)
+            return Impl::document_refused (GncSeDocumentFault::NAME_MISSING);
+        return m->to_document (*added);
+    });
+}
+
+Result<Document>
+Company::update_document (const std::string& id, const DocumentChange& change,
+                          const std::string& etag)
+{
+    auto was {document (id)};
+    if (!was)
+        return was;
+    if (was->etag != etag)
+        return refuse ("conflict", "The document has been changed by someone "
+                                   "else.");
+    auto name {change.name ? clean_file_name (*change.name) : was->name};
+    if (name.empty ())
+        return refuse ("document.name-missing", "The document needs a name.",
+                       "name");
+    return m->run ([&] () -> Result<Document> {
+        if (auto fault {gnc_se_document_change (m->book, id, name,
+                                                change.note.value_or (was->note))};
+            fault != GncSeDocumentFault::NONE)
+            return Impl::document_refused (fault);
+        return document (id);
+    });
+}
+
+Result<void>
+Company::delete_document (const std::string& id, const std::string& etag)
+{
+    auto was {document (id)};
+    if (!was)
+        return std::unexpected (was.error ());
+    if (was->etag != etag)
+        return refuse ("conflict", "The document has been changed by someone "
+                                   "else.");
+    if (!m->files)
+        return refuse ("documents.unavailable",
+                       "The company has no directory for documents.");
+    auto done {m->run ([&] () -> Result<void> {
+        if (auto fault {gnc_se_document_remove (m->book, id)};
+            fault != GncSeDocumentFault::NONE)
+            return Impl::document_refused (fault);
+        return {};
+    })};
+    /* The row is gone for certain; now the file, if nothing else has it.
+     * One that cannot be removed is told of by the check of the files. */
+    if (done && was->same_file.empty () && !m->files->remove (was->sha256))
+        g_warning ("The file of a deleted document could not be removed.");
+    return done;
+}
+
+Result<Voucher>
+Company::link_document (const std::string& id, const std::string& voucher)
+{
+    return m->on_voucher (id, voucher, [&id] (Transaction* trans)
+                          { return gnc_se_document_link (id, trans); });
+}
+
+Result<Voucher>
+Company::unlink_document (const std::string& id, const std::string& voucher)
+{
+    return m->on_voucher (id, voucher, [&id] (Transaction* trans)
+                          { return gnc_se_document_unlink (id, trans); });
+}
+
+Result<Voucher>
+Company::strike_document (const std::string& id, const std::string& voucher,
+                          const std::string& reason)
+{
+    return m->on_voucher (id, voucher, [&] (Transaction* trans)
+                          { return gnc_se_document_strike (id, trans, reason); });
+}
+
+Result<std::vector<StoredFile>>
+Company::document_list () const
+{
+    if (m->broken)
+        return Impl::reload ();
+    std::map<std::string, StoredFile> files;
+    for (const auto& [id, document] : gnc_se_book_get_documents (m->book).documents ())
+        files[document.sha256] = {document.sha256, document.size, document.kind};
+    std::vector<StoredFile> result;
+    for (auto& [sha256, file] : files)
+        result.push_back (std::move (file));
+    return result;
 }
 
 /* --- Voucher templates ------------------------------------------------ */
@@ -3478,6 +3787,9 @@ Company::correct (const std::string& id, const CorrectionRequest& request)
                                    request.with_replacement)};
         if (!made.ok)
             return refuse ("correction.refused", made.error);
+        /* What is to be put right rests on the same documents. */
+        if (made.replacement)
+            gnc_se_trans_share_documents (found, made.replacement);
         Correction result {m->to_voucher (made.correction), std::nullopt};
         if (made.replacement)
             result.replacement = m->to_voucher (made.replacement);
@@ -3650,11 +3962,35 @@ Company::verify ()
     /* What is found goes into the history, so this is a command. */
     return m->run ([&] () -> Result<std::vector<Issue>> {
         auto found {gnc_se_verify (m->book)};
+        const auto& documents {gnc_se_book_get_documents (m->book)};
+        std::map<int64_t, std::string> by_number;
+        for (const auto& [id, document] : documents.documents ())
+            by_number[document.number] = id;
+        /* That the files are there and as long as they were. What is in
+         * them is read through by others (document_list()). */
+        if (m->files)
+            for (const auto& [number, id] : by_number)
+            {
+                auto document {documents.document (id)};
+                auto size {m->files->size (document->sha256)};
+                if (size != document->size)
+                    found.push_back ({size < 0
+                                          ? GncSeIssueType::DOCUMENT_FILE_MISSING
+                                          : GncSeIssueType::DOCUMENT_FILE_CHANGED,
+                                      "", "", number, 0, *guid_null ()});
+            }
         gnc_se_history_record_issues (m->book, found);
         std::vector<Issue> result;
         for (const auto& issue : found)
+        {
+            bool about_document {
+                issue.type == GncSeIssueType::DOCUMENT_CHANGED ||
+                issue.type == GncSeIssueType::DOCUMENT_FILE_MISSING ||
+                issue.type == GncSeIssueType::DOCUMENT_FILE_CHANGED};
             result.push_back ({issue_code (issue.type), issue.series,
-                               issue.period, issue.number, id_of (&issue.guid)});
+                               issue.period, issue.number, id_of (&issue.guid),
+                               about_document ? by_number[issue.number] : ""});
+        }
         return result;
     });
 }

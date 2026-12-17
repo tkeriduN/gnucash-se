@@ -30,6 +30,7 @@
 #include <utility>
 
 #include "gnc-se.hpp"
+#include "gnc-se-documents.hpp"
 
 #include <Account.h>
 #include <Account.hpp>
@@ -2629,6 +2630,13 @@ history_append (QofBook* book, const char* type, const std::string& signature,
 }
 
 void
+gnc_se_history_record (QofBook* book, const char* type, const std::string& text)
+{
+    g_return_if_fail (book && type);
+    history_append (book, type, "", text);
+}
+
+void
 gnc_se_history_sync (QofBook* book)
 {
     g_return_if_fail (book);
@@ -2869,6 +2877,11 @@ issue_code (GncSeIssueType type)
         return "correction-without-original";
     case GncSeIssueType::HISTORY_CHANGED: return "history-changed";
     case GncSeIssueType::PERIOD_MISMATCH: return "period-mismatch";
+    case GncSeIssueType::DOCUMENT_CHANGED: return "document-changed";
+    case GncSeIssueType::DOCUMENT_MISSING: return "document-missing";
+    case GncSeIssueType::DOCUMENT_LINK_BROKEN: return "document-link-broken";
+    case GncSeIssueType::DOCUMENT_FILE_MISSING: return "document-file-missing";
+    case GncSeIssueType::DOCUMENT_FILE_CHANGED: return "document-file-changed";
     }
     return "unknown";
 }
@@ -3162,5 +3175,6 @@ gnc_se_verify (QofBook* book)
         get_string (inst (book), {SE, HISTORY, "head"}) != previous_hash)
         issues.push_back (issue (GncSeIssueType::HISTORY_CHANGED, {},
                                  next_event - 1, 0, nullptr));
+    gnc_se_documents_verify (book, issues);
     return issues;
 }
