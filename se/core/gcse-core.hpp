@@ -309,6 +309,10 @@ struct NewVoucher
     std::string text;
     std::string series;      ///< Empty: the company's default series.
     std::vector<VoucherLine> lines;
+    /** The VAT period that the voucher belongs to when that is not the one
+     *  its date is in: one that has been reported, by its key. Empty for
+     *  most. */
+    std::string vat_period {};
 };
 
 /** A supporting document on a voucher. One that was struck out was the
@@ -344,6 +348,10 @@ struct Voucher
     std::string signature;     ///< Who made the correction.
     std::string reason;        ///< Why the correction was made.
     std::vector<VoucherDocument> documents; ///< In the order they were put there.
+    std::string vat_period;    ///< As in NewVoucher.
+    /** The VAT period whose VAT the voucher moves to the settlement
+     *  account, if it was made for that. */
+    std::string vat_transfer;
     std::string etag;
 };
 
@@ -511,6 +519,8 @@ struct CorrectionRequest
     std::string date;
     std::string reason;
     bool with_replacement = false; ///< Also make a copy to put right.
+    /** As in NewVoucher, for the correcting voucher and the copy. */
+    std::string vat_period {};
 };
 
 struct Correction
@@ -556,6 +566,8 @@ struct Issue
     int64_t number;
     std::string voucher;     ///< The voucher concerned, if one is.
     std::string document;    ///< The supporting document, if one is.
+                             ///< For "vat-return-changed" the period is that
+                             ///< of the return and the number its number.
 };
 
 /* --- Reports ---------------------------------------------------------- */
@@ -758,6 +770,18 @@ struct Report
 
 /* --- VAT -------------------------------------------------------------- */
 
+/** A VAT return that was made. */
+struct VatReturn
+{
+    int number;              ///< 1 for the first one of the period.
+    int64_t made;            ///< When.
+    std::string made_by;
+    std::string organisation_number; ///< As it is in the file.
+    std::string sha256;      ///< Of the file.
+    std::string voucher;     ///< The one that moved the VAT; empty if none did.
+    std::map<std::string, int64_t> declared; ///< By box, 49 too.
+};
+
 /** A span of time that a VAT return is for. */
 struct VatPeriod
 {
@@ -766,6 +790,12 @@ struct VatPeriod
     std::string end;
     std::string due;         ///< Empty if it is not known: see vat.hpp.
     bool ended;              ///< Its last day has passed.
+    /** "open" until a return has been made, then "reported", or "changed"
+     *  when the books say something else than the last return did. */
+    std::string state;
+    /** Box 49 as it is now, with the vouchers that are not posted. */
+    int64_t to_pay;
+    std::vector<VatReturn> returns; ///< The first one first.
 };
 
 /** What an account comes to in a box, with the sign of the box. */
@@ -793,14 +823,15 @@ struct VatBox
 /** Something to look at before the period is reported. @a code is the id of
  *  one of Skatteverket's checks ("FK001", "RK009") or one of these:
  *  "tax-without-box" (VAT on accounts without a box), "sales-without-box",
- *  "preliminary" (vouchers in the period that are not posted). */
+ *  "preliminary" (vouchers in the period that are not posted),
+ *  "earlier-not-reported" (periods before this one). */
 struct VatRemark
 {
     std::string code;
     bool stops;              ///< The period cannot be reported as it is.
     std::string text;        ///< In the company's language.
     std::vector<VatAccount> accounts; ///< Debit positive.
-    int count;               ///< Of vouchers.
+    int count;               ///< Of vouchers, or of periods.
 };
 
 /** A voucher that the report does not count by its date. */
@@ -811,6 +842,21 @@ struct VatVoucher
     std::string date;
     std::string text;
     bool posted;
+};
+
+/** What reporting a period would do, as it is now. */
+struct VatFiling
+{
+    /** Why it cannot be done, if it cannot, besides the remarks that stop
+     *  it. The codes are those that file_vat_return() refuses with. */
+    std::vector<Error> hindrances;
+    int to_post;             ///< Vouchers that would be posted.
+    /** The voucher that would move the VAT to the settlement account: its
+     *  date, and its lines with debit positive. No lines if there is
+     *  nothing to move. */
+    std::string transfer_date;
+    std::vector<VatAccount> transfer;
+    std::string etag;        ///< For file_vat_return().
 };
 
 struct VatReport
@@ -825,6 +871,24 @@ struct VatReport
     std::vector<VatVoucher> transfers;
     /** Those that belong to the period though their date does not. */
     std::vector<VatVoucher> moved;
+    /** Only in a report with the vouchers that are not posted: they would
+     *  be, so that report has what would be declared. */
+    std::optional<VatFiling> filing;
+};
+
+/** What came of reporting a period. */
+struct VatFiled
+{
+    VatReturn made;
+    int posted;              ///< Vouchers that were posted.
+    std::optional<Voucher> transfer;
+};
+
+/** The file for Skatteverket's e-service. */
+struct VatFile
+{
+    std::string name;
+    std::string content;
 };
 
 /* --- The company's books ---------------------------------------------- */
@@ -1002,6 +1066,18 @@ public:
      *  ("vat.period-not-found"). Design 13. */
     Result<VatReport> vat_report (const std::string& period,
                                   bool posted_only = true) const;
+    /** Report a period: make the voucher that moves the VAT to the
+     *  settlement account, unless @a without_transfer, post everything
+     *  through the last day of the period, and keep what was declared. For
+     *  a period that was reported before, a return that replaces the last
+     *  one. @a etag is that of VatReport::filing. Nothing is sent to
+     *  anyone. */
+    Result<VatFiled> file_vat_return (const std::string& period,
+                                      const std::string& etag,
+                                      bool without_transfer = false);
+    /** The file of a return that was made, by its number, the same as it
+     *  was then; or with 0 a draft, with what would be declared now. */
+    Result<VatFile> vat_file (const std::string& period, int number) const;
 
 private:
     struct Impl;

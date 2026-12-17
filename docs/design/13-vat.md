@@ -141,6 +141,29 @@ It is set while the voucher is preliminary and cannot be changed after that. The
 differs from what was reported, which is shown, and a **correcting return** is made: a whole new file, and a
 transfer of the difference. The vouchers it takes in are to be posted first. Earlier returns are kept.
 
+### 6.3 As built (`feat/vat-returns`)
+
+- The SE module keeps the returns: `gnc_se_book_add_vat_return()` gives the next number of the period and
+  enters an event of the type `vat` in the processing history, whose text ends with the SHA-256 of the file.
+  What is in a return is the command layer's: the kind and the days of the period, when and by whom, the
+  organisation number, the voucher that moved the VAT, and the amounts. A return is at most 3,500 bytes.
+- `Company::vat_report()` with the preliminary vouchers has a `filing`: the transfer that would be made, its
+  date, how many vouchers would be posted, what stands in the way, and an etag. `Company::file_vat_return()`
+  makes the same report again and refuses with `conflict` if the etag is not the same.
+- What stands in the way: the period has not ended, the books say what was reported already, a voucher that
+  was moved to the period is not posted, the posting is refused, an account for the transfer is missing, the
+  books are not in kronor, the organisation number is missing, or a check of Skatteverket's that stops.
+- The transfer empties what is left on the VAT accounts after the transfers that are there. The first one and
+  the one of a correcting return are therefore the same calculation.
+- A period that has been reported keeps its days and its kind, also if the company chooses other periods later;
+  the others are laid out around it. The day that VAT is reported from cannot be changed any more.
+- The state of a period is `open`, `reported` or `changed`. It is `changed` when the books, preliminary
+  vouchers included, would declare something else than the last return did.
+- Only a period that has been reported can be given to a voucher, or to a correction. Other vouchers go by
+  their date.
+- The check of the books makes the file of every return again and holds it against the SHA-256, and the
+  returns against the processing history (`vat-return-changed`).
+
 ## 7. The file
 
 From Skatteverket's page on the file: ISO 8859-1, `<eSKDUpload Version="6.0">`, no DOCTYPE, `OrgNr` with a

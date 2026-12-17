@@ -2610,5 +2610,64 @@ TEST_P (SeFileTest, templates_survive_save_and_load)
     EXPECT_TRUE (gnc_se_verify (m_book).empty ());
 }
 
+TEST_P (SeFileTest, vat_returns_are_kept_and_held_against_the_history)
+{
+    add_january ();
+    const std::string one (64, 'a'), two (64, 'b');
+    auto add {[this] (const std::string& period, const std::string& sha256,
+                      const std::string& body)
+              {
+                  return gnc_se_book_add_vat_return (m_book, period, sha256, body,
+                                                     "The return for " + period);
+              }};
+    EXPECT_EQ (add ("2025", one, "x"), 0);
+    EXPECT_EQ (add ("202513", one, "x"), 0);
+    EXPECT_EQ (add ("202501", "a", "x"), 0);
+    EXPECT_EQ (add ("202501", std::string (64, 'A'), "x"), 0);
+    EXPECT_EQ (add ("202501", one, "x\ny"), 0);
+    EXPECT_EQ (add ("202501", one, std::string (4000, 'x')), 0);
+    EXPECT_TRUE (gnc_se_book_get_vat_returns (m_book).empty ());
+
+    /* Also one that is as large as they may be: a row in SQL. */
+    const std::string large (GNC_SE_VAT_RETURN_MOST_BYTES, 'x');
+    EXPECT_EQ (add ("202502", one, "1;Åsa:"), 1);
+    EXPECT_EQ (add ("202501", one, "first"), 1);
+    EXPECT_EQ (add ("202501", two, large), 2);
+    for (int i = 0; i < 9; ++i)
+        EXPECT_EQ (add ("202501", two, "again"), i + 3);
+    ASSERT_NO_FATAL_FAILURE (save_and_reopen ());
+
+    auto all {gnc_se_book_get_vat_returns (m_book)};
+    ASSERT_EQ (all.size (), 12u);
+    EXPECT_EQ (all[0].period, "202501");
+    EXPECT_EQ (all[0].number, 1);
+    EXPECT_EQ (all[0].body, "first");
+    EXPECT_EQ (all[1].sha256, two);
+    EXPECT_EQ (all[1].body, large);
+    EXPECT_EQ (all[10].number, 11); /* By number, not as text. */
+    EXPECT_EQ (all[11].period, "202502");
+    EXPECT_EQ (all[11].body, "1;Åsa:");
+    EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+    auto last {gnc_se_book_get_history (m_book).back ()};
+    EXPECT_EQ (last.type, "vat");
+    EXPECT_EQ (last.text, "The return for 202501 " + two);
+
+    /* One that is changed, and one that is gone. */
+    qof_instance_set_path_kvp<const char*> (
+        QOF_INSTANCE (m_book), g_strdup ((two + ":first").c_str ()),
+        {"se-vat-return:202501-1"});
+    auto issues {gnc_se_verify (m_book)};
+    ASSERT_EQ (issues.size (), 2u);
+    EXPECT_EQ (issues[0].type, GncSeIssueType::VAT_RETURN_CHANGED);
+    EXPECT_EQ (issues[0].period, "202501");
+    EXPECT_EQ (issues[1].type, GncSeIssueType::VAT_RETURN_CHANGED);
+    EXPECT_EQ (issues[1].count, 1);
+    qof_instance_slot_path_delete (QOF_INSTANCE (m_book),
+                                   {"se-vat-return:202501-1"});
+    issues = gnc_se_verify (m_book);
+    ASSERT_EQ (issues.size (), 1u);
+    EXPECT_EQ (issues[0].count, 1);
+}
+
 INSTANTIATE_TEST_SUITE_P (Backends, SeFileTest,
                           ::testing::Values ("xml", "sqlite3"));
