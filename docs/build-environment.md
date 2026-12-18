@@ -113,20 +113,21 @@ red because of exactly that.) Run the line before every push.
   `GCSE_REQUIRE_PDF` is set (as in `se-ci.yml`). What does not need Typst (the limits, the working directory,
   a Typst that fails or hangs) is run everywhere, with shell scripts standing in for it.
 - **The gateway** (`bin/gcse-gateway`, [design 11](design/11-gateway.md)) is built only where libsodium,
-  SQLite and libpq are present; `-DGCSE_REQUIRE_GATEWAY=ON` makes a missing library an error (that is how
-  `se-ci.yml` configures). The local build directory has to be reconfigured once after the image has got the
-  libraries (`../../util/se/future-env cmake -DGCSE_REQUIRE_GATEWAY=ON .`). Its tests are named
-  `test-gcse-gateway-*`; `test-gcse-gateway-links` reads the built program and fails if anything of the
+  SQLite, libpq and (from step 10) libcurl are present; `-DGCSE_REQUIRE_GATEWAY=ON` makes a missing library an
+  error (that is how `se-ci.yml` configures). The local build directory has to be reconfigured once after the
+  image has got the libraries (`../../util/se/future-env cmake -DGCSE_REQUIRE_GATEWAY=ON .`). Its tests are
+  named `test-gcse-gateway-*`; `test-gcse-gateway-links` reads the built program and fails if anything of the
   engine is linked into it, `test-gcse-gateway-store` (gtest) tests the control database,
-  `test-gcse-gateway-commands` (Python) the program's commands, `test-gcse-gateway-proxy` (Python) the
-  gateway as callers meet it, `test-gcse-gateway-sessions` (Python) sign-in, cookie, sign-out and what keeps
-  other websites and password guessers out, `test-gcse-gateway-admin` (Python) the account, the users, the
-  members, new companies and the log, `test-gcse-gateway-contract` (Python, PyYAML and jsonschema) all
-  operations through the gateway against `openapi.yaml`, and
-  `test-gcse-gateway-supervisor` (Python) starting, restarting and stopping of book hosts,
-  against the dummy program `se/gateway/test/fake-book-host.py` and against `gcse-server` (and against
-  PostgreSQL when it is run through `pg-env`). The gateway refuses to run as root; the tests set
-  `GCSE_GATEWAY_ALLOW_ROOT=yes` when they themselves are run as root, which they are in the build container.
+  `test-gcse-gateway-commands` (Python) the program's commands, `test-gcse-gateway-proxy` (Python) the gateway
+  as callers meet it, `test-gcse-gateway-sessions` (Python) sign-in, cookie, sign-out and what keeps other
+  websites and password guessers out, `test-gcse-gateway-admin` (Python) the account, the users, the members,
+  new companies and the log, `test-gcse-gateway-contract` (Python, PyYAML and jsonschema) all operations
+  through the gateway against `openapi.yaml`, `test-gcse-gateway-mail` (Python, openssl) e-mail against the
+  SMTP test server `se/gateway/test/smtp-sink.py`, and `test-gcse-gateway-supervisor` (Python) starting,
+  restarting and stopping of book hosts, against the dummy program `se/gateway/test/fake-book-host.py` and
+  against `gcse-server` (and against PostgreSQL when it is run through `pg-env`). The gateway refuses to run
+  as root; the tests set `GCSE_GATEWAY_ALLOW_ROOT=yes` when they themselves are run as root, which they are in
+  the build container.
 - The test helper `se/server/test/bookhost.py` starts and stops the book host. A shell script that starts a
   book host in the background in the container must stop it itself (`kill $!`; `kill %1` does not work in
   `sh`), otherwise the container is left running.

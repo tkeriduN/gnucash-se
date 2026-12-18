@@ -257,6 +257,23 @@ an address for replies, and a signature that ends the messages.
 - **"Send a test message"** hands a message to the server for an address the administrator gives, and shows
   what the server answered.
 
+### 7.1 As built (`feat/mail-sender`)
+
+- **Schema 2 of the control database:** `users.email`; `mail_accounts`, one for each owner (a company's id, or
+  empty for the server's) with the server, port, `tls` or `starttls`, the login, the sealed password, the
+  sender's name and address, the address for replies, the signature, and when and by whom it was set; and
+  `mail_log` (section 9.1). The gateway brings a database of schema 1 to 2 when it opens it.
+- **`mail.key`** in the data directory: 32 random bytes as 64 hexadecimal digits, made with `O_EXCL` the first
+  time it is needed (of two processes that both find no key, one makes it and the other reads it) and given
+  mode 0600 also where the directory has a default ACL. A key that others can read, a link, or a file that is
+  not a key is not used. `crypto_secretbox` with a nonce of its own each time a password is sealed. The key is
+  not in the database, so a copy of `control.sqlite` alone gives no password; a backup needs both, or the
+  passwords are set again.
+- The gateway's log says that an account was set or removed, with the server, port, security, sender's
+  address, and whether the password was `set`, `kept` or is `none`; never the password, nor a user's address.
+- `[mail]` in the settings: `allow-private-hosts` (no), `ca-file` (certificates trusted beside the system's,
+  for a relay of one's own), `timeout` (60 seconds) and `per-hour` (100), which branch 5 uses.
+
 ## 8. Sending
 
 The client asks the gateway to send: recipients, subject, text, and what to attach, as the address of a PDF in
@@ -288,12 +305,56 @@ the same company (`/reports/balance?from=…&to=…`).
 - What the SMTP server said is shown to the one who sent, cut to a line; never the password, which is also
   never in the log of the program.
 
+### 8.1 As built (`feat/mail-sender`)
+
+- **`se/gateway/mail.*`** knows nothing else of the gateway: `check_account`, `check_message`, `compose`,
+  `send`. A test program, `gcse-mail-probe`, runs it on what it is given.
+- **The message:** `Date` (UTC), `From` (the name in quotes, or as encoded words if it is not ASCII),
+  `Reply-To`, `To`, `Subject` (encoded words of UTF-8 and base64 of at most 75 characters, folded),
+  `Message-ID` (128 random bits at the domain of the sender), `MIME-Version`. The text is quoted-printable in
+  UTF-8, with the signature after `-- `; an attachment is base64, its name in ASCII for old readers and in
+  full as RFC 2231 has it. Every line is at most 78 characters, and the whole message is ASCII.
+- **Addresses** are ASCII `local@domain` with a domain of two labels at least: no name, no quotation marks,
+  no IP literal. An internationalised domain is written in its ASCII form (`xn--…`); an address with letters
+  such as å in its local part cannot be sent to (SMTPUTF8 is not used).
+- **Handing it in:** libcurl, with the protocols `smtp` and `smtps` and nothing else, no proxy (whatever the
+  environment says), and `CURLUSESSL_ALL`, so that a server that does not offer STARTTLS is never given the
+  login nor anything else. TLS 1.2 at least; the certificate and the host name are checked against the
+  system's certificates and `ca-file`. The address that libcurl connects to is checked in its callback that
+  opens the socket, so a name that gives another address the second time it is looked up changes nothing;
+  the socket is closed on exec, so that no book host inherits it.
+- **The outcome** is `sent`, or one of `mail.private-host`, `mail.unreachable`, `mail.no-answer` (the
+  timeout), `mail.tls-failed`, `mail.login-failed`, `mail.refused` (the server said 4xx or 5xx) and
+  `mail.failed` (the connection was dropped, and the rest). What the server said is the reply that took the
+  message (250) or the last one that refused something, on one line of ASCII of at most 300 characters; what
+  libcurl said to the server, which has the login in it, is never looked at.
+- **What a message may be:** 1 to 20 recipients, a subject of 1 to 200 characters on one line, a text of at
+  most 100 000 characters, 20 MB of attachments together; a signature of at most 2 000 characters. Every text
+  is UTF-8 without control characters (line breaks and tabs in the text and the signature).
+- Not in this branch: the operations, the limit per hour, the log written, invitations (branch 5).
+- Tests: `test-gcse-gateway-mail` (`gcse-mail-probe` against `se/gateway/test/smtp-sink.py`, with
+  certificates made by `openssl`): the message read back by Python's `email`; STARTTLS with a login, TLS from
+  the start, a server without a login; a server that does not offer STARTTLS, a certificate that nothing
+  trusts and one for another host; a private network, by address and by name; a wrong password, a recipient
+  and a sender that are refused; a server that hangs at the greeting and in the data, one that drops the
+  connection, a port that nobody listens on and a name that is not there; and in every case, that the
+  password is in no output. `test-gcse-gateway-store`: sealing and the key file, addresses and hosts, encoded
+  headers, private addresses, a database of schema 1, an account with its password sealed, the log of what
+  was sent and the count per hour.
+
 ## 9. The log of what was sent
 
 A table in the control database: the company (or the server), who sent, when, to whom, the subject, the name,
 size and SHA-256 of each attachment, and how it went (taken by the server, or refused and why). The company's
 page **Sent** lists it. The file that was sent is not kept: a report can be made again from the books. An
 invoice has to be kept as it was sent, and that comes with step 11.
+
+### 9.1 As built (`feat/mail-sender`)
+
+`mail_log` has, for each message tried: when, the account's owner (a company, or the server), the kind
+(`message`, `test` or `invitation`), who sent it, the recipients, the subject, each attachment's name, size
+and SHA-256, whether it was sent, the code and the server's reply if not, the Message-ID and the request.
+The limit per hour counts every message tried with an account, sent or not.
 
 ## 10. Invitations
 
