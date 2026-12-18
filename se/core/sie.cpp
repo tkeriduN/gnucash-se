@@ -416,7 +416,7 @@ parse_year (std::string_view text)
 /* Records of the standard that say nothing that is used here. */
 const std::set<std::string_view> read_past {
     "#FORMAT", "#PROSA", "#FTYP", "#FNR", "#BKOD", "#ADRESS", "#TAXAR",
-    "#OMFATTN", "#ENHET", "#OIB", "#OUB"};
+    "#ENHET", "#OIB", "#OUB"};
 
 class Reader
 {
@@ -648,11 +648,13 @@ private:
                 codes.push_back (code);
         }
         else if (label == "#IB")
-            balance (label, fields, m_file.opening);
+            balance (label, fields, m_file.opening, &m_file.opening_years);
         else if (label == "#UB")
-            balance (label, fields, m_file.closing);
+            balance (label, fields, m_file.closing, &m_file.closing_years);
         else if (label == "#RES")
-            balance (label, fields, m_file.results);
+            balance (label, fields, m_file.results, nullptr);
+        else if (label == "#OMFATTN")
+            m_file.covers = parse_date (text (fields, 0));
         else if (label == "#PSALDO")
             period_balance (label, fields);
         else if (label == "#PBUDGET")
@@ -736,13 +738,15 @@ private:
     }
 
     void balance (const std::string& label, const std::vector<Field>& fields,
-                  std::vector<Balance>& into)
+                  std::vector<Balance>& into, std::set<int>* years)
     {
         auto year {parse_year (text (fields, 0))};
         auto account {text (fields, 1)};
         auto amount {parse_amount (text (fields, 2))};
         if (!year || account.empty () || !amount)
             return malformed (label);
+        if (years)
+            years->insert (*year);
         if (*amount != 0)
             into.push_back ({*year, account, *amount});
     }
@@ -909,8 +913,8 @@ File::stopped () const
 bool
 File::has_balances () const
 {
-    return !opening.empty () || !closing.empty () || !results.empty () ||
-        !periods.empty ();
+    return !opening_years.empty () || !closing_years.empty () ||
+        !results.empty () || !periods.empty ();
 }
 
 bool

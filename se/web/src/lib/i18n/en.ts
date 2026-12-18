@@ -783,6 +783,7 @@ export const en: Messages = {
 			'document-file-changed': 'The file of a document has been changed or cut short.',
 			'vat-return-changed':
 				'A VAT return that was made is not what the processing history says it was.',
+			'import-changed': 'A SIE import is not what the processing history says it was.',
 			unknown: 'A fault of a kind that this client does not know.'
 		}
 	},
@@ -1243,6 +1244,12 @@ export const en: Messages = {
 			'The document belongs to a posted voucher and is kept with it. It can be struck out there.',
 		'document.not-posted': 'The voucher is not posted. Take the document off it instead.',
 		'document.struck': 'The document is struck out there already.',
+		'document.of-import': 'The file belongs to a SIE import and is kept with it.',
+		'sie.encoding-unknown': 'There is no such character set to choose.',
+		'sie.kind-unknown': "A SIE file is read as the company's books or as vouchers.",
+		'sie.stopped': 'The file cannot be imported as it is. Check it again to see why.',
+		'sie.not-confirmed': 'There is something in the file to confirm before it is imported.',
+		'sie.import-failed': 'The import could not be carried out. Nothing was changed.',
 		'document.reason-missing': 'Say why the document is the wrong one.',
 		'template.not-found': 'There is no such voucher template.',
 		'template.name-missing': 'The template needs a name.',
@@ -1261,6 +1268,7 @@ export const en: Messages = {
 		'voucher.not-found': 'There is no such voucher.',
 		'voucher.number-invalid': 'A voucher number is a series and a number, or a number alone.',
 		'voucher.unbalanced': 'Debit and credit are not equal.',
+		'voucher.objects-invalid': 'An object on a line has a number or a code that cannot be used.',
 		'voucher.too-few-lines': 'A voucher needs at least two lines.',
 		'voucher.zero-line': 'A line has no amount.',
 		'voucher.of-vat-return':
