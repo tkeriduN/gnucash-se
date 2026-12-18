@@ -242,6 +242,9 @@ struct SentMail
     std::string reply;           ///< What the server said last.
     std::string message_id;
     std::string request_id;
+    /** The caller's Idempotency-Key, with the user's name before it;
+     *  empty for none. Never given out. */
+    std::string idempotency_key;
 };
 
 struct SentQuery
@@ -442,6 +445,10 @@ public:
     int64_t record_mail (const SentMail& mail);
     /** The latest first. */
     std::vector<SentMail> sent_mail (const SentQuery& query) const;
+    /** The message that was sent with this key, if one was: one that was
+     *  tried and not sent may be tried again. */
+    std::optional<SentMail> sent_with_key (const std::string& owner,
+                                           const std::string& key) const;
     /** How many messages were tried with the owner's account since
      *  @a since, of every kind: what the limit per hour counts. */
     int64_t mail_count_since (const std::string& owner, int64_t since) const;

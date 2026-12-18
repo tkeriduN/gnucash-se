@@ -1271,7 +1271,9 @@ export const en: Messages = {
 			'key.revoked': 'Revoked an API key',
 			'member.set': 'Gave a role in a company',
 			'member.removed': 'Took a role in a company away',
-			'company.created': 'Made a company'
+			'company.created': 'Made a company',
+			'mail.account-set': 'Set a mail account',
+			'mail.account-removed': 'Took a mail account away'
 		}
 	},
 	common: {
@@ -1395,6 +1397,37 @@ export const en: Messages = {
 		conflict: 'Someone else has changed this since you read it. The latest is shown now.',
 		'precondition.required': 'The change has to start from a known version.',
 		'idempotency.key-reused': 'The same key was used for another request.',
+		'mail.host-invalid': 'The server is a host name or an IPv4 address.',
+		'mail.port-invalid': 'The port is a number from 1 to 65535.',
+		'mail.security-invalid':
+			'The connection is encrypted with STARTTLS or with TLS from the start.',
+		'mail.username-invalid': 'The account is at most 256 characters on one line.',
+		'mail.password-invalid': 'The password is at most 1,024 characters on one line.',
+		'mail.name-invalid': 'The name is at most 200 characters on one line.',
+		'mail.address-invalid':
+			'Mail cannot be sent to that address: name@domain, without a name before it.',
+		'mail.signature-invalid': 'The signature is at most 2,000 characters of text.',
+		'mail.recipients-missing': 'Whom is the message to?',
+		'mail.too-many-recipients': 'A message goes to at most 20 recipients.',
+		'mail.subject-invalid': 'The subject is 1 to 200 characters on one line.',
+		'mail.text-invalid': 'The text is at most 100,000 characters.',
+		'mail.attachment-invalid': 'The attachment is not a report as a PDF in the same company.',
+		'mail.too-large': 'The attachments are more than 20 MB together.',
+		'mail.no-account': 'No mail account is set.',
+		'mail.limit': 'As many messages as may be sent in an hour have been sent. Try again later.',
+		'mail.private-host':
+			"The mail server is on a private network, which the server's settings do not allow.",
+		'mail.unreachable': 'The mail server could not be reached.',
+		'mail.no-answer': 'The mail server did not answer in time.',
+		'mail.tls-failed':
+			'No encrypted connection could be made to the mail server, or its certificate is not trusted.',
+		'mail.login-failed': 'The mail server did not take the account and the password.',
+		'mail.refused': 'The mail server refused the message.',
+		'mail.failed': 'The message could not be handed to the mail server.',
+		'mail.password-unreadable':
+			"The mail account's password cannot be read any more. Set it again.",
+		'user.email-missing': 'The user has no e-mail address to send the link to.',
+		'idempotency.in-progress': 'The same request is being carried out already.',
 		'reload-required': 'The server has to read the books again.',
 		'server.busy': 'The server has too much to do right now. Try again shortly.',
 		'server.unavailable': 'The server cannot answer right now. Try again in a moment.',

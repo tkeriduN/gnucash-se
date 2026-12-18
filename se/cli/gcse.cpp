@@ -22,6 +22,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -134,6 +135,16 @@ const char* usage_text {
     "  sie check FILE [CHOICE ...]\n"
     "  sie import FILE [CHOICE ...] [--confirmed] [--yes]\n"
     "  sie list\n"
+    "  mail show [--server-account]\n"
+    "  mail set --host HOST --from-address ADDRESS [--port N]\n"
+    "           [--security starttls|tls] [--username NAME]\n"
+    "           [--password-stdin | --no-password] [--from-name NAME]\n"
+    "           [--reply-to ADDRESS] [--signature TEXT] [--server-account]\n"
+    "  mail rm [--server-account]\n"
+    "  mail test ADDRESS [--server-account]\n"
+    "  mail send --to ADDRESS[,ADDRESS...] --subject TEXT [--text TEXT]\n"
+    "            [REPORT ...]\n"
+    "  mail list [--limit N] [--all] [--server-account]\n"
     "  events [--count N]\n"
     "\n"
     "An ACCOUNT is an account's number or its id. An amount is positive for\n"
@@ -159,6 +170,13 @@ const char* usage_text {
     "--pdf --output FILE [--language sv|en], and then in the language of the\n"
     "company when none is named. The file is the whole report, so --limit does\n"
     "not go with it. --compare sets the year before beside the period.\n"
+    "\n"
+    "\"mail\" sees to the company's mail account and sends with it; with\n"
+    "--server-account, to the server's, which invitations are sent with. The\n"
+    "password of an account is read from standard in with --password-stdin;\n"
+    "without it or --no-password, the one that is set stays. A REPORT that is\n"
+    "attached is its address below the company, as the API has it:\n"
+    "/reports/balance?from=2026-01-01&to=2026-12-31; it is sent as a PDF.\n"
     "\n"
     "\"sie import\" reads a SIE file of type 1 to 4 in, after showing what it\n"
     "would do: a company's books, or vouchers from another system. A CHOICE is\n"
@@ -638,6 +656,12 @@ public:
             {"sie check", &Program::sie_check},
             {"sie import", &Program::sie_import},
             {"sie list", &Program::sie_list},
+            {"mail show", &Program::mail_show},
+            {"mail set", &Program::mail_set},
+            {"mail rm", &Program::mail_rm},
+            {"mail test", &Program::mail_test},
+            {"mail send", &Program::mail_send},
+            {"mail list", &Program::mail_list},
         };
         const std::map<std::string, Command> single {
             {"open", &Program::open},
@@ -2579,6 +2603,194 @@ private:
         return exit_ok;
     }
 
+    /* --- Mail --- */
+
+    /* The account that is meant: the company's, or the server's. */
+    std::string mail_account_path ()
+    {
+        return has ("server-account") ? std::string {"/api/v1/mail-account"}
+                                      : base () + "/mail-account";
+    }
+
+    void show_mail (const json::value& sent)
+    {
+        std::string to;
+        for (const auto& address : list (sent, "to"))
+            to += (to.empty () ? "" : ", ") + std::string {address.as_string ()};
+        std::string attached;
+        for (const auto& one : list (sent, "attachments"))
+            attached += (attached.empty () ? "" : ", ") + text (one, "name");
+        pairs ({{"Sent", text (sent, "at")},
+                {"To", to},
+                {"Subject", text (sent, "subject")},
+                {"Attached", attached},
+                {"Message-ID", text (sent, "message_id")}});
+    }
+
+    int mail_show ()
+    {
+        no_more (0);
+        auto account {call ("GET", mail_account_path ())};
+        if (raw (account))
+            return exit_ok;
+        const auto& found {account.json};
+        pairs ({{"Server", text (found, "host") + ":" + text (found, "port") + " (" +
+                               text (found, "security") + ")"},
+                {"Account", text (found, "username")},
+                {"Password", text (found, "password_set") == "yes" ? "set" : "none"},
+                {"From", text (found, "from_name").empty ()
+                             ? text (found, "from_address")
+                             : text (found, "from_name") + " <" +
+                                   text (found, "from_address") + ">"},
+                {"Reply to", text (found, "reply_to")},
+                {"Signature", text (found, "signature")},
+                {"Set", text (found, "updated_at") + " by " + text (found, "updated_by")}});
+        return exit_ok;
+    }
+
+    int mail_set ()
+    {
+        no_more (0);
+        json::object account {{"host", need ("host")}, {"from_address", need ("from-address")}};
+        if (has ("port"))
+        {
+            int port {0};
+            const auto given {option ("port")};
+            auto [end, failure] {std::from_chars (given.data (), given.data () + given.size (),
+                                                  port)};
+            if (failure != std::errc {} || end != given.data () + given.size ())
+                wrong_use ("--port is a number.");
+            account["port"] = port;
+        }
+        for (const auto& [name, member] :
+             std::vector<std::pair<const char*, const char*>> {{"security", "security"},
+                                                               {"username", "username"},
+                                                               {"from-name", "from_name"},
+                                                               {"reply-to", "reply_to"},
+                                                               {"signature", "signature"}})
+            if (has (name))
+                account[member] = option (name);
+        if (has ("password-stdin") && has ("no-password"))
+            wrong_use ("--password-stdin or --no-password, not both.");
+        if (has ("no-password"))
+            account["password"] = "";
+        if (has ("password-stdin"))
+        {
+            std::string password;
+            std::getline (std::cin, password);
+            if (!password.empty () && password.back () == '\r')
+                password.pop_back ();
+            if (password.empty ())
+                wrong_use ("No password came on standard in.");
+            account["password"] = password;
+        }
+        auto set {call ("PUT", mail_account_path (), account)};
+        if (!raw (set))
+            std::cout << "The mail account is set; \"gcse mail test ADDRESS\" tries it.\n";
+        return exit_ok;
+    }
+
+    int mail_rm ()
+    {
+        no_more (0);
+        call ("DELETE", mail_account_path ());
+        if (!m_json)
+            std::cout << "The mail account is taken away.\n";
+        return exit_ok;
+    }
+
+    int mail_test ()
+    {
+        auto to {argument (0, "the address to send the test to")};
+        no_more (1);
+        auto sent {call ("POST", mail_account_path () + "/test", json::object {{"to", to}})};
+        if (!raw (sent))
+        {
+            std::cout << "The mail server took the test message.\n";
+            show_mail (sent.json);
+        }
+        return exit_ok;
+    }
+
+    int mail_send ()
+    {
+        if (has ("server-account"))
+            wrong_use ("A message is sent with the company's account.");
+        json::array to;
+        auto addresses {need ("to")};
+        for (size_t at = 0; at <= addresses.size ();)
+        {
+            auto comma {addresses.find (',', at)};
+            if (comma == std::string::npos)
+                comma = addresses.size ();
+            auto address {addresses.substr (at, comma - at)};
+            while (!address.empty () && address.front () == ' ')
+                address.erase (0, 1);
+            while (!address.empty () && address.back () == ' ')
+                address.pop_back ();
+            if (!address.empty ())
+                to.emplace_back (address);
+            at = comma + 1;
+        }
+        json::object message {{"to", std::move (to)}, {"subject", need ("subject")}};
+        if (has ("text"))
+            message["text"] = option ("text");
+        json::array attachments;
+        for (size_t i = 0; i < arguments (); ++i)
+        {
+            auto report {argument (i, "")};
+            if (report.find ("format=") == std::string::npos)
+                report += std::string {report.find ('?') == std::string::npos ? "?" : "&"} +
+                    "format=pdf";
+            attachments.emplace_back (report);
+        }
+        if (!attachments.empty ())
+            message["attachments"] = std::move (attachments);
+        auto sent {call ("POST", base () + "/mail", message,
+                         {{"Idempotency-Key", random_key ()}})};
+        if (!raw (sent))
+        {
+            std::cout << "The mail server took the message.\n";
+            show_mail (sent.json);
+        }
+        return exit_ok;
+    }
+
+    int mail_list ()
+    {
+        no_more (0);
+        auto path {has ("server-account") ? std::string {"/api/v1/mail"} : base () + "/mail"};
+        std::vector<std::vector<std::string>> rows;
+        std::string after;
+        std::string limit {has ("limit") ? "limit=" + option ("limit") : ""};
+        while (true)
+        {
+            std::string query {limit};
+            if (!after.empty ())
+                query += (query.empty () ? "" : "&") + std::string {"after="} + after;
+            auto page {call ("GET", path + (query.empty () ? "" : "?" + query))};
+            raw (page);
+            for (const auto& sent : list (page.json, "items"))
+            {
+                std::string to;
+                for (const auto& address : list (sent, "to"))
+                    to += (to.empty () ? "" : ", ") + std::string {address.as_string ()};
+                rows.push_back ({text (sent, "at"), text (sent, "sender"), to,
+                                 text (sent, "subject"),
+                                 text (sent, "sent") == "yes" ? "sent" : text (sent, "code")});
+            }
+            after = text (page.json, "next");
+            if (after.empty () || !has ("all"))
+                break;
+        }
+        if (m_json)
+            return exit_ok;
+        table ({"When", "By", "To", "Subject", "How it went"}, rows);
+        if (!after.empty ())
+            std::cout << "(There is more; --all shows everything.)\n";
+        return exit_ok;
+    }
+
     int vat_suggest ()
     {
         auto found {call ("GET", base () + "/vat/suggestions")};
@@ -2706,6 +2918,10 @@ main (int argc, char** argv)
         ("difference-account", value (), "")("lock-date", value (), "")
         ("redate", "")("confirmed", "")
         ("pdf", "")("language", value (), "")("compare", "")("layout", value (), "")
+        ("server-account", "")("host", value (), "")("port", value (), "")
+        ("security", value (), "")("username", value (), "")("password-stdin", "")
+        ("no-password", "")("from-name", value (), "")("from-address", value (), "")
+        ("reply-to", value (), "")("signature", value (), "")("subject", value (), "")
         ("words", po::value<std::vector<std::string>> (), "");
     po::positional_options_description positional;
     positional.add ("words", -1);

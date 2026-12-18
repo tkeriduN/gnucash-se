@@ -44,7 +44,7 @@ A = None
 B = None
 KEYS = {}
 
-ADMINISTRATOR = 16  # Those of its administrator: all, and its members.
+ADMINISTRATOR = 18  # Those of its administrator: all, its members and its mail.
 
 
 def browser():
@@ -294,7 +294,7 @@ class Users(unittest.TestCase):
         self.assertEqual(with_key("GET", "/users", "narrow").status, 403)
         self.assertEqual(with_key("GET", "/session", "narrow").json["permissions"], [])
         self.assertEqual(with_key("GET", "/session", "anna").json["permissions"],
-                         ["users.manage", "companies.create", "audit.read"])
+                         ["users.manage", "companies.create", "audit.read", "mail.manage"])
         self.assertEqual(with_key("GET", "/users", "anna").status, 200)
         self.assertIsNone(GATEWAY.json("user", "list")["items"][-1].get("mallory"))
         self.assertNotIn("mallory", [user["username"] for user in GATEWAY.json("user", "list")["items"]])

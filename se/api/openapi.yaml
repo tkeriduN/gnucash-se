@@ -54,6 +54,7 @@ tags:
   - name: events
   - name: account
   - name: administration
+  - name: mail
 
 paths:
   /health:
@@ -343,7 +344,9 @@ paths:
       description: >
         For an administrator of the organisation. The user has no password:
         the answer carries a link, once, to hand over to them, and they
-        choose one themselves. A user name is 3 to 64 of a-z, 0-9 and
+        choose one themselves; or, with `send_link`, the link is sent to
+        their e-mail address from the server's mail account, and is in the
+        answer only if it could not be sent. A user name is 3 to 64 of a-z, 0-9 and
         `. _ @ -`; it is the signature in the books, so it is never changed
         and never given to anyone else.
       parameters:
@@ -415,9 +418,16 @@ paths:
         key changes no password), for a user who has forgotten their
         password or lost the first link. The links that the user had are
         good no more; the password they have holds until the new link is
-        used.
+        used. With `send`, the link is sent to the user's e-mail address
+        from the server's mail account and is not in the answer, unless it
+        could not be sent (`invitation` says how it went).
       parameters:
         - $ref: "#/components/parameters/csrf"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordLinkRequest" }
       responses:
         "201":
           description: The link.
@@ -450,6 +460,102 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AuditPage" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /mail-account:
+    get:
+      tags: [mail]
+      operationId: getServerMailAccount
+      summary: The server's mail account, which invitations are sent with
+      x-gcse-served-by: [gateway]
+      description: For an administrator of the organisation. The password is never given, only whether there is one.
+      responses:
+        "200":
+          description: The account.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MailAccount" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [mail]
+      operationId: setServerMailAccount
+      summary: Set the server's mail account
+      x-gcse-served-by: [gateway]
+      description: >
+        For an administrator of the organisation, in a browser session: a
+        key does not change where invitations go, since whoever reads them
+        can choose passwords. Without `password` the password that is set
+        stays; an empty one takes it away. The account is checked as it is
+        written, not tried: send a test message for that.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MailAccountChange" }
+      responses:
+        "200":
+          description: The account as it is now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MailAccount" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [mail]
+      operationId: removeServerMailAccount
+      summary: Take the server's mail account away
+      x-gcse-served-by: [gateway]
+      description: For an administrator of the organisation, in a browser session. Invitations are then not sent.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      responses:
+        "204": { description: The server has no mail account. }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /mail-account/test:
+    post:
+      tags: [mail]
+      operationId: testServerMailAccount
+      summary: Send a test message with the server's mail account
+      x-gcse-served-by: [gateway]
+      description: >
+        For an administrator of the organisation. The answer comes when the
+        mail server has taken the message or refused it; a refusal says what
+        the server said.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MailTest" }
+      responses:
+        "200":
+          description: The message was handed in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SentMail" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /mail:
+    get:
+      tags: [mail]
+      operationId: listServerMail
+      summary: What was sent with the server's mail account
+      x-gcse-served-by: [gateway]
+      description: >
+        For an administrator of the organisation: invitations and test
+        messages, the latest first, sent or not.
+      parameters:
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/after"
+      responses:
+        "200":
+          description: A page of the log.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SentMailPage" }
         default: { $ref: "#/components/responses/Problem" }
 
   /companies:
@@ -565,6 +671,144 @@ paths:
         - $ref: "#/components/parameters/csrf"
       responses:
         "204": { description: The user has no role in the company. }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/mail-account:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [mail]
+      operationId: getMailAccount
+      summary: The company's mail account, which what it sends is sent with
+      x-gcse-served-by: [gateway]
+      description: >
+        For those who may send (`mail.send`). The password is never given,
+        only whether there is one. `404 mail.no-account` when the company has
+        none.
+      responses:
+        "200":
+          description: The account.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MailAccount" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [mail]
+      operationId: setMailAccount
+      summary: Set the company's mail account
+      x-gcse-served-by: [gateway]
+      description: >
+        For the company's administrator (`mail.manage`). Without `password`
+        the password that is set stays; an empty one takes it away. The
+        password is kept sealed with a key of the gateway's own. The account
+        is checked as it is written, not tried: send a test message for
+        that.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MailAccountChange" }
+      responses:
+        "200":
+          description: The account as it is now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MailAccount" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [mail]
+      operationId: removeMailAccount
+      summary: Take the company's mail account away
+      x-gcse-served-by: [gateway]
+      description: For the company's administrator (`mail.manage`). The company then sends nothing.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      responses:
+        "204": { description: The company has no mail account. }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/mail-account/test:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    post:
+      tags: [mail]
+      operationId: testMailAccount
+      summary: Send a test message with the company's mail account
+      x-gcse-served-by: [gateway]
+      description: >
+        For the company's administrator (`mail.manage`), in the company's
+        language. It counts against the limit per hour as any message does.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MailTest" }
+      responses:
+        "200":
+          description: The message was handed in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SentMail" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/mail:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [mail]
+      operationId: listSentMail
+      summary: What the company sent
+      x-gcse-served-by: [gateway]
+      description: >
+        For those who may send (`mail.send`): every message tried, the latest
+        first, with its recipients, its subject, its attachments and how it
+        went. The messages themselves are not kept.
+      parameters:
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/after"
+      responses:
+        "200":
+          description: A page of the log.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SentMailPage" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [mail]
+      operationId: sendMail
+      summary: Send a message, with reports of the company as PDFs
+      x-gcse-served-by: [gateway]
+      description: >
+        For those who may send (`mail.send`), with the company's mail
+        account. Each attachment is the address of a report as a PDF in the
+        same company, which is made as the caller asks for it and with the
+        caller's role. What the book host refuses a report with is what the
+        message is refused with, at `attachments[N]`. The answer comes when
+        the mail server has taken the message, or refused it: then with
+        `502` and the code of what went wrong, and what the server said in
+        `detail`. `Idempotency-Key` is needed: asked again with a key that a
+        message was sent with, the answer is that message, with
+        `Idempotent-Replay: true`, and nothing is sent; a message that was
+        not sent can be tried again with the same key. `429 mail.limit` when
+        the company has sent as many as it may in an hour.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewMail" }
+      responses:
+        "201":
+          description: The message, as the log has it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SentMail" }
         default: { $ref: "#/components/responses/Problem" }
 
   /companies/{company}:
@@ -2275,6 +2519,7 @@ components:
         administrator: { type: boolean, description: Of the organisation. }
         created_at: { $ref: "#/components/schemas/Time" }
         last_login_at: { $ref: "#/components/schemas/Time" }
+        email: { type: string, description: Where a link to choose a password can be sent. }
 
     UserList:
       type: object
@@ -2293,6 +2538,12 @@ components:
         username: { type: string, minLength: 1, maxLength: 200 }
         display_name: { type: string, maxLength: 200 }
         administrator: { type: boolean }
+        email: { type: string, maxLength: 254 }
+        send_link:
+          type: boolean
+          description: >
+            Send the link to `email` from the server's mail account, and do
+            not give it in the answer unless it could not be sent.
 
     UserChange:
       type: object
@@ -2301,10 +2552,11 @@ components:
         display_name: { type: string, maxLength: 200 }
         disabled: { type: boolean }
         administrator: { type: boolean }
+        email: { type: string, maxLength: 254, description: An empty one takes the address away. }
 
     PasswordLink:
       type: object
-      required: [url, expires_at]
+      required: [expires_at]
       additionalProperties: false
       properties:
         url:
@@ -2312,8 +2564,131 @@ components:
           description: >
             The address that the user opens to choose a password. Whoever
             has it can choose the password: it is handed over so that only
-            the user sees it.
+            the user sees it. Absent when it was sent to the user.
         expires_at: { $ref: "#/components/schemas/Time" }
+        invitation: { $ref: "#/components/schemas/Invitation" }
+
+    Invitation:
+      type: object
+      description: How sending the link to the user went.
+      required: [to, sent]
+      additionalProperties: false
+      properties:
+        to: { type: string }
+        sent: { type: boolean }
+        code: { type: string, description: "Why it was not sent, e.g. `mail.refused`." }
+        reply: { type: string, description: "What the mail server said last, on one line." }
+
+    PasswordLinkRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        send:
+          type: boolean
+          description: Send the link to the user's e-mail address from the server's mail account.
+
+    MailAccount:
+      type: object
+      required: [host, port, security, password_set, from_address, updated_at, updated_by]
+      additionalProperties: false
+      properties:
+        host: { type: string, description: The SMTP server. }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        security:
+          enum: [starttls, tls]
+          description: "`starttls`: begun on a plain connection (port 587); `tls`: from the start (465). Always required."
+        username: { type: string, description: Absent when the server asks for no login. }
+        password_set: { type: boolean }
+        from_name: { type: string }
+        from_address: { type: string }
+        reply_to: { type: string }
+        signature: { type: string, description: "Ends every message, after a line with `-- `." }
+        updated_at: { $ref: "#/components/schemas/Time" }
+        updated_by: { type: string }
+
+    MailAccountChange:
+      type: object
+      required: [host, from_address]
+      additionalProperties: false
+      properties:
+        host: { type: string, minLength: 1, maxLength: 253 }
+        port: { type: integer, minimum: 1, maximum: 65535, default: 587 }
+        security: { enum: [starttls, tls], default: starttls }
+        username: { type: string, maxLength: 256 }
+        password:
+          type: string
+          maxLength: 1024
+          description: Absent keeps the password that is set; empty takes it away.
+        from_name: { type: string, maxLength: 200 }
+        from_address: { type: string, maxLength: 254 }
+        reply_to: { type: string, maxLength: 254 }
+        signature: { type: string, maxLength: 2000 }
+
+    MailTest:
+      type: object
+      required: [to]
+      additionalProperties: false
+      properties:
+        to: { type: string, maxLength: 254 }
+
+    NewMail:
+      type: object
+      required: [to, subject]
+      additionalProperties: false
+      properties:
+        to:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { type: string, maxLength: 254 }
+        subject: { type: string, minLength: 1, maxLength: 200 }
+        text: { type: string, maxLength: 100000 }
+        attachments:
+          type: array
+          maxItems: 10
+          description: >
+            The address of each report below the company's own, with
+            `format=pdf`: `/reports/balance?from=2026-01-01&to=2026-12-31&format=pdf`.
+            Together at most 20 MB.
+          items: { type: string, maxLength: 2048 }
+
+    SentMail:
+      type: object
+      required: [id, at, kind, sender, to, subject, attachments, sent]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        at: { $ref: "#/components/schemas/Time" }
+        kind: { enum: [message, test, invitation] }
+        sender: { type: string, description: The user who sent it. }
+        to:
+          type: array
+          items: { type: string }
+        subject: { type: string }
+        attachments:
+          type: array
+          items:
+            type: object
+            required: [name, size, sha256]
+            additionalProperties: false
+            properties:
+              name: { type: string }
+              size: { type: integer, description: In bytes. }
+              sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+        sent: { type: boolean }
+        code: { type: string, description: Why it was not sent. }
+        reply: { type: string, description: "What the mail server said last, on one line." }
+        message_id: { type: string }
+
+    SentMailPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/SentMail" }
+        next: { type: string }
 
     CreatedUser:
       type: object
@@ -2407,7 +2782,7 @@ components:
         permissions:
           type: array
           description: >
-            What the caller may do that belongs to no company: `users.manage`,
+            What the caller may do that belongs to no company: `mail.manage`, `users.manage`,
             `companies.create`, `audit.read`. Nothing, on a book host that is
             run on its own. For a client to show the right things; the server
             decides for itself with every request.

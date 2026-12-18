@@ -54,7 +54,9 @@ function serverCodes(): string[] {
 		'../gateway/front.cpp',
 		'../gateway/admin.cpp',
 		'../gateway/companies.cpp',
-		'../gateway/store.cpp'
+		'../gateway/store.cpp',
+		'../gateway/mail.cpp',
+		'../gateway/mailing.cpp'
 	];
 	const families = [
 		'request',
@@ -92,7 +94,8 @@ function serverCodes(): string[] {
 		'password',
 		'user',
 		'key',
-		'member'
+		'member',
+		'mail'
 	];
 	const logged = new Set([
 		'user.created',
@@ -104,7 +107,9 @@ function serverCodes(): string[] {
 		'member.set',
 		'member.removed',
 		'key.created',
-		'key.revoked'
+		'key.revoked',
+		'mail.account-set',
+		'mail.account-removed'
 	]);
 	const pattern = new RegExp(`"((?:${families.join('|')})\\.[a-z]+(?:-[a-z]+)*)"`, 'g');
 	const codes = new Set<string>(['not-found', 'conflict', 'reload-required']);
@@ -115,7 +120,7 @@ function serverCodes(): string[] {
 		).matchAll(pattern))
 			// The same families name permissions ("company.read"), files, and
 			// what is written in the gateway's log ("user.created").
-			if (!/\.(read|write|hpp|manage)$/.test(match[1]) && !logged.has(match[1]))
+			if (!/\.(read|write|hpp|manage|send)$/.test(match[1]) && !logged.has(match[1]))
 				codes.add(match[1]);
 	return [...codes].sort();
 }

@@ -22,7 +22,9 @@ import http.client
 import importlib.util
 import json
 import os
+import shutil
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SERVER_TESTS = os.path.join(HERE, "..", "..", "server", "test")
@@ -37,6 +39,7 @@ except ImportError as error:
     sys.exit(1 if os.environ.get("GCSE_REQUIRE_CONTRACT") else 77)
 
 from gateway import Gateway, token_of  # noqa: E402
+from mailsink import Sink, certificate, have_openssl  # noqa: E402
 from bookhost import Answer, EventStream, test_language  # noqa: E402
 
 # The book host's own test of the contract: the description read, and the
@@ -89,7 +92,52 @@ class Through:
         return EventStream(connection, connection.getresponse())
 
 
-def own(host, client, gateway, other_company):
+# The operations of mail, which need an SMTP server that is trusted: not
+# carried out where openssl is not there to make its certificate.
+MAIL_OPERATIONS = {"getServerMailAccount", "setServerMailAccount", "removeServerMailAccount",
+                   "testServerMailAccount", "listServerMail", "getMailAccount", "setMailAccount",
+                   "removeMailAccount", "testMailAccount", "listSentMail", "sendMail"}
+
+
+def mail(host, client, sink, browser):
+    """The mail accounts, a message with a report, the logs, an invitation."""
+    get, post, call = client.get, client.post, client.call
+    company = f"/api/v1/companies/{host.company}"
+    account = {"host": "127.0.0.1", "port": sink.port, "security": "starttls", "from_name": "Kontraktsbolaget",
+               "from_address": "info@kontrakt.se", "reply_to": "svar@kontrakt.se", "signature": "Hälsningar"}
+    get(company + "/mail-account", expect=404)
+    call("PUT", company + "/mail-account", {**account, "port": 0}, expect=400)
+    call("PUT", company + "/mail-account", account, expect=200)
+    assert get(company + "/mail-account").json["password_set"] is False
+    post(company + "/mail-account/test", {"to": "prov@kontrakt.se"}, expect=200)
+    report = "/reports/trial-balance?from=2026-01-01&to=2026-12-31&format=pdf"
+    pdf = get("/api/v1/server", login=False).json["pdf"]
+    message = {"to": ["kund@kontrakt.se"], "subject": "Saldobalans", "text": "Hej!",
+               "attachments": [report] if pdf else []}
+    sent = post(company + "/mail", message, headers={"Idempotency-Key": "kontraktet-0001"})
+    again = post(company + "/mail", message, headers={"Idempotency-Key": "kontraktet-0001"})
+    assert again.json["id"] == sent.json["id"]
+    post(company + "/mail", message, expect=400)
+    page = get(company + "/mail?limit=1")
+    get(company + f"/mail?limit=1&after={page.json['next']}")
+    # The server's account is set in a browser, and sends invitations.
+    call("PUT", "/api/v1/mail-account", account, expect=403)
+    call("PUT", "/api/v1/mail-account", account, headers=browser, login=False, expect=200)
+    get("/api/v1/mail-account")
+    post("/api/v1/mail-account/test", {"to": "prov@kontrakt.se"}, expect=200)
+    made = post("/api/v1/users", {"username": "gun", "email": "gun@kontrakt.se", "send_link": True})
+    assert "url" not in made.json["link"] and made.json["link"]["invitation"]["sent"], made
+    linked = post("/api/v1/users/gun/password-link", {"send": True}, headers=browser, login=False)
+    assert linked.json["invitation"]["sent"], linked
+    call("PATCH", "/api/v1/users/gun", {"email": "gun.ek@kontrakt.se"}, expect=200)
+    page = get("/api/v1/mail?limit=1")
+    get(f"/api/v1/mail?limit=1&after={page.json['next']}")
+    call("DELETE", "/api/v1/mail-account", headers=browser, login=False, expect=204)
+    call("DELETE", company + "/mail-account", expect=204)
+    get(company + "/mail-account", expect=404)
+
+
+def own(host, client, gateway, other_company, sink=None):
     """What the gateway answers itself, each operation at least once."""
     get, post, call = client.get, client.post, client.call
 
@@ -185,6 +233,10 @@ def own(host, client, gateway, other_company):
     assert about and {entry["company"] for entry in about} == {host.company}
     get("/api/v1/audit-log?limit=0", expect=400)
 
+    # Mail, with the browser of an administrator.
+    if sink:
+        mail(host, client, sink, browser)
+
     # Shut out, she is signed out; and signing out is the end of a session.
     third = post("/api/v1/session", {"username": "berit", "password": PASSWORD + "-2"}, headers=origin, login=False)
     leaving = {**origin, "Cookie": third.headers["set-cookie"].split(";")[0], "X-GCSE-CSRF": third.json["csrf_token"]}
@@ -206,10 +258,17 @@ def main():
     storages = ["sqlite"] + (["postgres"] if os.environ.get("GCSE_PG_HOST") else [])
     problems = []
     log = []
+    directory = tempfile.mkdtemp(prefix="gcse-contract-mail-")
+    sink = None
+    if have_openssl():
+        cert, key = certificate(directory, "sink")
+        sink = Sink(directory, "--starttls", cert, key)
     for storage in storages:
         gateway = Gateway(binary)
         try:
             gateway.settings.update({"server-binary": book_host, "listen": "127.0.0.1:0"})
+            if sink:
+                gateway.mail = {"allow-private-hosts": "yes", "ca-file": cert}
             gateway.book_hosts = {"first-backoff-ms": 100}
             if storage == "postgres":
                 gateway.postgres = {"host": os.environ["GCSE_PG_HOST"], "port": os.environ.get("GCSE_PG_PORT", "5432"),
@@ -234,7 +293,7 @@ def main():
             empty = Through(gateway, port, second["id"], key)
             server_contract.charts(empty, server_contract.Client(empty, contract), storage)
             # What the gateway answers itself.
-            own(host, client, gateway, second["id"])
+            own(host, client, gateway, second["id"], sink)
             # One who may only read: the refusal is as described too.
             gateway.json("user", "add", "rut")
             gateway.json("member", "set", first["id"], "rut", "reader")
@@ -248,13 +307,21 @@ def main():
             with gateway.log_lock:
                 log = list(gateway.log)
             gateway.close()
+    if sink:
+        sink.close()
+    shutil.rmtree(directory, ignore_errors=True)
 
     problems += contract.problems
     every = {operation["operationId"] for _, _, _, operation, _ in contract.operations}
+    if not sink:
+        print("test-contract-gateway: without openssl, mail is not carried out", file=sys.stderr)
+        every -= MAIL_OPERATIONS
     for missing in sorted(every - contract.carried_out):
         problems.append(f"{missing}: never carried out by this test")
     for _, _, _, operation, parameters in contract.operations:
         for parameter in parameters:
+            if operation["operationId"] not in every:
+                continue
             if parameter["in"] == "query" and (operation["operationId"], parameter["name"]) not in contract.queries_used:
                 problems.append(f"{operation['operationId']}: the parameter {parameter['name']} was never used")
     for status in (400, 401, 403, 404, 409, 412, 415, 422, 428):

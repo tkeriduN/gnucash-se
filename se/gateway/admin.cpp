@@ -7,6 +7,9 @@
 
 #include "admin.hpp"
 
+#include "mailing.hpp"
+#include "secrets.hpp"
+
 #include <roles.hpp>
 
 #include <algorithm>
@@ -40,6 +43,9 @@ status_of (const std::string& code)
         {"key.not-found", 404},
         {"key.limit", 409},
         {"session.not-found", 404},
+        {"user.email-missing", 409},
+        {"mail.no-account", 409},
+        {"mail.limit", 429},
         {"store.failed", 503},
     };
     auto found {statuses.find (code)};
@@ -97,6 +103,13 @@ struct Asked
                       const std::string& field = "")
     {
         outcome.response = problem (status, code, detail, field, asker.request_id);
+        /* A limit on how many in an hour: a while, and then perhaps. */
+        if (status == 429)
+        {
+            std::erase_if (outcome.response.headers, [] (const auto& header)
+                           { return header.first == "Retry-After"; });
+            outcome.response.headers.emplace_back ("Retry-After", "60");
+        }
         return std::move (outcome);
     }
     Outcome&& refuse (const Failure& failure)
@@ -370,6 +383,25 @@ own_keys (Asked& asked, const std::vector<std::string>& parts)
 
 /* --- The users ---------------------------------------------------------- */
 
+/* The server's account, if an invitation can be sent with it now. */
+Result<MailAccountRecord>
+inviting_account (Asked& asked)
+{
+    auto account {asked.store.mail_account ("")};
+    if (!account)
+        return std::unexpected (Failure {"mail.no-account",
+                                         "The server has no mail account to send "
+                                         "invitations with.",
+                                         ""});
+    auto since {static_cast<int64_t> (std::time (nullptr)) - 3600};
+    if (asked.store.mail_count_since ("", since) >= asked.config.mail.per_hour)
+        return std::unexpected (Failure {"mail.limit",
+                                         "As many messages as may be sent in an hour have "
+                                         "been sent. Try again later.",
+                                         ""});
+    return *account;
+}
+
 Outcome
 users (Asked& asked, const std::vector<std::string>& parts)
 {
@@ -389,22 +421,48 @@ users (Asked& asked, const std::vector<std::string>& parts)
         }
         if (method != "POST")
             return asked.not_allowed ();
-        auto body {asked.body ({"username", "display_name", "administrator"})};
-        std::optional<std::string> username, display_name;
-        std::optional<bool> administrator;
+        auto body {asked.body ({"username", "display_name", "administrator", "email",
+                                 "send_link"})};
+        std::optional<std::string> username, display_name, email;
+        std::optional<bool> administrator, send_link;
         if (!body || !text_member (*body, "username", username) ||
             !text_member (*body, "display_name", display_name) ||
-            !bool_member (*body, "administrator", administrator) || !username)
+            !text_member (*body, "email", email, 1000) ||
+            !bool_member (*body, "administrator", administrator) ||
+            !bool_member (*body, "send_link", send_link) || !username)
             return asked.unreadable ();
+        /* Whether the link can be sent is known before the user is made:
+         * a user is never taken away again. */
+        std::optional<MailAccountRecord> account;
+        if (send_link.value_or (false))
+        {
+            if (!email || email->empty ())
+                return asked.refuse (400, "user.email-missing",
+                                     "The link is sent to the user's e-mail address, and "
+                                     "there is none.",
+                                     "email");
+            auto inviting {inviting_account (asked)};
+            if (!inviting)
+                return asked.refuse (inviting.error ());
+            account = std::move (*inviting);
+        }
         auto made {store.create_user (*username, display_name.value_or (""),
-                                      administrator.value_or (false), asker.actor ())};
+                                      administrator.value_or (false), asker.actor (),
+                                      email.value_or (""))};
         if (!made)
             return asked.refuse (made.error ());
         /* The link is given with the answer, once: whoever adds a user
-         * hands it over, and never sees the password that is chosen. */
+         * hands it over, and never sees the password that is chosen. Or
+         * it is sent to the user, and then whoever adds them never sees
+         * it at all. */
         auto link {store.create_password_link (made->username, asker.actor ())};
         if (!link)
             return asked.refuse (link.error ());
+        if (account)
+        {
+            asked.outcome.invite = Outcome::Invite {*made, *link, *account, true};
+            return std::move (asked.outcome);
+        }
         return asked.give (201, json::object {{"user", user_json (*made)},
                                               {"link", link_json (asked.config, *link)}});
     }
@@ -422,9 +480,38 @@ users (Asked& asked, const std::vector<std::string>& parts)
          * administrator's key would otherwise make every account theirs. */
         if (!asker.browser)
             return asked.forbidden ();
+        std::optional<bool> send;
+        if (!asked.request.body.empty ())
+        {
+            auto body {asked.body ({"send"})};
+            if (!body || !bool_member (*body, "send", send))
+                return asked.unreadable ();
+        }
+        std::optional<User> user;
+        std::optional<MailAccountRecord> account;
+        if (send.value_or (false))
+        {
+            user = store.user (username);
+            if (!user)
+                return asked.refuse (404, "user.not-found", "There is no such user.");
+            if (user->email.empty ())
+                return asked.refuse (409, "user.email-missing",
+                                     "The link is sent to the user's e-mail address, and "
+                                     "there is none.",
+                                     "send");
+            auto inviting {inviting_account (asked)};
+            if (!inviting)
+                return asked.refuse (inviting.error ());
+            account = std::move (*inviting);
+        }
         auto link {store.create_password_link (username, asker.actor ())};
         if (!link)
             return asked.refuse (link.error ());
+        if (account)
+        {
+            asked.outcome.invite = Outcome::Invite {*user, *link, *account, false};
+            return std::move (asked.outcome);
+        }
         return asked.give (201, link_json (asked.config, *link));
     }
     if (method == "GET" || method == "HEAD")
@@ -436,9 +523,10 @@ users (Asked& asked, const std::vector<std::string>& parts)
     }
     if (method != "PATCH")
         return asked.not_allowed ();
-    auto body {asked.body ({"display_name", "disabled", "administrator"})};
+    auto body {asked.body ({"display_name", "disabled", "administrator", "email"})};
     UserChange change;
     if (!body || !text_member (*body, "display_name", change.display_name) ||
+        !text_member (*body, "email", change.email, 1000) ||
         !bool_member (*body, "disabled", change.disabled) ||
         !bool_member (*body, "administrator", change.administrator))
         return asked.unreadable ();
@@ -565,7 +653,138 @@ audit_log (Asked& asked)
     return asked.give (200, page);
 }
 
+/* --- Mail accounts, and what was sent ----------------------------------- */
+
+/* The server's account (owner empty) or a company's. */
+Outcome
+mail_account (Asked& asked, const std::string& owner, bool may_read, bool may_change)
+{
+    const auto& method {asked.request.method};
+    auto& store {asked.store};
+    if (method == "GET" || method == "HEAD")
+    {
+        if (!may_read)
+            return asked.forbidden ();
+        auto account {store.mail_account (owner)};
+        if (!account)
+            return asked.refuse (404, "mail.no-account", "There is no mail account.");
+        return asked.give (200, mail_account_json (*account));
+    }
+    if (method != "PUT" && method != "DELETE")
+        return asked.not_allowed ();
+    if (!may_change)
+        return asked.forbidden ();
+    if (method == "DELETE")
+    {
+        auto removed {store.remove_mail_account (owner, asked.asker.actor ())};
+        if (!removed)
+            return asked.refuse (removed.error ());
+        return asked.done ();
+    }
+    if (!is_json (asked.request.header ("content-type")))
+        return asked.unreadable ();
+    auto change {read_account_change (asked.request.body)};
+    if (!change)
+        return asked.refuse (change.error ());
+    auto record {change->account};
+    record.owner = owner;
+    bool keep {!change->password.has_value ()};
+    if (change->password && !change->password->empty ())
+    {
+        auto key {mail_key (asked.config.mail_key_file ())};
+        if (!key)
+        {
+            forget (*change->password);
+            return asked.refuse (503, "server.unavailable",
+                                 "The key that the passwords of mail accounts are sealed "
+                                 "with cannot be read or made.");
+        }
+        record.sealed_password = seal (*key, *change->password);
+        forget (*key);
+        forget (*change->password);
+    }
+    auto set {store.set_mail_account (record, keep, asked.asker.actor ())};
+    if (!set)
+        return asked.refuse (set.error ());
+    return asked.give (200, mail_account_json (*set));
+}
+
+Outcome
+sent_list (Asked& asked, const std::string& owner)
+{
+    const auto& query {asked.request.query};
+    if (asked.request.method != "GET" && asked.request.method != "HEAD")
+        return asked.not_allowed ();
+    auto number {[&query] (const char* name, int64_t lowest, int64_t highest)
+                     -> std::optional<int64_t>
+                 {
+                     auto found {query.find (name)};
+                     if (found == query.end ())
+                         return 0;
+                     int64_t value {0};
+                     auto first {found->second.data ()};
+                     auto last {first + found->second.size ()};
+                     auto [end, failure] {std::from_chars (first, last, value)};
+                     if (failure != std::errc {} || end != last || value < lowest ||
+                         value > highest)
+                         return std::nullopt;
+                     return value;
+                 }};
+    auto limit {number ("limit", 1, 1000)};
+    auto before {number ("after", 1, INT64_MAX)};
+    if (!limit)
+        return asked.refuse (400, "request.invalid", "The limit is 1 to 1000.", "limit");
+    if (!before)
+        return asked.refuse (400, "cursor.invalid",
+                             "The cursor is not one that this list gave.", "after");
+    SentQuery wanted;
+    wanted.owner = owner;
+    wanted.limit = (*limit ? static_cast<int> (*limit) : 100) + 1;
+    wanted.before = *before;
+    auto sent {asked.store.sent_mail (wanted)};
+    bool more {sent.size () == static_cast<size_t> (wanted.limit)};
+    if (more)
+        sent.pop_back ();
+    json::array items;
+    for (const auto& one : sent)
+        items.push_back (sent_mail_json (one));
+    json::object page {{"items", items}};
+    if (more)
+        page["next"] = std::to_string (sent.back ().id);
+    return asked.give (200, page);
+}
+
+/* A company's account and what it sent: for those of its members who
+ * may send, and its account for its administrator to change. Nobody
+ * else is told that the company exists. */
+Outcome
+company_mail (Asked& asked, const std::vector<std::string>& parts)
+{
+    const auto& asker {asked.asker};
+    const auto& company {parts[1]};
+    auto found {asked.store.company (company)};
+    if (!found || found->state != "active" || asker.role.empty ())
+        return asked.refuse (404, "company.not-found", "There is no such company.");
+    if (!may_send_mail (asker.role))
+        return asked.forbidden ();
+    if (parts[2] == "mail")
+        return sent_list (asked, company);
+    return mail_account (asked, company, true, may_manage_mail (asker.role));
+}
+
 } // namespace
+
+bool
+may_send_mail (const std::string& role)
+{
+    return role == "administrator" || role == "accountant";
+}
+
+bool
+may_manage_mail (const std::string& role)
+{
+    return role == "administrator";
+}
 
 json::object
 user_json (const User& user)
@@ -577,6 +796,8 @@ user_json (const User& user)
                       {"created_at", rfc3339 (user.created_at)}};
     if (user.last_login_at)
         out["last_login_at"] = rfc3339 (user.last_login_at);
+    if (!user.email.empty ())
+        out["email"] = user.email;
     return out;
 }
 
@@ -622,8 +843,11 @@ admin_address (const std::string& rest)
             (parts[1] == "sessions" || parts[1] == "api-keys");
     if (parts[0] == "users")
         return parts.size () <= 3;
-    if (parts[0] == "audit-log")
+    if (parts[0] == "audit-log" || parts[0] == "mail-account" || parts[0] == "mail")
         return parts.size () == 1;
+    if (parts[0] == "companies" && parts.size () == 3 &&
+        (parts[2] == "mail-account" || parts[2] == "mail"))
+        return true;
     return parts[0] == "companies" && parts.size () >= 3 && parts.size () <= 4 &&
         parts[2] == "members";
 }
@@ -646,6 +870,19 @@ admin_request (Store& store, const Config& config, const Asker& asker,
         return users (asked, parts);
     if (parts[0] == "audit-log")
         return audit_log (asked);
+    /* The server's account sends invitations: a key does not change
+     * where they go, since whoever reads them can choose passwords. */
+    if (parts[0] == "mail-account")
+        return mail_account (asked, "", asker.administrator (),
+                             asker.administrator () && asker.browser);
+    if (parts[0] == "mail")
+    {
+        if (!asker.administrator ())
+            return asked.forbidden ();
+        return sent_list (asked, "");
+    }
+    if (parts[2] == "mail-account" || parts[2] == "mail")
+        return company_mail (asked, parts);
     return members (asked, parts);
 }
 
