@@ -1328,7 +1328,8 @@ export const en: Messages = {
 		username: 'Account',
 		usernameHelp: 'Left empty if the server asks for no login.',
 		password: 'Password',
-		passwordKept: 'A password is stored. Leave the field empty to keep it.',
+		passwordKept:
+			'A password is stored. Leave the field empty to keep it, as long as the server and the account stay the same.',
 		removePassword: 'Remove the stored password',
 		fromName: 'Sender name',
 		fromAddress: 'Sender address',
@@ -1494,6 +1495,7 @@ export const en: Messages = {
 			'The connection is encrypted with STARTTLS or with TLS from the start.',
 		'mail.username-invalid': 'The account is at most 256 characters on one line.',
 		'mail.password-invalid': 'The password is at most 1,024 characters on one line.',
+		'mail.password-required': 'Type the password again when the server or the account changes.',
 		'mail.name-invalid': 'The name is at most 200 characters on one line.',
 		'mail.address-invalid':
 			'Mail cannot be sent to that address: name@domain, without a name before it.',

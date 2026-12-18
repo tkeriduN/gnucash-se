@@ -1495,7 +1495,22 @@ Store::set_mail_account (const MailAccountRecord& account, bool keep_password,
     {
         Statement before {m_impl->db, select_mail_account};
         before.text (m_organisation).text (account.owner);
-        sealed = before.step () ? read_mail_account (before).sealed_password : "";
+        if (before.step ())
+        {
+            auto was {read_mail_account (before)};
+            sealed = was.sealed_password;
+            /* A password goes to the server that it was given for. Were it
+             * kept when the server or the account changes, whoever may change
+             * the account could point it at a server of their own and be told
+             * the password there when it is tried. */
+            if (!sealed.empty () &&
+                (was.host != account.host || was.port != account.port ||
+                 was.security != account.security || was.username != account.username))
+                return std::unexpected (refused ("mail.password-required",
+                                                 "The password is given again when the "
+                                                 "server or the account changes.",
+                                                 "password"));
+        }
     }
     Statement {m_impl->db,
                "INSERT INTO mail_accounts (organisation_id, owner, host, port, security,"

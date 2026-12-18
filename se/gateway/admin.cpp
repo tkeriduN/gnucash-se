@@ -45,6 +45,7 @@ status_of (const std::string& code)
         {"session.not-found", 404},
         {"user.email-missing", 409},
         {"mail.no-account", 409},
+        {"mail.password-required", 422},
         {"mail.limit", 429},
         {"store.failed", 503},
     };
@@ -530,6 +531,10 @@ users (Asked& asked, const std::vector<std::string>& parts)
         !bool_member (*body, "disabled", change.disabled) ||
         !bool_member (*body, "administrator", change.administrator))
         return asked.unreadable ();
+    /* A link sent by mail goes to the address that is set here: a key that
+     * could change it could have the next link sent to someone else. */
+    if (change.email && !asker.browser)
+        return asked.forbidden ();
     auto changed {store.update_user (username, change, asker.actor ())};
     if (!changed)
         return asked.refuse (changed.error ());
