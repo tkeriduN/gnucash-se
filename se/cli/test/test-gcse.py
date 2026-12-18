@@ -369,6 +369,80 @@ class TheBooks(Cli):
         self.assertIn("Opening balance", ledger)
         self.assertIn("Closing balance", ledger)
         self.json("Ledger", "report", "ledger", "1930", "2025-01-01", "2025-12-31")
+        year = ("2025-01-01", "2025-12-31")
+        general = self.ok("report", "general-ledger", *year)
+        self.assertIn("General ledger 2025-01-01 to 2025-12-31, SEK", general)
+        self.assertIn("\n1930 Företagskonto\n", general)
+        self.assertIn("\n5010 Lokalhyra\n", general)
+        self.assertEqual(general.count("Opening balance"), general.count("Closing balance"))
+        self.assertTrue(self.json("GeneralLedger", "report", "general-ledger", *year, "--posted")["accounts"])
+        statement = self.ok("report", "balance", *year)
+        self.assertIn("Balance report 2025-01-01 to 2025-12-31, SEK", statement)
+        self.assertRegex(statement, r"\n +Opening +Period +Closing\n")
+        self.assertRegex(statement, r"\n *1930 Företagskonto +")
+        self.assertIn("Closing the year before", self.ok("report", "balance", *year, "--compare"))
+        self.assertEqual(self.json("Report", "report", "balance", *year, "--layout", "by-type")["layout"], "by-type")
+        result = self.ok("report", "result", *year)
+        self.assertIn("Result report 2025-01-01 to 2025-12-31, SEK", result)
+        self.assertRegex(result, r"\n +Period +Year\n")
+        self.assertTrue(self.json("Report", "report", "result", *year, "--posted")["posted_only"])
+        journal = self.ok("report", "journal")
+        self.assertRegex(journal, r"^Entered +Date +Voucher +Amount +Text +Id\n")
+        self.assertEqual(len(journal.splitlines()), 1 + len(self.json("VoucherPage", "report", "journal")["items"]))
+        self.assertEqual(len(self.ok("report", "journal", "--to", "2024-12-31").splitlines()), 1)
+        self.assertTrue(all(one["posted"] for one in self.json("VoucherPage", "report", "journal", "--posted")["items"]))
+
+    def test_the_reports_as_pdf(self):
+        self.add_accounts()
+        self.ok("voucher", "add", "--date", "2026-01-15", "--text", "Hyra", "5010:12000", "1930:-12000")
+        made = self.host.get("/api/v1/server").json["pdf"]
+        if not made and os.environ.get("GCSE_REQUIRE_PDF"):
+            self.fail("the server makes no PDFs, and here it has to (GCSE_REQUIRE_PDF)")
+        year = ("2026-01-01", "2026-12-31")
+        reports = (
+            ("report", "balance", *year),
+            ("report", "result", *year, "--compare"),
+            ("report", "trial-balance", *year, "--posted"),
+            ("report", "ledger", "1930", *year),
+            ("report", "general-ledger", *year),
+            ("report", "journal", "--from", "2026-01-01"),
+            ("voucher", "list", "--series", "A"),
+        )
+        for number, report in enumerate(reports):
+            where = os.path.join(self.host.directory, f"report-{number}.pdf")
+            code, out, error = self.gcse(*report, "--pdf", "--output", where, "--language", "en")
+            if not made:
+                # The server's own words, and nothing is written.
+                self.assertEqual(code, 6, report)
+                self.assertIn("pdf.unavailable", error)
+                self.assertFalse(os.path.exists(where))
+                continue
+            self.assertEqual((code, out, error), (0, f"Written to {where}.\n", ""), report)
+            with open(where, "rb") as file:
+                self.assertEqual(file.read(8), b"%PDF-1.7", report)
+            # Nothing that is there is written over.
+            self.assertEqual(self.gcse(*report, "--pdf", "--output", where)[0], 2, report)
+        if made:
+            # To standard out, as it is.
+            done = subprocess.run([GCSE, "report", "trial-balance", *year, "--pdf", "--output", "-"],
+                                  env=self.environment, capture_output=True, timeout=120, stdin=subprocess.DEVNULL)
+            self.assertEqual((done.returncode, done.stdout[:5], done.stderr), (0, b"%PDF-", b""))
+        # What the server refuses is said as for anything else.
+        code, _, error = self.gcse("voucher", "list", "--limit", "5", "--pdf", "--output", "-")
+        self.assertEqual(code, 1)
+        self.assertIn("request.invalid, limit", error)
+        # Wrong use: nothing is sent.
+        for arguments in (
+            ("report", "balance", *year, "--pdf"),
+            ("report", "balance", *year, "--output", "x.pdf"),
+            ("report", "balance", *year, "--language", "en"),
+            ("report", "journal", "--pdf", "--output", "x.pdf", "--json"),
+            ("report", "journal", "2026-01-01"),
+            ("report", "general-ledger", "2026-01-01"),
+        ):
+            code, out, error = self.gcse(*arguments)
+            self.assertEqual((code, out), (2, ""), arguments)
+            self.assertTrue(error.startswith("gcse: "), arguments)
 
     def test_a_chart_of_accounts_from_a_template(self):
         listing = self.ok("chart", "list")

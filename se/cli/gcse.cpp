@@ -120,8 +120,12 @@ const char* usage_text {
     "  year close KEY [--yes]\n"
     "  history [--limit N] [--all]\n"
     "  verify\n"
-    "  report trial-balance FROM TO\n"
-    "  report ledger ACCOUNT FROM TO\n"
+    "  report balance FROM TO [--posted] [--compare] [--layout ID]\n"
+    "  report result FROM TO [--posted] [--compare] [--layout ID]\n"
+    "  report trial-balance FROM TO [--posted]\n"
+    "  report ledger ACCOUNT FROM TO [--posted]\n"
+    "  report general-ledger FROM TO [--posted]\n"
+    "  report journal [--from DATE] [--to DATE] [--posted]\n"
     "  vat periods\n"
     "  vat report PERIOD [--posted]\n"
     "  vat file PERIOD --output FILE [--return N]   (- for standard out)\n"
@@ -150,6 +154,11 @@ const char* usage_text {
     "\"vat file\" writes is uploaded and signed at Skatteverket; without\n"
     "--return it is a draft. On a voucher, --vat-period says that it belongs to\n"
     "a period that has been reported and not to that of its date.\n"
+    "\n"
+    "A report, \"vat report\" and \"voucher list\" are written as a PDF with\n"
+    "--pdf --output FILE [--language sv|en], and then in the language of the\n"
+    "company when none is named. The file is the whole report, so --limit does\n"
+    "not go with it. --compare sets the year before beside the period.\n"
     "\n"
     "\"sie import\" reads a SIE file of type 1 to 4 in, after showing what it\n"
     "would do: a company's books, or vouchers from another system. A CHOICE is\n"
@@ -617,6 +626,10 @@ public:
             {"year close", &Program::year_close},
             {"report trial-balance", &Program::report_trial_balance},
             {"report ledger", &Program::report_ledger},
+            {"report general-ledger", &Program::report_general_ledger},
+            {"report balance", &Program::report_balance},
+            {"report result", &Program::report_result},
+            {"report journal", &Program::report_journal},
             {"vat periods", &Program::vat_periods},
             {"vat report", &Program::vat_report},
             {"vat file", &Program::vat_file},
@@ -1179,6 +1192,8 @@ private:
             add ("account", account_id (option ("account")));
         if (has ("limit"))
             add ("limit", option ("limit"));
+        if (auto written {as_pdf (base () + "/vouchers" + query)})
+            return *written;
         std::vector<std::vector<std::string>> rows;
         std::string after;
         while (true)
@@ -2009,13 +2024,56 @@ private:
         return exit_conflict;
     }
 
+    /* --- Reports --- */
+
+    /* What narrows a report, as the end of its address: "from" and "to"
+     * when they are given, and --posted. */
+    std::string report_query (const std::string& from, const std::string& to)
+    {
+        std::string query;
+        auto add {[&query] (const std::string& name, const std::string& value)
+                  { query += (query.empty () ? "?" : "&") + name + "=" + value; }};
+        if (!from.empty ())
+            add ("from", encoded (from));
+        if (!to.empty ())
+            add ("to", encoded (to));
+        if (has ("posted"))
+            add ("posted", yes_no ("posted") ? "true" : "false");
+        return query;
+    }
+
+    /* With --pdf the report is written to a file, and that is all that is
+     * done: the result when it was, and nothing when the report is to be
+     * shown here. */
+    std::optional<int> as_pdf (const std::string& address)
+    {
+        if (!has ("pdf"))
+        {
+            if (has ("language"))
+                wrong_use ("--language goes with --pdf.");
+            if (has ("output"))
+                wrong_use ("--output goes with --pdf.");
+            return std::nullopt;
+        }
+        if (m_json)
+            wrong_use ("--json and --pdf are not given together.");
+        auto where {need ("output")};
+        auto asked {address + (address.find ('?') == std::string::npos ? "?" : "&") +
+                    "format=pdf"};
+        if (has ("language"))
+            asked += "&language=" + encoded (option ("language"));
+        return write_out (call ("GET", asked).body, where);
+    }
+
     int report_trial_balance ()
     {
         auto from {argument (0, "from which date")};
         auto to {argument (1, "to which date")};
         no_more (2);
-        auto report {call ("GET", base () + "/reports/trial-balance?from=" + from +
-                                      "&to=" + to)};
+        auto address {base () + "/reports/trial-balance" + report_query (from, to)};
+        if (auto written {as_pdf (address)})
+            return *written;
+        auto report {call ("GET", address)};
         if (raw (report))
             return exit_ok;
         std::vector<std::vector<std::string>> rows;
@@ -2032,29 +2090,39 @@ private:
         return exit_ok;
     }
 
+    /* The lines of an account of the ledger, as rows. */
+    static void ledger_rows (const json::value& lines,
+                             std::vector<std::vector<std::string>>& rows)
+    {
+        for (const auto& line : lines.as_array ())
+            rows.push_back ({text (line, "date"),
+                             text (line, "voucher").empty () ? "-"
+                                                             : text (line, "voucher"),
+                             text (line, "text"), text (line, "amount"),
+                             text (line, "balance")});
+    }
+
     int report_ledger ()
     {
         auto account {account_id (argument (0, "which account"))};
         auto from {argument (1, "from which date")};
         auto to {argument (2, "to which date")};
         no_more (3);
+        auto address {base () + "/reports/ledger" + report_query (from, to) +
+                      "&account=" + encoded (account)};
+        if (auto written {as_pdf (address)})
+            return *written;
         std::vector<std::vector<std::string>> rows;
         std::string after;
         json::value first;
         while (true)
         {
-            auto page {call ("GET", base () + "/reports/ledger?account=" + account +
-                                        "&from=" + from + "&to=" + to +
-                                        (after.empty () ? "" : "&after=" + after))};
+            auto page {call ("GET",
+                             address + (after.empty () ? "" : "&after=" + after))};
             raw (page);
             if (first.is_null ())
                 first = page.json;
-            for (const auto& line : list (page.json, "lines"))
-                rows.push_back ({text (line, "date"),
-                                 text (line, "voucher").empty () ? "-"
-                                                                 : text (line, "voucher"),
-                                 text (line, "text"), text (line, "amount"),
-                                 text (line, "balance")});
+            ledger_rows (page.json.as_object ().at ("lines"), rows);
             after = text (page.json, "next");
             if (after.empty ())
                 break;
@@ -2068,6 +2136,153 @@ private:
         rows.insert (rows.begin (), {"", "", "Opening balance", "", text (first, "opening")});
         rows.push_back ({"", "", "Closing balance", "", text (first, "closing")});
         table ({"Date", "Voucher", "Text", "Amount>", "Balance>"}, rows);
+        return exit_ok;
+    }
+
+    /* The whole ledger. An account whose lines did not fit on a page of the
+     * answer goes on on the next one, and is one account here. */
+    int report_general_ledger ()
+    {
+        auto from {argument (0, "from which date")};
+        auto to {argument (1, "to which date")};
+        no_more (2);
+        auto address {base () + "/reports/general-ledger" + report_query (from, to)};
+        if (auto written {as_pdf (address)})
+            return *written;
+        struct Section
+        {
+            std::string id;
+            std::string title;
+            std::string opening;
+            std::string closing;
+            std::vector<std::vector<std::string>> rows;
+        };
+        std::vector<Section> sections;
+        std::string after;
+        json::value first;
+        while (true)
+        {
+            auto page {call ("GET",
+                             address + (after.empty () ? "" : "&after=" + after))};
+            raw (page);
+            if (first.is_null ())
+                first = page.json;
+            for (const auto& part : list (page.json, "accounts"))
+            {
+                const auto& account {part.as_object ().at ("account")};
+                if (sections.empty () || sections.back ().id != text (account, "id"))
+                    sections.push_back ({text (account, "id"),
+                                         text (account, "number") + " " +
+                                             text (account, "name"),
+                                         text (part, "opening"),
+                                         text (part, "closing"),
+                                         {}});
+                ledger_rows (part.as_object ().at ("lines"), sections.back ().rows);
+            }
+            after = text (page.json, "next");
+            if (after.empty ())
+                break;
+        }
+        if (m_json)
+            return exit_ok;
+        std::cout << "General ledger " << text (first, "from") << " to "
+                  << text (first, "to") << ", " << text (first, "currency") << "\n";
+        for (auto& section : sections)
+        {
+            std::cout << "\n" << section.title << "\n";
+            section.rows.insert (section.rows.begin (),
+                                 {"", "", "Opening balance", "", section.opening});
+            section.rows.push_back ({"", "", "Closing balance", "", section.closing});
+            table ({"Date", "Voucher", "Text", "Amount>", "Balance>"}, section.rows);
+        }
+        return exit_ok;
+    }
+
+    /* The balance report or the result report. */
+    int statement (const char* which, const char* title)
+    {
+        auto from {argument (0, "from which date")};
+        auto to {argument (1, "to which date")};
+        no_more (2);
+        auto address {base () + "/reports/" + which + report_query (from, to)};
+        if (has ("compare"))
+            address += "&compare=previous-year";
+        if (has ("layout"))
+            address += "&layout=" + encoded (option ("layout"));
+        if (auto written {as_pdf (address)})
+            return *written;
+        auto report {call ("GET", address)};
+        if (raw (report))
+            return exit_ok;
+        static const std::map<std::string, std::string> headings {
+            {"opening", "Opening"},
+            {"period", "Period"},
+            {"closing", "Closing"},
+            {"previous-closing", "Closing the year before"},
+            {"year", "Year"},
+            {"previous-period", "Period the year before"},
+            {"previous-year", "Year before"},
+        };
+        std::vector<std::string> names {""};
+        for (const auto& column : list (report.json, "columns"))
+        {
+            auto found {headings.find (text (column, "id"))};
+            names.push_back (
+                (found == headings.end () ? text (column, "id") : found->second) + ">");
+        }
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& row : list (report.json, "rows"))
+        {
+            auto level {row.as_object ().at ("level").to_number<size_t> ()};
+            auto number {text (row, "number")};
+            std::vector<std::string> cells {std::string (2 * level, ' ') +
+                                            (number.empty () ? "" : number + " ") +
+                                            text (row, "label")};
+            for (const auto& amount : list (row, "amounts"))
+                cells.push_back (std::string {amount.as_string ()});
+            rows.push_back (std::move (cells));
+        }
+        std::cout << title << " " << text (report.json, "from") << " to "
+                  << text (report.json, "to") << ", "
+                  << text (report.json, "currency") << "\n\n";
+        table (names, rows);
+        return exit_ok;
+    }
+
+    int report_balance () { return statement ("balance", "Balance report"); }
+    int report_result () { return statement ("result", "Result report"); }
+
+    /* The vouchers in the order that they were entered, whatever their
+     * dates. */
+    int report_journal ()
+    {
+        no_more (0);
+        auto query {report_query (option ("from"), option ("to"))};
+        auto address {base () + "/vouchers" + query + (query.empty () ? "?" : "&") +
+                      "sort=entered"};
+        if (auto written {as_pdf (address)})
+            return *written;
+        std::vector<std::vector<std::string>> rows;
+        std::string after;
+        while (true)
+        {
+            auto page {call ("GET",
+                             address + (after.empty () ? "" : "&after=" + after))};
+            raw (page);
+            for (const auto& voucher : list (page.json, "items"))
+                rows.push_back ({text (voucher, "entered_at"), text (voucher, "date"),
+                                 text (voucher, "voucher").empty ()
+                                     ? "-"
+                                     : text (voucher, "voucher"),
+                                 voucher_sum (voucher), text (voucher, "text"),
+                                 text (voucher, "id")});
+            after = text (page.json, "next");
+            if (after.empty ())
+                break;
+        }
+        if (m_json)
+            return exit_ok;
+        table ({"Entered", "Date", "Voucher", "Amount>", "Text", "Id"}, rows);
         return exit_ok;
     }
 
@@ -2144,7 +2359,10 @@ private:
         auto path {vat_path ()};
         no_more (1);
         bool posted {has ("posted") && yes_no ("posted")};
-        auto report {call ("GET", base () + path + (posted ? "?posted=true" : ""))};
+        auto address {base () + path + (posted ? "?posted=true" : "")};
+        if (auto written {as_pdf (address)})
+            return *written;
+        auto report {call ("GET", address)};
         if (!raw (report))
             show_vat_report (report.json);
         return exit_ok;
@@ -2487,6 +2705,7 @@ main (int argc, char** argv)
         ("kind", value (), "")("encoding", value (), "")
         ("difference-account", value (), "")("lock-date", value (), "")
         ("redate", "")("confirmed", "")
+        ("pdf", "")("language", value (), "")("compare", "")("layout", value (), "")
         ("words", po::value<std::vector<std::string>> (), "");
     po::positional_options_description positional;
     positional.add ("words", -1);
