@@ -44,7 +44,11 @@
   let number = company.at("organisation_number", default: "")
   set document(title: title + ", " + company.name, author: company.name)
   set text(
-    font: "Inter",
+    // Inter, and for what it lacks the typefaces that Typst carries. Last
+    // Resort has a sign for every character there is, so that a text in a
+    // script that none of them knows is shown as that, and the report is
+    // made all the same.
+    font: ("Inter", "DejaVu Sans Mono", "Libertinus Serif", "Last Resort High-Efficiency"),
     size: 8.5pt,
     fill: ink,
     lang: data.language,

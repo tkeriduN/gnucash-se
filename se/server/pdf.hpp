@@ -17,6 +17,7 @@
 #include <expected>
 #include <memory>
 #include <string>
+#include <string_view>
 
 namespace gcse::pdf
 {
@@ -87,6 +88,14 @@ struct Failure
      *  what Typst says can quote the data. */
     std::string detail;
 };
+
+/** JSON text with every character that cannot be set in a PDF for the
+ *  archive replaced by U+FFFD: control characters other than tab and the
+ *  ends of lines, U+FEFF, U+FFFE, what is left of a surrogate pair, and
+ *  the private-use areas. A character that is written as an escape is
+ *  seen as well. Typst refuses the whole report for one of them
+ *  (design 15, section 4.2). render() does this to its data. */
+std::string settable (std::string_view json);
 
 /** Makes PDFs. render() may be called from several threads at once. */
 class Renderer

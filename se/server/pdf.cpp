@@ -148,6 +148,130 @@ struct Renderer::Impl
 
 Renderer::Renderer (std::unique_ptr<Impl> impl) : m_impl {std::move (impl)} {}
 
+namespace
+{
+
+/* True for a character that Typst will not put in a PDF/A, or that no
+ * typeface draws. */
+bool
+unsettable (char32_t character)
+{
+    if (character < 0x20)
+        return character != '\t' && character != '\n' && character != '\r';
+    return (character >= 0x7f && character <= 0x9f) ||
+           (character >= 0xd800 && character <= 0xdfff) ||
+           character == 0xfeff || character == 0xfffe ||
+           (character >= 0xe000 && character <= 0xf8ff) ||
+           (character >= 0xf0000 && character <= 0xffffd) ||
+           (character >= 0x100000 && character <= 0x10fffd);
+}
+
+/* The four hexadecimal digits of an escape, from "\\u" at @a at; -1 if
+ * they are not there. */
+long
+escaped (std::string_view text, size_t at)
+{
+    if (at + 6 > text.size () || text[at] != '\\' || text[at + 1] != 'u')
+        return -1;
+    long value = 0;
+    for (size_t index = at + 2; index < at + 6; ++index)
+    {
+        char digit {text[index]};
+        value <<= 4;
+        if (digit >= '0' && digit <= '9')
+            value += digit - '0';
+        else if (digit >= 'a' && digit <= 'f')
+            value += digit - 'a' + 10;
+        else if (digit >= 'A' && digit <= 'F')
+            value += digit - 'A' + 10;
+        else
+            return -1;
+    }
+    return value;
+}
+
+} // namespace
+
+std::string
+settable (std::string_view json)
+{
+    static constexpr std::string_view replacement {"\xef\xbf\xbd"};
+    static constexpr std::string_view escaped_replacement {"\\ufffd"};
+    std::string result;
+    result.reserve (json.size ());
+    size_t at = 0;
+    while (at < json.size ())
+    {
+        auto byte {static_cast<unsigned char> (json[at])};
+        if (byte == '\\' && at + 1 < json.size ())
+        {
+            /* An escape. Outside a string there is no backslash, so this
+             * is in one. */
+            char kind {json[at + 1]};
+            if (kind == 'b' || kind == 'f')
+            {
+                result += escaped_replacement;
+                at += 2;
+                continue;
+            }
+            auto first {kind == 'u' ? escaped (json, at) : -1};
+            if (first < 0)
+            {
+                result.append (json, at, 2);
+                at += 2;
+                continue;
+            }
+            size_t length = 6;
+            char32_t character {static_cast<char32_t> (first)};
+            if (first >= 0xd800 && first <= 0xdbff)
+            {
+                auto second {escaped (json, at + 6)};
+                if (second >= 0xdc00 && second <= 0xdfff)
+                {
+                    character = 0x10000 + ((first - 0xd800) << 10) + (second - 0xdc00);
+                    length = 12;
+                }
+            }
+            if (unsettable (character))
+                result += escaped_replacement;
+            else
+                result.append (json, at, length);
+            at += length;
+            continue;
+        }
+        if (byte < 0x80)
+        {
+            result += json[at++];
+            continue;
+        }
+        /* A character of several bytes. What is not UTF-8 is left as it
+         * is, for Typst to refuse. */
+        size_t length {byte >= 0xf0 ? 4u : byte >= 0xe0 ? 3u : byte >= 0xc0 ? 2u : 1u};
+        char32_t character {length == 4   ? byte & 0x07u
+                            : length == 3 ? byte & 0x0fu
+                            : length == 2 ? byte & 0x1fu
+                                          : 0u};
+        bool whole {length > 1 && at + length <= json.size ()};
+        for (size_t index = 1; whole && index < length; ++index)
+        {
+            auto next {static_cast<unsigned char> (json[at + index])};
+            whole = (next & 0xc0) == 0x80;
+            character = (character << 6) | (next & 0x3fu);
+        }
+        if (!whole)
+        {
+            result += json[at++];
+            continue;
+        }
+        if (unsettable (character))
+            result += replacement;
+        else
+            result.append (json, at, length);
+        at += length;
+    }
+    return result;
+}
+
 Renderer::~Renderer ()
 {
     std::error_code ignored;
@@ -220,7 +344,7 @@ Renderer::render (const Job& job) const
     auto data_path {settings.work + "/" + data_name};
     auto pdf_path {settings.work + "/job-" + number + ".pdf"};
     Files files {{data_path, pdf_path}};
-    if (!http::write_private (data_path, job.data))
+    if (!http::write_private (data_path, settable (job.data)))
         return std::unexpected (
             Failure {Trouble::Failed, data_path + " could not be written."});
 

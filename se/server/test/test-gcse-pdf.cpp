@@ -549,6 +549,39 @@ TEST (Typst, says_when_the_balance_report_does_not_balance)
     EXPECT_NE (text.find ("−" "12,50"), std::string::npos) << text;
 }
 
+TEST (Settable, replaces_what_no_pdf_for_the_archive_may_hold)
+{
+    /* Control characters, as they are in JSON: escaped. */
+    EXPECT_EQ (settable (R"({"a":"x\u0007y\u001Fz\u0000"})"),
+               R"({"a":"x\ufffdy\ufffdz\ufffd"})");
+    EXPECT_EQ (settable (R"({"a":"x\by\fz"})"), R"({"a":"x\ufffdy\ufffdz"})");
+    EXPECT_EQ (settable (R"({"a":"\u007f\u0085\ufeff\ufffe\ue000\uF8FF"})"),
+               R"({"a":"\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd"})");
+    /* And as they are: U+0085, U+FEFF, U+E000, U+F0000 and U+10FFFD. */
+    EXPECT_EQ (settable ("\"a\xc2\x85" "b\xef\xbb\xbf" "c\xee\x80\x80" "d\xf3\xb0\x80\x80"
+                         "e\xf4\x8f\xbf\xbd" "f\""),
+               "\"a\xef\xbf\xbd" "b\xef\xbf\xbd" "c\xef\xbf\xbd" "d\xef\xbf\xbd"
+               "e\xef\xbf\xbd" "f\"");
+    /* A pair of escapes is one character; half a pair is none, wherever
+     * it is. */
+    EXPECT_EQ (settable (R"("\udb80\udc00 \ud83d \ude00 \ud83dx \ud83d\u00")"),
+               R"("\ufffd \ufffd \ufffd \ufffdx \ufffd\u00")");
+}
+
+TEST (Settable, leaves_everything_else_as_it_was)
+{
+    for (const char* kept :
+         {R"({"a":"Räksmörgås – 25 %, “citat” and \"this\"","b":[1,2.50,true,null]})",
+          R"("a\tb\nc\rd \/ \\ \\u0007 \\\\b")",
+          /* A face as a pair of escapes, and other escapes that are letters. */
+          R"("\ud83d\ude00 \u00e5 \u20ac \uffff")",
+          "\"Fika \xf0\x9f\x98\x80 \xe6\xbc\xa2\xe5\xad\x97 \xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d\"",
+          "", "\\", "\"\\", "\"\\u00",
+          /* What is not UTF-8 is for Typst to refuse. */
+          "\"\xe6\xbc\"", "\"\xff\xfe\"", "\"\xc3"})
+        EXPECT_EQ (settable (kept), kept) << kept;
+}
+
 TEST (Typst, sets_the_trial_balance)
 {
     NEEDS_TYPST (program);
@@ -759,6 +792,31 @@ TEST (Typst, sets_the_vat_report_of_a_period_that_is_not_reported_in_english)
                  "Input VAT", "VAT to pay or be refunded", "200,000.40 200,000", "To look over",
                  "Keeps the period from being reported:", "Number: 3.");
     EXPECT_NOT_SAID (text, "Reported 2026");
+}
+
+TEST (Typst, sets_a_text_in_any_script_and_with_any_character)
+{
+    NEEDS_TYPST (program);
+    Scratch scratch;
+    auto settings {settings_for (scratch, program)};
+    auto renderer {Renderer::make (settings)};
+    ASSERT_TRUE (renderer) << renderer.error ();
+    auto before {names_in (settings.work)};
+    /* A face, Chinese, Hebrew and Greek, a bell, a mark of byte order, a
+     * character of private use and half a pair: with any one of the last
+     * four, or with the first two and no typeface that has them, Typst
+     * makes no PDF for the archive at all. */
+    auto name {std::string {"Fika \xf0\x9f\x98\x80 \xe6\xbc\xa2\xe5\xad\x97 "
+                            "\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d \xce\x95\xce\xbb "} +
+               R"(a\u0007b)" + "\xef\xbb\xbf" + "c\xee\x80\x80" + R"(d\ud83de)"};
+    SET_AND_READ (text, *renderer, scratch,
+                  {"trial-balance", framed ("sv", trial_balance (name)), 1797615600});
+    EXPECT_EQ (names_in (settings.work), before);
+    /* The characters are in the file as they were written, whatever sign
+     * they were drawn with. */
+    EXPECT_SAID (text, "Saldobalans", "Fika \xf0\x9f\x98\x80 \xe6\xbc\xa2\xe5\xad\x97",
+                 "\xce\x95\xce\xbb", "a\xef\xbf\xbd" "b\xef\xbf\xbd" "c\xef\xbf\xbd" "d\xef\xbf\xbd" "e",
+                 "81 249,50");
 }
 
 TEST (Typst, makes_the_same_file_of_the_same_request)

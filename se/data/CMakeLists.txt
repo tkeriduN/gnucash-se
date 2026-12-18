@@ -14,9 +14,12 @@ set (se_LAYOUTS report-layouts/bas-2026.json report-layouts/by-type.json)
 set (se_VAT vat/bas-2026.json)
 set (se_PDF pdf/base.typ pdf/format.typ pdf/journal.typ pdf/ledger.typ
   pdf/statement.typ pdf/texts.json pdf/trial-balance.typ pdf/vat.typ)
-# Inter 4.1, as its makers publish it (github.com/rsms/inter), under the SIL
-# Open Font License, which is beside it.
-set (se_PDF_FONTS pdf/fonts/InterVariable.ttf pdf/fonts/OFL.txt)
+# Inter 4.1, as its makers publish it (github.com/rsms/inter), and Last Resort
+# 18.000 of the Unicode Consortium (github.com/unicode-org/last-resort-font),
+# which has a sign for every character that Inter lacks. Both are under the
+# SIL Open Font License; each has its copy beside it.
+set (se_PDF_FONTS pdf/fonts/InterVariable.ttf pdf/fonts/OFL.txt
+  pdf/fonts/LastResortHE-Regular.ttf pdf/fonts/LastResort-OFL.txt)
 
 install (FILES ${se_DATA} DESTINATION ${CMAKE_INSTALL_DATADIR}/gnucash/se)
 install (FILES ${se_LAYOUTS}
