@@ -416,6 +416,7 @@ issue_code (GncSeIssueType type)
     case GncSeIssueType::DOCUMENT_FILE_MISSING: return "document-file-missing";
     case GncSeIssueType::DOCUMENT_FILE_CHANGED: return "document-file-changed";
     case GncSeIssueType::VAT_RETURN_CHANGED: return "vat-return-changed";
+    case GncSeIssueType::IMPORT_CHANGED: return "import-changed";
     }
     return "unknown";
 }

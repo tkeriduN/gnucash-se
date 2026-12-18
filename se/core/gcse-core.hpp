@@ -569,7 +569,8 @@ struct Issue
     std::string voucher;     ///< The voucher concerned, if one is.
     std::string document;    ///< The supporting document, if one is.
                              ///< For "vat-return-changed" the period is that
-                             ///< of the return and the number its number.
+                             ///< of the return and the number its number;
+                             ///< for "import-changed" the number is its.
 };
 
 /* --- Reports ---------------------------------------------------------- */

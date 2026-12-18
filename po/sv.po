@@ -32638,3 +32638,8 @@ msgstr "Momsdeklarationen för %s till %s togs fram: %s. Filens SHA-256:"
 #, c-format
 msgid "A correcting VAT return for %s to %s was made: %s. SHA-256 of the file:"
 msgstr "En rättad momsdeklaration för %s till %s togs fram: %s. Filens SHA-256:"
+
+#. Translators: the number of a kind of object, such as 1, and its name, such as "Cost centre".
+#, c-format
+msgid "Dimension %s is \"%s\"."
+msgstr "Dimension %s heter \"%s\"."

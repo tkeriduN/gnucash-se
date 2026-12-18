@@ -57,8 +57,8 @@ The specification is silent about much that real files do. What the reader makes
   been damaged at random, and runs under ASAN in CI.
 - The files in the test are our own. The SIE group's example has no terms that allow passing it on, nor do the
   older test files that are found in other projects. 73 of them, from some twenty programs, were read on the
-  development machine: all that are SIE files are read without a finding that stops, the checksums of the six
-  that have one agree, and three have a voucher that does not balance.
+  development machine: all that are SIE files are read without a finding that stops, the checksums of the five
+  that have one agree, and four have a voucher that does not balance (two of them are the same file).
 - **No recent export** from the programs that are most used today has been tried.
 
 ## 3. Two kinds of import
@@ -158,6 +158,21 @@ Among the vouchers of the file, one with rows on 899x and equity only is marked 
 - **In the processing history**, an entry of the kind `import`: the file and its SHA-256, the program, the years,
   the series with their first and last numbers, the known gaps, and what got new numbers.
 - **With the company**, a list of the imports.
+
+### 7.1 As built: the engine (`feat/imported-vouchers`)
+
+- `GncSeImporter` (`gnc-se.hpp`) posts transactions with numbers that were given elsewhere, for one import:
+  `post()`, `skip()` for a number that is left out, and `finish()`, which writes where each series stands, its
+  known gaps and the lock date. Outside it the guard refuses a number that is set by hand, as before.
+- A transaction is filled in, numbered, hashed and committed in **one** edit, so it is saved once. The time that
+  it was entered is set before it is hashed, since the engine would otherwise fill it in afterwards.
+- The caller holds the accounts open (`xaccAccountBeginEdit()`) while the book is filled. Otherwise each row makes
+  the engine sort and add up its account anew (design 05, section 7.3).
+- Known gaps are text (`1-2, 5-7`) beside the period of the series, in as many slots as are needed: a slot holds
+  at most 4,095 characters in the SQL backend.
+- `gnc_se_verify()` has one finding more, `import-changed`: an import without its entry in the history, or the
+  other way round. An import's record and its entry both have the SHA-256 of the file.
+- Books from before this step get no entries and keep every hash. The chain test with a known hash is unchanged.
 
 ## 8. API, command line and web client
 
