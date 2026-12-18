@@ -10,11 +10,14 @@
 #include <gtest/gtest.h>
 
 #include <logins.hpp>
+#include <mail.hpp>
 #include <secrets.hpp>
 #include <store.hpp>
 
 #include <boost/json.hpp>
 
+#include <arpa/inet.h>
+#include <netinet/in.h>
 #include <sqlite3.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -99,7 +102,8 @@ protected:
         std::string all;
         for (const char* table :
              {"meta", "organisations", "users", "organisation_members", "companies",
-              "memberships", "sessions", "api_keys", "password_links", "audit_log"})
+              "memberships", "sessions", "api_keys", "password_links", "audit_log",
+              "mail_accounts", "mail_log"})
         {
             sqlite3_stmt* statement = nullptr;
             EXPECT_EQ (sqlite3_prepare_v2 (
@@ -1165,4 +1169,363 @@ TEST_F (StoreTest, a_session_is_ended_by_its_name_and_goes_on_after_a_new_passwo
     EXPECT_TRUE (m_store->session_holder (goes_on->token));
     EXPECT_EQ (logins (), before);
     EXPECT_EQ (m_store->user ("anna")->last_login_at, last_login);
+}
+
+/* --- E-mail (design 15) ------------------------------------------------ */
+
+TEST (Secrets, a_password_of_a_mail_account_is_sealed_with_a_key_of_its_own)
+{
+    char directory[] {"/tmp/gcse-key-XXXXXX"};
+    ASSERT_NE (::mkdtemp (directory), nullptr);
+    std::string path {std::string {directory} + "/mail.key"};
+
+    /* Made the first time, this user's alone, and the same after. */
+    auto key {mail_key (path)};
+    ASSERT_TRUE (key);
+    EXPECT_EQ (key->size (), 64u);
+    struct stat status {};
+    ASSERT_EQ (::stat (path.c_str (), &status), 0);
+    EXPECT_EQ (status.st_mode & 0777, 0600u);
+    EXPECT_EQ (mail_key (path), key);
+
+    auto sealed {seal (*key, "smtp-lösenord")};
+    EXPECT_EQ (sealed.find ("smtp"), std::string::npos);
+    EXPECT_EQ (unseal (*key, sealed), "smtp-lösenord");
+    /* Sealed twice, it is two different texts. */
+    EXPECT_NE (seal (*key, "smtp-lösenord"), sealed);
+    EXPECT_EQ (unseal (*key, seal (*key, "")), "");
+    /* Another key, a changed box, or something that is none: nothing. */
+    auto other {random_hex (32)};
+    EXPECT_FALSE (unseal (other, sealed));
+    auto changed {sealed};
+    changed[60] = changed[60] == '0' ? '1' : '0';
+    EXPECT_FALSE (unseal (*key, changed));
+    EXPECT_FALSE (unseal (*key, sealed.substr (0, 40)));
+    EXPECT_FALSE (unseal (*key, "inte hex"));
+    EXPECT_FALSE (unseal ("kort", sealed));
+    EXPECT_EQ (seal ("kort", "x"), "");
+
+    /* A key that others can read is not used, nor one that is not a key. */
+    ::chmod (path.c_str (), 0644);
+    EXPECT_FALSE (mail_key (path));
+    ::chmod (path.c_str (), 0600);
+    EXPECT_EQ (mail_key (path), key);
+    std::ofstream {path, std::ios::trunc} << "inte en nyckel, men lång nog för att se ut som en, nästan alltså\n";
+    EXPECT_FALSE (mail_key (path));
+    ::unlink (path.c_str ());
+    /* A link is not followed. */
+    ASSERT_EQ (::symlink ("/etc/passwd", path.c_str ()), 0);
+    EXPECT_FALSE (mail_key (path));
+    ::unlink (path.c_str ());
+    ::rmdir (directory);
+}
+
+TEST (Mail, an_address_is_local_at_domain_and_nothing_else)
+{
+    for (const char* good :
+         {"anna@kund.se", "anna.berg+faktura@ekonomi.kund.se", "x@a.b", "o'brien@exempel.com",
+          "info@xn--kssn-roa.se"})
+        EXPECT_TRUE (mail::valid_address (good)) << good;
+    for (const char* bad :
+         {"", "anna", "@kund.se", "anna@", "anna@kund", "anna@@kund.se", "an na@kund.se",
+          "Anna <anna@kund.se>", "anna@kund.se>", "<anna@kund.se>", "anna@kund.se,b@c.se",
+          "anna@kund.se\r\nBcc: x@y.se", "anna@kund.se\n", ".anna@kund.se", "anna.@kund.se",
+          "an..na@kund.se", "anna@-kund.se", "anna@kund-.se", "anna@kund..se", "åsa@kund.se",
+          "anna@kund.se.", "\"anna\"@kund.se", "anna@[127.0.0.1]"})
+        EXPECT_FALSE (mail::valid_address (bad)) << bad;
+    EXPECT_FALSE (mail::valid_address (std::string (65, 'a') + "@kund.se"));
+    EXPECT_TRUE (mail::valid_address (std::string (64, 'a') + "@kund.se"));
+
+    EXPECT_TRUE (mail::valid_host ("smtp.kund.se"));
+    EXPECT_TRUE (mail::valid_host ("mail"));
+    EXPECT_TRUE (mail::valid_host ("192.0.2.25"));
+    for (const char* bad : {"", "smtp.kund.se/x", "smtp.kund.se:25", "user@smtp.kund.se",
+                            "smtp kund.se", "[::1]", "smtp.kund.se?x", "smtp.kund.se#x", "-smtp.se"})
+        EXPECT_FALSE (mail::valid_host (bad)) << bad;
+
+    EXPECT_TRUE (mail::valid_utf8 ("Åkesson & Söner – 100 €"));
+    EXPECT_FALSE (mail::valid_utf8 ("\xc3"));
+    EXPECT_FALSE (mail::valid_utf8 ("\xc0\xaf"));         /* "/" in two bytes */
+    EXPECT_FALSE (mail::valid_utf8 ("\xed\xa0\x80"));     /* a surrogate */
+    EXPECT_FALSE (mail::valid_utf8 ("\xf4\x90\x80\x80")); /* past U+10FFFF */
+}
+
+TEST (Mail, a_header_is_encoded_in_words_that_are_never_too_long)
+{
+    EXPECT_EQ (mail::encode_header ("Balance report 2026"), "Balance report 2026");
+    EXPECT_EQ (mail::encode_header ("Moms"), "Moms");
+    /* What looks like an encoded word is encoded, so that it is read as
+     * it was written. */
+    EXPECT_EQ (mail::encode_header ("=?UTF-8?B?eA==?=").rfind ("=?UTF-8?B?", 0), 0u);
+    EXPECT_NE (mail::encode_header ("=?UTF-8?B?eA==?="), "=?UTF-8?B?eA==?=");
+
+    std::string swedish;
+    for (int i = 0; i < 30; ++i)
+        swedish += "åäö ";
+    auto encoded {mail::encode_header (swedish)};
+    std::istringstream lines {encoded};
+    std::string line;
+    int count {0};
+    while (std::getline (lines, line))
+    {
+        if (!line.empty () && line.back () == '\r')
+            line.pop_back ();
+        if (count++)
+        {
+            ASSERT_EQ (line.front (), ' ') << line;
+        }
+        auto word {line.substr (line.front () == ' ' ? 1 : 0)};
+        EXPECT_LE (word.size (), 75u) << word;
+        EXPECT_EQ (word.rfind ("=?UTF-8?B?", 0), 0u) << word;
+        EXPECT_TRUE (word.ends_with ("?=")) << word;
+    }
+    EXPECT_GT (count, 2);
+    EXPECT_EQ (encoded.find_first_of ("\n"), encoded.find ("\r\n") + 1);
+}
+
+TEST (Mail, a_private_network_is_known_for_what_it_is)
+{
+    auto v4 {[] (const char* text)
+             {
+                 sockaddr_in address {};
+                 address.sin_family = AF_INET;
+                 ::inet_pton (AF_INET, text, &address.sin_addr);
+                 return mail::private_address (reinterpret_cast<const sockaddr*> (&address));
+             }};
+    auto v6 {[] (const char* text)
+             {
+                 sockaddr_in6 address {};
+                 address.sin6_family = AF_INET6;
+                 ::inet_pton (AF_INET6, text, &address.sin6_addr);
+                 return mail::private_address (reinterpret_cast<const sockaddr*> (&address));
+             }};
+    for (const char* text : {"127.0.0.1", "127.255.0.9", "10.1.2.3", "172.16.0.1", "172.31.255.255",
+                             "192.168.1.10", "169.254.169.254", "100.64.0.1", "0.0.0.0",
+                             "224.0.0.1", "255.255.255.255"})
+        EXPECT_TRUE (v4 (text)) << text;
+    for (const char* text : {"193.10.12.5", "172.32.0.1", "172.15.255.255", "8.8.8.8", "100.128.0.1",
+                             "192.169.0.1"})
+        EXPECT_FALSE (v4 (text)) << text;
+    for (const char* text : {"::1", "::", "fc00::1", "fd12:3456::1", "fe80::1", "fec0::1", "ff02::1",
+                             "::ffff:127.0.0.1", "::ffff:10.0.0.1", "64:ff9b::a00:1"})
+        EXPECT_TRUE (v6 (text)) << text;
+    for (const char* text : {"2001:db8::25", "2a00:1450:4010::1b", "::ffff:193.10.12.5"})
+        EXPECT_FALSE (v6 (text)) << text;
+    sockaddr unknown {};
+    unknown.sa_family = AF_UNIX;
+    EXPECT_TRUE (mail::private_address (&unknown));
+}
+
+TEST (Mail, an_account_and_a_message_are_checked_before_anything_is_sent)
+{
+    mail::Account account;
+    account.host = "smtp.kund.se";
+    account.from_address = "info@kund.se";
+    EXPECT_FALSE (mail::check_account (account));
+    auto refused {[&] (auto change)
+                  {
+                      auto other {account};
+                      change (other);
+                      auto problem {mail::check_account (other)};
+                      return problem ? problem->code + " " + problem->field : std::string {};
+                  }};
+    EXPECT_EQ (refused ([] (auto& a) { a.security = "ssl"; }), "mail.security-invalid security");
+    EXPECT_EQ (refused ([] (auto& a) { a.port = 70000; }), "mail.port-invalid port");
+    EXPECT_EQ (refused ([] (auto& a) { a.password = std::string {"a\0b", 3}; }),
+               "mail.password-invalid password");
+    EXPECT_EQ (refused ([] (auto& a) { a.username = "a\tb"; }), "mail.username-invalid username");
+    EXPECT_EQ (refused ([] (auto& a) { a.from_name = "A\x7f"; }), "mail.name-invalid from_name");
+    EXPECT_EQ (refused ([] (auto& a) { a.from_name = "\xc3"; }), "mail.name-invalid from_name");
+    EXPECT_EQ (refused ([] (auto& a) { a.signature = "A\x1b[31m"; }),
+               "mail.signature-invalid signature");
+    EXPECT_EQ (refused ([] (auto& a) { a.signature = "Rad ett\r\nRad två\tmed tab"; }), "");
+
+    mail::Message message;
+    message.to = {"anna@kund.se"};
+    message.subject = "Rapport";
+    EXPECT_FALSE (mail::check_message (message));
+    message.attachments.push_back ({"Rapport.pdf", "application/pdf", "x"});
+    EXPECT_FALSE (mail::check_message (message));
+    message.attachments.back ().content_type = "application/pdf; name=x";
+    EXPECT_EQ (mail::check_message (message)->code, "mail.attachment-invalid");
+}
+
+TEST_F (StoreTest, a_database_of_the_first_version_is_brought_to_the_second)
+{
+    active_user ("anna", true);
+    m_store.reset ();
+    sqlite3* db = nullptr;
+    ASSERT_EQ (sqlite3_open (m_path.c_str (), &db), SQLITE_OK);
+    ASSERT_EQ (sqlite3_exec (db,
+                             "DROP TABLE mail_log; DROP TABLE mail_accounts;"
+                             "ALTER TABLE users DROP COLUMN email; PRAGMA user_version = 1",
+                             nullptr, nullptr, nullptr),
+               SQLITE_OK) << sqlite3_errmsg (db);
+    sqlite3_close (db);
+    reopen ();
+    /* What it had is there, and what is new can be used. */
+    ASSERT_TRUE (m_store->user ("anna"));
+    EXPECT_EQ (m_store->user ("anna")->email, "");
+    EXPECT_TRUE (m_store->update_user ("anna", {.email = "anna@kund.se"}, cli));
+    EXPECT_EQ (m_store->user ("anna")->email, "anna@kund.se");
+    EXPECT_TRUE (m_store->sent_mail ({}).empty ());
+    sqlite3* again = nullptr;
+    ASSERT_EQ (sqlite3_open (m_path.c_str (), &again), SQLITE_OK);
+    sqlite3_stmt* statement = nullptr;
+    sqlite3_prepare_v2 (again, "PRAGMA user_version", -1, &statement, nullptr);
+    ASSERT_EQ (sqlite3_step (statement), SQLITE_ROW);
+    EXPECT_EQ (sqlite3_column_int (statement, 0), 2);
+    sqlite3_finalize (statement);
+    sqlite3_close (again);
+}
+
+TEST_F (StoreTest, a_user_may_have_an_address_for_invitations)
+{
+    auto made {m_store->create_user ("bodil", "Bodil", false, cli, "bodil@byran.se")};
+    ASSERT_TRUE (made);
+    EXPECT_EQ (made->email, "bodil@byran.se");
+    auto wrong {m_store->create_user ("cecilia", "", false, cli, "cecilia@byran.se\r\nBcc: x@y.se")};
+    ASSERT_FALSE (wrong);
+    EXPECT_EQ (wrong.error ().code, "user.email-invalid");
+    EXPECT_EQ (wrong.error ().field, "email");
+    EXPECT_FALSE (m_store->user ("cecilia"));
+
+    auto changed {m_store->update_user ("bodil", {.email = "bodil.b@byran.se"}, cli)};
+    ASSERT_TRUE (changed);
+    EXPECT_EQ (changed->email, "bodil.b@byran.se");
+    EXPECT_EQ (m_store->update_user ("bodil", {.email = "inte en adress"}, cli).error ().code,
+               "user.email-invalid");
+    EXPECT_EQ (m_store->update_user ("bodil", {.email = ""}, cli)->email, "");
+    auto log {m_store->audit_log ({"", 1, 0})};
+    EXPECT_EQ (log[0].action, "user.changed");
+    EXPECT_TRUE (boost::json::parse (log[0].detail).as_object ().at ("email").as_bool ());
+    /* The address is not written in the log. */
+    EXPECT_EQ (log[0].detail.find ("byran"), std::string::npos);
+}
+
+TEST_F (StoreTest, a_mail_account_is_kept_with_its_password_sealed)
+{
+    CompanyRecord company;
+    company.id = std::string (32, 'c');
+    company.slug = "abcdefabcdef";
+    company.name = "Provbolaget AB";
+    company.language = "sv";
+    company.timezone = "Europe/Stockholm";
+    company.storage_kind = "sqlite";
+    company.storage_name = "book.gnucash";
+    ASSERT_TRUE (m_store->add_company (company, "", "", cli));
+
+    char directory[] {"/tmp/gcse-key-XXXXXX"};
+    ASSERT_NE (::mkdtemp (directory), nullptr);
+    auto key {*mail_key (std::string {directory} + "/mail.key")};
+    std::string password {"det hemliga smtp-lösenordet"};
+
+    MailAccountRecord account;
+    account.owner = company.id;
+    account.host = "smtp.provbolaget.se";
+    account.port = 465;
+    account.security = "tls";
+    account.username = "info@provbolaget.se";
+    account.sealed_password = seal (key, password);
+    account.from_name = "Provbolaget AB";
+    account.from_address = "info@provbolaget.se";
+    account.signature = "Med vänlig hälsning";
+    Actor admin {"anna", "browser", "req-9", "127.0.0.1"};
+    auto set {m_store->set_mail_account (account, false, admin)};
+    ASSERT_TRUE (set) << set.error ().detail;
+    EXPECT_EQ (set->port, 465);
+    EXPECT_EQ (set->updated_by, "anna");
+    EXPECT_EQ (set->updated_at, m_now);
+    EXPECT_EQ (unseal (key, set->sealed_password), password);
+    EXPECT_FALSE (m_store->mail_account (""));
+
+    /* Changed with the password kept as it was. */
+    account.host = "smtp2.provbolaget.se";
+    account.sealed_password = "";
+    auto kept {m_store->set_mail_account (account, true, admin)};
+    ASSERT_TRUE (kept);
+    EXPECT_EQ (kept->host, "smtp2.provbolaget.se");
+    EXPECT_EQ (unseal (key, kept->sealed_password), password);
+    /* And without one. */
+    auto none {m_store->set_mail_account (account, false, admin)};
+    EXPECT_EQ (none->sealed_password, "");
+
+    /* The server's account is another. */
+    account.owner = "";
+    account.from_address = "noreply@byran.se";
+    ASSERT_TRUE (m_store->set_mail_account (account, false, cli));
+    EXPECT_EQ (m_store->mail_account ("")->from_address, "noreply@byran.se");
+    EXPECT_EQ (m_store->mail_account (company.id)->from_address, "info@provbolaget.se");
+
+    account.owner = std::string (32, 'd');
+    EXPECT_EQ (m_store->set_mail_account (account, false, cli).error ().code, "company.not-found");
+
+    /* The log says what was set and whether a password was, never the
+     * password; neither does anything else in the database. */
+    auto log {m_store->audit_log ({company.id, 3, 0})};
+    ASSERT_EQ (log.size (), 3u);
+    EXPECT_EQ (log[2].action, "mail.account-set");
+    auto detail {boost::json::parse (log[2].detail).as_object ()};
+    EXPECT_EQ (detail.at ("host").as_string (), "smtp.provbolaget.se");
+    EXPECT_EQ (detail.at ("password").as_string (), "set");
+    EXPECT_EQ (boost::json::parse (log[1].detail).as_object ().at ("password").as_string (), "kept");
+    EXPECT_EQ (boost::json::parse (log[0].detail).as_object ().at ("password").as_string (), "none");
+    auto stored {everything_stored ()};
+    EXPECT_EQ (stored.find (password), std::string::npos);
+    EXPECT_EQ (stored.find (key), std::string::npos);
+
+    ASSERT_TRUE (m_store->remove_mail_account (company.id, admin));
+    EXPECT_FALSE (m_store->mail_account (company.id));
+    EXPECT_EQ (m_store->remove_mail_account (company.id, admin).error ().code, "mail.no-account");
+    EXPECT_EQ (m_store->audit_log ({company.id, 1, 0})[0].action, "mail.account-removed");
+    ::unlink ((std::string {directory} + "/mail.key").c_str ());
+    ::rmdir (directory);
+}
+
+TEST_F (StoreTest, what_was_sent_is_written_down_and_counted)
+{
+    SentMail mail;
+    mail.owner = "c1";
+    mail.sender = "anna";
+    mail.to = {"kund@kund.se", "revisor@byran.se"};
+    mail.subject = "Balansrapport för 2026";
+    mail.attachments = {{"Balansrapport.pdf", 31337, std::string (64, 'e')}};
+    mail.sent = true;
+    mail.reply = "250 2.0.0 Ok: queued as 1";
+    mail.message_id = "abc@provbolaget.se";
+    mail.request_id = "req-1";
+    auto first {m_store->record_mail (mail)};
+    m_now += 1800;
+    mail.sent = false;
+    mail.code = "mail.refused";
+    mail.reply = "550 5.1.1 User unknown";
+    mail.attachments.clear ();
+    auto second {m_store->record_mail (mail)};
+    EXPECT_GT (second, first);
+    m_now += 1800;
+    mail.owner = "";
+    mail.kind = "invitation";
+    m_store->record_mail (mail);
+
+    auto sent {m_store->sent_mail ({"c1", 100, 0})};
+    ASSERT_EQ (sent.size (), 2u);
+    EXPECT_EQ (sent[0].id, second);
+    EXPECT_FALSE (sent[0].sent);
+    EXPECT_EQ (sent[0].code, "mail.refused");
+    EXPECT_TRUE (sent[1].sent);
+    EXPECT_EQ (sent[1].to, (std::vector<std::string> {"kund@kund.se", "revisor@byran.se"}));
+    ASSERT_EQ (sent[1].attachments.size (), 1u);
+    EXPECT_EQ (sent[1].attachments[0].name, "Balansrapport.pdf");
+    EXPECT_EQ (sent[1].attachments[0].size, 31337);
+    EXPECT_EQ (sent[1].subject, "Balansrapport för 2026");
+    EXPECT_EQ (sent[1].at, m_now - 3600);
+    EXPECT_EQ (m_store->sent_mail ({"c1", 1, second}).front ().id, first);
+    EXPECT_EQ (m_store->sent_mail ({"", 100, 0}).size (), 1u);
+    EXPECT_EQ (m_store->sent_mail ({"", 100, 0})[0].kind, "invitation");
+
+    /* The limit per hour counts what was tried, sent or not. */
+    EXPECT_EQ (m_store->mail_count_since ("c1", m_now - 3600), 2);
+    EXPECT_EQ (m_store->mail_count_since ("c1", m_now - 3599), 1);
+    EXPECT_EQ (m_store->mail_count_since ("", m_now - 3600), 1);
+    EXPECT_EQ (m_store->mail_count_since ("c2", 0), 0);
 }

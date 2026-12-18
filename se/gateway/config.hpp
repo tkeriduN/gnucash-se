@@ -78,6 +78,23 @@ struct Config
     };
     Pdf pdf;
 
+    /** How e-mail is sent ([mail]); design 15, section 8. A server on a
+     *  private network is refused unless allowed; certificates in ca-file
+     *  are trusted beside the system's; a message may take timeout
+     *  seconds; a company or the server sends at most per-hour messages
+     *  in an hour. */
+    struct Mail
+    {
+        bool allow_private_hosts = false;
+        std::string ca_file;
+        int timeout = 60;
+        int per_hour = 100;
+    };
+    Mail mail;
+
+    /** The key that the passwords of the mail accounts are sealed with. */
+    std::string mail_key_file () const { return data_dir + "/mail.key"; }
+
     std::string control_database () const { return data_dir + "/control.sqlite"; }
     /** Whether the public address is one that cookies are marked Secure
      *  for. */

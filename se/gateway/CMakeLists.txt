@@ -6,8 +6,9 @@
 # company and passes the requests on. It links nothing of the engine.
 # Design: docs/design/11-gateway.md.
 #
-# It needs libsodium (passwords, random numbers), SQLite (its own database)
-# and libpq (to make a company's database in PostgreSQL). Where one of them
+# It needs libsodium (passwords, random numbers), SQLite (its own database),
+# libpq (to make a company's database in PostgreSQL) and libcurl (to hand
+# e-mail to an SMTP server). Where one of them
 # is missing the gateway is left out, so that the workflows inherited from
 # GnuCash, which do not install them, are as they were. GnuCash SE's own
 # workflow sets GCSE_REQUIRE_GATEWAY, and there a missing library is an error.
@@ -18,9 +19,10 @@ find_package (PkgConfig REQUIRED)
 pkg_check_modules (GCSE_SODIUM IMPORTED_TARGET libsodium)
 pkg_check_modules (GCSE_SQLITE IMPORTED_TARGET sqlite3)
 pkg_check_modules (GCSE_PQ IMPORTED_TARGET libpq)
+pkg_check_modules (GCSE_CURL IMPORTED_TARGET libcurl)
 
 set (gcse_gateway_missing "")
-foreach (library SODIUM SQLITE PQ)
+foreach (library SODIUM SQLITE PQ CURL)
   if (NOT GCSE_${library}_FOUND)
     list (APPEND gcse_gateway_missing ${library})
   endif()
@@ -45,6 +47,7 @@ add_library (gcse-gateway-core STATIC
   config.cpp
   front.cpp
   logins.cpp
+  mail.cpp
   secrets.cpp
   serve.cpp
   store.cpp
@@ -56,6 +59,7 @@ add_library (gcse-gateway-core STATIC
   config.hpp
   front.hpp
   logins.hpp
+  mail.hpp
   secrets.hpp
   store-thread.hpp
   store.hpp
@@ -74,7 +78,7 @@ target_compile_definitions (gcse-gateway-core PRIVATE
 )
 target_link_libraries (gcse-gateway-core PUBLIC
   gcse-common gcse-json
-  PkgConfig::GCSE_SODIUM PkgConfig::GCSE_SQLITE PkgConfig::GCSE_PQ
+  PkgConfig::GCSE_SODIUM PkgConfig::GCSE_SQLITE PkgConfig::GCSE_PQ PkgConfig::GCSE_CURL
   ${Boost_PROGRAM_OPTIONS_LIBRARY} Threads::Threads)
 
 add_executable (gcse-gateway main.cpp)

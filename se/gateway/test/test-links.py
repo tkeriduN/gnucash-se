@@ -48,7 +48,7 @@ class TheProgram(unittest.TestCase):
             for part in FORBIDDEN:
                 self.assertNotIn(part, library, f"gcse-gateway is linked with {library}")
         # What it is there for is linked.
-        for wanted in ("libsodium", "libsqlite3", "libpq"):
+        for wanted in ("libsodium", "libsqlite3", "libpq", "libcurl"):
             self.assertTrue(
                 any(wanted in library for library in libraries), f"{wanted} is not linked: {libraries}"
             )
@@ -70,7 +70,7 @@ class TheProgram(unittest.TestCase):
         about = json.loads(said.stdout)
         self.assertEqual(about["name"], "gcse-gateway")
         self.assertRegex(about["version"], r"^\d+\.\d+")
-        for library in ("libsodium", "sqlite", "libpq"):
+        for library in ("libsodium", "sqlite", "libpq", "libcurl"):
             self.assertTrue(about["libraries"][library], library)
 
     def test_what_it_does_not_know_is_a_mistake_in_how_it_was_called(self):

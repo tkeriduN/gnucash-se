@@ -66,6 +66,7 @@ struct User
     int64_t auth_version = 1;   ///< Raised when the password or the state changes.
     int64_t created_at = 0;
     int64_t last_login_at = 0;  ///< 0: never.
+    std::string email;          ///< Where an invitation can be sent; empty for none.
 };
 
 struct UserChange
@@ -73,6 +74,7 @@ struct UserChange
     std::optional<std::string> display_name;
     std::optional<bool> disabled;
     std::optional<bool> administrator;
+    std::optional<std::string> email; ///< Empty takes the address away.
 };
 
 /** A link to choose a password with. The token is given once, here; what
@@ -198,6 +200,57 @@ struct SessionHolder
     Session session;
 };
 
+/** Where a company's messages, or the server's invitations, are handed
+ *  in. The password is kept sealed (secrets.hpp) and never leaves the
+ *  gateway. Design 15, section 7. */
+struct MailAccountRecord
+{
+    std::string owner;           ///< The company's id; empty for the server's account.
+    std::string host;
+    int port = 587;
+    std::string security = "starttls"; ///< "starttls" or "tls".
+    std::string username;
+    std::string sealed_password; ///< Empty: there is none.
+    std::string from_name;
+    std::string from_address;
+    std::string reply_to;
+    std::string signature;
+    int64_t updated_at = 0;
+    std::string updated_by;
+};
+
+/** A message that was handed to a server, or tried to be: what the log of
+ *  what was sent keeps. The message itself is not kept. */
+struct SentMail
+{
+    struct Attached
+    {
+        std::string name;
+        int64_t size = 0;
+        std::string sha256;
+    };
+    int64_t id = 0;
+    int64_t at = 0;
+    std::string owner;           ///< The account's: the company's id, or empty.
+    std::string kind = "message"; ///< "message", "test" or "invitation".
+    std::string sender;          ///< Who sent it: a user, or "cli:NAME".
+    std::vector<std::string> to;
+    std::string subject;
+    std::vector<Attached> attachments;
+    bool sent = false;
+    std::string code;            ///< Why it was not sent (mail::Outcome).
+    std::string reply;           ///< What the server said last.
+    std::string message_id;
+    std::string request_id;
+};
+
+struct SentQuery
+{
+    std::string owner;      ///< The company's id; empty for the server's account.
+    int limit = 100;        ///< 1 to 1000.
+    int64_t before = 0;     ///< Only entries with a lower id; 0 from the latest.
+};
+
 /** What a stream of events was opened with: asked about now and then, for
  *  as long as the stream is open. */
 struct Listening
@@ -246,7 +299,7 @@ public:
     /** A new user, without a password: they choose one with a link. */
     Result<User> create_user (const std::string& username,
                               const std::string& display_name, bool administrator,
-                              const Actor& actor);
+                              const Actor& actor, const std::string& email = "");
     std::optional<User> user (const std::string& username) const;
     std::vector<User> users () const;
     /** Change the name, the state or whether the user is an
@@ -374,6 +427,24 @@ public:
         std::optional<std::string> hash;
     };
     Credentials credentials (const std::string& username) const;
+
+    /* --- Mail ---------------------------------------------------------- */
+
+    /** Set the server's account (owner empty) or a company's. With
+     *  @a keep_password the sealed password that is stored stays as it
+     *  is. Refused for a company that is not there. The log says what was
+     *  set, and whether the password was; never the password. */
+    Result<MailAccountRecord> set_mail_account (const MailAccountRecord& account,
+                                                bool keep_password, const Actor& actor);
+    std::optional<MailAccountRecord> mail_account (const std::string& owner) const;
+    Result<void> remove_mail_account (const std::string& owner, const Actor& actor);
+    /** Write down a message that was sent or tried. Gives its id. */
+    int64_t record_mail (const SentMail& mail);
+    /** The latest first. */
+    std::vector<SentMail> sent_mail (const SentQuery& query) const;
+    /** How many messages were tried with the owner's account since
+     *  @a since, of every kind: what the limit per hour counts. */
+    int64_t mail_count_since (const std::string& owner, int64_t since) const;
 
     /* --- The log ------------------------------------------------------- */
 

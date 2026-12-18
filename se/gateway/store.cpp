@@ -8,6 +8,7 @@
 
 #include "store.hpp"
 
+#include "mail.hpp"
 #include "secrets.hpp"
 
 #include <roles.hpp>
@@ -282,9 +283,51 @@ CREATE TABLE audit_log (
 CREATE INDEX audit_log_company ON audit_log (company_id, id);
 )sql"};
 
+/* E-mail (design 15): where a user's invitation can be sent, the mail
+ * accounts of the server (owner '') and of the companies, and what was
+ * sent with them. */
+const char* schema_2 {R"sql(
+ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT '';
+
+CREATE TABLE mail_accounts (
+  organisation_id TEXT NOT NULL REFERENCES organisations (id),
+  owner TEXT NOT NULL,
+  host TEXT NOT NULL,
+  port INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535),
+  security TEXT NOT NULL CHECK (security IN ('tls', 'starttls')),
+  username TEXT NOT NULL DEFAULT '',
+  sealed_password TEXT NOT NULL DEFAULT '',
+  from_name TEXT NOT NULL DEFAULT '',
+  from_address TEXT NOT NULL,
+  reply_to TEXT NOT NULL DEFAULT '',
+  signature TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT NOT NULL,
+  PRIMARY KEY (organisation_id, owner)
+) STRICT;
+
+CREATE TABLE mail_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at INTEGER NOT NULL,
+  organisation_id TEXT NOT NULL,
+  owner TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('message', 'test', 'invitation')),
+  sender TEXT NOT NULL,
+  recipients TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  attachments TEXT NOT NULL DEFAULT '[]',
+  sent INTEGER NOT NULL CHECK (sent IN (0, 1)),
+  code TEXT NOT NULL DEFAULT '',
+  reply TEXT NOT NULL DEFAULT '',
+  message_id TEXT NOT NULL DEFAULT '',
+  request_id TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE INDEX mail_log_owner ON mail_log (organisation_id, owner, id);
+)sql"};
+
 /* What takes a database from one version to the next, in order: the
  * entry at index N makes version N + 1. */
-const std::vector<const char*> migrations {schema_1};
+const std::vector<const char*> migrations {schema_1, schema_2};
 
 Failure
 refused (std::string code, std::string detail, std::string field = "")
@@ -303,6 +346,7 @@ read_user (const Statement& row)
     user.created_at = row.column_integer (4);
     user.last_login_at = row.column_integer (5);
     user.administrator = row.column_integer (6) != 0;
+    user.email = row.column_text (7);
     return user;
 }
 
@@ -373,7 +417,7 @@ split_token (const std::string& token, std::string& id, std::string& secret)
 /* A user with whether they are an administrator of the organisation. */
 const char* select_user {
     "SELECT u.username, u.display_name, u.state, u.auth_version, u.created_at,"
-    "       COALESCE (u.last_login_at, 0), COALESCE (m.administrator, 0)"
+    "       COALESCE (u.last_login_at, 0), COALESCE (m.administrator, 0), u.email"
     "  FROM users u"
     "  LEFT JOIN organisation_members m"
     "         ON m.username = u.username AND m.organisation_id = ?1"};
@@ -600,7 +644,7 @@ Store::secret (const std::string& name) const
 
 Result<User>
 Store::create_user (const std::string& username, const std::string& display_name,
-                    bool administrator, const Actor& actor)
+                    bool administrator, const Actor& actor, const std::string& email)
 {
     if (!valid_username (username))
         return std::unexpected (refused (
@@ -612,6 +656,9 @@ Store::create_user (const std::string& username, const std::string& display_name
     if (shown.size () > 200)
         return std::unexpected (
             refused ("user.name-invalid", "The name is too long.", "display_name"));
+    if (!email.empty () && !mail::valid_address (email))
+        return std::unexpected (refused (
+            "user.email-invalid", "The e-mail address is not one: local@domain.", "email"));
     Transaction transaction {m_impl->db};
     if (m_impl->user (m_organisation, username))
         return std::unexpected (refused (
@@ -620,8 +667,8 @@ Store::create_user (const std::string& username, const std::string& display_name
             "to someone else.",
             "username"));
     Statement {m_impl->db, "INSERT INTO users (username, display_name, state, "
-                           "created_at) VALUES (?1, ?2, 'invited', ?3)"}
-        .text (username).text (shown).integer (m_impl->now ()).run ();
+                           "created_at, email) VALUES (?1, ?2, 'invited', ?3, ?4)"}
+        .text (username).text (shown).integer (m_impl->now ()).text (email).run ();
     Statement {m_impl->db, "INSERT INTO organisation_members (organisation_id, "
                            "username, administrator) VALUES (?1, ?2, ?3)"}
         .text (m_organisation).text (username).integer (administrator ? 1 : 0).run ();
@@ -658,6 +705,9 @@ Store::update_user (const std::string& username, const UserChange& change,
         return std::unexpected (refused ("user.name-invalid",
                                          "The name is empty or too long.",
                                          "display_name"));
+    if (change.email && !change.email->empty () && !mail::valid_address (*change.email))
+        return std::unexpected (refused (
+            "user.email-invalid", "The e-mail address is not one: local@domain.", "email"));
     Transaction transaction {m_impl->db};
     auto before {m_impl->user (m_organisation, username)};
     if (!before)
@@ -684,6 +734,12 @@ Store::update_user (const std::string& username, const UserChange& change,
         Statement {m_impl->db, "UPDATE users SET display_name = ?1 WHERE username = ?2"}
             .text (*change.display_name).text (username).run ();
         detail["display_name"] = true;
+    }
+    if (change.email && *change.email != before->email)
+    {
+        Statement {m_impl->db, "UPDATE users SET email = ?1 WHERE username = ?2"}
+            .text (*change.email).text (username).run ();
+        detail["email"] = true;
     }
     if (disabled != was_disabled)
     {
@@ -1385,6 +1441,184 @@ Store::login_failed (const std::string& username, int64_t shut_out_for,
     by.name = username;
     m_impl->audit (m_organisation, by, "login.failed", username.empty () ? "" : "user",
                    username, "", json::serialize (detail));
+}
+
+/* --- Mail ------------------------------------------------------------- */
+
+namespace
+{
+
+const char* select_mail_account {
+    "SELECT owner, host, port, security, username, sealed_password, from_name,"
+    "       from_address, reply_to, signature, updated_at, updated_by"
+    "  FROM mail_accounts WHERE organisation_id = ?1 AND owner = ?2"};
+
+MailAccountRecord
+read_mail_account (const Statement& row)
+{
+    MailAccountRecord account;
+    account.owner = row.column_text (0);
+    account.host = row.column_text (1);
+    account.port = static_cast<int> (row.column_integer (2));
+    account.security = row.column_text (3);
+    account.username = row.column_text (4);
+    account.sealed_password = row.column_text (5);
+    account.from_name = row.column_text (6);
+    account.from_address = row.column_text (7);
+    account.reply_to = row.column_text (8);
+    account.signature = row.column_text (9);
+    account.updated_at = row.column_integer (10);
+    account.updated_by = row.column_text (11);
+    return account;
+}
+
+} // namespace
+
+Result<MailAccountRecord>
+Store::set_mail_account (const MailAccountRecord& account, bool keep_password,
+                         const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    if (!account.owner.empty ())
+    {
+        Statement there {m_impl->db, "SELECT 1 FROM companies WHERE id = ?1 AND "
+                                     "organisation_id = ?2"};
+        there.text (account.owner).text (m_organisation);
+        if (!there.step ())
+            return std::unexpected (refused ("company.not-found", "There is no such company."));
+    }
+    std::string sealed {account.sealed_password};
+    if (keep_password)
+    {
+        Statement before {m_impl->db, select_mail_account};
+        before.text (m_organisation).text (account.owner);
+        sealed = before.step () ? read_mail_account (before).sealed_password : "";
+    }
+    Statement {m_impl->db,
+               "INSERT INTO mail_accounts (organisation_id, owner, host, port, security,"
+               " username, sealed_password, from_name, from_address, reply_to, signature,"
+               " updated_at, updated_by)"
+               " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
+               " ON CONFLICT (organisation_id, owner) DO UPDATE SET"
+               "  host = excluded.host, port = excluded.port, security = excluded.security,"
+               "  username = excluded.username, sealed_password = excluded.sealed_password,"
+               "  from_name = excluded.from_name, from_address = excluded.from_address,"
+               "  reply_to = excluded.reply_to, signature = excluded.signature,"
+               "  updated_at = excluded.updated_at, updated_by = excluded.updated_by"}
+        .text (m_organisation).text (account.owner).text (account.host)
+        .integer (account.port).text (account.security).text (account.username)
+        .text (sealed).text (account.from_name).text (account.from_address)
+        .text (account.reply_to).text (account.signature).integer (m_impl->now ())
+        .text (actor.name).run ();
+    m_impl->audit (m_organisation, actor, "mail.account-set", "mail-account",
+                   account.owner.empty () ? "server" : account.owner, account.owner,
+                   json::serialize (json::object {
+                       {"host", account.host},
+                       {"port", account.port},
+                       {"security", account.security},
+                       {"from_address", account.from_address},
+                       {"password", keep_password ? "kept"
+                                    : sealed.empty () ? "none"
+                                                      : "set"}}));
+    transaction.commit ();
+    return *mail_account (account.owner);
+}
+
+std::optional<MailAccountRecord>
+Store::mail_account (const std::string& owner) const
+{
+    Statement statement {m_impl->db, select_mail_account};
+    statement.text (m_organisation).text (owner);
+    if (!statement.step ())
+        return std::nullopt;
+    return read_mail_account (statement);
+}
+
+Result<void>
+Store::remove_mail_account (const std::string& owner, const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    Statement statement {m_impl->db, "DELETE FROM mail_accounts WHERE organisation_id = ?1 "
+                                     "AND owner = ?2"};
+    statement.text (m_organisation).text (owner).run ();
+    if (sqlite3_changes (m_impl->db) == 0)
+        return std::unexpected (refused ("mail.no-account", "There is no mail account to remove."));
+    m_impl->audit (m_organisation, actor, "mail.account-removed", "mail-account",
+                   owner.empty () ? "server" : owner, owner, "{}");
+    transaction.commit ();
+    return {};
+}
+
+int64_t
+Store::record_mail (const SentMail& mail)
+{
+    json::array to;
+    for (const auto& address : mail.to)
+        to.emplace_back (address);
+    json::array attachments;
+    for (const auto& attached : mail.attachments)
+        attachments.emplace_back (json::object {{"name", attached.name},
+                                                {"size", attached.size},
+                                                {"sha256", attached.sha256}});
+    Statement {m_impl->db,
+               "INSERT INTO mail_log (at, organisation_id, owner, kind, sender, recipients,"
+               " subject, attachments, sent, code, reply, message_id, request_id)"
+               " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"}
+        .integer (m_impl->now ()).text (m_organisation).text (mail.owner).text (mail.kind)
+        .text (mail.sender).text (json::serialize (to)).text (mail.subject)
+        .text (json::serialize (attachments)).integer (mail.sent ? 1 : 0).text (mail.code)
+        .text (mail.reply).text (mail.message_id).text (mail.request_id).run ();
+    return sqlite3_last_insert_rowid (m_impl->db);
+}
+
+std::vector<SentMail>
+Store::sent_mail (const SentQuery& query) const
+{
+    std::vector<SentMail> all;
+    Statement statement {
+        m_impl->db,
+        "SELECT id, at, owner, kind, sender, recipients, subject, attachments, sent, code,"
+        "       reply, message_id, request_id"
+        "  FROM mail_log"
+        " WHERE organisation_id = ?1 AND owner = ?2 AND (?3 = 0 OR id < ?3)"
+        " ORDER BY id DESC LIMIT ?4"};
+    statement.text (m_organisation).text (query.owner).integer (query.before)
+        .integer (std::clamp (query.limit, 1, 1000));
+    while (statement.step ())
+    {
+        SentMail mail;
+        mail.id = statement.column_integer (0);
+        mail.at = statement.column_integer (1);
+        mail.owner = statement.column_text (2);
+        mail.kind = statement.column_text (3);
+        mail.sender = statement.column_text (4);
+        for (const auto& address : json::parse (statement.column_text (5)).as_array ())
+            mail.to.emplace_back (address.as_string ());
+        mail.subject = statement.column_text (6);
+        for (const auto& item : json::parse (statement.column_text (7)).as_array ())
+        {
+            const auto& attached {item.as_object ()};
+            mail.attachments.push_back ({json::value_to<std::string> (attached.at ("name")),
+                                         attached.at ("size").to_number<int64_t> (),
+                                         json::value_to<std::string> (attached.at ("sha256"))});
+        }
+        mail.sent = statement.column_integer (8) != 0;
+        mail.code = statement.column_text (9);
+        mail.reply = statement.column_text (10);
+        mail.message_id = statement.column_text (11);
+        mail.request_id = statement.column_text (12);
+        all.push_back (std::move (mail));
+    }
+    return all;
+}
+
+int64_t
+Store::mail_count_since (const std::string& owner, int64_t since) const
+{
+    Statement statement {m_impl->db, "SELECT COUNT (*) FROM mail_log WHERE organisation_id = ?1"
+                                     " AND owner = ?2 AND at >= ?3"};
+    statement.text (m_organisation).text (owner).integer (since);
+    return statement.step () ? statement.column_integer (0) : 0;
 }
 
 /* --- The log ---------------------------------------------------------- */

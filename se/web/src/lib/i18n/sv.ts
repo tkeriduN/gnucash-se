@@ -1360,6 +1360,7 @@ export const sv = {
 		'user.exists': 'Användarnamnet är upptaget. Ett användarnamn återanvänds aldrig.',
 		'user.name-invalid':
 			'Ett användarnamn har 3–64 tecken: a–z, 0–9, punkt, understreck, @ och bindestreck.',
+		'user.email-invalid': 'E-postadressen är inte en adress: namn@domän.',
 		'user.disabled': 'Användaren är avstängd.',
 		'user.last-administrator':
 			'Den sista administratören kan inte stängas av eller fråntas rollen.',

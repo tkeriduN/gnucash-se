@@ -84,3 +84,20 @@ set (test_gcse_gateway_store_LIBS gcse-gateway-core gtest)
 gnc_add_test (test-gcse-gateway-store test-gcse-gateway-store.cpp
   test_gcse_gateway_store_INCLUDES test_gcse_gateway_store_LIBS)
 target_compile_definitions (test-gcse-gateway-store PRIVATE BOOST_JSON_NO_LIB)
+
+# E-mail: a message put together and handed to an SMTP server, which
+# smtp-sink.py stands in for. gcse-mail-probe runs the mail module on what
+# the test gives it. Skipped where openssl is missing.
+add_executable (gcse-mail-probe mail-probe.cpp)
+target_link_libraries (gcse-mail-probe PRIVATE gcse-gateway-core)
+target_compile_definitions (gcse-mail-probe PRIVATE BOOST_JSON_NO_LIB)
+add_dependencies (check gcse-mail-probe)
+if (Python3_Interpreter_FOUND)
+  add_test (NAME test-gcse-gateway-mail
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-mail.py
+            $<TARGET_FILE:gcse-mail-probe> ${CMAKE_CURRENT_SOURCE_DIR}/smtp-sink.py)
+  set_tests_properties (test-gcse-gateway-mail PROPERTIES
+    ENVIRONMENT "GNC_UNINSTALLED=YES$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
+    SKIP_RETURN_CODE 77
+    TIMEOUT 600)
+endif()
