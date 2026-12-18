@@ -362,6 +362,71 @@ A user may have an e-mail address. When an administrator makes a user, or a new 
 sent to that address from the server's account. A link that is sent is not shown on the screen, and the log
 says to whom it went. The link is as before: one use, 72 hours.
 
+### 10.1 As built (`feat/mail-api`)
+
+**Eleven operations**, all the gateway's own (`x-gcse-served-by: [gateway]`); the description has 94.
+
+| Operation | Address | Who |
+|---|---|---|
+| `getMailAccount`, `setMailAccount`, `removeMailAccount` | `GET`, `PUT`, `DELETE /companies/{company}/mail-account` | reads: `mail.send`; changes: `mail.manage` |
+| `testMailAccount` | `POST /companies/{company}/mail-account/test` | `mail.manage` |
+| `sendMail`, `listSentMail` | `POST`, `GET /companies/{company}/mail` | `mail.send` |
+| `getServerMailAccount`, `setServerMailAccount`, `removeServerMailAccount` | `GET`, `PUT`, `DELETE /mail-account` | an administrator of the organisation; changes in a browser session only |
+| `testServerMailAccount` | `POST /mail-account/test` | an administrator of the organisation |
+| `listServerMail` | `GET /mail` | an administrator of the organisation |
+
+- **Permissions.** `mail.send` (administrator and accountant) and `mail.manage` (administrator) are given by the
+  gateway with a company, as `members.manage` is; a book host that is run on its own sends no mail and does
+  not name them. A key with a role in the company counts as that role. The session of an administrator of
+  the organisation has `mail.manage` for the server's account.
+- **The server's account is changed in a browser only.** It sends the links that passwords are chosen with:
+  whoever could point it at a server of their own with a key would read the next invitation. A company's
+  account can be changed with a key of its administrator, who could read the company's reports anyway.
+- **An account** is `MailAccountChange` in and `MailAccount` out: the password is never given, only
+  `password_set`. Without `password` the password that is set stays; an empty one takes it away. The account
+  is checked as `mail::check_account()` checks it (the field is named), not tried: the test message is for
+  that. The password is sealed on the database's thread with `mail.key`; a key that cannot be read or made is
+  `503 server.unavailable`.
+- **Sending** (`se/gateway/front.cpp`, `se/gateway/mailing.*`):
+  1. The role, `Content-Type`, `Idempotency-Key` (needed, as for a new company) and the body: the recipients,
+     the subject and the text as `check_message()` has them, and at most ten attachments, each an address
+     below the company with `format=pdf` once, of plain segments (no `.`, `..`, escaped character or
+     fragment).
+  2. On the database's thread: the account, a message already sent with the caller's key (then that is the
+     answer, `Idempotent-Replay: true`, and nothing is sent), and how many were tried in the last hour. With
+     what is on its way, the limit is `[mail] per-hour`: `429 mail.limit` with `Retry-After`. Two requests
+     with the same key at once: the second is `409 idempotency.in-progress`.
+  3. The attachments are fetched one after the other from the company's book host as the caller, with the
+     caller's role, as any request is passed on; an answer that is not `200 application/pdf` stops it. What
+     the book host refused a report with is what the message is refused with, with the field
+     `attachments[N]`. The name of the file is the one the book host gave.
+  4. On a thread of its own (two, and eight that wait; then `503 server.busy`): the password is unsealed,
+     the message composed and handed in, and the password forgotten.
+  5. The log is written, and the answer is `201` with the entry of the log; a message that was not sent is
+     `502` with its code (`mail.refused`, `mail.login-failed` …) and what the server said in `detail`. A
+     password that `mail.key` no longer opens is `409 mail.password-unreadable`.
+- **Test messages** say that the account works, in the company's language; the server's in Swedish and
+  English. They count against the limit as any message.
+- **Invitations.** `NewUser` has `email` and `send_link`, `UserChange` has `email` (empty takes it away), and
+  `createPasswordLink` takes `{"send": true}`. Whether the link can be sent (an address, the server's account,
+  the limit) is known before the user is made: a user is never taken away. A link that was sent is not in the
+  answer (`PasswordLink.url` is absent) and `invitation` says to whom it went; one that could not be sent is in
+  the answer with `invitation.sent: false` and the code, to be handed over in another way. The message is in
+  Swedish and English, since the user has no language here, and its text has the user name, the address of the
+  server and when the link ends.
+- **`gcse`**: `mail show|set|rm|test|send|list`, with `--server-account` for the server's; the password is read
+  from standard in with `--password-stdin`, never from an argument. **`gcse-gateway user add|set --email`.**
+- **Changed from the plan:** eleven operations and not "about ten"; no `Idempotency-Key` on the test message
+  (it changes nothing that a second one would make wrong); the log does not compare the body of a request
+  that comes again with a key, as the book host does, but answers with what was sent.
+- Tests: `test-gcse-gateway-mail-api` (against `smtp-sink.py`, with the attachment where the book hosts make
+  PDFs): the accounts, who may do what, every refusal before anything is sent (line breaks in addresses and
+  the subject, too many recipients, attachments outside the company or not PDFs, what the book host refuses),
+  a report sent and its SHA-256 in the log, the same key twice, what the server refuses, a wrong password, the
+  log a page at a time, the limit per hour, invitations sent and not sent, `gcse`, and that no password, key,
+  cookie or token is in the gateway's log or database. `test-gcse-gateway-contract` carries out every
+  operation of mail against the description, where openssl is there for the certificate of the SMTP server.
+
 ## 11. The web client
 
 - The reports and the VAT period: **PDF** where **Print** was, which opens the file in the browser; and
