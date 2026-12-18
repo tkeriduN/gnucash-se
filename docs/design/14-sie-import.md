@@ -1,6 +1,6 @@
 # Design 14 – SIE import (step 9)
 
-Status: plan approved 2026-12-17 (step 9 in [the roadmap](../roadmap.md)); built branch by branch. What has
+Status: built 2026-12-17 (step 9 in [the roadmap](../roadmap.md)). What has
 been built is under "As built" in each section, and where that differs from the plan above it, "As built" is
 what holds. Builds on [design 01](01-locks-and-numbering.md) (locks, numbers),
 [design 04](04-fiscal-years.md), [design 07](07-command-layer.md),
@@ -41,11 +41,14 @@ The specification is silent about much that real files do. What the reader makes
 - **Character set:** codepage 437 is the only one allowed (5.8), but files in UTF-8 and Windows-1252 exist.
   Valid UTF-8 beyond ASCII is UTF-8; otherwise the Swedish letters decide by majority, since single bytes are
   wrong even in the SIE group's own example. Some texts are shown, and whoever imports can choose another.
+- **Texts** have at most 2,000 bytes, since a column in the storage has 2,048. Control characters become spaces.
 - **Quotation marks** inside a text that were not escaped: the mark that ends a field has a space after it.
 - **Amounts** with a comma, a plus sign or zeros beyond two decimals, and dates with hyphens, are read.
 - **#RTRANS and #BTRANS** (rows that were added and removed) are counted only. The row after an #RTRANS is the
   same row as #TRANS (#RTRANS, point 4), and what was removed is not bookkeeping. The file is kept, so nothing
   is lost.
+- **A #VER inside a voucher** means that the `}` before it is missing. The rows could be anybody's, so the file is
+  stopped, although the sum may come to zero.
 - **The checksum** is checked when there is one (10.3). The first #KSUMMA without the last is a file that was
   cut short, and is refused (10.6).
 - **Limits:** a line of 64 KiB, a text of 4,000 bytes, 200 listed findings. Amounts are whole hundredths in 64
@@ -141,9 +144,9 @@ Among the vouchers of the file, one with rows on 899x and equity only is marked 
 
 | | |
 |---|---|
-| Stops | What the reader stops at; a voucher that does not balance; another currency; accounts that are neither here nor declared (4I); a date outside the fiscal year; vouchers here already in the year; a fiscal year that does not follow on those here; balances that do not come to zero |
-| Has to be confirmed | Another organisation number; a wrong checksum; the same file again; series that cannot be kept; opening balances that differ from what stands here |
-| Is said | Marked as read (#FLAGGA 1); balances in the file that do not agree with its vouchers; accounts with other names; what is not read |
+| Stops | What the reader stops at; a voucher that does not balance; another currency; accounts that are neither here nor declared (4I); a date outside the fiscal year; vouchers here already in the year; a fiscal year that does not follow on those here; balances that do not come to zero; a voucher that begins before the one before it has ended; texts that the books cannot hold |
+| Has to be confirmed | Another organisation number; a wrong checksum; the same file again; series that cannot be kept; opening balances that differ from what stands here; something would be posted in a year that is closed here; there are vouchers here after the year |
+| Is said | Marked as read (#FLAGGA 1); balances in the file that do not agree with its vouchers; accounts with other names; rows with another date than their voucher, which get that of the voucher; what is not read |
 
 ## 7. What is kept
 
@@ -195,6 +198,13 @@ Among the vouchers of the file, one with rows on 899x and equity only is marked 
 - The balances series is `IB2` and so on if the file has a series of its own with the name `IB`. The vouchers in it
   have `#IB`, `#UB`, `#PSALDO` or `#RES` as their number in the file.
 - An import without accounts here gives the company the report layout of the chart that the headings are from.
+  That, and new series, are otherwise for somebody with `company.write`; here they come with the books, so
+  `posting.lock` is enough, and both are in the processing history.
+- A posted voucher is posted whatever the lock date is. That is why a voucher in a year that is closed, and a year
+  with vouchers after it, have to be confirmed. The voucher for the result of the year before is dated the last
+  day of that year, and the finding says so.
+- A name in the file that begins with `#` is kept in quotation marks, so that it is not taken for a label of
+  balances.
 - `VoucherLine.objects` is written as it is given: who changes a preliminary voucher says what the objects are.
 - The tests import two years in a row of some hundred vouchers that are made at random, and hold each account
   against #UB and #RES of the file, in SQLite, XML and PostgreSQL, before and after the books are opened again.
@@ -242,3 +252,27 @@ are shown when they matter. An empty company is offered it beside the charts of 
 - A company without vouchers is offered an import on the overview, beside the charts of accounts.
 - A voucher shows its import, its number, date and signature in the file, and the objects of its lines. The
   editor shows the objects and sends them back as they were; they cannot be changed in the client yet.
+
+## 9. Measured
+
+`util/se/sie-measure`, through the gateway, optimised build, one company at a time, 2026-12-17. The file is made by
+`util/se/example-sie`: one year, two to three lines per voucher, balances by month, cost centres and projects.
+
+| Vouchers | File | Storage | Check | Import | Memory of the book host, at most | Check of the books | Loading afterwards |
+|---|---|---|---|---|---|---|---|
+| 5,000 | 0.7 MB | SQLite | 0.1 s | 5.1 s | 64 MB | 0.2 s | 1.6 s |
+| 5,000 | 0.7 MB | PostgreSQL | 0.1 s | 21 s | 62 MB | 0.2 s | 1.0 s |
+| 50,000 | 6.9 MB | SQLite | 0.8 s | 53 s | 312 MB | 2.4 s | 15 s |
+| 50,000 | 6.9 MB | PostgreSQL | 0.8 s | 199 s | 308 MB | 2.4 s | 11 s |
+
+The time grows with the number of vouchers and not faster, which is what holding the accounts open while the
+books are filled was for ([design 05](05-server-architecture.md), section 7.3). With PostgreSQL the time is the
+statements, one by one, of the SQL backend. The gateway's wait of half an hour is enough for nine times the
+largest of these.
+
+A client that stopped waiting after 1.5 seconds and asked again at once with the same key got the answer to
+the first import, and there was one import.
+
+Tried as well with 73 files from about ten older programs, which are not passed on here: 49 could be
+imported, each with a clean check of the books afterwards; 9 were not SIE files, and 15 were stopped: 11 do not
+add up in themselves, and 4 are vouchers for the accounts of the company that they were made for.

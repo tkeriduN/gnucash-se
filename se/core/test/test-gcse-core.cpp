@@ -3949,6 +3949,23 @@ TEST_P (SieTest, the_year_before_comes_from_its_balances)
     EXPECT_TRUE (found ().empty ());
 }
 
+TEST_P (SieTest, a_series_with_vouchers_without_rows_alone)
+{
+    auto made {import (head ("2025") + "#IB 0 1930 100\r\n#IB 0 2081 -100\r\n"
+                       "#VER A 1 20250301 Hyra\r\n{\r\n#TRANS 5010 {} 50\r\n"
+                       "#TRANS 1930 {} -50\r\n}\r\n"
+                       "#VER B 2 20250302 Makulerad\r\n{\r\n}\r\n")};
+    ASSERT_TRUE (made.has_value ()) << code (made) << made.error ().message;
+    EXPECT_TRUE (found ().empty ());
+    /* The numbers are not used for others. */
+    auto series {*m_company->series ()};
+    auto b {std::find_if (series.begin (), series.end (),
+                          [] (const auto& one) { return one.code == "B"; })};
+    ASSERT_NE (b, series.end ());
+    reopen ();
+    EXPECT_TRUE (found ().empty ());
+}
+
 TEST_P (SieTest, what_is_not_to_be_done_is_refused)
 {
     auto file {head ("2025") + "#IB 0 1930 100\r\n#VER \"\" 1 20250301 Hyra\r\n"

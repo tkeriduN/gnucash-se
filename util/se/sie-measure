@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+"""How long the import of a SIE file takes, through the gateway.
+
+    cd .build/release
+    FUTURE_BUILD=release ../../util/se/future-env ../../util/se/pg-env \\
+        ../../util/se/sie-measure [--vouchers "5000 50000"] [--storages "sqlite postgres"]
+
+For each size and storage a made-up company (util/se/example-sie) is moved
+into a new company: the time to check the file, to import it, to check the
+books afterwards and to load them again, and the memory of the book host.
+The program has to be built with optimisation (docs/build-environment.md).
+"""
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+import sys
+import time
+import urllib.parse
+import urllib.request
+import uuid
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def script(name):
+    """A script beside this one, as a module."""
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), os.path.join(HERE, name))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def measure(gateways, build, storage, year, content):
+    gateway = gateways.Gateway(build, storage)
+
+    def ask(method, path, body=None, kind="application/octet-stream"):
+        headers = {"Authorization": "Bearer " + gateway.admin, "Idempotency-Key": uuid.uuid4().hex}
+        if body is not None:
+            headers["Content-Type"] = kind
+        request = urllib.request.Request(gateway.url + "/api/v1" + path, body, headers, method=method)
+        began = time.monotonic()
+        with urllib.request.urlopen(request, timeout=3600) as answer:
+            return json.load(answer), round(time.monotonic() - began, 2)
+
+    try:
+        gateway.start()
+        name = {"name": "Flyttbolaget i Norr AB", "organisation_number": "559000-4321"}
+        made, _ = ask("POST", "/companies", json.dumps(name).encode(), "application/json")
+        while next(one for one in gateway.api("/companies")["items"] if one["id"] == made["id"])["state"] != "ready":
+            time.sleep(0.2)
+        at = "/companies/" + urllib.parse.quote(made["id"])
+        check, checked = ask("POST", f"{at}/sie/check?kind=books", content)
+        if check["stopped"]:
+            raise RuntimeError(json.dumps(check["findings"]))
+        query = urllib.parse.urlencode({"name": f"{year}.se", "kind": "books", "confirmed": "true",
+                                        "plan_etag": check["etag"]})
+        done, imported = ask("POST", f"{at}/sie/imports?{query}", content)
+        company = next(one for one in gateway.command("company", "list")["items"] if one["id"] == made["id"])
+        memory = gateway.peak_memory(company)
+        found, verified = ask("POST", f"{at}/verify")
+        if found["issues"]:
+            raise RuntimeError(json.dumps(found["issues"][:5]))
+        gateway.stop()
+        loaded = round(gateway.start(), 2)
+        return {"storage": storage, "vouchers": done["vouchers"], "file_mb": round(len(content) / 1e6, 1),
+                "check_s": checked, "import_s": imported, "peak_mb": memory, "verify_s": verified, "load_s": loaded}
+    finally:
+        gateway.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="How long the import of a SIE file takes.")
+    parser.add_argument("--vouchers", default="5000 50000")
+    parser.add_argument("--storages", default="sqlite postgres")
+    options = parser.parse_args()
+    build = os.getcwd()
+    if not os.path.exists(os.path.join(build, "bin", "gcse-gateway")):
+        sys.exit("sie-measure: run it in a build directory with gcse-gateway")
+    gateways, example = script("k1-measure"), script("example-sie")
+    for count in options.vouchers.split():
+        content = example.write(2025, int(count), 1)
+        for storage in options.storages.split():
+            print(json.dumps(measure(gateways, build, storage, 2025, content)), flush=True)
+
+
+if __name__ == "__main__":
+    main()

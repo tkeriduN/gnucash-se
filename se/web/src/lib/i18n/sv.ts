@@ -814,9 +814,16 @@ export const sv = {
 				'Ingående balans i filen är en annan än den utgående här (filen / här). Saldona här gäller.',
 			'sie.closing-differs':
 				'Kontots saldo i filen är ett annat än det som verifikationerna ger (filen / verifikationerna).',
+			'sie.voucher-not-ended':
+				'En verifikation börjar innan den före är avslutad. Det går inte att säga vilka rader som hör till vilken.',
+			'sie.row-dates-differ':
+				'Verifikationer har rader med ett annat datum än sitt eget. Raderna får verifikationens datum. Antal:',
+			'sie.year-closed': 'Importen bokför i ett räkenskapsår som är avslutat här:',
+			'sie.later-vouchers':
+				'Det finns redan verifikationer här efter räkenskapsåret. Deras ingående balanser ändras. Året slutar',
 			'sie.periods-differ':
 				'Periodsaldona stämmer inte med årets. Årets läses in i en verifikation.',
-			'sie.result-moved': 'Förra årets resultat förs om till eget kapital:',
+			'sie.result-moved': 'Förra årets resultat förs om till eget kapital, på det årets sista dag:',
 			'sie.result-row-missing':
 				'Årets resultat är omfört i filen utan att det står på något resultatkonto. Det läses in på',
 			'sie.lock-date-invalid':

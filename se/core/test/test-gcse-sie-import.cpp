@@ -306,6 +306,43 @@ TEST_F (SieImportTest, a_voucher_without_rows_is_a_gap)
     EXPECT_EQ (m_plan.posts, 2);
     EXPECT_EQ (m_plan.vouchers.size (), 4u);
     EXPECT_TRUE (m_plan.vouchers[1].rows.empty ());
+    plan (year + accounts + "#VER B 1 20260111 Makulerad\n{\n}\n");
+    EXPECT_TRUE (found ("sie.nothing-to-import", Weight::STOPS));
+}
+
+TEST_F (SieImportTest, what_a_voucher_was_fits_in_the_books)
+{
+    m_choices.kind = Kind::BOOKS;
+    /* "#IB" is what one that is made from balances has. */
+    plan (year + accounts + voucher ("#IB", "", "20260110", 1));
+    EXPECT_EQ (m_plan.vouchers.at (0).origin, "\"#IB\"");
+    plan (year + accounts + voucher ("A", std::string (498, 'x'), "20260110", 1));
+    EXPECT_FALSE (m_plan.stopped ());
+    plan (year + accounts + voucher ("A", std::string (499, 'x'), "20260110", 1));
+    EXPECT_TRUE (found ("sie.text-too-long", Weight::STOPS));
+    auto objects {[&] (size_t size)
+                  {
+                      return year + accounts + "#VER A 1 20260110\n{\n"
+                          "#TRANS 1930 {1 " + std::string (size, ';') +
+                          "} 1\n#TRANS 3001 {} -1\n}\n";
+                  }};
+    /* Each ";" takes three; with them "1", and three marks between. */
+    plan (objects (1131));
+    EXPECT_FALSE (m_plan.stopped ());
+    plan (objects (1133));
+    EXPECT_TRUE (found ("sie.text-too-long", Weight::STOPS, "1930"));
+}
+
+TEST_F (SieImportTest, rows_with_another_day)
+{
+    m_choices.kind = Kind::BOOKS;
+    plan (year + accounts + voucher ("A", "1", "20260110", 1) +
+          "#VER A 2 20260110\n{\n#TRANS 1930 {} 1 20260210\n"
+          "#TRANS 3001 {} -1 20260210\n}\n"
+          "#VER A 3 20260110\n{\n#TRANS 1930 {} 1 20260110\n"
+          "#TRANS 3001 {} -1\n}\n");
+    EXPECT_TRUE (found ("sie.row-dates-differ", Weight::REMARK, "1"));
+    EXPECT_EQ (format_date (m_plan.vouchers.at (1).date), "2026-01-10");
 }
 
 TEST_F (SieImportTest, opening_balances_that_do_not_come_to_zero)
@@ -423,6 +460,18 @@ TEST_F (SieImportTest, the_next_year)
     EXPECT_EQ (format_date (m_plan.vouchers[0].date), "2025-12-31");
     EXPECT_EQ (m_plan.balance_series, "IB");
     EXPECT_FALSE (m_plan.make_balance_series);
+    EXPECT_FALSE (m_plan.to_confirm ());
+
+    /* That is a voucher in a year that somebody has closed. */
+    m_books.closed = m_books.years;
+    plan (year + accounts + right + voucher ("A", "1", "20260110", 1));
+    EXPECT_TRUE (found ("sie.year-closed", Weight::CONFIRM,
+                        "2025-01-01 – 2025-12-31"));
+    EXPECT_FALSE (m_plan.stopped ());
+    m_standing["2099"] = -60000;
+    m_standing["8999"] = 60000;
+    plan (year + accounts + right + voucher ("A", "1", "20260110", 1));
+    EXPECT_TRUE (m_plan.findings.empty ());
 
     m_standing["1930"] = 100000;
     plan (year + accounts + right + voucher ("A", "1", "20260110", 1));
@@ -453,6 +502,18 @@ TEST_F (SieImportTest, years_that_do_not_fit)
                         "A 2: 2025-12-31"));
     plan (accounts + voucher ("A", "1", "20260110", 1));
     EXPECT_TRUE (found ("sie.year-missing", Weight::STOPS));
+}
+
+TEST_F (SieImportTest, a_year_with_vouchers_after_it)
+{
+    m_choices.kind = Kind::BOOKS;
+    established ();
+    m_books.years.push_back ({day (2026, 1, 1), day (2026, 12, 31)});
+    m_books.years.push_back ({day (2027, 1, 1), day (2027, 12, 31)});
+    m_voucher = day (2027, 1, 1);
+    plan (year + accounts + voucher ("A", "1", "20260110", 1));
+    EXPECT_TRUE (found ("sie.later-vouchers", Weight::CONFIRM, "2026-12-31"));
+    EXPECT_FALSE (m_plan.stopped ());
 }
 
 TEST_F (SieImportTest, a_file_of_balances_alone)

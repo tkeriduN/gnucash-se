@@ -21,7 +21,8 @@ namespace
 
 /* No record of a real file comes near these. */
 constexpr size_t MOST_LINE {65536};
-constexpr size_t MOST_TEXT {4000};
+constexpr size_t MOST_TEXT {2000}; /* A column in the storage has 2,048. */
+constexpr size_t MOST_LABEL {40};
 constexpr size_t MOST_FINDINGS {200};
 constexpr size_t MOST_SAMPLES {8};
 
@@ -123,7 +124,13 @@ decoded (std::string_view raw, Encoding encoding)
     if (encoding == Encoding::UTF_8)
     {
         while (!raw.empty ())
-            put_utf8 (out, take_utf8 (raw).value_or (0xfffd));
+        {
+            auto c {take_utf8 (raw).value_or (0xfffd)};
+            /* Control characters beyond ASCII, and what is no character and
+             * cannot be in XML. */
+            put_utf8 (out, c >= 0x80 && c < 0xa0 ? U' '
+                           : (c & 0xfffe) == 0xfffe ? 0xfffd : c);
+        }
         return out;
     }
     for (auto c : raw)
@@ -507,7 +514,7 @@ public:
         for (const auto& [label, at] : m_unknown)
         {
             m_number = at;
-            find (Weight::REMARK, "sie.unknown-record", label);
+            find (Weight::REMARK, "sie.unknown-record", shown (label));
         }
     }
 
@@ -529,8 +536,14 @@ private:
     {
         if (m_file.findings.size () >= MOST_FINDINGS)
         {
-            /* One that stops is never lost among the others. */
-            if (weight == Weight::STOPS && !m_file.stopped ())
+            /* One that stops, or that somebody has to confirm, is never
+             * lost among the remarks. */
+            auto remark {std::find_if (
+                m_file.findings.rbegin (), m_file.findings.rend (),
+                [] (const Finding& one) { return one.weight == Weight::REMARK; })};
+            if (weight != Weight::REMARK && remark != m_file.findings.rend ())
+                *remark = {weight, code, m_number, std::move (detail)};
+            else if (weight == Weight::STOPS && !m_file.stopped ())
                 m_file.findings.back () = {weight, code, m_number,
                                            std::move (detail)};
             ++m_file.more_findings;
@@ -583,6 +596,20 @@ private:
         return result;
     }
 
+    /* A label that is not known, which may be anything: for people to read. */
+    std::string shown (std::string_view label) const
+    {
+        auto whole {decoded (label.substr (0, 4 * MOST_LABEL), m_file.encoding)};
+        std::string result;
+        std::string_view rest {whole};
+        for (size_t i = 0; i < MOST_LABEL && !rest.empty (); ++i)
+        {
+            auto c {take_utf8 (rest).value_or (0xfffd)};
+            put_utf8 (result, c < 32 || c == 127 ? U' ' : c);
+        }
+        return result;
+    }
+
     void add_to_checksum (const std::vector<Field>& fields)
     {
         if (!m_summing)
@@ -629,6 +656,14 @@ private:
     {
         if (label == "#TRANS" || label == "#RTRANS" || label == "#BTRANS")
             row (label, fields);
+        else if (m_inside && label == "#VER")
+        {
+            /* The "}" of the one before is missing, and where it was to be is
+             * not for us to say. */
+            find (Weight::STOPS, "sie.voucher-not-ended",
+                  text (fields, 0) + " " + text (fields, 1));
+            voucher (fields, list_unclosed);
+        }
         else if (m_inside)
             /* 5.4: nothing else stands between the braces; 7.1: what is not
              * known is let be. */

@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+"""Write a SIE file of type 4E with the books of a made-up company.
+
+    util/se/example-sie FILE [--year 2025] [--vouchers 300] [--seed 1]
+    GCSE_KEY=KEY util/se/example-sie --to http://127.0.0.1:8743 [...]
+
+The file is for trying the import, by hand or against the clock: a year with
+the opening balances, the balances by month, cost centres and projects, and
+vouchers in three series, of which one has a number missing. The same
+arguments give the same file. Nothing in it comes from any real company.
+
+With --to the company is made in a gateway and the file is imported there.
+The key is one of an administrator of the organisation (gcse-gateway key
+add). Only Python's standard library.
+"""
+
+import argparse
+import calendar
+import datetime
+import json
+import os
+import random
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+
+NAME = "Flyttbolaget i Norr AB"
+NUMBER = "559000-4321"
+
+ACCOUNTS = [
+    ("1510", "Kundfordringar", "T"), ("1930", "Företagskonto", "T"), ("2081", "Aktiekapital", "S"),
+    ("2091", "Balanserad vinst eller förlust", "S"), ("2440", "Leverantörsskulder", "S"),
+    ("2611", "Utgående moms på försäljning inom Sverige, 25 %", "S"), ("2641", "Debiterad ingående moms", "S"),
+    ("2710", "Personalskatt", "S"), ("3001", "Försäljning inom Sverige, 25 % moms", "I"),
+    ("5010", "Lokalhyra", "K"), ("5611", "Drivmedel för personbilar", "K"), ("6110", "Kontorsmateriel", "K"),
+    ("6212", "Mobiltelefon", "K"), ("7010", "Löner till kollektivanställda", "K"),
+]
+OPENING = {"1510": 4812500, "1930": 21340075, "2081": -5000000, "2091": -18802575, "2440": -2350000}
+CENTRES = [("10", "Umeå"), ("20", "Skellefteå")]
+PROJECTS = [("101", "Flytt Björkgården"), ("102", "Magasinering"), ("103", "Kontorsflytt Älven")]
+CUSTOMERS = ["Björkgården AB", "Älvens Bokhandel", "Norrskenet Förskola", "Ångströms Möbler"]
+PURCHASES = [("5611", "Drivmedel"), ("6110", "Kontorsmateriel"), ("6212", "Mobiltelefoner")]
+
+
+def money(amount):
+    sign, amount = ("-", -amount) if amount < 0 else ("", amount)
+    return f"{sign}{amount // 100}.{amount % 100:02}"
+
+
+def books(year, count, seed):
+    """The vouchers: (series, number, date, text, rows), a row being
+    (account, objects, amount)."""
+    random_ = random.Random(seed)
+    first = datetime.date(year, 1, 1)
+    days = 366 if calendar.isleap(year) else 365
+    dates = sorted(first + datetime.timedelta(days=random_.randrange(days)) for _ in range(count))
+    numbers = {"A": 0, "K": 0, "L": 0}
+    for at, date in enumerate(dates):
+        kind = at % 4
+        centre = random_.choice(CENTRES)[0]
+        project = random_.choice(PROJECTS)[0]
+        net = random_.randrange(8000, 900000)
+        tax = net // 4
+        if kind == 0:
+            series, text = "K", f"Kundfaktura {1000 + at} {random_.choice(CUSTOMERS)}"
+            rows = [("1510", "", net + tax), ("3001", f"1 {centre} 6 {project}", -net), ("2611", "", -tax)]
+        elif kind == 1:
+            account, what = random_.choice(PURCHASES)
+            net, tax = net // 10, net // 10 // 4
+            series, text = "L", f"Leverantörsfaktura {what}"
+            rows = [(account, f"1 {centre}", net), ("2641", "", tax), ("2440", "", -net - tax)]
+        elif kind == 2:
+            series, text = "A", "Inbetalning från kund"
+            rows = [("1930", "", net), ("1510", "", -net)]
+        else:
+            series, text = "A", random_.choice(["Lokalhyra", "Löner"])
+            account = "5010" if text == "Lokalhyra" else "7010"
+            held = 0 if account == "5010" else net * 3 // 10
+            rows = [(account, f"1 {centre}", net), ("2710", "", -held), ("1930", "", held - net)]
+            rows = [row for row in rows if row[2]]
+        numbers[series] += 1
+        if series == "A" and numbers[series] == 5:
+            numbers[series] += 1  # one that was never used in the old program
+        yield series, numbers[series], date, text, rows
+
+
+def write(year, count, seed):
+    """The file, in the code page that SIE has."""
+    made = list(books(year, count, seed))
+    movement, closing, months = {}, dict(OPENING), {}
+    for _, _, date, _, rows in made:
+        for account, _, amount in rows:
+            key = (date.month, account)
+            months[key] = months.get(key, 0) + amount
+            if account < "3":
+                closing[account] = closing.get(account, 0) + amount
+            else:
+                movement[account] = movement.get(account, 0) + amount
+    said = ["#FLAGGA 0", '#PROGRAM "Gamla bokföringen" 4.2', "#FORMAT PC8", f"#GEN {year + 1}0115 anna",
+            "#SIETYP 4", f"#ORGNR {NUMBER}", f'#FNAMN "{NAME}"', f"#RAR 0 {year}0101 {year}1231",
+            "#KPTYP EUBAS97", "#VALUTA SEK", '#DIM 1 "Kostnadsställe"', '#DIM 6 "Projekt"']
+    said += [f'#OBJEKT 1 "{code}" "{name}"' for code, name in CENTRES]
+    said += [f'#OBJEKT 6 "{code}" "{name}"' for code, name in PROJECTS]
+    for number, name, kind in ACCOUNTS:
+        said += [f'#KONTO {number} "{name}"', f"#KTYP {number} {kind}"]
+    said += [f"#IB 0 {account} {money(amount)}" for account, amount in sorted(OPENING.items())]
+    said += [f"#UB 0 {account} {money(amount)}" for account, amount in sorted(closing.items())]
+    said += [f"#RES 0 {account} {money(amount)}" for account, amount in sorted(movement.items())]
+    said += [f"#PSALDO 0 {year}{month:02} {account} {{}} {money(amount)}"
+             for (month, account), amount in sorted(months.items()) if amount]
+    for series, number, date, text, rows in made:
+        entered = min(date + datetime.timedelta(days=2), datetime.date(year, 12, 31))
+        said += [f'#VER {series} {number} {date:%Y%m%d} "{text}" {entered:%Y%m%d} "anna"', "{"]
+        said += [f"#TRANS {account} {{{objects}}} {money(amount)}" for account, objects, amount in rows]
+        said += ["}"]
+    return ("\r\n".join(said) + "\r\n").encode("cp437")
+
+
+def bring_in(url, year, content):
+    """Make the company, and import the file as it is checked."""
+    key = os.environ.get("GCSE_KEY")
+    if not key:
+        sys.exit("example-sie: GCSE_KEY is not set")
+
+    def ask(method, path, body=None, kind="application/json", **headers):
+        request = urllib.request.Request(f"{url}/api/v1{path}", body, method=method, headers={
+            "Authorization": f"Bearer {key}", **({"Content-Type": kind} if body is not None else {}), **headers})
+        try:
+            with urllib.request.urlopen(request, timeout=1800) as answer:
+                return json.load(answer)
+        except urllib.error.HTTPError as refused:
+            sys.exit(f"example-sie: {method} {path.split('?')[0]}: {refused.read().decode()}")
+
+    once = {"Idempotency-Key": uuid.uuid4().hex}
+    made = ask("POST", "/companies", json.dumps({"name": NAME, "organisation_number": NUMBER}).encode(), **once)
+    # Its books are loaded before anything is done with them.
+    for _ in range(300):
+        if next(one for one in ask("GET", "/companies")["items"] if one["id"] == made["id"])["state"] == "ready":
+            break
+        time.sleep(0.2)
+    sie = f"/companies/{urllib.parse.quote(made['id'])}/sie"
+    as_file = "application/octet-stream"
+    check = ask("POST", f"{sie}/check?kind=books", content, as_file)
+    if check["stopped"]:
+        sys.exit(f"example-sie: {json.dumps(check['findings'], ensure_ascii=False)}")
+    query = urllib.parse.urlencode({"name": f"bokföring {year}.se", "kind": "books", "plan_etag": check["etag"],
+                                    "confirmed": "true"})
+    done = ask("POST", f"{sie}/imports?{query}", content, as_file, **{"Idempotency-Key": uuid.uuid4().hex})
+    print(f"example-sie: {NAME}: {done['vouchers']} vouchers, {done['accounts']} accounts")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.add_argument("file", nargs="?", help="where to write it")
+    parser.add_argument("--to", metavar="URL", help="import it in a new company of this gateway instead")
+    parser.add_argument("--year", type=int, default=2025)
+    parser.add_argument("--vouchers", type=int, default=300)
+    parser.add_argument("--seed", type=int, default=1)
+    options = parser.parse_args()
+    if bool(options.file) == bool(options.to):
+        parser.error("say either a file or --to")
+    content = write(options.year, options.vouchers, options.seed)
+    if options.to:
+        bring_in(options.to.rstrip("/"), options.year, content)
+    else:
+        with open(options.file, "wb") as file:
+            file.write(content)
+
+
+if __name__ == "__main__":
+    main()
