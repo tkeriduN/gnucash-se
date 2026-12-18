@@ -209,11 +209,13 @@ const char* const one_account = R"json({"account":{"id":"a1","number":"1930","na
   "balance":"11250.00","posted":true,"counter_accounts":["2611","3001"]}]})json";
 
 /* Two vouchers: one that is posted, with a line that has a text and an
- * object, and one that is not, with the time of the company beside the
- * time it was entered. */
+ * object, which corrects a voucher whose number the server gave and is
+ * corrected by one whose number it did not; and one that is not posted,
+ * with the time of the company beside the time it was entered. */
 const char* const vouchers = R"json({"items":[
 {"id":"v1","date":"2026-03-02","text":"Kontorsmaterial","series":"A","posted":true,"voucher":"A 7","number":7,
- "signature":"anna","entered_at":"2026-03-02T10:11:12Z","sequence":7,
+ "corrects":"v0","corrects_voucher":"A 3","corrected_by":"v9","reason":"Fel konto","signature":"anna",
+ "entered_at":"2026-03-02T10:11:12Z","sequence":7,
  "lines":[
   {"account":"a","account_number":"6110","account_name":"Kontorsmateriel","amount":"400.00","text":"Pennor",
    "objects":[{"dimension":"1","code":"100","name":"Kontoret"}]},
@@ -708,19 +710,21 @@ TEST (Typst, sets_the_journal_in_the_order_of_entry)
     EXPECT_SAID (text, "Grundbok", "Period 2026-03-01 – 2026-03-31",
                  "Med preliminära verifikationer", "2 verifikationer", "Konto", "Namn", "Text",
                  "Debet", "Kredit", "A 7 2026-03-02 Kontorsmaterial",
-                 "Registrerad 2026-03-02 10:11 av anna",
+                 "Registrerad 2026-03-02 10:11",
+                 "Rättar A 3 · Rättad av en annan verifikation: Fel konto (anna)",
                  "6110 Kontorsmateriel Pennor · 1:100 400,00",
                  "2641 Debiterad ingående moms 100,00", "1930 Företagskonto 500,00",
                  /* The one that is not posted has no number, and the time
                   * that the server worked out for the company. */
                  "Preliminär 2026-03-05 #panic(\"no\") <label> @ref _x_",
                  "Registrerad 2026-03-05 09:00", "5010 Lokalhyra 12 000,00");
-    EXPECT_NOT_SAID (text, "Verifikationslista", "−", "08:00");
+    EXPECT_NOT_SAID (text, "Verifikationslista", "−", "08:00", "Urval", "10:11 av");
 
     SET_AND_READ (english, *renderer, scratch,
                   {"journal", framed ("en", vouchers, options), 1797615600});
     EXPECT_SAID (english, "Journal", "With vouchers that are not posted", "2 vouchers",
-                 "Account", "Debit", "Credit", "Entered 2026-03-02 10:11 by anna",
+                 "Account", "Debit", "Credit", "Entered 2026-03-02 10:11",
+                 "Corrects A 3 · Corrected by another voucher: Fel konto (anna)",
                  "Not posted 2026-03-05", "12,000.00");
 }
 
@@ -732,10 +736,22 @@ TEST (Typst, sets_the_list_of_vouchers_by_date)
     ASSERT_TRUE (renderer) << renderer.error ();
     SET_AND_READ (text, *renderer, scratch,
                   {"journal",
-                   framed ("sv", vouchers, R"({"order":"date","to":"2026-03-31","posted_only":true})"),
+                   framed ("sv", vouchers,
+                           R"({"order":"date","to":"2026-03-31","posted_only":true,
+                               "filters":{"series":"A","account":"1930","text":"#hyra","documents":false}})"),
                    1797615600});
+    /* What the list was narrowed to is said, so that it is not taken for
+     * every voucher of the period. */
     EXPECT_SAID (text, "Verifikationslista", "Period 2026-03-31",
-                 "Endast bokförda verifikationer", "A 7 2026-03-02 Kontorsmaterial");
+                 "Endast bokförda verifikationer", "A 7 2026-03-02 Kontorsmaterial",
+                 "Urval: serie A, konto 1930, text “#hyra”, utan underlag");
+
+    SET_AND_READ (english, *renderer, scratch,
+                  {"journal",
+                   framed ("en", vouchers,
+                           R"({"filters":{"voucher":"A 7","amount":"500.00","documents":true}})"),
+                   1797615600});
+    EXPECT_SAID (english, "Vouchers", "Selection: voucher A 7, amount 500.00, with documents");
     EXPECT_NOT_SAID (text, "Grundbok");
 
     SET_AND_READ (nothing, *renderer, scratch,

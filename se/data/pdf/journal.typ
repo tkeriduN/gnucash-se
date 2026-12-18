@@ -5,7 +5,7 @@
 // were entered, and otherwise the list of vouchers as it was asked for.
 
 #import "base.typ": report, texts-of, figures, day, rule, faint, quiet
-#import "format.typ": amount, moment, period
+#import "format.typ": amount, counted, moment, period
 
 #let data = json(sys.inputs.data)
 #let t = texts-of(data.language)
@@ -14,18 +14,68 @@
 #let money(value) = figures(amount(value, data.language))
 #let by-entry = options.at("order", default: "date") == "entered"
 
+// What the list was narrowed to, so that nobody takes it for all the
+// vouchers of the period.
+#let filters = options.at("filters", default: (:))
+#let selection = {
+  let said = ()
+  for (key, word) in (
+    ("series", t.filter-series),
+    ("account", t.filter-account),
+    ("voucher", t.filter-voucher),
+    ("amount", t.filter-amount),
+  ) {
+    if filters.at(key, default: "") != "" {
+      said.push(word + " " + filters.at(key))
+    }
+  }
+  if filters.at("text", default: "") != "" {
+    said.push(t.filter-text + " “" + filters.text + "”")
+  }
+  if "documents" in filters {
+    said.push(if filters.documents { t.filter-with-documents } else { t.filter-without-documents })
+  }
+  if said.len() > 0 { (t.selection + ": " + said.join(", "),) } else { () }
+}
+
 #show: report.with(
   data,
   title: if by-entry { t.journal } else { t.voucher-list },
   period: period(options.at("from", default: ""), options.at("to", default: "")),
   notes: (
     if options.at("posted_only", default: false) { t.posted-only } else { t.with-drafts },
-    str(vouchers.len()) + " " + t.vouchers-count,
-  ),
+    counted(vouchers.len(), t.vouchers-one, t.vouchers-count),
+  ) + selection,
 )
 
 // When it was entered: in the time of the company if the server gave that.
 #let entered(voucher) = voucher.at("entered_local", default: moment(voucher.entered_at))
+
+// What a voucher has to do with another: the one it corrects, with the
+// reason and who made the correction, the one that corrects it, and the one
+// it replaces. The number of the other is there if the server gave it.
+#let relations(voucher) = {
+  let said = ()
+  for (key, word) in (("corrects", t.corrects), ("corrected_by", t.corrected-by), ("replaces", t.replaces)) {
+    if voucher.at(key, default: "") != "" {
+      let other = voucher.at(key + "_voucher", default: "")
+      said.push(if other != "" { word + " " + other } else { word + " " + t.another-voucher })
+    }
+  }
+  if said.len() == 0 {
+    return ()
+  }
+  let reason = voucher.at("reason", default: "")
+  let signature = voucher.at("signature", default: "")
+  let line = said.join(" · ")
+  if reason != "" {
+    line += ": " + reason
+  }
+  if signature != "" {
+    line += " (" + signature + ")"
+  }
+  (table.cell(colspan: 5, text(size: 7.5pt, fill: quiet, line)),)
+}
 
 #if vouchers.len() == 0 {
   text(fill: quiet, t.no-vouchers)
@@ -42,15 +92,15 @@
     ..vouchers
       .map(voucher => {
         let number = if voucher.posted { voucher.at("voucher", default: "") } else { t.unposted }
-        let signature = voucher.at("signature", default: "")
         (
           table.hline(stroke: faint),
           table.cell(colspan: 3, inset: (top: 5pt))[
             #text(weight: 600)[#number#h(8pt)#day(voucher.date)#h(8pt)#voucher.text]
           ],
           table.cell(colspan: 2, inset: (top: 5pt), text(size: 7pt, fill: quiet)[
-            #t.entered #day(entered(voucher))#if signature != "" [ #t.by #signature]
+            #t.entered #day(entered(voucher))
           ]),
+          ..relations(voucher),
           ..voucher
             .lines
             .map(line => {

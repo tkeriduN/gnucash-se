@@ -5,7 +5,7 @@
 // credits in the period and its closing balance.
 
 #import "base.typ": report, texts-of, figures, rule, faint, quiet
-#import "format.typ": amount, period
+#import "format.typ": amount, counted, period
 
 #let data = json(sys.inputs.data)
 #let t = texts-of(data.language)
@@ -43,7 +43,7 @@
     ))
     .flatten(),
   table.hline(stroke: faint),
-  table.cell(colspan: 2, text(weight: 600)[#t.sum · #r.rows.len() #t.accounts-count]),
+  table.cell(colspan: 2, text(weight: 600)[#t.sum · #counted(r.rows.len(), t.accounts-one, t.accounts-count)]),
   [],
   text(weight: 600, money(r.debit)),
   text(weight: 600, money(r.credit)),

@@ -41,6 +41,9 @@
 }
 
 // "2026-03-02T10:11:12Z" as "2026-03-02 10:11".
+// A number of things: "1 voucher", "3 vouchers".
+#let counted(number, one, many) = str(number) + " " + if number == 1 { one } else { many }
+
 #let moment(value) = {
   if value.len() >= 16 { value.slice(0, 10) + " " + value.slice(11, 16) } else { value }
 }
