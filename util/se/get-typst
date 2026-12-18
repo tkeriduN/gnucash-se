@@ -1,0 +1,45 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+#
+# Fetch Typst, the program that the book host of GnuCash SE runs to make a PDF, and put it
+# in a directory.
+#
+#   util/se/get-typst              into /usr/local/bin
+#   util/se/get-typst ~/.local/bin
+#
+# The version is pinned here and nowhere else: the build image, the CI and docs/operations.md
+# all use this script. What is fetched is the program that the Typst project publishes for
+# Linux (statically linked, so it needs nothing of the system), and it is held against the
+# checksum below before anything is unpacked. To change the version, change the three values
+# together; the checksums are the ones GitHub shows for the files of the release.
+#
+# Needs curl, sha256sum, tar and xz.
+set -eu
+
+version=0.15.1
+sha256_x86_64=a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c
+sha256_aarch64=5aa8d74a3d906e60ea12a66ac2f37f8eef1b14cbad7182a745e393a10c23dcee
+
+where=${1:-/usr/local/bin}
+
+case $(uname -m) in
+    x86_64) machine=x86_64; sha256=$sha256_x86_64 ;;
+    aarch64|arm64) machine=aarch64; sha256=$sha256_aarch64 ;;
+    *) echo "get-typst: no pinned Typst for $(uname -m)" >&2; exit 1 ;;
+esac
+
+name="typst-$machine-unknown-linux-musl"
+address="https://github.com/typst/typst/releases/download/v$version/$name.tar.xz"
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT INT TERM
+
+curl -fsSL --retry 3 -o "$work/typst.tar.xz" "$address"
+echo "$sha256  $work/typst.tar.xz" | sha256sum -c - >/dev/null ||
+    { echo "get-typst: the file from $address does not have the pinned checksum" >&2; exit 1; }
+tar -xJf "$work/typst.tar.xz" -C "$work" --no-same-owner "$name/typst"
+
+mkdir -p "$where"
+install -m 755 "$work/$name/typst" "$where/typst"
+"$where/typst" --version

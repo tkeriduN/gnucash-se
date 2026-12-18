@@ -12,7 +12,8 @@
 # user's own account on the host (rootless podman), so the files that are built belong to it.
 #
 # The image is built once, with:
-#   podman build -t localhost/gnucash-future:ubuntu26.04 util/se/containers/future-ubuntu2604
+#   podman build -t localhost/gnucash-future:ubuntu26.04 \
+#       -f util/se/containers/future-ubuntu2604/Containerfile util/se
 #
 # Environment variables:
 #   GNUCASH_SRC   the source tree (default: the root of the repository, two levels up from here)
