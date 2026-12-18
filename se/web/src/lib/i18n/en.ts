@@ -32,6 +32,7 @@ export const en: Messages = {
 		journal: 'Journal',
 		history: 'Processing history',
 		fiscalYears: 'Fiscal years',
+		sie: 'SIE import',
 		groups: {
 			books: 'Bookkeeping',
 			reports: 'Reports',
@@ -615,6 +616,225 @@ export const en: Messages = {
 			backToAccounts: 'To the chart of accounts'
 		}
 	},
+	sie: {
+		title: 'SIE import',
+		intro:
+			'Read in books from another program, or vouchers from a payroll program for example. SIE types 1–4 of format 4C can be read. The file is checked first, and nothing changes until you choose to import it.',
+		choose: 'Choose a SIE file',
+		chooseOther: 'Choose another file',
+		dropHelp: 'Or drop the file anywhere on the page. A SIE file usually ends with .se or .si.',
+		dropNow: 'Drop the file here',
+		tooLarge: (size: string) => `The file is too large. At most ${size}.`,
+		oneAtATime: 'Choose one file at a time.',
+		checking: 'Checking the file …',
+		reviewTitle: (name: string) => `Check of ${name}`,
+		file: {
+			title: 'The file',
+			program: 'Written by',
+			written: 'Written on',
+			type: 'SIE type',
+			company: 'Company',
+			organisationNumber: 'Organisation number'
+		},
+		plan: {
+			title: 'What is read in',
+			years: 'Fiscal years',
+			vouchers: 'Vouchers',
+			balanceVouchers: 'Vouchers for balances',
+			balanceVouchersHelp:
+				'Opening balances, and years that the file only has balances for, become vouchers in a series of their own.',
+			accounts: 'Accounts in the file',
+			newAccounts: 'New accounts here',
+			otherNames: (count: number) =>
+				count === 1
+					? '1 account has another name here and keeps it'
+					: `${count} accounts have other names here and keep them`,
+			otherNamesCaption: 'Accounts with other names',
+			here: 'Here',
+			inFile: 'In the file'
+		},
+		choices: {
+			title: 'Choices',
+			kind: 'What is the file?',
+			books: 'The books of the company',
+			booksHelp:
+				'For a move from another program. The vouchers are posted with the numbers they had.',
+			vouchers: 'Vouchers from another system',
+			vouchersHelp:
+				'From a payroll program for example. The vouchers are preliminary and get numbers when they are posted.',
+			encoding: 'Character set',
+			encodings: {
+				cp437: 'PC8 (CP437), as in SIE',
+				'utf-8': 'UTF-8',
+				'windows-1252': 'Windows-1252'
+			},
+			samples: 'The texts of the file are read as:',
+			seriesCaption: 'Voucher series',
+			seriesInFile: 'Series in the file',
+			noSeries: '(without a name)',
+			seriesHere: 'Series here',
+			seriesHereFor: (series: string) => `Series here for ${series}`,
+			count: 'Count',
+			numbers: 'Numbers',
+			gaps: (gaps: string) => `Not in the file: ${gaps}`,
+			renumbered: 'Numbered anew. The old number is kept on the voucher.',
+			numberedLater: 'Numbered when posted',
+			newSeries: 'new',
+			differenceAccount: (amount: string) =>
+				`Account for the ${amount} that the opening balances lack`,
+			differenceHelp:
+				'Opening balances should come to zero. What they lack is usually the result of the year before, which has not been moved. It belongs to equity, account 2099 in a limited company.',
+			lockDate: 'Posted through',
+			lockDateHelp:
+				'After the import nothing can be added on that day or earlier. Choose an earlier day if the year is not closed and you will go on with it here.',
+			redate: (count: number, day: string) =>
+				count === 1
+					? `Date 1 voucher in a posted period ${day}`
+					: `Date ${count} vouchers in a posted period ${day}`,
+			redateHelp: 'The old date is written in the text of the voucher.',
+			checkAgain: 'Check with the new choices'
+		},
+		stopsTitle: 'The file cannot be imported as it is',
+		confirmTitle: 'This needs your decision',
+		confirm: 'I have looked at this, and it is to be imported this way.',
+		confirmFirst: 'Tick that you have looked at what is said above.',
+		remarksTitle: 'Good to know',
+		onLine: (line: number) => `line ${line}`,
+		more: (count: number) =>
+			count === 1 ? '1 more remark is not shown.' : `${count} more remarks are not shown.`,
+		import: 'Import',
+		changedFirst: 'You have changed the choices. Check the file again before you import it.',
+		dialogTitle: 'Import the books?',
+		dialogBody: (vouchers: number, date: string) =>
+			`${vouchers === 1 ? '1 voucher is posted' : `${vouchers} vouchers are posted`}${date ? `, and the books are posted through ${date}` : ''}. This cannot be undone. If you are not sure, try it in a company of its own first.`,
+		importing: 'Importing …',
+		importingHelp:
+			'It can take some minutes for a large company. Nobody else gets an answer from the company in the meantime. Keep the page open.',
+		noAnswer:
+			'The answer from the server did not arrive. The import may still have been made. Choose Import again: the same import is not made twice.',
+		planChanged: 'The books have changed since the file was checked. Here is a new check.',
+		done: (number: number) => `Import ${number} is done`,
+		doneBooks: (vouchers: number, accounts: number) =>
+			`${vouchers === 1 ? '1 voucher is posted' : `${vouchers} vouchers are posted`} and ${accounts === 1 ? '1 account was added' : `${accounts} accounts were added`}.`,
+		doneVouchers: (vouchers: number) =>
+			vouchers === 1
+				? '1 preliminary voucher was entered.'
+				: `${vouchers} preliminary vouchers were entered.`,
+		next: {
+			vouchers: 'See the vouchers',
+			trialBalance: 'Compare the trial balance with the old program',
+			check: 'Check the books',
+			vatBoxes: 'Review the VAT boxes of the accounts',
+			nextYear: 'Are there more years? Import one at a time, the oldest first.'
+		},
+		importsTitle: 'Imports that were made',
+		importsCaption: 'SIE imports, the latest first',
+		noImports: 'Nothing has been imported yet.',
+		number: 'No.',
+		time: 'Time',
+		by: 'By',
+		kind: 'Kind',
+		kinds: { books: 'Books', vouchers: 'Vouchers' },
+		year: 'Fiscal year',
+		series: 'Series and numbers',
+		getFile: (name: string) => `Download ${name}`,
+		origin: {
+			import: 'Imported',
+			importNumber: (number: number) => `SIE import ${number}`,
+			voucher: 'Number in the file',
+			balances: 'balances in the file',
+			entered: 'Entered there',
+			enteredBy: 'Entered there by'
+		},
+		objects: 'Objects',
+		startTitle: 'Getting started',
+		start:
+			'The company has no vouchers yet. If its books are in another program, you can move them here with a SIE file: chart of accounts, balances and vouchers. Otherwise you begin with a chart of accounts.',
+		startImport: 'Import from SIE',
+		startChart: 'Choose a chart of accounts',
+		unknownFinding: 'Something that this client does not know of.',
+		findings: {
+			'sie.not-a-sie-file': 'The file is not a SIE file of type 1–4.',
+			'sie.type-unknown': 'The SIE type cannot be read. It has to be 1–4.',
+			'sie.cut-short': 'The file is cut short. Its end is missing.',
+			'sie.checksum-wrong':
+				'The checksum of the file is wrong. It may have been changed since it was written.',
+			'sie.line-too-long': 'A line is too long to be right.',
+			'sie.text-too-long': 'A text is too long to be right.',
+			'sie.record-malformed': 'A line cannot be read.',
+			'sie.row-outside-voucher': 'A line does not belong to any voucher.',
+			'sie.date-invalid': 'A date cannot be read.',
+			'sie.amount-invalid': 'An amount cannot be read.',
+			'sie.amount-too-large': 'The amounts are larger than can be entered.',
+			'sie.control-characters': 'The file has control characters. They are not read in.',
+			'sie.quote-unclosed':
+				'A quotation mark lacks its other half. The text is read to the end of the line.',
+			'sie.object-list-odd': 'A list of objects has one without a number. It is not read in.',
+			'sie.read-before': 'The file is marked as read into another program already (#FLAGGA 1).',
+			'sie.budget-not-read': 'The budget in the file is not read in.',
+			'sie.changed-rows':
+				'Vouchers were changed in the other program. Lines that were added and removed:',
+			'sie.unknown-record': 'A kind of line is not in SIE types 1–4 and is not read in.',
+			'sie.year-unreadable': 'A fiscal year cannot be read.',
+			'sie.account-twice': 'An account is in the file twice. The first name is used.',
+			'sie.account-type-unknown':
+				'The account type is unknown. It is taken from the account number instead.',
+			'sie.currency-differs': 'The file is in another currency than the company.',
+			'sie.organisation-differs': 'The file has another organisation number than the company here.',
+			'sie.imported-before': 'This file has been imported already.',
+			'sie.series-invalid':
+				'A series code cannot be used. It has at most eight letters (A–Z) and digits.',
+			'sie.series-taken-twice': 'Two series in the file cannot become the same series here.',
+			'sie.series-not-here': 'The series is not here. Add it in the settings or choose another.',
+			'sie.series-numbers-used': 'The series has vouchers with those numbers here already.',
+			'sie.series-renamed': 'A series gets another code here.',
+			'sie.series-renumbered':
+				'The numbers of a series cannot be kept. The vouchers are numbered anew.',
+			'sie.account-not-declared':
+				'An account is used in the file but not described there, and is not here.',
+			'sie.account-unknown':
+				'The account for the difference is neither here nor in the chart of accounts.',
+			'sie.account-is-heading': 'The account is a heading here and takes no entries.',
+			'sie.account-in-other-currency': 'The account has another currency here.',
+			'sie.reporting-code-not-read': 'A SRU code cannot be used and is not read in.',
+			'sie.dimension-not-read':
+				'A kind of object has a number that is not valid, and is not read in.',
+			'sie.voucher-not-balanced': 'The voucher does not balance.',
+			'sie.voucher-without-rows': 'The voucher has no lines and is not read in.',
+			'sie.date-in-posted-period': 'The voucher has a date in a posted period.',
+			'sie.date-outside-year': 'The voucher has a date outside the fiscal year.',
+			'sie.nothing-to-import': 'There is nothing to read in.',
+			'sie.year-missing': 'The file does not say which fiscal year it is for.',
+			'sie.year-too-long': 'The fiscal year is longer than 18 months or ends before it begins.',
+			'sie.year-differs': 'The fiscal year has other dates here:',
+			'sie.year-does-not-follow':
+				'The fiscal year does not follow the last one here. It has to begin',
+			'sie.year-has-vouchers':
+				'There are vouchers in the fiscal year here already. A year can only be read in when it is empty.',
+			'sie.year-before-not-read':
+				'The year before is not read in, because the balances that the file has for it are not enough or do not lead to the opening balance of this year. The reports then lack figures to compare with.',
+			'sie.balances-do-not-add-up': 'The balances of the file do not add up. The difference is',
+			'sie.balance-of-result-account':
+				'An income or expense account has a balance in the file. It is not read in.',
+			'sie.result-of-balance-account':
+				'A balance account has a result in the file. It is not read in.',
+			'sie.opening-not-balanced':
+				'The opening balances do not come to zero. The difference is put on an account:',
+			'sie.opening-differs':
+				'The opening balance in the file is not the closing balance here (the file / here). The balances here stand.',
+			'sie.closing-differs':
+				'The balance of the account in the file is not what the vouchers come to (the file / the vouchers).',
+			'sie.periods-differ':
+				'The balances by month do not agree with those of the year. Those of the year are read in as one voucher.',
+			'sie.result-moved': 'The result of the year before is moved to equity:',
+			'sie.result-row-missing':
+				'The result of the year was moved without being on any result account in the file. It is read in on',
+			'sie.lock-date-invalid':
+				'The books cannot be posted through that day. Choose a day in the fiscal year, today at the latest.',
+			'sie.preliminary-before-lock-date':
+				'There are preliminary vouchers here through that day. Post or remove them first:'
+		}
+	},
 	settings: {
 		title: 'Settings',
 		detailsTitle: 'The company',
@@ -733,6 +953,7 @@ export const en: Messages = {
 		text: 'Description',
 		kinds: {
 			start: 'The books were set up',
+			import: 'SIE import',
 			program: 'Program version',
 			settings: 'Setting',
 			account: 'Chart of accounts',

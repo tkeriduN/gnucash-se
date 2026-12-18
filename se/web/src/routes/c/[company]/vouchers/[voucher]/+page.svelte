@@ -35,7 +35,7 @@ they can be added to a posted voucher too, but not taken from it.
 	import { formatAmount, fromApi, zero } from '#lib/money.js';
 	import { periodName } from '#lib/vat/periods.js';
 	import { loadBooks, type Books } from '#lib/vouchers/books.js';
-	import { emptyDraft, fromVoucher, type Draft } from '#lib/vouchers/draft.js';
+	import { emptyDraft, fromVoucher, objectText, type Draft } from '#lib/vouchers/draft.js';
 	import type { PageProps } from './$types';
 
 	let { params }: PageProps = $props();
@@ -164,6 +164,8 @@ they can be added to a posted voucher too, but not taken from it.
 		const period = books?.vatPeriods.find((one) => one.key === key);
 		return period ? periodName(period, i18n.language) : `${key.slice(0, 4)}-${key.slice(4)}`;
 	};
+
+	const anyObjects = $derived(voucher?.lines.some((line) => line.objects?.length) ?? false);
 
 	const pointers = $derived(
 		voucher
@@ -336,6 +338,7 @@ they can be added to a posted voucher too, but not taken from it.
 						<Table.Head scope="col" class="amount w-36">{t.common.debit}</Table.Head>
 						<Table.Head scope="col" class="amount w-36">{t.common.credit}</Table.Head>
 						<Table.Head scope="col">{v.lineText}</Table.Head>
+						{#if anyObjects}<Table.Head scope="col">{t.sie.objects}</Table.Head>{/if}
 					</Table.Row>
 				</Table.Header>
 				<Table.Body>
@@ -347,6 +350,13 @@ they can be added to a posted voucher too, but not taken from it.
 							<Table.Cell class="amount">{amount > zero ? show(amount) : ''}</Table.Cell>
 							<Table.Cell class="amount">{amount < zero ? show(-amount) : ''}</Table.Cell>
 							<Table.Cell>{line.text ?? ''}</Table.Cell>
+							{#if anyObjects}
+								<Table.Cell>
+									{#each line.objects ?? [] as object, index (index)}
+										<div>{objectText(object)}</div>
+									{/each}
+								</Table.Cell>
+							{/if}
 						</Table.Row>
 					{/each}
 				</Table.Body>
@@ -363,7 +373,7 @@ they can be added to a posted voucher too, but not taken from it.
 			<a class="text-sm text-primary underline underline-offset-4" href={list}>{v.backToList}</a>
 		</div>
 	{:else}
-		{#if pointers.length > 0 || voucher.reason}
+		{#if pointers.length > 0 || voucher.reason || voucher.origin}
 			<dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-sm">
 				{@render pointing()}
 			</dl>
@@ -422,6 +432,33 @@ they can be added to a posted voucher too, but not taken from it.
 				</dd>
 			{/if}
 		{/each}
+		{#if voucher.origin}
+			<dt class="text-muted-foreground">{t.sie.origin.import}</dt>
+			<dd>
+				<a
+					class="text-primary underline underline-offset-4"
+					href={resolve('/c/[company]/sie', { company: params.company })}
+				>
+					{t.sie.origin.importNumber(voucher.origin.import)}
+				</a>
+			</dd>
+			{#if voucher.origin.voucher}
+				<dt class="text-muted-foreground">{t.sie.origin.voucher}</dt>
+				<dd>
+					{voucher.origin.voucher.startsWith('#')
+						? `${voucher.origin.voucher} (${t.sie.origin.balances})`
+						: voucher.origin.voucher}
+				</dd>
+			{/if}
+			{#if voucher.origin.entered}
+				<dt class="text-muted-foreground">{t.sie.origin.entered}</dt>
+				<dd class="font-mono">{voucher.origin.entered}</dd>
+			{/if}
+			{#if voucher.origin.signature}
+				<dt class="text-muted-foreground">{t.sie.origin.enteredBy}</dt>
+				<dd>{voucher.origin.signature}</dd>
+			{/if}
+		{/if}
 		{#if voucher.reason}
 			<dt class="text-muted-foreground">{t.posting.reason}</dt>
 			<dd>{voucher.reason}</dd>

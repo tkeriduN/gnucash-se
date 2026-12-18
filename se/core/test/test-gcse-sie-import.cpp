@@ -314,7 +314,7 @@ TEST_F (SieImportTest, opening_balances_that_do_not_come_to_zero)
           voucher ("A", "1", "20260110", 1));
     expect_sound ();
     EXPECT_TRUE (found ("sie.opening-not-balanced", Weight::CONFIRM,
-                        "200.00 2099"));
+                        "200.00 → 2099"));
     EXPECT_EQ (m_plan.difference, 20000);
     EXPECT_EQ (balance ("2099"), -20000);
     m_choices.difference_account = "2081";
@@ -417,7 +417,7 @@ TEST_F (SieImportTest, the_next_year)
     m_standing.erase ("8999");
     plan (year + accounts + right + voucher ("A", "1", "20260110", 1));
     expect_sound ();
-    EXPECT_TRUE (found ("sie.result-moved", Weight::REMARK, "600.00 2099"));
+    EXPECT_TRUE (found ("sie.result-moved", Weight::REMARK, "600.00 → 2099"));
     ASSERT_EQ (m_plan.vouchers.size (), 2u);
     EXPECT_TRUE (m_plan.vouchers[0].moves_result);
     EXPECT_EQ (format_date (m_plan.vouchers[0].date), "2025-12-31");
@@ -521,7 +521,7 @@ TEST_F (SieImportTest, an_opening_that_is_put_right_in_a_file_of_balances)
     expect_sound ();
     EXPECT_FALSE (m_plan.stopped ());
     EXPECT_TRUE (found ("sie.opening-not-balanced", Weight::CONFIRM,
-                        "100.00 2099"));
+                        "100.00 → 2099"));
     EXPECT_EQ (balance ("2099"), 0);
     EXPECT_EQ (balance ("2081"), -50000);
     /* It ends it as far out as it began it. */

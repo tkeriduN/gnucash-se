@@ -219,7 +219,7 @@ test('a session that the server has ended is said to be over', async ({ page, st
 	const link = gateway.run<{ link: string }>('user', 'link', 'bob');
 	const token = /#set-password=([0-9a-f]{64})$/.exec(link.link)![1];
 	await gateway.choosePassword('bob', token, 'bob-har-bytt-till-ett-nytt');
-	await page.getByRole('link', { name: 'Kontoplan' }).click();
+	await page.getByRole('link', { name: 'Kontoplan', exact: true }).click();
 	await expect(page.getByRole('heading', { level: 1, name: 'Logga in' })).toBeVisible();
 	await expect(page.getByText('sessionen har varit oanvänd för länge')).toBeVisible();
 	await signIn(page, gateway, 'bob');

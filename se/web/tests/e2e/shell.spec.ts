@@ -12,7 +12,7 @@ test('the views are reached from the keyboard', async ({ signedIn: page, host })
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL(host.companyPath('/accounts'));
 	await expect(page.getByRole('heading', { level: 1, name: 'Kontoplan' })).toBeVisible();
-	await expect(page.getByRole('link', { name: 'Kontoplan' })).toHaveAttribute(
+	await expect(page.getByRole('link', { name: 'Kontoplan', exact: true })).toHaveAttribute(
 		'aria-current',
 		'page'
 	);
@@ -51,7 +51,7 @@ test("the language and the theme are the user's choice, and kept", async ({ sign
 	await page.getByRole('button', { name: 'Utseende' }).click();
 	await page.getByRole('menuitemradio', { name: 'English' }).click();
 	await expect(page.locator('html')).toHaveAttribute('lang', 'en');
-	await expect(page.getByRole('link', { name: 'Chart of accounts' })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Chart of accounts', exact: true })).toBeVisible();
 
 	// The menu stays open, so that both can be set in one go.
 	await page.getByRole('menuitemradio', { name: 'Dark' }).click();
@@ -66,7 +66,7 @@ test("the language and the theme are the user's choice, and kept", async ({ sign
 	await page.reload();
 	await expect(page.locator('html')).toHaveAttribute('lang', 'en');
 	await expect(page.locator('meta[name="color-scheme"]')).toHaveAttribute('content', 'dark');
-	await expect(page.getByRole('link', { name: 'Chart of accounts' })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Chart of accounts', exact: true })).toBeVisible();
 	expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(
 		background
 	);

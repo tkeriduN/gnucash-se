@@ -37,6 +37,7 @@ writing: every cell is always written in.
 		fillRest,
 		isEmptyLine,
 		keepLineToWriteOn,
+		objectText,
 		toNewVoucher,
 		totals,
 		validate,
@@ -521,6 +522,9 @@ writing: every cell is always written in.
 								data-row={row}
 								bind:value={line.text}
 							/>
+							{#each line.objects ?? [] as object, index (index)}
+								<div class="px-2.5 pt-1 text-xs text-muted-foreground">{objectText(object)}</div>
+							{/each}
 						</td>
 						<td class="p-1">
 							<Button

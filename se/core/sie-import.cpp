@@ -703,7 +703,7 @@ private:
             else
             {
                 find (Weight::CONFIRM, "sie.opening-not-balanced",
-                      format_amount (off) + " " + account);
+                      format_amount (off) + " → " + account);
                 m_declared.try_emplace (account, account_of_chart (account));
                 add (opening, account, -off);
                 m_put_on = {{account, -off}};
@@ -891,7 +891,7 @@ private:
             if (!moved.empty ())
             {
                 find (Weight::REMARK, "sie.result-moved",
-                      format_amount (-result) + " " + moved.begin ()->first);
+                      format_amount (-result) + " → " + moved.begin ()->first);
                 balance_voucher (Of::RESULT, before, moved);
             }
             return;

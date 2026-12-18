@@ -20,6 +20,9 @@ export type DraftLine = {
 	text: string;
 	/** The amount in the account's currency, where that is not the company's. */
 	foreign: string;
+	/** Cost centres, projects and the like that the line had when it was
+	 *  read. They are shown, and go back as they came. */
+	objects?: Schemas['LineObject'][];
 };
 
 export type Draft = {
@@ -219,6 +222,13 @@ export function toNewVoucher(
 			const foreign = parseAmount(line.foreign) ?? zero;
 			sent.foreign_amount = toApi(amount < zero ? -foreign : foreign);
 		}
+		if (line.objects?.length)
+			// The name of the dimension is the company's, and is only read.
+			sent.objects = line.objects.map(({ dimension, code, name }) => ({
+				dimension,
+				code,
+				...(name && { name })
+			}));
 		lines.push(sent);
 		keys.push(line.key);
 	}
@@ -247,10 +257,18 @@ export function fromVoucher(voucher: Schemas['Voucher']): Draft {
 				debit: amount > zero ? typed(amount) : '',
 				credit: amount < zero ? typed(-amount) : '',
 				text: line.text ?? '',
-				foreign: foreign === null ? '' : typed(foreign < zero ? -foreign : foreign)
+				foreign: foreign === null ? '' : typed(foreign < zero ? -foreign : foreign),
+				...(line.objects?.length && { objects: line.objects })
 			};
 		})
 	};
+}
+
+/** What a line is about, to show: "Projekt 47 Ombyggnad". */
+export function objectText(object: Schemas['LineObject']): string {
+	return [object.dimension_name ?? object.dimension, object.code, object.name]
+		.filter(Boolean)
+		.join(' ');
 }
 
 /**

@@ -33,6 +33,7 @@ export const sv = {
 		journal: 'Grundbok',
 		history: 'Behandlingshistorik',
 		fiscalYears: 'Räkenskapsår',
+		sie: 'SIE-import',
 		groups: {
 			books: 'Bokföring',
 			reports: 'Rapporter',
@@ -607,6 +608,223 @@ export const sv = {
 			backToAccounts: 'Till kontoplanen'
 		}
 	},
+	sie: {
+		title: 'SIE-import',
+		intro:
+			'Här läser du in bokföring från ett annat program, eller verifikationer från till exempel ett löneprogram. SIE typ 1–4 enligt format 4C kan läsas. Filen granskas först, och inget ändras förrän du väljer att importera.',
+		choose: 'Välj SIE-fil',
+		chooseOther: 'Välj en annan fil',
+		dropHelp:
+			'Eller släpp filen var som helst på sidan. En SIE-fil slutar oftast på .se eller .si.',
+		dropNow: 'Släpp filen här',
+		tooLarge: (size: string) => `Filen är för stor. Högst ${size}.`,
+		oneAtATime: 'Välj en fil i taget.',
+		checking: 'Filen granskas …',
+		reviewTitle: (name: string) => `Granskning av ${name}`,
+		file: {
+			title: 'Filen',
+			program: 'Skriven av',
+			written: 'Skriven den',
+			type: 'SIE-typ',
+			company: 'Företag',
+			organisationNumber: 'Organisationsnummer'
+		},
+		plan: {
+			title: 'Det som läses in',
+			years: 'Räkenskapsår',
+			vouchers: 'Verifikationer',
+			balanceVouchers: 'Verifikationer för balanser',
+			balanceVouchersHelp:
+				'Ingående balanser, och år som filen bara har saldon för, blir verifikationer i en egen serie.',
+			accounts: 'Konton i filen',
+			newAccounts: 'Nya konton här',
+			otherNames: (count: number) =>
+				count === 1
+					? '1 konto heter något annat här och behåller sitt namn'
+					: `${count} konton heter något annat här och behåller sina namn`,
+			otherNamesCaption: 'Konton med andra namn',
+			here: 'Här',
+			inFile: 'I filen'
+		},
+		choices: {
+			title: 'Val',
+			kind: 'Vad är det för fil?',
+			books: 'Företagets bokföring',
+			booksHelp:
+				'För en flytt hit från ett annat program. Verifikationerna blir bokförda med sina gamla nummer.',
+			vouchers: 'Verifikationer från ett annat system',
+			vouchersHelp:
+				'Till exempel från ett löneprogram. Verifikationerna blir preliminära och får nummer när de bokförs.',
+			encoding: 'Teckenkod',
+			encodings: {
+				cp437: 'PC8 (CP437), enligt SIE',
+				'utf-8': 'UTF-8',
+				'windows-1252': 'Windows-1252'
+			},
+			samples: 'Så läses texten i filen:',
+			seriesCaption: 'Verifikationsserier',
+			seriesInFile: 'Serie i filen',
+			noSeries: '(utan namn)',
+			seriesHere: 'Serie här',
+			seriesHereFor: (series: string) => `Serie här för ${series}`,
+			count: 'Antal',
+			numbers: 'Nummer',
+			gaps: (gaps: string) => `Saknas i filen: ${gaps}`,
+			renumbered: 'Numreras om. Det gamla numret sparas på verifikationen.',
+			numberedLater: 'Får nummer vid bokföring',
+			newSeries: 'ny',
+			differenceAccount: (amount: string) => `Konto för skillnaden ${amount} i ingående balans`,
+			differenceHelp:
+				'Ingående balanser ska ta ut varandra. Oftast är skillnaden förra årets resultat, som inte är omfört. Det hör till eget kapital, konto 2099 i ett aktiebolag.',
+			lockDate: 'Bokfört till och med',
+			lockDateHelp:
+				'Efter importen kan inget läggas till på den dagen eller tidigare. Välj en tidigare dag om året inte är avslutat och du ska fortsätta i det här.',
+			redate: (count: number, day: string) =>
+				count === 1
+					? `Datera 1 verifikation i en bokförd period till ${day}`
+					: `Datera ${count} verifikationer i en bokförd period till ${day}`,
+			redateHelp: 'Det gamla datumet skrivs i verifikationens text.',
+			checkAgain: 'Granska med de nya valen'
+		},
+		stopsTitle: 'Filen kan inte importeras som den är',
+		confirmTitle: 'Det här behöver du ta ställning till',
+		confirm: 'Jag har kontrollerat detta, och det ska importeras så.',
+		confirmFirst: 'Kryssa i att du har kontrollerat det som står ovan.',
+		remarksTitle: 'Bra att veta',
+		onLine: (line: number) => `rad ${line}`,
+		more: (count: number) =>
+			count === 1
+				? 'Ytterligare 1 anmärkning visas inte.'
+				: `Ytterligare ${count} anmärkningar visas inte.`,
+		import: 'Importera',
+		changedFirst: 'Du har ändrat valen. Granska filen igen innan du importerar.',
+		dialogTitle: 'Importera bokföringen?',
+		dialogBody: (vouchers: number, date: string) =>
+			`${vouchers === 1 ? '1 verifikation blir bokförd' : `${vouchers} verifikationer blir bokförda`}${date ? `, och bokföringen blir bokförd till och med ${date}` : ''}. Det kan inte ångras. Är du osäker kan du prova i ett eget företag först.`,
+		importing: 'Importen pågår …',
+		importingHelp:
+			'Det kan ta några minuter för ett stort företag. Under tiden får ingen annan svar från företaget. Låt sidan vara öppen.',
+		noAnswer:
+			'Svaret från servern kom inte fram. Importen kan ändå ha gjorts. Välj Importera igen: samma import görs inte två gånger.',
+		planChanged: 'Bokföringen har ändrats sedan filen granskades. Här är en ny granskning.',
+		done: (number: number) => `Import ${number} är klar`,
+		doneBooks: (vouchers: number, accounts: number) =>
+			`${vouchers === 1 ? '1 verifikation är bokförd' : `${vouchers} verifikationer är bokförda`} och ${accounts === 1 ? '1 konto är upplagt' : `${accounts} konton är upplagda`}.`,
+		doneVouchers: (vouchers: number) =>
+			vouchers === 1
+				? '1 preliminär verifikation är inlagd.'
+				: `${vouchers} preliminära verifikationer är inlagda.`,
+		next: {
+			vouchers: 'Se verifikationerna',
+			trialBalance: 'Jämför saldobalansen med det gamla programmet',
+			check: 'Kontrollera bokföringen',
+			vatBoxes: 'Granska momsrutorna för kontona',
+			nextYear: 'Har du fler år? Importera ett i taget, det äldsta först.'
+		},
+		importsTitle: 'Gjorda importer',
+		importsCaption: 'SIE-importer, senaste först',
+		noImports: 'Inget är importerat än.',
+		number: 'Nr',
+		time: 'Tid',
+		by: 'Av',
+		kind: 'Slag',
+		kinds: { books: 'Bokföring', vouchers: 'Verifikationer' },
+		year: 'Räkenskapsår',
+		series: 'Serier och nummer',
+		getFile: (name: string) => `Hämta ${name}`,
+		origin: {
+			import: 'Importerad',
+			importNumber: (number: number) => `SIE-import ${number}`,
+			voucher: 'Nummer i filen',
+			balances: 'balanser i filen',
+			entered: 'Registrerad där',
+			enteredBy: 'Registrerad där av'
+		},
+		objects: 'Objekt',
+		startTitle: 'Kom igång',
+		start:
+			'Företaget har inga verifikationer än. Har det bokföring i ett annat program kan du flytta hit den med en SIE-fil: kontoplan, balanser och verifikationer. Annars börjar du med en kontoplan.',
+		startImport: 'Importera från SIE',
+		startChart: 'Välj kontoplan',
+		unknownFinding: 'Något som den här klienten inte känner till.',
+		findings: {
+			'sie.not-a-sie-file': 'Filen är ingen SIE-fil av typ 1–4.',
+			'sie.type-unknown': 'SIE-typen kan inte läsas. Det ska vara typ 1–4.',
+			'sie.cut-short': 'Filen är avbruten. Slutet saknas.',
+			'sie.checksum-wrong':
+				'Filens kontrollsumma stämmer inte. Innehållet kan ha ändrats sedan filen skrevs.',
+			'sie.line-too-long': 'En rad är orimligt lång.',
+			'sie.text-too-long': 'En text är orimligt lång.',
+			'sie.record-malformed': 'En rad går inte att tolka.',
+			'sie.row-outside-voucher': 'En rad hör inte till någon verifikation.',
+			'sie.date-invalid': 'Ett datum går inte att tolka.',
+			'sie.amount-invalid': 'Ett belopp går inte att tolka.',
+			'sie.amount-too-large': 'Beloppen är större än vad som går att bokföra.',
+			'sie.control-characters': 'Filen innehåller styrtecken. De läses inte in.',
+			'sie.quote-unclosed':
+				'Ett citattecken saknar sin andra hälft. Texten läses till radens slut.',
+			'sie.object-list-odd': 'En objektlista har ett objekt utan nummer. Det läses inte in.',
+			'sie.read-before': 'Filen är märkt som redan inläst i ett annat program (#FLAGGA 1).',
+			'sie.budget-not-read': 'Budgeten i filen läses inte in.',
+			'sie.changed-rows':
+				'Verifikationer har ändrats i det andra programmet. Antal rader som lades till och togs bort:',
+			'sie.unknown-record': 'En sorts rad finns inte i SIE typ 1–4 och läses inte in.',
+			'sie.year-unreadable': 'Ett räkenskapsår går inte att tolka.',
+			'sie.account-twice': 'Ett konto finns två gånger i filen. Det första namnet används.',
+			'sie.account-type-unknown': 'Kontotypen är okänd. Den tas från kontonumret i stället.',
+			'sie.currency-differs': 'Filen är i en annan valuta än företagets.',
+			'sie.organisation-differs': 'Filen har ett annat organisationsnummer än företaget här.',
+			'sie.imported-before': 'Den här filen är redan importerad.',
+			'sie.series-invalid':
+				'En seriekod kan inte användas. Den består av högst åtta bokstäver (A–Z) och siffror.',
+			'sie.series-taken-twice': 'Två serier i filen kan inte bli samma serie här.',
+			'sie.series-not-here':
+				'Serien finns inte här. Lägg upp den i inställningarna eller välj en annan.',
+			'sie.series-numbers-used': 'Serien har redan verifikationer med de numren här.',
+			'sie.series-renamed': 'En serie får en annan kod här.',
+			'sie.series-renumbered': 'Numren i en serie kan inte behållas. Verifikationerna numreras om.',
+			'sie.account-not-declared':
+				'Ett konto används i filen men beskrivs inte där och finns inte här.',
+			'sie.account-unknown': 'Kontot för skillnaden finns varken här eller i kontoplanen.',
+			'sie.account-is-heading': 'Kontot är ett rubrikkonto här och kan inte bokföras på.',
+			'sie.account-in-other-currency': 'Kontot har en annan valuta här.',
+			'sie.reporting-code-not-read': 'En SRU-kod går inte att använda och läses inte in.',
+			'sie.dimension-not-read': 'En sorts objekt har ett ogiltigt nummer och läses inte in.',
+			'sie.voucher-not-balanced': 'Verifikationen går inte jämnt upp.',
+			'sie.voucher-without-rows': 'Verifikationen saknar rader och läses inte in.',
+			'sie.date-in-posted-period': 'Verifikationen har ett datum i en bokförd period.',
+			'sie.date-outside-year': 'Verifikationen har ett datum utanför räkenskapsåret.',
+			'sie.nothing-to-import': 'Det finns inget att läsa in.',
+			'sie.year-missing': 'Filen säger inte vilket räkenskapsår den gäller.',
+			'sie.year-too-long': 'Räkenskapsåret är längre än 18 månader eller slutar innan det börjar.',
+			'sie.year-differs': 'Räkenskapsåret har andra datum här:',
+			'sie.year-does-not-follow': 'Räkenskapsåret följer inte på det sista här. Det ska börja',
+			'sie.year-has-vouchers':
+				'Det finns redan verifikationer i räkenskapsåret här. Ett år kan bara läsas in när det är tomt.',
+			'sie.year-before-not-read':
+				'Året före läses inte in, eftersom filens saldon för det inte räcker till eller inte går ihop med årets ingående balans. Jämförelsetal saknas då i rapporterna.',
+			'sie.balances-do-not-add-up': 'Saldona i filen går inte ihop. Skillnaden är',
+			'sie.balance-of-result-account':
+				'Ett resultatkonto har en balans i filen. Den läses inte in.',
+			'sie.result-of-balance-account':
+				'Ett balanskonto har ett resultat i filen. Det läses inte in.',
+			'sie.opening-not-balanced':
+				'Ingående balanser går inte jämnt upp. Skillnaden läggs på ett konto:',
+			'sie.opening-differs':
+				'Ingående balans i filen är en annan än den utgående här (filen / här). Saldona här gäller.',
+			'sie.closing-differs':
+				'Kontots saldo i filen är ett annat än det som verifikationerna ger (filen / verifikationerna).',
+			'sie.periods-differ':
+				'Periodsaldona stämmer inte med årets. Årets läses in i en verifikation.',
+			'sie.result-moved': 'Förra årets resultat förs om till eget kapital:',
+			'sie.result-row-missing':
+				'Årets resultat är omfört i filen utan att det står på något resultatkonto. Det läses in på',
+			'sie.lock-date-invalid':
+				'Bokföringen kan inte göras till och med den dagen. Välj en dag i räkenskapsåret, högst i dag.',
+			'sie.preliminary-before-lock-date':
+				'Det finns preliminära verifikationer här till och med den dagen. Bokför eller ta bort dem först:'
+		}
+	},
 	settings: {
 		title: 'Inställningar',
 		detailsTitle: 'Företagets uppgifter',
@@ -725,6 +943,7 @@ export const sv = {
 		text: 'Beskrivning',
 		kinds: {
 			start: 'Bokföringen lades upp',
+			import: 'SIE-import',
 			program: 'Programversion',
 			settings: 'Inställning',
 			account: 'Kontoplan',

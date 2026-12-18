@@ -137,3 +137,26 @@ describe("the server's error codes", () => {
 		expect(Object.keys(sv.errors).filter((code) => !known.has(code))).toEqual([]);
 	});
 });
+
+describe('what is found in a SIE file', () => {
+	const found = new Set<string>();
+	for (const source of ['core/sie.cpp', 'core/sie-import.cpp'])
+		for (const match of readFileSync(
+			new URL(`../../../../${source}`, import.meta.url),
+			'utf8'
+		).matchAll(/"(sie\.[a-z]+(?:-[a-z]+)*)"/g))
+			if (match[1] !== 'sie.hpp') found.add(match[1]);
+
+	it('is found in the source', () => {
+		expect(found.size).toBeGreaterThan(40);
+	});
+
+	it.each([...found].sort())('%s has a text in both languages', (code) => {
+		expect(sv.sie.findings, 'sv').toHaveProperty([code]);
+		expect(en.sie.findings, 'en').toHaveProperty([code]);
+	});
+
+	it('is all that has a text', () => {
+		expect(Object.keys(sv.sie.findings).filter((code) => !found.has(code))).toEqual([]);
+	});
+});

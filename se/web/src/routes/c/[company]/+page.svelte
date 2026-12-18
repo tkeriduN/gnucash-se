@@ -25,6 +25,8 @@ waiting past its time limit or in the inbox, and the ways to what is done most.
 	let status = $state<Schemas['LockStatus'] | null>(null);
 	/** How many documents are not on a voucher: "3", or "100+". */
 	let waiting = $state('');
+	/** Nothing has been entered yet. */
+	let empty = $state(false);
 	/** The VAT period to take care of next. */
 	let vatPeriod = $state<VatPeriod | undefined>();
 	const overdue = $derived(status ? status.overdue.cash + status.overdue.other : 0);
@@ -52,6 +54,16 @@ waiting past its time limit or in the inbox, and the ways to what is done most.
 				() => {}
 			);
 		waiting = '';
+		empty = false;
+		if (company.can('posting.lock') && company.can('accounts.write'))
+			unwrap(
+				api.GET('/companies/{company}/vouchers', {
+					params: { path: { company: id }, query: { limit: 1 } }
+				})
+			).then(
+				(read) => (empty = read.items.length === 0),
+				() => {}
+			);
 		if (company.can('vouchers.read'))
 			unwrap(
 				api.GET('/companies/{company}/documents', {
@@ -119,6 +131,20 @@ waiting past its time limit or in the inbox, and the ways to what is done most.
 				</dl>
 			</Card.Content>
 		</Card.Root>
+		{#if empty}
+			<section class="flex flex-col gap-3 rounded-lg border p-4" aria-labelledby="overview-start">
+				<h2 id="overview-start" class="text-base font-semibold">{t.sie.startTitle}</h2>
+				<p class="text-sm text-muted-foreground">{t.sie.start}</p>
+				<div class="flex flex-wrap gap-2">
+					<Button variant="outline" href={resolve('/c/[company]/accounts', to)}>
+						{t.sie.startChart}
+					</Button>
+					<Button variant="outline" href={resolve('/c/[company]/sie', to)}>
+						{t.sie.startImport}
+					</Button>
+				</div>
+			</section>
+		{/if}
 		<nav class="flex flex-wrap gap-2" aria-label={t.company.shortcuts}>
 			{#if company.can('vouchers.write')}
 				<Button href={resolve('/c/[company]/vouchers/new', to)}>{t.nav.newVoucher}</Button>
