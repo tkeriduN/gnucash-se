@@ -2,24 +2,27 @@
 // SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 /** @file process.hpp
- *  @brief Starting another program: a book host, or gcse-server for a
- *  single task. The child gets an environment that is written out, the
- *  descriptors it is meant to have and no others, and it does not
- *  outlive the gateway. Design: docs/design/11-gateway.md, section 6.4.
+ *  @brief Starting another program: a book host, gcse-server for a
+ *  single task, or Typst for a PDF. The child gets an environment that
+ *  is written out, the descriptors it is meant to have and no others,
+ *  and it does not outlive the program that started it. Design:
+ *  docs/design/11-gateway.md, section 6.4, and
+ *  docs/design/15-pdf-and-mail.md, section 3.
  */
 
-#ifndef GCSE_GATEWAY_PROCESS_HPP
-#define GCSE_GATEWAY_PROCESS_HPP
+#ifndef GCSE_PROCESS_HPP
+#define GCSE_PROCESS_HPP
 
 #include <sys/types.h>
 
 #include <chrono>
+#include <cstdint>
 #include <expected>
 #include <string>
 #include <utility>
 #include <vector>
 
-namespace gcse::gateway
+namespace gcse
 {
 
 using Environment = std::vector<std::pair<std::string, std::string>>;
@@ -37,6 +40,20 @@ struct Spawn
     /** The child gets SIGTERM when the thread that started it ends,
      *  which for the gateway is when the gateway does. */
     bool die_with_parent = true;
+    /** The directory that the child works in; empty for the one that
+     *  this process is in. */
+    std::string directory;
+    /** What the child may use at most; 0 for no limit of that kind. A
+     *  child that goes over is ended by the system (memory: it is
+     *  refused more and gives up; time: SIGXCPU and then SIGKILL; a
+     *  file: SIGXFSZ). */
+    struct Limits
+    {
+        std::uint64_t memory = 0;      ///< Bytes of address space.
+        std::uint64_t cpu_seconds = 0; ///< Processor time, all threads.
+        std::uint64_t file_size = 0;   ///< Bytes of any one file written.
+        bool low_priority = false;     ///< Run at the lowest priority.
+    } limits;
 };
 
 /** A child that runs. The descriptors are the reading ends of its
@@ -50,6 +67,11 @@ struct Child
     int out = -1;
     int err = -1;
 };
+
+/** The program as a path: as given if it has a slash in it, otherwise
+ *  the first one of that name in PATH that can be run; as given if there
+ *  is none. */
+std::string find_program (const std::string& program);
 
 /** Start the program. An error text if it could not be started, which
  *  includes that the program could not be found or run. */
@@ -76,6 +98,9 @@ struct Finished
     Ended ended;
     std::string out;
     std::string err;
+    /** It took too long and was stopped; only run_to_end() gives an
+     *  answer with this set. */
+    bool stopped = false;
 };
 
 /** Run the program to its end and take what it writes: for tasks that
@@ -85,12 +110,18 @@ struct Finished
 std::expected<Finished, std::string> run (const Spawn& what,
                                           std::chrono::milliseconds longest);
 
+/** As run(), but a program that took too long is an answer, with
+ *  Finished::stopped set, and not an error: for a caller that tells its
+ *  user which of the two it was. */
+std::expected<Finished, std::string> run_to_end (const Spawn& what,
+                                                 std::chrono::milliseconds longest);
+
 /** What a child gets of this process's environment, and @a more on top:
  *  what a program needs to find its libraries, its data and its language
  *  files. Everything else stays here: a child has no use for it, and
  *  some of it is not for a child to know. */
 Environment child_environment (const Environment& more = {});
 
-} // namespace gcse::gateway
+} // namespace gcse
 
-#endif /* GCSE_GATEWAY_PROCESS_HPP */
+#endif /* GCSE_PROCESS_HPP */

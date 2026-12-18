@@ -7,6 +7,7 @@
 #include <linux/close_range.h>
 #include <poll.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -19,7 +20,7 @@
 #include <cstring>
 #include <initializer_list>
 
-namespace gcse::gateway
+namespace gcse
 {
 
 namespace
@@ -41,30 +42,6 @@ close_all (std::initializer_list<int> descriptors)
     for (auto descriptor : descriptors)
         if (descriptor >= 0)
             ::close (descriptor);
-}
-
-/* The program as a path: as given if it has a slash in it, otherwise
- * the first one of that name in PATH that can be run. Found before the
- * fork, where memory may be asked for. */
-std::string
-find_program (const std::string& program)
-{
-    if (program.find ('/') != std::string::npos)
-        return program;
-    auto path {std::getenv ("PATH")};
-    std::string directories {path ? path : "/usr/local/bin:/usr/bin:/bin"};
-    size_t start = 0;
-    while (start <= directories.size ())
-    {
-        auto end {directories.find (':', start)};
-        if (end == std::string::npos)
-            end = directories.size ();
-        auto candidate {directories.substr (start, end - start) + "/" + program};
-        if (end > start && ::access (candidate.c_str (), X_OK) == 0)
-            return candidate;
-        start = end + 1;
-    }
-    return program;
 }
 
 int
@@ -92,6 +69,28 @@ read_available (int descriptor)
 }
 
 } // namespace
+
+/* Found before the fork, where memory may be asked for. */
+std::string
+find_program (const std::string& program)
+{
+    if (program.find ('/') != std::string::npos)
+        return program;
+    auto path {std::getenv ("PATH")};
+    std::string directories {path ? path : "/usr/local/bin:/usr/bin:/bin"};
+    size_t start = 0;
+    while (start <= directories.size ())
+    {
+        auto end {directories.find (':', start)};
+        if (end == std::string::npos)
+            end = directories.size ();
+        auto candidate {directories.substr (start, end - start) + "/" + program};
+        if (end > start && ::access (candidate.c_str (), X_OK) == 0)
+            return candidate;
+        start = end + 1;
+    }
+    return program;
+}
 
 std::expected<Child, std::string>
 spawn (const Spawn& what)
@@ -148,6 +147,21 @@ spawn (const Spawn& what)
         ::setpgid (0, 0);
         bool ok {::dup2 (null, 0) >= 0 && ::dup2 (out[1], 1) >= 0 &&
                  ::dup2 (err[1], 2) >= 0};
+        if (ok && !what.directory.empty ())
+            ok = ::chdir (what.directory.c_str ()) == 0;
+        for (const auto& [resource, most] :
+             {std::pair<int, std::uint64_t> {RLIMIT_AS, what.limits.memory},
+              std::pair<int, std::uint64_t> {RLIMIT_CPU, what.limits.cpu_seconds},
+              std::pair<int, std::uint64_t> {RLIMIT_FSIZE, what.limits.file_size}})
+        {
+            if (!ok || most == 0)
+                continue;
+            struct rlimit limit {static_cast<rlim_t> (most),
+                                 static_cast<rlim_t> (most)};
+            ok = ::setrlimit (resource, &limit) == 0;
+        }
+        if (ok && what.limits.low_priority)
+            ::setpriority (PRIO_PROCESS, 0, 19);
         int first_to_close = 3;
         if (ok && what.keep >= 0)
         {
@@ -236,6 +250,15 @@ signal_child (int pidfd, int signal)
 std::expected<Finished, std::string>
 run (const Spawn& what, std::chrono::milliseconds longest)
 {
+    auto finished {run_to_end (what, longest)};
+    if (finished && finished->stopped)
+        return std::unexpected (what.program + " took too long and was stopped.");
+    return finished;
+}
+
+std::expected<Finished, std::string>
+run_to_end (const Spawn& what, std::chrono::milliseconds longest)
+{
     auto child {spawn (what)};
     if (!child)
         return std::unexpected (child.error ());
@@ -277,8 +300,7 @@ run (const Spawn& what, std::chrono::milliseconds longest)
     }
     finished.ended = collect (child->pidfd);
     close_all ({child->pidfd, child->out, child->err});
-    if (stopped)
-        return std::unexpected (what.program + " took too long and was stopped.");
+    finished.stopped = stopped;
     return finished;
 }
 
@@ -297,4 +319,4 @@ child_environment (const Environment& more)
     return environment;
 }
 
-} // namespace gcse::gateway
+} // namespace gcse
