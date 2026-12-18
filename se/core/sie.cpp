@@ -1,0 +1,978 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+/** @file sie.cpp
+ *  @brief See sie.hpp. The numbers in the comments are the points of the
+ *  specification, "SIE filformat", edition 4C.
+ */
+
+#include "sie.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstdio>
+#include <set>
+
+namespace gcse::sie
+{
+
+namespace
+{
+
+/* No record of a real file comes near these. */
+constexpr size_t MOST_LINE {65536};
+constexpr size_t MOST_TEXT {4000};
+constexpr size_t MOST_FINDINGS {200};
+constexpr size_t MOST_SAMPLES {8};
+
+/* --- Character sets --------------------------------------------------- */
+
+/* Codepage 437 from 0x80 on. */
+constexpr std::array<char16_t, 128> CP437_HIGH {
+    0x00c7, 0x00fc, 0x00e9, 0x00e2, 0x00e4, 0x00e0, 0x00e5, 0x00e7,
+    0x00ea, 0x00eb, 0x00e8, 0x00ef, 0x00ee, 0x00ec, 0x00c4, 0x00c5,
+    0x00c9, 0x00e6, 0x00c6, 0x00f4, 0x00f6, 0x00f2, 0x00fb, 0x00f9,
+    0x00ff, 0x00d6, 0x00dc, 0x00a2, 0x00a3, 0x00a5, 0x20a7, 0x0192,
+    0x00e1, 0x00ed, 0x00f3, 0x00fa, 0x00f1, 0x00d1, 0x00aa, 0x00ba,
+    0x00bf, 0x2310, 0x00ac, 0x00bd, 0x00bc, 0x00a1, 0x00ab, 0x00bb,
+    0x2591, 0x2592, 0x2593, 0x2502, 0x2524, 0x2561, 0x2562, 0x2556,
+    0x2555, 0x2563, 0x2551, 0x2557, 0x255d, 0x255c, 0x255b, 0x2510,
+    0x2514, 0x2534, 0x252c, 0x251c, 0x2500, 0x253c, 0x255e, 0x255f,
+    0x255a, 0x2554, 0x2569, 0x2566, 0x2560, 0x2550, 0x256c, 0x2567,
+    0x2568, 0x2564, 0x2565, 0x2559, 0x2558, 0x2552, 0x2553, 0x256b,
+    0x256a, 0x2518, 0x250c, 0x2588, 0x2584, 0x258c, 0x2590, 0x2580,
+    0x03b1, 0x00df, 0x0393, 0x03c0, 0x03a3, 0x03c3, 0x00b5, 0x03c4,
+    0x03a6, 0x0398, 0x03a9, 0x03b4, 0x221e, 0x03c6, 0x03b5, 0x2229,
+    0x2261, 0x00b1, 0x2265, 0x2264, 0x2320, 0x2321, 0x00f7, 0x2248,
+    0x00b0, 0x2219, 0x00b7, 0x221a, 0x207f, 0x00b2, 0x25a0, 0x00a0};
+
+/* Windows-1252 from 0x80 through 0x9f; from there on it is ISO 8859-1. */
+constexpr std::array<char16_t, 32> WINDOWS_1252_HIGH {
+    0x20ac, 0xfffd, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021,
+    0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0xfffd, 0x017d, 0xfffd,
+    0xfffd, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014,
+    0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0xfffd, 0x017e, 0x0178};
+
+unsigned char
+byte (char c)
+{
+    return static_cast<unsigned char> (c);
+}
+
+void
+put_utf8 (std::string& out, char32_t c)
+{
+    if (c < 0x80)
+        out += static_cast<char> (c);
+    else if (c < 0x800)
+    {
+        out += static_cast<char> (0xc0 | (c >> 6));
+        out += static_cast<char> (0x80 | (c & 0x3f));
+    }
+    else if (c < 0x10000)
+    {
+        out += static_cast<char> (0xe0 | (c >> 12));
+        out += static_cast<char> (0x80 | ((c >> 6) & 0x3f));
+        out += static_cast<char> (0x80 | (c & 0x3f));
+    }
+    else
+    {
+        out += static_cast<char> (0xf0 | (c >> 18));
+        out += static_cast<char> (0x80 | ((c >> 12) & 0x3f));
+        out += static_cast<char> (0x80 | ((c >> 6) & 0x3f));
+        out += static_cast<char> (0x80 | (c & 0x3f));
+    }
+}
+
+/* Takes the next character of UTF-8 off @a text; nothing if what comes is
+ * not UTF-8, and then one byte is taken. */
+std::optional<char32_t>
+take_utf8 (std::string_view& text)
+{
+    auto first {byte (text.front ())};
+    size_t length {first < 0x80 ? 1u : first >= 0xc2 && first < 0xe0 ? 2u
+                   : first >= 0xe0 && first < 0xf0 ? 3u
+                   : first >= 0xf0 && first < 0xf5 ? 4u : 0u};
+    if (length == 1)
+    {
+        text.remove_prefix (1);
+        return first;
+    }
+    bool right {length > 0 && text.size () >= length};
+    char32_t c {length == 2 ? first & 0x1fu : length == 3 ? first & 0x0fu
+                : first & 0x07u};
+    for (size_t i = 1; right && i < length; ++i)
+    {
+        right = (byte (text[i]) & 0xc0) == 0x80;
+        c = (c << 6) | (byte (text[i]) & 0x3f);
+    }
+    if (right && ((length == 3 && (c < 0x800 || (c >= 0xd800 && c < 0xe000))) ||
+                  (length == 4 && (c < 0x10000 || c > 0x10ffff))))
+        right = false;
+    text.remove_prefix (right ? length : 1);
+    if (!right)
+        return std::nullopt;
+    return c;
+}
+
+std::string
+decoded (std::string_view raw, Encoding encoding)
+{
+    std::string out;
+    out.reserve (raw.size ());
+    if (encoding == Encoding::UTF_8)
+    {
+        while (!raw.empty ())
+            put_utf8 (out, take_utf8 (raw).value_or (0xfffd));
+        return out;
+    }
+    for (auto c : raw)
+    {
+        auto value {byte (c)};
+        if (value < 0x80)
+            out += c;
+        else if (encoding == Encoding::CP437)
+            put_utf8 (out, CP437_HIGH[value - 0x80]);
+        else
+            put_utf8 (out, value < 0xa0 ? WINDOWS_1252_HIGH[value - 0x80]
+                                        : value);
+    }
+    return out;
+}
+
+/* UTF-8 as codepage 437, for a checksum; what that lacks becomes "?". */
+std::string
+as_cp437 (std::string_view text)
+{
+    std::string out;
+    while (!text.empty ())
+    {
+        auto c {take_utf8 (text).value_or ('?')};
+        if (c < 0x80)
+        {
+            out += static_cast<char> (c);
+            continue;
+        }
+        auto found {std::find (CP437_HIGH.begin (), CP437_HIGH.end (), c)};
+        out += found == CP437_HIGH.end ()
+            ? '?' : static_cast<char> (0x80 + (found - CP437_HIGH.begin ()));
+    }
+    return out;
+}
+
+/* --- Checksum (chapter 10) -------------------------------------------- */
+
+class Crc
+{
+public:
+    void add (std::string_view text)
+    {
+        static const auto table {[]
+                                 {
+                                     std::array<uint32_t, 256> made {};
+                                     for (uint32_t i = 0; i < 256; ++i)
+                                     {
+                                         auto crc {i};
+                                         for (int bit = 0; bit < 8; ++bit)
+                                             crc = (crc >> 1) ^
+                                                 (crc & 1 ? 0xedb88320u : 0u);
+                                         made[i] = crc;
+                                     }
+                                     return made;
+                                 } ()};
+        for (auto c : text)
+            m_crc = (m_crc >> 8) ^ table[(m_crc ^ byte (c)) & 0xff];
+    }
+    uint32_t value () const { return ~m_crc; }
+
+private:
+    uint32_t m_crc = 0xffffffffu;
+};
+
+/* --- One record ------------------------------------------------------- */
+
+bool
+is_blank (char c)
+{
+    return c == ' ' || c == '\t';
+}
+
+/* A field as it stands in the file, without the quotation marks around it,
+ * or a list of objects. */
+struct Field
+{
+    std::string raw;
+    std::vector<std::string> list;
+    bool is_list = false;
+};
+
+struct Split
+{
+    std::vector<Field> fields;
+    bool quote_unclosed = false;
+    /* A list that was not ended: the "{" after #VER, on the same line. */
+    bool list_unclosed = false;
+};
+
+/* Takes one field off the line. In a list a "}" ends it as well. */
+std::string
+take_text (std::string_view& line, bool in_list, bool& unclosed)
+{
+    std::string text;
+    if (line.front () != '"')
+    {
+        while (!line.empty () && !is_blank (line.front ()) &&
+               !(in_list && line.front () == '}'))
+        {
+            if (line.size () > 1 && line[0] == '\\' && line[1] == '"')
+                line.remove_prefix (1);
+            text += line.front ();
+            line.remove_prefix (1);
+        }
+        return text;
+    }
+    line.remove_prefix (1);
+    while (!line.empty ())
+    {
+        if (line.size () > 1 && line[0] == '\\' && line[1] == '"')
+        {
+            /* A field that ends in a backslash, not escaped by whoever wrote
+             * it: "C:\". Then the mark is the one that ends it. */
+            auto rest {line.substr (2)};
+            auto more {rest.find ('"')};
+            if (more == std::string_view::npos &&
+                (rest.empty () || is_blank (rest.front ())))
+            {
+                text += '\\';
+                line.remove_prefix (2);
+                return text;
+            }
+            text += '"';
+            line.remove_prefix (2);
+            continue;
+        }
+        if (line.front () == '"')
+        {
+            /* Some programs leave the marks inside a text as they are. The
+             * one that ends the field has a space or nothing after it. */
+            if (line.size () == 1 || is_blank (line[1]) ||
+                (in_list && line[1] == '}'))
+            {
+                line.remove_prefix (1);
+                return text;
+            }
+        }
+        text += line.front ();
+        line.remove_prefix (1);
+    }
+    unclosed = true;
+    return text;
+}
+
+Split
+split_fields (std::string_view line)
+{
+    Split split;
+    for (;;)
+    {
+        while (!line.empty () && is_blank (line.front ()))
+            line.remove_prefix (1);
+        if (line.empty ())
+            return split;
+        if (line.front () != '{')
+        {
+            split.fields.push_back (
+                {take_text (line, false, split.quote_unclosed), {}, false});
+            continue;
+        }
+        line.remove_prefix (1);
+        Field list;
+        list.is_list = true;
+        for (;;)
+        {
+            while (!line.empty () && is_blank (line.front ()))
+                line.remove_prefix (1);
+            if (line.empty ())
+            {
+                split.list_unclosed = true;
+                break;
+            }
+            if (line.front () == '}')
+            {
+                line.remove_prefix (1);
+                break;
+            }
+            list.list.push_back (take_text (line, true, split.quote_unclosed));
+        }
+        split.fields.push_back (std::move (list));
+    }
+}
+
+/* --- Values ----------------------------------------------------------- */
+
+std::optional<int>
+digits (std::string_view text)
+{
+    if (text.empty () || text.size () > 8)
+        return std::nullopt;
+    int value {0};
+    for (auto c : text)
+    {
+        if (c < '0' || c > '9')
+            return std::nullopt;
+        value = value * 10 + (c - '0');
+    }
+    return value;
+}
+
+/* "20260331" (5.10), and "2026-03-31", which some programs write. */
+std::optional<Date>
+parse_date (std::string_view text)
+{
+    std::string plain {text};
+    if (plain.size () == 10 && plain[4] == '-' && plain[7] == '-')
+        plain = plain.substr (0, 4) + plain.substr (5, 2) + plain.substr (8);
+    if (plain.size () != 8 || !digits (plain))
+        return std::nullopt;
+    Date date {std::chrono::year {*digits (plain.substr (0, 4))},
+               std::chrono::month (
+                   static_cast<unsigned> (*digits (plain.substr (4, 2)))),
+               std::chrono::day (
+                   static_cast<unsigned> (*digits (plain.substr (6))))};
+    /* The engine keeps dates from 1400 on; a file from before 1970 is a
+     * file with a mistake in it. */
+    if (!date.ok () || date.year () < std::chrono::year {1970} ||
+        date.year () > std::chrono::year {9998})
+        return std::nullopt;
+    return date;
+}
+
+std::optional<std::chrono::year_month>
+parse_period (std::string_view text)
+{
+    auto date {text.size () == 6 ? parse_date (std::string {text} + "01")
+                                 : std::nullopt};
+    if (!date)
+        return std::nullopt;
+    return std::chrono::year_month {date->year (), date->month ()};
+}
+
+/* "-1234.50" in hundredths (5.9). A comma, a plus sign and zeros beyond
+ * the second decimal are read too. */
+std::optional<int64_t>
+parse_amount (std::string_view text)
+{
+    bool negative {false};
+    if (!text.empty () && (text.front () == '-' || text.front () == '+'))
+    {
+        negative = text.front () == '-';
+        text.remove_prefix (1);
+    }
+    int64_t value {0};
+    int whole {0}, decimals {0};
+    bool after {false};
+    for (auto c : text)
+    {
+        if (c == '.' || c == ',')
+        {
+            if (after)
+                return std::nullopt;
+            after = true;
+            continue;
+        }
+        if (c < '0' || c > '9')
+            return std::nullopt;
+        if (after && ++decimals > 2)
+        {
+            if (c != '0')
+                return std::nullopt;
+            continue;
+        }
+        if (!after && ++whole > 15)
+            return std::nullopt;
+        value = value * 10 + (c - '0');
+    }
+    if (whole + decimals == 0)
+        return std::nullopt;
+    for (; decimals < 2; ++decimals)
+        value *= 10;
+    return negative ? -value : value;
+}
+
+std::optional<int>
+parse_year (std::string_view text)
+{
+    bool negative {!text.empty () && text.front () == '-'};
+    if (negative)
+        text.remove_prefix (1);
+    auto value {digits (text)};
+    if (!value || *value > 99)
+        return std::nullopt;
+    return negative ? -*value : *value;
+}
+
+/* --- The reader ------------------------------------------------------- */
+
+/* Records of the standard that say nothing that is used here. */
+const std::set<std::string_view> read_past {
+    "#FORMAT", "#PROSA", "#FTYP", "#FNR", "#BKOD", "#ADRESS", "#TAXAR",
+    "#OMFATTN", "#ENHET", "#OIB", "#OUB"};
+
+class Reader
+{
+public:
+    Reader (File& file) : m_file {file} {}
+
+    void line (std::string_view text)
+    {
+        ++m_number;
+        while (!text.empty () && (is_blank (text.back ()) || text.back () == '\r'))
+            text.remove_suffix (1);
+        while (!text.empty () && is_blank (text.front ()))
+            text.remove_prefix (1);
+        if (text.empty () || text == "\x1a") /* The end of a file in DOS. */
+            return;
+        if (text.size () > MOST_LINE)
+        {
+            find (Weight::STOPS, "sie.line-too-long");
+            return;
+        }
+        if (text == "{")
+        {
+            if (!m_voucher || m_inside)
+                find (Weight::STOPS, "sie.row-outside-voucher", "{");
+            m_inside = m_voucher;
+            return;
+        }
+        if (text == "}")
+        {
+            if (!m_inside)
+                find (Weight::STOPS, "sie.row-outside-voucher", "}");
+            m_inside = m_voucher = false;
+            return;
+        }
+        if (std::any_of (text.begin (), text.end (),
+                         [] (char c) { return (byte (c) < 32 && c != '\t') ||
+                                           byte (c) == 127; }))
+            once (Weight::REMARK, "sie.control-characters");
+
+        auto split {split_fields (text)};
+        auto fields {std::move (split.fields)};
+        if (split.quote_unclosed)
+            once (Weight::REMARK, "sie.quote-unclosed");
+        if (fields.front ().is_list)
+        {
+            find (Weight::STOPS, "sie.record-malformed", "{");
+            return;
+        }
+        std::string label {fields.front ().raw};
+        for (auto& c : label)
+            if (c >= 'a' && c <= 'z')
+                c = static_cast<char> (c - 'a' + 'A');
+        if (label == "#KSUMMA")
+        {
+            checksum (fields);
+            return;
+        }
+        add_to_checksum (fields);
+        fields.erase (fields.begin ());
+        record (label, fields, split.list_unclosed);
+    }
+
+    void end ()
+    {
+        if (m_voucher && m_inside)
+            find (Weight::STOPS, "sie.cut-short");
+        else if (m_summing && m_file.checksum == Checksum::NONE)
+            find (Weight::STOPS, "sie.cut-short", "#KSUMMA");
+        for (auto& [number, type] : m_types)
+            if (auto account {m_accounts.find (number)};
+                account != m_accounts.end ())
+                m_file.accounts[account->second].type = type;
+        for (auto& [number, sru] : m_sru)
+            if (auto account {m_accounts.find (number)};
+                account != m_accounts.end ())
+                m_file.accounts[account->second].sru = std::move (sru);
+        m_number = 0;
+        if (m_file.checksum == Checksum::WRONG)
+            find (Weight::CONFIRM, "sie.checksum-wrong");
+        if (m_file.read_before)
+            find (Weight::REMARK, "sie.read-before");
+        if (m_budget)
+            find (Weight::REMARK, "sie.budget-not-read");
+        if (m_file.rows_added + m_file.rows_removed > 0)
+            find (Weight::REMARK, "sie.changed-rows",
+                  std::to_string (m_file.rows_added) + " " +
+                  std::to_string (m_file.rows_removed));
+        for (const auto& [label, at] : m_unknown)
+        {
+            m_number = at;
+            find (Weight::REMARK, "sie.unknown-record", label);
+        }
+    }
+
+private:
+    File& m_file;
+    int m_number = 0;
+    bool m_voucher = false;  /* After #VER, until its "}". */
+    bool m_inside = false;   /* Between "{" and "}". */
+    bool m_summing = false;  /* Between the two #KSUMMA. */
+    bool m_budget = false;
+    Crc m_crc, m_crc_437;
+    std::map<std::string, size_t> m_accounts;
+    std::map<std::string, char> m_types;
+    std::map<std::string, std::vector<std::string>> m_sru;
+    std::map<std::string, int> m_unknown;
+    std::set<std::string> m_said;
+
+    void find (Weight weight, const char* code, std::string detail = {})
+    {
+        if (m_file.findings.size () >= MOST_FINDINGS)
+        {
+            /* One that stops is never lost among the others. */
+            if (weight == Weight::STOPS && !m_file.stopped ())
+                m_file.findings.back () = {weight, code, m_number,
+                                           std::move (detail)};
+            ++m_file.more_findings;
+            return;
+        }
+        m_file.findings.push_back ({weight, code, m_number, std::move (detail)});
+    }
+
+    void once (Weight weight, const char* code, const std::string& detail = {})
+    {
+        if (m_said.insert (code + detail).second)
+            find (weight, code, detail);
+    }
+
+    void malformed (const std::string& label)
+    {
+        find (Weight::STOPS, "sie.record-malformed", label);
+    }
+
+    /* A field as text: in UTF-8, without control characters (5.7) and
+     * without space around it. */
+    std::string text (const std::vector<Field>& fields, size_t index)
+    {
+        if (index >= fields.size () || fields[index].is_list)
+            return {};
+        return clean (fields[index].raw);
+    }
+
+    std::string clean (std::string_view raw)
+    {
+        auto result {decoded (raw, m_file.encoding)};
+        for (auto& c : result)
+            if (byte (c) < 32 || byte (c) == 127)
+                c = ' ';
+        auto first {result.find_first_not_of (' ')};
+        if (first == std::string::npos)
+            return {};
+        result = result.substr (first, result.find_last_not_of (' ') - first + 1);
+        if (result.size () > MOST_TEXT)
+        {
+            find (Weight::STOPS, "sie.text-too-long");
+            return {};
+        }
+        if (m_file.samples.size () < MOST_SAMPLES &&
+            std::any_of (result.begin (), result.end (),
+                         [] (char c) { return byte (c) >= 0x80; }) &&
+            std::find (m_file.samples.begin (), m_file.samples.end (), result) ==
+                m_file.samples.end ())
+            m_file.samples.push_back (result);
+        return result;
+    }
+
+    void add_to_checksum (const std::vector<Field>& fields)
+    {
+        if (!m_summing)
+            return;
+        auto add {[&] (const std::string& raw)
+                  {
+                      m_crc.add (raw);
+                      if (m_file.encoding == Encoding::UTF_8)
+                          m_crc_437.add (as_cp437 (raw));
+                  }};
+        for (const auto& field : fields)
+        {
+            add (field.raw);
+            for (const auto& one : field.list)
+                add (one);
+        }
+    }
+
+    void checksum (const std::vector<Field>& fields)
+    {
+        if (fields.size () < 2)
+        {
+            m_summing = true;
+            return;
+        }
+        if (!m_summing)
+            return;
+        /* Written as the number it is, or by some as one with a sign. */
+        auto said {fields[1].raw};
+        auto same {[&] (const Crc& crc)
+                   {
+                       return said == std::to_string (crc.value ()) ||
+                           said == std::to_string (
+                               static_cast<int32_t> (crc.value ()));
+                   }};
+        bool right {same (m_crc) || (m_file.encoding == Encoding::UTF_8 &&
+                                     same (m_crc_437))};
+        m_file.checksum = right ? Checksum::RIGHT : Checksum::WRONG;
+        m_summing = false;
+    }
+
+    void record (const std::string& label, const std::vector<Field>& fields,
+                 bool list_unclosed)
+    {
+        if (label == "#TRANS" || label == "#RTRANS" || label == "#BTRANS")
+            row (label, fields);
+        else if (m_inside)
+            /* 5.4: nothing else stands between the braces; 7.1: what is not
+             * known is let be. */
+            m_unknown.try_emplace (label, m_number);
+        else if (label == "#VER")
+            voucher (fields, list_unclosed);
+        else if (label == "#KONTO")
+            account (fields);
+        else if (label == "#KTYP")
+            account_type (fields);
+        else if (label == "#SRU")
+        {
+            auto code {text (fields, 1)};
+            auto& codes {m_sru[text (fields, 0)]};
+            if (!code.empty () &&
+                std::find (codes.begin (), codes.end (), code) == codes.end ())
+                codes.push_back (code);
+        }
+        else if (label == "#IB")
+            balance (label, fields, m_file.opening);
+        else if (label == "#UB")
+            balance (label, fields, m_file.closing);
+        else if (label == "#RES")
+            balance (label, fields, m_file.results);
+        else if (label == "#PSALDO")
+            period_balance (label, fields);
+        else if (label == "#PBUDGET")
+            m_budget = true;
+        else if (label == "#DIM" || label == "#UNDERDIM")
+            m_file.dimensions.push_back ({text (fields, 0), text (fields, 1),
+                                          label == "#DIM" ? std::string {}
+                                                          : text (fields, 2)});
+        else if (label == "#OBJEKT")
+            m_file.objects.push_back ({text (fields, 0), text (fields, 1),
+                                       text (fields, 2)});
+        else if (label == "#RAR")
+            year (fields);
+        else if (label == "#FLAGGA")
+            m_file.read_before = text (fields, 0) == "1";
+        else if (label == "#PROGRAM")
+        {
+            m_file.program = text (fields, 0);
+            m_file.program_version = text (fields, 1);
+        }
+        else if (label == "#GEN")
+        {
+            m_file.written = parse_date (text (fields, 0));
+            m_file.written_by = text (fields, 1);
+        }
+        else if (label == "#SIETYP")
+        {
+            auto type {digits (text (fields, 0))};
+            if (!type || *type < 1 || *type > 4)
+                find (Weight::STOPS, "sie.type-unknown", text (fields, 0));
+            else
+                m_file.type = *type;
+        }
+        else if (label == "#FNAMN")
+            m_file.company = text (fields, 0);
+        else if (label == "#ORGNR")
+            m_file.organisation_number = text (fields, 0);
+        else if (label == "#KPTYP")
+            m_file.chart_type = text (fields, 0);
+        else if (label == "#VALUTA")
+            m_file.currency = text (fields, 0);
+        else if (!read_past.contains (label))
+            m_unknown.try_emplace (label, m_number);
+    }
+
+    void year (const std::vector<Field>& fields)
+    {
+        auto index {parse_year (text (fields, 0))};
+        auto start {parse_date (text (fields, 1))};
+        auto end {parse_date (text (fields, 2))};
+        if (!index || !start || !end || *end < *start)
+            /* Vouchers alone can do without (chapter 6), and some programs
+             * leave the dates empty there. What needs the year asks for it. */
+            return once (Weight::REMARK, "sie.year-unreadable", text (fields, 0));
+        m_file.years[*index] = {*start, *end};
+    }
+
+    void account (const std::vector<Field>& fields)
+    {
+        auto number {text (fields, 0)};
+        if (number.empty ())
+            return malformed ("#KONTO");
+        if (!m_accounts.try_emplace (number, m_file.accounts.size ()).second)
+            return once (Weight::REMARK, "sie.account-twice", number);
+        m_file.accounts.push_back ({number, text (fields, 1), 0, {}, m_number});
+    }
+
+    void account_type (const std::vector<Field>& fields)
+    {
+        auto type {text (fields, 1)};
+        if (type.size () == 1)
+        {
+            auto letter {static_cast<char> (type[0] & ~0x20)};
+            if (letter == 'T' || letter == 'S' || letter == 'K' || letter == 'I')
+            {
+                m_types[text (fields, 0)] = letter;
+                return;
+            }
+        }
+        once (Weight::REMARK, "sie.account-type-unknown", text (fields, 0));
+    }
+
+    void balance (const std::string& label, const std::vector<Field>& fields,
+                  std::vector<Balance>& into)
+    {
+        auto year {parse_year (text (fields, 0))};
+        auto account {text (fields, 1)};
+        auto amount {parse_amount (text (fields, 2))};
+        if (!year || account.empty () || !amount)
+            return malformed (label);
+        if (*amount != 0)
+            into.push_back ({*year, account, *amount});
+    }
+
+    void period_balance (const std::string& label,
+                         const std::vector<Field>& fields)
+    {
+        auto year {parse_year (text (fields, 0))};
+        auto period {parse_period (text (fields, 1))};
+        auto account {text (fields, 2)};
+        /* The list is never left out (chapter 12), but is in some files. */
+        bool listed {fields.size () > 3 && fields[3].is_list};
+        auto amount {parse_amount (text (fields, listed ? 4 : 3))};
+        if (!year || !period || account.empty () || !amount)
+            return malformed (label);
+        if (*amount != 0 && (!listed || fields[3].list.empty ()))
+            m_file.periods.push_back ({*year, *period, account, *amount});
+    }
+
+    void voucher (const std::vector<Field>& fields, bool list_unclosed)
+    {
+        m_voucher = true;
+        /* "{" on the same line. */
+        m_inside = list_unclosed;
+        auto date {parse_date (text (fields, 2))};
+        if (!date)
+            find (Weight::STOPS, "sie.date-invalid", text (fields, 2));
+        Voucher made {text (fields, 0), text (fields, 1),
+                      date.value_or (Date {}), text (fields, 3),
+                      parse_date (text (fields, 4)), text (fields, 5), {},
+                      m_number};
+        m_file.vouchers.push_back (std::move (made));
+    }
+
+    void row (const std::string& label, const std::vector<Field>& fields)
+    {
+        if (!m_inside)
+            return find (Weight::STOPS, "sie.row-outside-voucher", label);
+        if (label == "#RTRANS")
+        {
+            ++m_file.rows_added;
+            return;
+        }
+        if (label == "#BTRANS")
+        {
+            ++m_file.rows_removed;
+            return;
+        }
+        auto account {text (fields, 0)};
+        bool listed {fields.size () > 1 && fields[1].is_list};
+        size_t at {listed ? 2u : 1u};
+        auto said {text (fields, at)};
+        auto amount {parse_amount (said)};
+        if (account.empty ())
+            return malformed (label);
+        if (!amount)
+            return find (Weight::STOPS, "sie.amount-invalid", said);
+        Row made {account, {}, *amount, {}, text (fields, at + 2), m_number};
+        if (listed)
+        {
+            const auto& list {fields[1].list};
+            for (size_t i = 0; i + 1 < list.size (); i += 2)
+                if (auto code {clean (list[i + 1])}; !code.empty ())
+                    made.objects.push_back ({clean (list[i]), code});
+            if (list.size () % 2)
+                once (Weight::REMARK, "sie.object-list-odd");
+        }
+        auto& voucher {m_file.vouchers.back ()};
+        if (auto date {parse_date (text (fields, at + 1))};
+            date && *date != voucher.date)
+            made.date = date;
+        voucher.rows.push_back (std::move (made));
+    }
+};
+
+/* Without the mark that some programs put first in a file in UTF-8. */
+std::string_view
+without_mark (std::string_view bytes)
+{
+    if (bytes.starts_with ("\xef\xbb\xbf"))
+        bytes.remove_prefix (3);
+    return bytes;
+}
+
+} // namespace
+
+const char*
+encoding_name (Encoding encoding)
+{
+    switch (encoding)
+    {
+    case Encoding::CP437: return "cp437";
+    case Encoding::UTF_8: return "utf-8";
+    case Encoding::WINDOWS_1252: return "windows-1252";
+    }
+    return "cp437";
+}
+
+std::optional<Encoding>
+parse_encoding (std::string_view name)
+{
+    for (auto encoding : {Encoding::CP437, Encoding::UTF_8,
+                          Encoding::WINDOWS_1252})
+        if (name == encoding_name (encoding))
+            return encoding;
+    return std::nullopt;
+}
+
+Encoding
+guess_encoding (std::string_view bytes)
+{
+    if (bytes.starts_with ("\xef\xbb\xbf"))
+        return Encoding::UTF_8;
+    size_t cp437 {0}, windows {0};
+    for (auto c : bytes)
+        switch (byte (c))
+        {
+        case 0x84: case 0x86: case 0x94: /* ä å ö */
+        case 0x8e: case 0x8f: case 0x99: /* Ä Å Ö */
+        case 0x81: case 0x82:            /* ü é */
+            ++cp437;
+            break;
+        case 0xe4: case 0xe5: case 0xf6:
+        case 0xc4: case 0xc5: case 0xd6:
+        case 0xfc: case 0xe9:
+            ++windows;
+            break;
+        default:
+            break;
+        }
+    auto rest {bytes};
+    bool beyond {false}, utf8 {true};
+    while (utf8 && !rest.empty ())
+    {
+        auto c {take_utf8 (rest)};
+        utf8 = c.has_value ();
+        beyond = beyond || (c && *c >= 0x80);
+    }
+    if (utf8 && beyond)
+        return Encoding::UTF_8;
+    return windows > cp437 ? Encoding::WINDOWS_1252 : Encoding::CP437;
+}
+
+int64_t
+Voucher::sum () const
+{
+    /* Amounts have at most 17 digits and a file has a limit on its size, but
+     * the sum of them may still be too much for the type. */
+    int64_t sum {0};
+    for (const auto& row : rows)
+        if (__builtin_add_overflow (sum, row.amount, &sum))
+            return INT64_MAX;
+    return sum;
+}
+
+bool
+File::stopped () const
+{
+    return std::any_of (findings.begin (), findings.end (),
+                        [] (const Finding& finding)
+                        { return finding.weight == Weight::STOPS; });
+}
+
+bool
+File::has_balances () const
+{
+    return !opening.empty () || !closing.empty () || !results.empty () ||
+        !periods.empty ();
+}
+
+bool
+is_sie (std::string_view bytes)
+{
+    bytes = without_mark (bytes);
+    auto first {bytes.find_first_not_of (" \t\r\n")};
+    if (first == std::string_view::npos)
+        return false;
+    bytes.remove_prefix (first);
+    /* #FLAGGA comes first (5.12), but is left out of some files. */
+    for (std::string_view label : {"#FLAGGA", "#PROGRAM", "#FORMAT", "#GEN",
+                                   "#SIETYP", "#KSUMMA"})
+        if (bytes.size () > label.size () && bytes.starts_with (label) &&
+            (is_blank (bytes[label.size ()]) || bytes[label.size ()] == '\r' ||
+             bytes[label.size ()] == '\n'))
+            return true;
+    return false;
+}
+
+File
+read (std::string_view bytes, std::optional<Encoding> encoding)
+{
+    File file;
+    if (!is_sie (bytes) || bytes.find ('\0') != std::string_view::npos)
+    {
+        file.findings.push_back ({Weight::STOPS, "sie.not-a-sie-file", 0, ""});
+        return file;
+    }
+    file.encoding = encoding.value_or (guess_encoding (bytes));
+    bytes = without_mark (bytes);
+    Reader reader {file};
+    while (!bytes.empty ())
+    {
+        auto end {bytes.find ('\n')};
+        reader.line (bytes.substr (0, end));
+        bytes.remove_prefix (end == std::string_view::npos ? bytes.size ()
+                                                           : end + 1);
+    }
+    reader.end ();
+    return file;
+}
+
+std::string
+format_date (const Date& date)
+{
+    char text[32];
+    std::snprintf (text, sizeof text, "%04d-%02u-%02u",
+                   static_cast<int> (date.year ()),
+                   static_cast<unsigned> (date.month ()),
+                   static_cast<unsigned> (date.day ()));
+    return text;
+}
+
+std::string
+format_amount (int64_t hundredths)
+{
+    auto size {hundredths < 0 ? 0 - static_cast<uint64_t> (hundredths)
+                              : static_cast<uint64_t> (hundredths)};
+    auto decimals {std::to_string (size % 100)};
+    return (hundredths < 0 ? "-" : "") + std::to_string (size / 100) + "." +
+        (decimals.size () < 2 ? "0" : "") + decimals;
+}
+
+} // namespace gcse::sie

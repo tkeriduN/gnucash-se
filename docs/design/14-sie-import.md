@@ -1,0 +1,172 @@
+# Design 14 – SIE import (step 9)
+
+Status: plan approved 2026-12-17 (step 9 in [the roadmap](../roadmap.md)); built branch by branch. What has
+been built is under "As built" in each section, and where that differs from the plan above it, "As built" is
+what holds. Builds on [design 01](01-locks-and-numbering.md) (locks, numbers),
+[design 04](04-fiscal-years.md), [design 07](07-command-layer.md),
+[design 12](12-supporting-documents.md) (files) and [design 13](13-vat.md) (reporting codes).
+
+## 1. What the step builds
+
+A company that has its books in another program moves here with its chart of accounts, fiscal years, balances
+and vouchers; and vouchers from another system, such as payroll, are read in. Both come as SIE files of type 1
+to 4. The format is in [the requirements](../swedish-requirements.md), section C1.
+
+Isak's decisions 2026-12-17:
+
+- **A move:** the vouchers are posted at once, with the series and numbers that they have in the file.
+- **A file of vouchers** (type 4I) with a date in a period that is posted: the import stops, and offers the
+  first open day.
+- **Objects** (cost centres, projects): kept on the line and shown. No reports per object yet.
+
+Not in the step: export (step 12), SIE 5, budgets, quantities, reports per object, sub-ledgers (which SIE 4
+does not have), and filling up a year that has been imported with a newer file from the other program.
+
+The program "reads SIE types 1–4 according to edition 4C". It is not said to be approved, and the logotype is
+not used: both are for the members of the SIE association.
+
+## 2. The reader
+
+`se/core/sie.*` turns bytes into a `File` and a list of findings. It knows nothing of the engine or of a
+company. A finding has a code that the clients have a text for, a line number, and a weight:
+
+| Weight | Meaning |
+|---|---|
+| `STOPS` | The file cannot be read in as it is: a record, a date or an amount that cannot be read, a row outside a voucher, a file that was cut short |
+| `CONFIRM` | Somebody has to say that it is right all the same: a checksum that does not agree |
+| `REMARK` | Good to know: records that are not read, a file that another program has marked as read |
+
+The specification is silent about much that real files do. What the reader makes of it:
+
+- **Character set:** codepage 437 is the only one allowed (5.8), but files in UTF-8 and Windows-1252 exist.
+  Valid UTF-8 beyond ASCII is UTF-8; otherwise the Swedish letters decide by majority, since single bytes are
+  wrong even in the SIE group's own example. Some texts are shown, and whoever imports can choose another.
+- **Quotation marks** inside a text that were not escaped: the mark that ends a field has a space after it.
+- **Amounts** with a comma, a plus sign or zeros beyond two decimals, and dates with hyphens, are read.
+- **#RTRANS and #BTRANS** (rows that were added and removed) are counted only. The row after an #RTRANS is the
+  same row as #TRANS (#RTRANS, point 4), and what was removed is not bookkeeping. The file is kept, so nothing
+  is lost.
+- **The checksum** is checked when there is one (10.3). The first #KSUMMA without the last is a file that was
+  cut short, and is refused (10.6).
+- **Limits:** a line of 64 KiB, a text of 4,000 bytes, 200 listed findings. Amounts are whole hundredths in 64
+  bits, at most 15 digits before the point.
+
+### 2.1 As built (`feat/sie-reader`)
+
+- `gcse::sie::read()`, `guess_encoding()`, `is_sie()`; `test-gcse-sie`, which also reads 4,000 files that have
+  been damaged at random, and runs under ASAN in CI.
+- The files in the test are our own. The SIE group's example has no terms that allow passing it on, nor do the
+  older test files that are found in other projects. 73 of them, from some twenty programs, were read on the
+  development machine: all that are SIE files are read without a finding that stops, the checksums of the six
+  that have one agree, and three have a voucher that does not balance.
+- **No recent export** from the programs that are most used today has been tried.
+
+## 3. Two kinds of import
+
+A file does not say whether it is of a company's books (4E) or of vouchers alone (4I): both have `#SIETYP 4`.
+A file with balances is taken to be the former. Whoever imports can choose the other.
+
+| | A move (`books`) | Vouchers (`vouchers`) |
+|---|---|---|
+| Files | Types 1, 2, 3, 4E | Type 4I |
+| Becomes | Posted vouchers with the numbers of the file | Preliminary vouchers, numbered when they are posted |
+| Asks for | No voucher here in the fiscal year of the file | Accounts that exist here or are declared in the file |
+| Several files | One fiscal year in each, the oldest first | As many as there are; the same file again has to be confirmed |
+
+Import is in two calls with the same file: **check**, which changes nothing and says what would be done, and
+**import**, with the etag of the check. All of it is done, or nothing.
+
+## 4. A move
+
+### 4.1 Numbers
+
+- A voucher keeps its series and its number, and the series goes on from there. The vouchers of a series are
+  chained in the order of their numbers, as if they had been posted here.
+- **Gaps** are the other program's. They are kept with the period of the series as known gaps, and are told in
+  the processing history. The check of the books (`gnc_se_verify()`) says nothing of them, but of every other.
+  The chain goes on across a known gap, so a voucher that is taken away is found even if somebody were to write
+  its number down as a known gap.
+- A voucher **without rows** is not read in, and its number becomes a known gap.
+- A series **that cannot be kept** gets a new code or new numbers: one without a code or with one that is not
+  allowed here, numbers that are no whole numbers, or the same number twice. A proposal is made and has to be
+  confirmed. The number in the file is kept beside.
+
+### 4.2 Posted, and the lock date
+
+An imported voucher is protected by itself, whatever the lock date is. The lock date is suggested as the date
+of the last voucher, at most today, and can be set earlier: then vouchers can still be entered in the time
+after it, for instance to finish last year's closing here, and get the numbers that follow. The check of the
+books therefore does not ask that the date of an imported voucher is in the locked period.
+
+### 4.3 Opening balances and years that are known by their balances only
+
+Both become posted vouchers in a series of their own, `IB`, whose numbers never start over. The check, the
+chain and the reports then need nothing new.
+
+- **The opening balance** is dated the day before the first year, so that every report has it as what was there
+  when the year began.
+- If it **does not come to zero** (the result of the year before has not been moved to equity), the difference is
+  shown and is put on an account that is chosen; 2099 is suggested.
+- **A year without vouchers** (types 1 to 3, and the year before in a 4E file) becomes one voucher for the year,
+  or one for each month when the file has balances per period and they agree with those of the year. This is
+  what gives the reports something to compare with. The result of the year is a voucher of its own, marked as
+  the one that moves the result to equity, or the result report would show nothing for the year.
+- If what a file says of the year before does not hold together (no #IB −1, or #UB −1 is not #IB 0 for another
+  reason than the result), only the opening balance is read, and that is said.
+- **The next year's file** is compared: what the file opens with against what stands here. A difference has to be
+  confirmed; what stands here is what holds.
+
+Among the vouchers of the file, one with rows on 899x and equity only is marked as the one that moves the result.
+
+### 4.4 The chart of accounts
+
+- Accounts that are missing are made. The type is that of the same number in the BAS chart if it is of the kind
+  that #KTYP says, and otherwise follows #KTYP and the number.
+- With no chart here, the headings are those of the BAS 2026 chart that are needed. Accounts of the template that
+  the file does not have are not made.
+- An account that exists keeps its name; the difference is shown. #SRU fills reporting codes that are empty.
+- Boxes of the VAT return are not set. The page leads on to the suggestions of design 13.
+
+## 5. A file of vouchers
+
+- The vouchers are preliminary and can be changed. They go into the series with the same code if there is one,
+  and into the default series otherwise; another can be chosen.
+- The number in the file is kept and shown. It is not used as a number here, since numbers are given when
+  vouchers are posted.
+- The file becomes a supporting document of each of its vouchers.
+- With a date in a posted period the import stops and lists the vouchers. If it is chosen, they are dated the
+  first open day, and the date of the file is put in the text.
+
+## 6. What is checked
+
+| | |
+|---|---|
+| Stops | What the reader stops at; a voucher that does not balance; another currency; accounts that are neither here nor declared (4I); a date outside the fiscal year; vouchers here already in the year; a fiscal year that does not follow on those here; balances that do not come to zero |
+| Has to be confirmed | Another organisation number; a wrong checksum; the same file again; series that cannot be kept; opening balances that differ from what stands here |
+| Is said | Marked as read (#FLAGGA 1); balances in the file that do not agree with its vouchers; accounts with other names; what is not read |
+
+## 7. What is kept
+
+- **The file**, unchanged, among the supporting documents, with its SHA-256. One from a move is shown with the
+  import and not in the inbox, and cannot be deleted.
+- **On the voucher** (`se-origin`): which import it came with, the number and the day of entry in the other
+  program, and the signature there. Shown beside when it was entered here. Hashed when it is there, so vouchers
+  without it keep their hashes.
+- **On the line** (`se-objects`): dimension, code and name of each object. The name is kept on the line, and not
+  in a register: a register of every customer and project among the settings of the book would be written again
+  with each change to them. Names of dimensions are few, and are with the company.
+- **In the processing history**, an entry of the kind `import`: the file and its SHA-256, the program, the years,
+  the series with their first and last numbers, the known gaps, and what got new numbers.
+- **With the company**, a list of the imports.
+
+## 8. API, command line and web client
+
+Three operations: check a file, import it, list the imports. The file is the body, as for a supporting
+document, and the choices are in the address. All of them need `posting.lock`, which an accountant and an
+administrator have: a move posts. `gcse sie check`, `import` and `list`.
+
+The book host answers nobody else while it imports. How long that is is measured, and the gateway waits longer
+for this answer than for others.
+
+The web client has a page, SIE import, where a file is chosen, looked at and imported, and where the choices
+are shown when they matter. An empty company is offered it beside the charts of accounts.

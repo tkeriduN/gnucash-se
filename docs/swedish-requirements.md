@@ -320,6 +320,23 @@ The legal requirement is only that there is a chart of accounts as part of the s
 - **Reserved dimensions:** 1 cost centre, 2 cost unit (kostnadsbärare), 6 project, 7 employee, 8 customer, 9 supplier, 10 invoice. From 20 the dimensions are free.
 - **#KSUMMA:** CRC-32 with polynomial EDB88320H, start FFFFFFFFH, inverted at the end. It is calculated on labels and fields without spaces, quotation marks and braces, in CP437. Spec ch. 10 has C code.
 - **#RTRANS and #BTRANS** are a direct fit for transferring GnuCash's correction history.
+- **What an importing program must do** (read in full 2026-12-17):
+  - ignore unknown labels, and unknown fields at the end of a record (7.1, 7.3); ignore empty lines (5.6);
+  - not delete the file, and set its flag to 1 once it has been read (7.4). A program that gets the file uploaded
+    cannot write to it; a check on the SHA-256 serves the purpose;
+  - make the accounts that the file declares and the chart lacks (#KONTO, point 5), and should point out names
+    that differ (point 6);
+  - may ignore #RTRANS and #BTRANS (#RTRANS point 5, #BTRANS point 5). The #TRANS that follows an #RTRANS is the
+    same row;
+  - check the checksum if it supports it and the file has one, and refuse a file that has the first #KSUMMA but
+    not the last (10.3, 10.6).
+- **What the specification does not say:** anything about gaps, the same number twice, numbers that are no
+  numbers, dates out of order or outside the fiscal year, or how balances and vouchers are to agree.
+- #PSALDO is the change in the period, not the balance after it. In type 3 there is one for the account and one
+  for each object; the latter are parts of the former.
+- #BKOD is forbidden in 4I. #OMFATTN is mandatory in types 2 and 3. Dimension 2 is a sub-dimension of 1 (8.17).
+  #TAXAR has had no meaning since tax year 2013 (addition by the SIE group, 2013-09-13).
+- The SIE group's example file has no stated terms, so it is not passed on here.
 
 ### C2. SIE 5 [V]
 - Specification: "SIE 5 – Ett nytt filformat för överföring av generiska redovisningsdata" (a new file format for transfer of generic accounting data), 2016-12-09. https://sie.se/wp-content/uploads/2020/08/SIE-5-rev-161209-konsoliderad.pdf
