@@ -21,6 +21,9 @@ browser / gcse ── HTTPS (Caddy or nginx) ── gcse-gateway (127.0.0.1:8743
 - **`gcse-server`** (the book host) is started by the gateway, one per company, and is reached only over a
   Unix socket in the gateway's data directory. The book hosts are started with the gateway and kept running;
   one that crashes is restarted.
+- **Typst** makes the reports into PDFs; the book hosts run it (section 10). Everything else works without it.
+- **The companies' own mail servers** take the messages that the gateway hands in (section 11). Nothing is
+  sent from the server itself.
 - **A proxy with TLS** is what the network reaches. The gateway refuses to start with a public address that
   is not `https` (unless it is the local machine), since passwords and cookies would otherwise go in clear
   text.
@@ -92,6 +95,8 @@ what they were.
 
 What is to be saved is **the data directory**, which has the supporting documents in it, and, with PostgreSQL,
 **the companies' databases**. The settings file contains the password of the database and is saved separately.
+The data directory also has `mail.key`, which the passwords of the mail accounts are sealed with: a control
+database without its key has accounts whose passwords have to be set again (section 11).
 
 Books and supporting documents are accounting records. They are to be kept through the seventh year after the
 end of the calendar year in which the fiscal year ended, and the backup is to be kept apart from what it is a
@@ -224,6 +229,11 @@ history.
 | Supporting documents cannot be added, 413 | The file is larger than `[documents] max-size`, or than the proxy lets through (section 7) |
 | A VAT period cannot be reported | The page of the period says what stands in the way, and `gcse vat report PERIOD` does too. `vat.*` in the answer of the API is the same |
 | Skatteverket does not accept the VAT file | The program sends nothing to Skatteverket, so the message is in the e-service. What has been uploaded there is not a return until it is signed and can be taken away again. The file has not been tried in the e-service yet ([design 13](design/13-vat.md), section 7): report what it says |
+| The PDF button is off, "Typst is not there", `pdf.unavailable` | The book hosts found no Typst: install it (section 10) and restart the service |
+| `report.too-large` | The report has more lines than `[pdf] lines`: choose a shorter period, or raise the limit (section 10) |
+| `pdf.too-slow`, `server.busy` with a PDF | Typst took longer than it may, or too many PDFs were asked for at once in the company: try again, or raise `[pdf] jobs` |
+| A message is not sent, `mail.*` | The page says why, with what the mail server answered, and *Sent* has it too. `mail.tls-failed`: the server's certificate is not trusted (`[mail] ca-file`); `mail.login-failed`: the account or the password; `mail.private-host`: the server is on the local network (`[mail] allow-private-hosts`); `mail.limit`: `[mail] per-hour` |
+| `mail.password-unreadable` | `mail.key` is not the one that the password was sealed with (a restore without it): set the password of the account again |
 | A user cannot get in | Disabled, or too many failed attempts (wait, at most a quarter of an hour). New link: Users in the web client or `gcse-gateway user link NAME` |
 | No administrator can get in | `gcse-gateway user link NAME` on the server gives a new link; `user set NAME --administrator yes` gives the role |
 | The answer to a SIE import does not arrive | The import may have been made all the same: see *Imports that were made* on the page. The page, and `gcse sie import`, can be asked again without harm: a company's books are not read in twice, and for vouchers the program says that the file has been imported before. See section 7 for what a proxy has to wait for |
@@ -271,3 +281,60 @@ working in it. Other companies are not affected.
 
 The import has been tried with files from about ten older programs and with files made for the purpose, but not
 with recent exports from the programs that are most used today.
+
+## 10. Reports as PDF
+
+The book hosts make the PDFs with [Typst](https://typst.app), version 0.15 or later, a program of its own that is
+run for each PDF. It is not built with GnuCash SE. `util/se/get-typst` fetches the version that the program is
+tested with, holds it against its checksum and puts it in a directory:
+
+```sh
+util/se/get-typst /usr/local/bin
+```
+
+The book hosts find it with `[pdf] typst` in the settings file, or else in the `PATH` of the gateway. Whether
+they do is said by `gcse-server catalog` and by `pdf` in `GET /api/v1/server`. Without Typst everything works
+but the PDFs: the button is off, and the API answers 501 `pdf.unavailable`.
+
+Typst is given the data of the report as a file, in a directory of its own that is removed afterwards, and
+reads nothing else: no fonts of the system (they are in `share/gnucash/se/pdf`), nothing from the network. It is
+stopped when it takes longer than it may, and a book host makes one PDF at a time (`[pdf] jobs`) with four that
+wait; the books are not held up in the meantime.
+
+**Large reports.** A line takes Typst about a millisecond and 0.1 MB of memory, so the limit of 10,000 lines
+(`[pdf] lines`) is some ten to twenty seconds and one gigabyte. A report with more lines is refused with
+`report.too-large`, and a shorter period is to be chosen: the ledger of a whole year of 50,000 vouchers is
+refused, a quarter is not. The measurements are in [design 15](design/15-pdf-and-mail.md), section 13.
+
+The PDFs are PDF/A-2a and PDF/UA-1. A proxy has nothing to do for them: the largest takes less than the 60
+seconds that nginx waits.
+
+## 11. E-mail
+
+**Each company sends from its own account.** Its administrator sets the mail server, the account and the
+password, the sender and a signature under *Settings → E-mail*, and tries it there with a test message. The
+server has an account of its own under *Administration → E-mail*, which sends nothing but the links of new users.
+Both are kept in the control database; the passwords are sealed with `mail.key` in the data directory, which
+the gateway makes the first time it is needed. The API never gives a password back.
+
+**What is sent.** A report as PDF that a user sends from its page (it is fetched from the book host as that user,
+so nobody attaches what they could not read), a test message, and an invitation. The gateway hands the message
+to the company's server and answers when that has taken it or refused it: there is no queue, and nothing is
+tried again by itself. Every message is in a log, with when, by whom, to whom, the subject, the name, size and
+SHA-256 of every attachment, and what the mail server answered; the company sees its own under *Sent*. The
+attachments themselves are not kept.
+
+**The connection** is always encrypted, with STARTTLS (port 587) or TLS from the start (465), and the server's
+certificate has to hold. A relay with a certificate of its own is trusted with `[mail] ca-file`. A server on a
+private network (`127.0.0.1`, `10.x`, `192.168.x` and the like) is refused, so that the setting of an account
+cannot be used to reach the services of the local network; `[mail] allow-private-hosts = yes` allows it for a
+relay of your own. At most `[mail] per-hour` messages (100) are sent from one account in an hour.
+
+**That the mail arrives** is a matter for the account's own server and domain, since that is what sends it: the
+domain of the sender's address needs SPF that names the server, DKIM signing on the server, and DMARC. The
+program signs nothing itself, and the sender's address has to be one that the account may send as. A message
+that the server took may still end in the recipient's spam; the log says only that it was handed in.
+
+**Not tried here:** sending through a real mail service. The tests send to an SMTP server of their own, with
+STARTTLS and TLS, logins, refusals and broken connections.
+
