@@ -57,9 +57,8 @@ struct Settings
      *  a book host (64 MiB). */
     std::uint64_t largest = std::uint64_t {60} << 20;
     /** The most lines of one report: entries of a ledger, vouchers and
-     *  their lines. A line takes Typst about 1.3 ms and 95 kB of memory
-     *  at the most, and a little over 1 kB of the file (design 15,
-     *  section 13). The
+     *  their lines. A line takes Typst 1 to 2 ms and about 95 kB of memory
+     *  at the most, and 1 to 2 kB of the file (design 15, section 13). The
      *  renderer does not count them; the one who puts the report together
      *  asks the company for no more than this. */
     std::size_t lines = 10'000;

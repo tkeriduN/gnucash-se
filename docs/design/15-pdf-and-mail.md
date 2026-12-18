@@ -53,8 +53,8 @@ Typst project publishes, statically linked, held against its checksum when it is
   on a thread of its own, one job at a time unless the host is started with more, with a short queue; a full
   queue is answered `503 server.busy`.
 - **Without Typst** (not installed, or older than the templates need) the book host starts as usual, says so
-  in its log and in the company's information (`pdf: false`), and answers a request for a PDF with
-  `501 pdf.unavailable`.
+  in its log and in what the server tells about itself (`pdf: false` of `GET /server`), and answers a request
+  for a PDF with `501 pdf.unavailable`.
 - The time in the PDF's own information is the time of the request, given to Typst, so that the same request
   at the same time gives the same file.
 
@@ -71,7 +71,7 @@ Typst project publishes, statically linked, held against its checksum when it is
   --package-cache-path WORK --pdf-standard a-2a,ua-1 --creation-timestamp T --input data=job-N.json` with an
   empty environment, and removes the files of the job however it went. A failure is `TooLong` or `Failed`,
   with what Typst said for the server's log only, since it can quote the data.
-- The limits as built: 60 s, 4 GiB of address space, 256 MiB for the PDF. They are settings of the renderer;
+- The limits as built: 60 s, 4 GiB of address space, 60 MiB for the PDF (256 MiB until branch 3). They are settings of the renderer;
   branch 3 decides which the book host lets its operator change.
 - `util/se/get-typst` pins Typst 0.15.1 and its SHA-256 for x86-64 and ARM64; the build image, the three jobs
   of `se-ci.yml` that run the tests, and operations use it.
@@ -165,6 +165,54 @@ No new operations: the operations of the reports take `format=pdf`.
 - The answer is `application/pdf`, `Cache-Control: private, no-store`, and a CSP that lets it do nothing.
 - The permission is that of the report (`reports.read`; for the vouchers, `vouchers.read`).
 
+### 5.1 As built (`feat/pdf-api`)
+
+- **The request.** `format=json|pdf`, and with `pdf`: `language=sv|en` (the company's without it),
+  `download=true` and, for the balance report, the result report and the VAT report, `accounts=false`. What
+  says how a PDF is to be is refused without `format=pdf`, and `limit` and `after` with it (400, with the
+  field). What is wrong with the request is said before whether the server makes PDFs at all.
+- **The answer** is made in two parts. The engine thread puts the report together and hands on what the
+  template reads: `language`, `made` (the minute, by the clock of the company), `program`, `company`, `report`
+  (what the API answers as JSON, unchanged) and `options`. For the vouchers the engine adds what a reader of
+  paper needs and the API leaves to the client: when each was entered by the company's clock, the number of
+  the voucher that one corrects, is corrected by or replaces, and what the list was narrowed to, an account
+  by its number. Typst then sets it on a thread of its own (`Response::heavy`).
+- **The name of the file** is the report, an account if it is of one, the company and the period:
+  `Huvudbok 1930 Provbolaget AB 2026-01-01_2026-12-31.pdf`, in the language of the PDF, without what a file
+  system could take for something else.
+- **Headers:** `Content-Disposition` (`inline`, or `attachment` with `download=true`), the same
+  `Content-Security-Policy` as a supporting document, `Cache-Control: private, no-store` (it is made anew of
+  the books as they are), and `Server-Timing` with `pdf;dur=`. The log of the server has `pdf_us` for the
+  request.
+- **Refusals:** `501 pdf.unavailable` (no Typst), `422 report.too-large` (section 6), `503 pdf.too-slow`
+  (stopped at the time limit), `500 pdf.failed` (Typst failed; what it said is in the server's log only, since
+  it can quote the books), `503 server.busy` (too many are waiting).
+- **One at a time.** A book host makes `--pdf-jobs` PDFs at the same time (1 by default) and lets four more
+  wait; the request after that is refused at once, before the engine has put its report together
+  (`Prepared::heavy`, counted in `server.cpp`). The pool is separate from the one that reads and writes the
+  files of the supporting documents, so neither waits for the other, and the engine waits for neither.
+- **The book host:** `--typst PROGRAM` (else `typst` in `PATH`), `--pdf-jobs N` (1 to 16), `--pdf-lines N`
+  (the limit of section 6), `--pdf-work DIRECTORY` (else beside the connection file or the socket, with
+  `.pdf-work` after its name). A Typst that is missing, too old or something else is never a reason not to
+  start: the log says `pdf-unavailable` and why. `gcse-server catalog` says whether it finds Typst and the
+  templates, so that the gateway knows before any book host runs.
+- **The gateway:** `[pdf]` in its settings (`typst`, `jobs`, `lines`), passed on to every book host; `pdf` of
+  `GET /server` is what the catalog said; a request with `format=pdf` is waited for seven minutes and not
+  two.
+- **`gcse`:** `report balance|result|trial-balance|ledger|general-ledger|journal`, of which four are new, each
+  with `--posted`; `--compare` and `--layout` on the two statements; and `--pdf --output FILE [--language
+  sv|en]` on every report, on `vat report` and on `voucher list`. A file that is there is not written over.
+- **Changed from the plan:** `pdf` is told by `GET /server` and not in the company's information, since it is
+  a property of the installation and the same for every company. A count of one is written as one ("1
+  voucher"). In the journal, the signature of a voucher is shown with the correction it belongs to and not as
+  who entered the voucher, which the books do not say.
+- Tests: `test-gcse-http` (what the template is given, the names of the files, every refusal, with a script
+  in the place of Typst), `test-gcse-server` (every report in both languages with the real Typst, read back
+  with `pdftotext`; a report that is too large; a Typst that hangs, with eight requests at once; no Typst; a
+  working directory that was left behind), `test-gcse-contract` and `test-gcse-gateway-contract` (every
+  operation with `format=pdf` against the description), `test-gcse-cli`, and the gateway's settings and what
+  it tells its book hosts.
+
 ## 6. Large reports
 
 A general ledger of a whole book can be thousands of pages. Putting it together takes the engine thread, and
@@ -181,7 +229,9 @@ choose a shorter period.
   technology. So the tables stay, and the number of lines is limited.
 - **The limit is 10 000 lines** of one report (`pdf::Settings::lines`; a setting of the server from branch
   3): at most about 13 seconds, 1 GB and a file of 13 MB, which can also be sent by mail. The limit on time is 60
-  seconds and on memory 4 GiB, which is room for four times that.
+  seconds and on memory 4 GiB, which is room for four times that. (In real books a general ledger costs about
+  twice as much a line, since every account has a heading and a table of its own: about 21 seconds and 21 MB
+  at the limit; section 13.2.)
 - The command layer gives a report whole or not at all: `whole` on `VoucherQuery`, `LedgerQuery` and
   `GeneralLedgerQuery` is the most lines that are wanted. The page size and the cursor are then not used,
   and with more lines than that the answer is `report.too-large` (on the field `to`), before the lines are
@@ -300,5 +350,47 @@ was building, and are a little slow for that.)
   lines of seven cells) and cost almost nothing in time and memory. They are kept.
 - The variable Inter costs nothing against a static one, and tabular figures nothing against none.
 
-What it takes to put the reports together, and the whole way through the book host with books of 10 000 and
-50 000 vouchers, is measured in branch 3, where there is an address to ask.
+### 13.2 Through the book host (branch 3)
+
+`util/se/pdf-measure` serves a copy of a book made by `gcse-bench generate` (BAS 2026, about 1 300 accounts,
+five fiscal years) in the optimised build, and asks for every report as a PDF for the last fiscal year, its
+first quarter and its first month. Engine is the time on the engine thread, Typst the time on the PDF thread.
+Logs: `.build/release/pdf-measure2.log`.
+
+10 000 vouchers (`even-medium`):
+
+| Report | Period | Lines | Engine | Typst | Whole request | Pages | File |
+|---|---|---|---|---|---|---|---|
+| Balance report | year | | 0.01 s | 0.78 s | 0.80 s | 7 | 0.3 MB |
+| Result report, with the year before | year | | 0.05 s | 2.04 s | 2.10 s | 18 | 0.9 MB |
+| Trial balance | year | | 0.04 s | 2.96 s | 3.00 s | 23 | 1.4 MB |
+| General ledger | year | 7 233 | 0.19 s | 15.05 s | 15.26 s | 265 | 16.4 MB |
+| General ledger | quarter | 2 506 | 0.09 s | 5.85 s | 5.95 s | 135 | 8.4 MB |
+| Journal | year | 7 936 | 0.11 s | 10.39 s | 10.52 s | 136 | 8.3 MB |
+| Journal | month | 656 | 0.06 s | 1.09 s | 1.16 s | 12 | 0.7 MB |
+
+50 000 vouchers (`even-full`), and with a fifth of them on one bank account (`skewed-full`):
+
+| Report | Period | Lines | Engine | Typst | Whole request | Pages | File |
+|---|---|---|---|---|---|---|---|
+| Trial balance | year | | 0.05 s | 3.07 s | 3.12 s | 23 | 1.4 MB |
+| General ledger | year | 31 262 | | | 0.23 s | | `report.too-large` |
+| General ledger | quarter | 8 784 | 0.54 s | 18.45 s | 19.01 s | 303 | 18.6 MB |
+| General ledger | month | 3 688 | 0.50 s | 8.50 s | 9.00 s | 176 | 11.0 MB |
+| Journal | year | 39 931 | | | 0.20 s | | `report.too-large` |
+| Journal | quarter | 9 980 | 0.35 s | 12.00 s | 12.35 s | 172 | 10.4 MB |
+| Ledger of the bank account (skewed) | year | 5 021 | 0.22 s | 9.55 s | 9.78 s | 110 | 6.7 MB |
+| Ledger of the bank account (skewed) | month | 399 | 0.07 s | 0.89 s | 0.96 s | 9 | 0.5 MB |
+
+- **The engine is not what takes the time:** under a second for every report, also of 50 000 vouchers; the
+  rest is Typst. A refusal for too many lines comes in a quarter of a second, before any line is made.
+- **A line of a journal or a ledger of one account takes Typst 1.2 to 1.9 ms; a line of the general
+  ledger 2.1 ms**, since each of its about 1 300 accounts has a heading and a table of its own. At the limit
+  of 10 000 lines that is about 21 seconds and 21 MB for a general ledger, and 12 seconds and 10 MB for a
+  journal: under the time limit of 60 seconds and the gateway's 64 MB. The statements and the trial balance
+  of a chart this size take 1 to 3 seconds.
+- **Memory:** the book host grows by about 30 MB while a PDF is made (the report as JSON) and gives it back:
+  157 MB at the most for 10 000 vouchers (122 before), 566 MB for 50 000 (533 before). What Typst uses is its
+  own process, and is in section 13.1.
+- The same request varies by up to a third from one run to the next (the server is shared). A year of
+  50 000 vouchers is too large as one PDF of the journal or the general ledger: a quarter of it is not.
