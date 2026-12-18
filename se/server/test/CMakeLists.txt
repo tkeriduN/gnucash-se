@@ -16,6 +16,16 @@ if (WITH_SQL)
     GCSE_OPENAPI_FILE="${CMAKE_SOURCE_DIR}/se/api/openapi.yaml")
 endif()
 
+# Making a PDF: Typst is run on the templates. The tests that need Typst
+# are skipped where it is not installed, unless GCSE_REQUIRE_PDF is set.
+set (test_gcse_pdf_INCLUDES ${CMAKE_SOURCE_DIR}/se/server ${CMAKE_SOURCE_DIR}/se/common)
+set (test_gcse_pdf_LIBS gcse-http gcse-common gcse-json gtest)
+gnc_add_test (test-gcse-pdf test-gcse-pdf.cpp
+  test_gcse_pdf_INCLUDES test_gcse_pdf_LIBS)
+target_compile_definitions (test-gcse-pdf PRIVATE
+  GCSE_PDF_TEMPLATES="${CMAKE_SOURCE_DIR}/se/data/pdf"
+  BOOST_JSON_NO_LIB)
+
 # The server as a process: started, called over its sockets and stopped.
 # Only Python's standard library.
 find_package (Python3 COMPONENTS Interpreter)

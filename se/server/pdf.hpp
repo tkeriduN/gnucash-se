@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+/** @file pdf.hpp
+ *  @brief Making a PDF: Typst is run as a process of its own, on a
+ *  template of the server and the data of one report. Nothing here knows
+ *  of the engine or of HTTP. Design: docs/design/15-pdf-and-mail.md,
+ *  sections 3 and 4.
+ */
+
+#ifndef GCSE_PDF_HPP
+#define GCSE_PDF_HPP
+
+#include <chrono>
+#include <cstdint>
+#include <expected>
+#include <memory>
+#include <string>
+
+namespace gcse::pdf
+{
+
+/** The Typst that was found. */
+struct Program
+{
+    std::string path;
+    std::string version; ///< E.g. "0.15.1".
+};
+
+/** The oldest Typst that the templates are written for. */
+inline constexpr const char* oldest_version = "0.15.0";
+
+/** Find Typst and ask it which version it is: @a wanted, a path or a
+ *  name to look for in PATH; "typst" if it is empty. An error text if it
+ *  is not there, cannot be run or is older than the templates need. */
+std::expected<Program, std::string> find_program (const std::string& wanted);
+
+/** True if version @a have is @a least or later; both are numbers with
+ *  dots between. */
+bool version_at_least (const std::string& have, const std::string& least);
+
+struct Settings
+{
+    std::string program;   ///< The path of Typst, as find_program() gave it.
+    std::string templates; ///< The directory with the templates.
+    std::string fonts;     ///< The directory with the fonts.
+    /** A directory that the renderer makes, for itself alone, and
+     *  removes when it ends. The directory above it has to be there. */
+    std::string work;
+    /** How long one PDF may take. */
+    std::chrono::milliseconds longest {60'000};
+    /** The address space of Typst, in bytes. */
+    std::uint64_t memory = std::uint64_t {4} << 30;
+    /** The largest PDF, in bytes. */
+    std::uint64_t largest = std::uint64_t {256} << 20;
+};
+
+/** One PDF to make. */
+struct Job
+{
+    /** The template, by its name without ".typ": letters and hyphens. */
+    std::string report;
+    /** What the template reads: one JSON value, as text. */
+    std::string data;
+    /** The time that the PDF says it was made, in seconds since 1970. */
+    std::int64_t made = 0;
+};
+
+enum class Trouble
+{
+    TooLong, ///< Typst was stopped at the time limit.
+    Failed,  ///< Typst could not be run, or did not make the PDF.
+};
+
+struct Failure
+{
+    Trouble trouble;
+    /** For the log of the server; never for the one who asked, since
+     *  what Typst says can quote the data. */
+    std::string detail;
+};
+
+/** Makes PDFs. render() may be called from several threads at once. */
+class Renderer
+{
+public:
+    /** Make the working directory and copy the templates to it. An error
+     *  text if that cannot be done. */
+    static std::expected<std::unique_ptr<Renderer>, std::string> make (
+        Settings settings);
+    ~Renderer ();
+    Renderer (const Renderer&) = delete;
+    Renderer& operator= (const Renderer&) = delete;
+
+    /** The PDF, as its bytes. Blocks for as long as Typst takes. */
+    std::expected<std::string, Failure> render (const Job& job) const;
+
+    /** True if there is a template of that name. */
+    bool has_template (const std::string& report) const;
+
+private:
+    struct Impl;
+    explicit Renderer (std::unique_ptr<Impl> impl);
+    std::unique_ptr<Impl> m_impl;
+};
+
+} // namespace gcse::pdf
+
+#endif /* GCSE_PDF_HPP */

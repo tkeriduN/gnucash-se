@@ -4,18 +4,27 @@
 # The data files of GnuCash SE: which charts of accounts a company can start
 # from, the layouts of the balance report and the result report, and the boxes
 # of the VAT return for the accounts of a chart. They are read by the book host
-# when it starts, from share/gnucash/se.
-# Design: docs/design/10-reports-and-closing.md and docs/design/13-vat.md.
+# when it starts, from share/gnucash/se. In pdf/ are the templates that Typst
+# sets the reports with, and the typeface of the PDFs.
+# Design: docs/design/10-reports-and-closing.md, docs/design/13-vat.md and
+# docs/design/15-pdf-and-mail.md.
 
 set (se_DATA charts.json)
 set (se_LAYOUTS report-layouts/bas-2026.json report-layouts/by-type.json)
 set (se_VAT vat/bas-2026.json)
+set (se_PDF pdf/base.typ pdf/format.typ pdf/statement.typ pdf/texts.json)
+# Inter 4.1, as its makers publish it (github.com/rsms/inter), under the SIL
+# Open Font License, which is beside it.
+set (se_PDF_FONTS pdf/fonts/InterVariable.ttf pdf/fonts/OFL.txt)
 
 install (FILES ${se_DATA} DESTINATION ${CMAKE_INSTALL_DATADIR}/gnucash/se)
 install (FILES ${se_LAYOUTS}
   DESTINATION ${CMAKE_INSTALL_DATADIR}/gnucash/se/report-layouts)
 install (FILES ${se_VAT} DESTINATION ${CMAKE_INSTALL_DATADIR}/gnucash/se/vat)
-foreach (data_file ${se_DATA} ${se_LAYOUTS} ${se_VAT})
+install (FILES ${se_PDF} DESTINATION ${CMAKE_INSTALL_DATADIR}/gnucash/se/pdf)
+install (FILES ${se_PDF_FONTS}
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/gnucash/se/pdf/fonts)
+foreach (data_file ${se_DATA} ${se_LAYOUTS} ${se_VAT} ${se_PDF} ${se_PDF_FONTS})
   configure_file (${data_file} ${DATADIR_BUILD}/gnucash/se/${data_file} COPYONLY)
 endforeach()
 
