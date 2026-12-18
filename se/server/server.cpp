@@ -19,6 +19,7 @@
 #include <boost/asio/thread_pool.hpp>
 #include <boost/json.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <map>
@@ -53,7 +54,11 @@ one_decimal (double value)
 
 struct Server::Impl
 {
-    explicit Impl (Limits l) : limits {l}, listener {net, l} {}
+    explicit Impl (Limits l)
+        : limits {l}, pdfs {static_cast<size_t> (std::max (1, l.pdf_jobs))},
+          listener {net, l}
+    {
+    }
 
     Limits limits;
     asio::io_context net {1};
@@ -63,6 +68,9 @@ struct Server::Impl
     std::thread thread;
     /* Reading and writing files: slow next to everything else here. */
     asio::thread_pool files {2};
+    /* Making PDFs: each takes seconds and much memory, so there are few
+     * at a time, and they do not keep the files waiting. */
+    asio::thread_pool pdfs;
     App* app = nullptr;
     gcse::Company* company = nullptr;
 
@@ -75,6 +83,9 @@ struct Server::Impl
     std::map<std::shared_ptr<Exchange>, std::string> listeners;
 
     std::atomic<int> queued {0};
+    /* Requests for a PDF that are under way, from the queue of the engine
+     * until the answer is given. */
+    std::atomic<int> pdf_requests {0};
     std::atomic<int> exit_code {0};
 
     void handle (std::shared_ptr<Exchange> exchange);
@@ -169,11 +180,25 @@ Server::Impl::work (std::shared_ptr<Exchange> exchange, Prepared prepared,
         finish_response (response, note.request_id);
         return exchange->respond (std::move (response), std::move (note));
     }
+    /* A PDF that there is no room for is refused before the engine has put
+     * its report together. */
+    bool heavy {prepared.heavy};
+    if (heavy && pdf_requests >= limits.pdf_jobs + limits.pdf_waiting)
+    {
+        auto response {problem (503, "server.busy",
+                                "Too many reports are being made right now.", "",
+                                note.request_id)};
+        finish_response (response, note.request_id);
+        return exchange->respond (std::move (response), std::move (note));
+    }
+    if (heavy)
+        ++pdf_requests;
     ++queued;
     asio::post (
         engine,
-        [this, exchange = std::move (exchange), prepared = std::move (prepared),
-         note = std::move (note), queued_at = Clock::now ()] () mutable
+        [this, heavy, exchange = std::move (exchange),
+         prepared = std::move (prepared), note = std::move (note),
+         queued_at = Clock::now ()] () mutable
         {
             --queued;
             auto begun {Clock::now ()};
@@ -186,16 +211,40 @@ Server::Impl::work (std::shared_ptr<Exchange> exchange, Prepared prepared,
                                      ", engine;dur=" + one_decimal (note.engine));
             bool broken {app->broken ()};
             if (response.later)
-                /* A file is to be read: the engine does not wait for it. */
-                asio::post (files, [this, exchange, response = std::move (response),
-                                    note] () mutable
-                            {
-                                app->do_later (response, note.request_id);
-                                exchange->respond (std::move (response),
-                                                   std::move (note));
-                            });
+            {
+                /* A file is to be read, or a PDF made: the engine does not
+                 * wait for it. */
+                bool made_slowly {response.heavy};
+                auto rest {[this, heavy, exchange, response = std::move (response),
+                            note] () mutable
+                           {
+                               auto begun {Clock::now ()};
+                               bool slow {response.heavy};
+                               app->do_later (response, note.request_id);
+                               if (slow)
+                               {
+                                   note.pdf = milliseconds (Clock::now () - begun);
+                                   for (auto& [name, value] : response.headers)
+                                       if (name == "Server-Timing")
+                                           value += ", pdf;dur=" +
+                                               one_decimal (note.pdf);
+                               }
+                               exchange->respond (std::move (response),
+                                                  std::move (note));
+                               if (heavy)
+                                   --pdf_requests;
+                           }};
+                if (made_slowly)
+                    asio::post (pdfs, std::move (rest));
+                else
+                    asio::post (files, std::move (rest));
+            }
             else
+            {
                 exchange->respond (std::move (response), std::move (note));
+                if (heavy)
+                    --pdf_requests;
+            }
             if (broken)
             {
                 /* What is in memory is no longer what is stored: whoever
@@ -327,6 +376,7 @@ Server::Server (Limits limits) : m_impl {std::make_unique<Impl> (limits)} {}
 Server::~Server ()
 {
     m_impl->files.join ();
+    m_impl->pdfs.join ();
     m_impl->net.stop ();
     if (m_impl->thread.joinable ())
         m_impl->thread.join ();
@@ -375,6 +425,7 @@ Server::run (gcse::Company& company)
     /* The engine has nothing left to do and nothing more can come. */
     impl.app->journal ().on_append (nullptr);
     impl.files.join ();
+    impl.pdfs.join ();
     impl.net.stop ();
     if (impl.thread.joinable ())
         impl.thread.join ();

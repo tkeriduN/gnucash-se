@@ -578,7 +578,43 @@ def books(host, client):
     post("/vouchers", voucher("2026-03-01", "5.00"), expect=422, headers={"Idempotency-Key": "voucher-0001"})
 
     vat(client, accounts)
+    pdfs(client, accounts)
     sie(client)
+
+
+def pdfs(client, accounts):
+    """Every report as a PDF, where the server has Typst to make them with;
+    and that it says so, where it has not."""
+    get = client.get
+    made = get("/api/v1/server", login=False).json["pdf"]
+    if not made and os.environ.get("GCSE_REQUIRE_PDF"):
+        raise AssertionError("the server makes no PDFs, and here it has to (GCSE_REQUIRE_PDF)")
+    year = "from=2025-01-01&to=2025-12-31"
+    how = "format=pdf&language=en&download=true"
+    for target, name in (
+        (f"/reports/balance?{year}&accounts=false&{how}", "Balance report"),
+        (f"/reports/result?{year}&accounts=false&{how}", "Result report"),
+        (f"/reports/trial-balance?{year}&{how}", "Trial balance"),
+        (f"/reports/ledger?account={accounts['1930']}&{year}&{how}", "General ledger 1930"),
+        (f"/reports/general-ledger?{year}&{how}", "General ledger"),
+        (f"/vouchers?sort=entered&{how}", "Journal"),
+        (f"/vat/periods/202601?accounts=false&{how}", "VAT report"),
+    ):
+        answer = get(target, expect=200 if made else 501)
+        if not made:
+            assert answer.json["code"] == "pdf.unavailable", answer
+            continue
+        assert answer.headers["content-type"] == "application/pdf", answer
+        named = answer.headers["content-disposition"]
+        assert named.startswith("attachment; filename*=UTF-8''" + name.replace(" ", "%20") + "%20"), named
+        assert answer.headers["cache-control"] == "private, no-store", answer.headers
+        assert answer.body.startswith(b"%PDF-"), answer.body[:20]
+    # A PDF is the whole report, and what says how it is to be goes with it
+    # alone; that is so whether the server makes any or not.
+    get(f"/reports/general-ledger?{year}&format=pdf&limit=3", expect=400)
+    get(f"/reports/trial-balance?{year}&format=docx", expect=400)
+    get(f"/reports/trial-balance?{year}&language=en", expect=400)
+    get(f"/reports/balance?{year}&accounts=false&download=true", expect=400)
 
 
 def vat(client, accounts):

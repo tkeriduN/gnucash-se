@@ -60,6 +60,9 @@ struct Response
      *  the rest. Whoever handles the request calls it once, on a thread
      *  for such things. */
     std::function<void (Response&)> later;
+    /** What @a later does takes seconds and much memory (a PDF is made):
+     *  it is for a thread of its own kind, with few at a time. */
+    bool heavy = false;
 };
 
 /** Whether the request is to bring a file, whose body may be larger than

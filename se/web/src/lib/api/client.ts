@@ -63,7 +63,13 @@ const middleware: Middleware = {
 /** A client for the API. The arguments are for tests; the usual client asks
  *  the server that the page came from, with the browser's own fetch. */
 export function createApi(fetch?: typeof globalThis.fetch, baseUrl = '/api/v1') {
-	const client = createClient<paths>({ baseUrl, credentials: 'same-origin', fetch });
+	// Typed for the JSON answers alone: a report that can also come as a PDF
+	// is fetched as a file by its address, not through the client.
+	const client = createClient<paths, 'application/json' | 'application/problem+json'>({
+		baseUrl,
+		credentials: 'same-origin',
+		fetch
+	});
 	client.use(middleware);
 	return client;
 }

@@ -75,6 +75,8 @@ struct Note
      *  than zero where there was none. */
     double queue = -1;
     double engine = -1;
+    /** Time it took to make a PDF, likewise. */
+    double pdf = -1;
 };
 
 /** What came of asking for a body that was left unread. */

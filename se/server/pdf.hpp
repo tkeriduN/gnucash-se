@@ -53,8 +53,9 @@ struct Settings
     std::chrono::milliseconds longest {60'000};
     /** The address space of Typst, in bytes. */
     std::uint64_t memory = std::uint64_t {4} << 30;
-    /** The largest PDF, in bytes. */
-    std::uint64_t largest = std::uint64_t {256} << 20;
+    /** The largest PDF, in bytes: under what the gateway passes on from
+     *  a book host (64 MiB). */
+    std::uint64_t largest = std::uint64_t {60} << 20;
     /** The most lines of one report: entries of a ledger, vouchers and
      *  their lines. A line takes Typst about 1.3 ms and 95 kB of memory
      *  at the most, and a little over 1 kB of the file (design 15,

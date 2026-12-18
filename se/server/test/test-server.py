@@ -14,12 +14,16 @@ how it ends.
 import hashlib
 import json
 import os
+import shutil
 import signal
 import socket
 import stat
+import subprocess
 import sys
 import threading
+import time
 import unittest
+import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bookhost import LANGUAGE, BookHost  # noqa: E402
@@ -640,6 +644,278 @@ class TheEvents(Served):
                 break
 
 
+TYPST = shutil.which("typst")
+PDFTOTEXT = shutil.which("pdftotext")
+
+
+def text_of(pdf):
+    """The text of a PDF as it is laid out, with ordinary spaces."""
+    read = subprocess.run([PDFTOTEXT, "-layout", "-enc", "UTF-8", "-", "-"], input=pdf, capture_output=True,
+                          timeout=60, check=True)
+    return " ".join(read.stdout.decode().replace("\u00a0", " ").split())
+
+
+def file_name(answer):
+    """The name that an answer gives its file, and whether it is to be shown."""
+    how, _, name = answer.headers["content-disposition"].partition("; filename*=UTF-8''")
+    return how, urllib.parse.unquote(name)
+
+
+class ThePdfs(unittest.TestCase):
+    """The reports as PDF: Typst as a program of its own beside the book host."""
+
+    def setUp(self):
+        self.host = BookHost(BINARY)
+        self.addCleanup(self.host.close)
+        self.host.create()
+        self.work = self.host.connection_file + ".pdf-work"
+
+    def a_typst(self, body):
+        """A program that says it is Typst, and then does what @a body says."""
+        path = os.path.join(self.host.directory, "typst")
+        with open(path, "w", encoding="utf-8") as file:
+            file.write("#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'typst 0.15.1 (test)'; exit 0; fi\n"
+                       + body + "\n")
+        os.chmod(path, 0o755)
+        return path
+
+    def the_books(self):
+        """A month of rent and a sale with VAT, posted; and a month that is not."""
+        host = self.host
+        accounts = add_accounts(host)
+        for number, name, kind, more in (
+            ("2611", "Utgående moms 25 %", "liability", {"vat_box": "10"}),
+            ("2650", "Redovisningskonto för moms", "liability", {}),
+            ("3002", "Försäljning varor", "income", {"vat_box": "05"}),
+        ):
+            made = host.post("/accounts", {"number": number, "name": name, "type": kind, **more})
+            self.assertEqual(made.status, 201, made)
+            accounts[number] = made.json["id"]
+        company = host.get("")
+        chosen = host.request("PATCH", "", body={"vat_period": "month", "vat_start": "2026-01-01",
+                                                 "vat_above_40_million": True,
+                                                 "vat_settlement_account": accounts["2650"]},
+                              headers={"If-Match": company.json["etag"]})
+        self.assertEqual(chosen.status, 200, chosen)
+        self.assertEqual(host.post("/vouchers", voucher(accounts, "2026-01-15", "12000.00")).status, 201)
+        sale = {"date": "2026-01-20", "text": "Försäljning & <frakt>",
+                "lines": [{"account": accounts["1930"], "amount": "1250.00"},
+                          {"account": accounts["3002"], "amount": "-1000.00"},
+                          {"account": accounts["2611"], "amount": "-250.00"}]}
+        self.assertEqual(host.post("/vouchers", sale).status, 201)
+        plan = host.get("/lock/plan?date=2026-01-31")
+        locked = host.post("/lock", {"date": "2026-01-31", "plan_etag": plan.json["etag"]})
+        self.assertEqual(locked.status, 200, locked)
+        self.assertEqual(host.post("/vouchers", voucher(accounts, "2026-02-15", "12000.00")).status, 201)
+        return accounts
+
+    def test_every_report_in_both_languages(self):
+        if not (TYPST and PDFTOTEXT):
+            if os.environ.get("GCSE_REQUIRE_PDF"):
+                self.fail("Typst and pdftotext are required here (GCSE_REQUIRE_PDF)")
+            self.skipTest("no Typst or no pdftotext")
+        host = self.host
+        host.start()
+        self.assertTrue(host.get("/api/v1/server").json["pdf"])
+        accounts = self.the_books()
+        before = sorted(os.listdir(self.work))
+        self.assertIn("statement.typ", before)
+        self.assertEqual(os.stat(self.work).st_mode & 0o777, 0o700)
+
+        year = "from=2026-01-01&to=2026-12-31"
+        period = "2026-01-01_2026-12-31"
+        # The address, the name of the file in each language, and what is to
+        # be read in it in each language.
+        reports = (
+            (f"/reports/balance?{year}", f"Balansrapport Testbolaget AB {period}",
+             f"Balance report Testbolaget AB {period}",
+             ("Balansrapport", "Utgående balans", "1930 Företagskonto", "−22 750,00"),
+             ("Balance report", "Closing balance", "1930 Företagskonto", "−22,750.00")),
+            (f"/reports/result?{year}", f"Resultatrapport Testbolaget AB {period}",
+             f"Result report Testbolaget AB {period}",
+             ("Resultatrapport", "Ackumulerat", "5010 Lokalhyra", "24 000,00"),
+             ("Result report", "Year to date", "5010 Lokalhyra", "24,000.00")),
+            (f"/reports/trial-balance?{year}", f"Saldobalans Testbolaget AB {period}",
+             f"Trial balance Testbolaget AB {period}",
+             ("Saldobalans", "Ingående saldo", "Lokalhyra", "24 000,00", "25 250,00"),
+             ("Trial balance", "Opening balance", "Lokalhyra", "24,000.00", "25,250.00")),
+            (f"/reports/ledger?account={accounts['1930']}&{year}", f"Huvudbok 1930 Testbolaget AB {period}",
+             f"General ledger 1930 Testbolaget AB {period}",
+             ("Huvudbok", "1930 Företagskonto", "Motkonto", "Försäljning & <frakt>", "1 250,00", "Preliminär"),
+             ("General ledger", "1930 Företagskonto", "Against", "Försäljning & <frakt>", "1,250.00", "Not posted")),
+            (f"/reports/general-ledger?{year}", f"Huvudbok Testbolaget AB {period}",
+             f"General ledger Testbolaget AB {period}",
+             ("Huvudbok", "1930 Företagskonto", "5010 Lokalhyra", "2611 Utgående moms 25 %", "Periodens omslutning"),
+             ("General ledger", "1930 Företagskonto", "5010 Lokalhyra", "Debits and credits of the period")),
+            (f"/vouchers?sort=entered&{year}", f"Grundbok Testbolaget AB {period}",
+             f"Journal Testbolaget AB {period}",
+             ("Grundbok", "A 1", "A 2", "Registrerad", "Försäljning & <frakt>", "3 verifikationer"),
+             ("Journal", "A 1", "A 2", "Entered", "Försäljning & <frakt>", "3 vouchers")),
+            (f"/vouchers?series=A&posted=true&text=frakt&{year}", f"Verifikationslista Testbolaget AB {period}",
+             f"Vouchers Testbolaget AB {period}",
+             ("Verifikationslista", "Urval: serie A, text “frakt”", "1 verifikation ·", "1 250,00"),
+             ("Vouchers", "Selection: series A, text “frakt”", "1 voucher ·", "1,250.00")),
+            ("/vat/periods/202601?posted=true", "Momsrapport Testbolaget AB 2026-01-01_2026-01-31",
+             "VAT report Testbolaget AB 2026-01-01_2026-01-31",
+             ("Momsrapport", "Utgående moms på försäljning eller uttag", "Moms att betala", "250"),
+             ("VAT report", "Output VAT on sales or withdrawals", "VAT to pay", "250")),
+        )
+        for target, swedish, english, in_swedish, in_english in reports:
+            for language, name, expected in (("sv", swedish, in_swedish), ("en", english, in_english)):
+                with self.subTest(target=target, language=language):
+                    answer = host.get(f"{target}&format=pdf&language={language}")
+                    self.assertEqual(answer.status, 200, answer.body[:300])
+                    self.assertEqual(answer.headers["content-type"], "application/pdf")
+                    self.assertEqual(file_name(answer), ("inline", name + ".pdf"))
+                    self.assertEqual(answer.headers["cache-control"], "private, no-store")
+                    self.assertEqual(answer.headers["x-content-type-options"], "nosniff")
+                    self.assertIn("default-src 'none'", answer.headers["content-security-policy"])
+                    self.assertIn("pdf;dur=", answer.headers["server-timing"])
+                    self.assertEqual(int(answer.headers["content-length"]), len(answer.body))
+                    self.assertTrue(answer.body.startswith(b"%PDF-1.7"), answer.body[:20])
+                    # For the archive, and for those who do not see it.
+                    self.assertIn(b"<pdfaid:part>2</pdfaid:part>", answer.body)
+                    self.assertIn(b"<pdfuaid:part>1</pdfuaid:part>", answer.body)
+                    text = text_of(answer.body)
+                    for part in ("Testbolaget AB", "556000-0000", *expected):
+                        self.assertIn(part, text)
+        # The language of the company when none is asked for; saved when
+        # that is asked for.
+        own = host.get(f"/reports/trial-balance?{year}&format=pdf&download=true")
+        self.assertEqual(file_name(own), (
+            "attachment", ("Saldobalans" if LANGUAGE == "sv" else "Trial balance") + f" Testbolaget AB {period}.pdf"))
+        # Only the headings.
+        short = text_of(host.get(f"/reports/balance?{year}&format=pdf&language=sv&accounts=false").body)
+        self.assertNotIn("Företagskonto", short)
+        self.assertIn("Balansrapport", short)
+        # With HEAD it is made and its length told.
+        head = host.request("HEAD", f"/reports/trial-balance?{year}&format=pdf")
+        self.assertEqual((head.status, head.body), (200, b""))
+        self.assertGreater(int(head.headers["content-length"]), 1000)
+        # What a report was made of is gone when it has been made.
+        self.assertEqual(sorted(os.listdir(self.work)), before)
+        self.assertEqual(host.stop(), 0)
+        self.assertFalse(os.path.exists(self.work))
+        log = host.read_log()
+        self.assertIn('"pdf_us"', log)
+        self.assertIn('"event":"pdf"', log.replace(" ", ""))
+        self.assertNotIn("frakt", log)
+
+    def test_a_report_with_too_many_lines(self):
+        host = self.host
+        marker = os.path.join(host.directory, "ran")
+        host.start("--typst", self.a_typst(f"touch {marker}; exit 1"), "--pdf-lines", "8")
+        self.the_books()
+        # Three vouchers with seven lines between them are ten lines.
+        for target in ("/vouchers?sort=entered&format=pdf",
+                       "/reports/general-ledger?from=2026-01-01&to=2026-12-31&format=pdf"):
+            refused = host.get(target)
+            self.assertEqual((refused.status, refused.json["code"]), (422, "report.too-large"), target)
+        # It was refused before anything was made of it.
+        self.assertFalse(os.path.exists(marker))
+        self.assertEqual(host.get("/vouchers?sort=entered").status, 200)
+        self.assertEqual(host.get("/vouchers?sort=entered&to=2026-01-31&format=pdf").json["code"], "pdf.failed")
+        self.assertTrue(os.path.exists(marker))
+
+    def test_a_typst_that_hangs_keeps_nothing_else_waiting(self):
+        host = self.host
+        host.start("--typst", self.a_typst("sleep 60"), "--pdf-timeout", "1500")
+        accounts = self.the_books()
+        before = sorted(os.listdir(self.work))
+        target = "/reports/trial-balance?from=2026-01-01&to=2026-12-31&format=pdf"
+        answers = []
+
+        def ask():
+            answer = host.get(target, connection=host.connection(60))
+            answers.append((answer.status, answer.json["code"], answer.headers.get("retry-after")))
+
+        # One is made at a time and four wait: the rest are told at once
+        # that there are too many.
+        askers = [threading.Thread(target=ask) for _ in range(8)]
+        started = time.monotonic()
+        for asker in askers:
+            asker.start()
+        deadline = time.monotonic() + 5
+        while len(answers) < 3 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(sorted(answers), [(503, "server.busy", "1")] * 3)
+        self.assertLess(time.monotonic() - started, 1.4)
+        # The books are answered about and written in meanwhile.
+        began = time.monotonic()
+        self.assertEqual(host.get("/reports/trial-balance?from=2026-01-01&to=2026-12-31").status, 200)
+        self.assertEqual(host.post("/vouchers", voucher(accounts, "2026-03-01", "1.00")).status, 201)
+        self.assertLess(time.monotonic() - began, 1.0)
+        for asker in askers:
+            asker.join(60)
+        self.assertEqual(sorted(code for _, code, _ in answers), ["pdf.too-slow"] * 5 + ["server.busy"] * 3)
+        self.assertEqual({status for status, _, _ in answers}, {503})
+        # Each was stopped at its time, one after the other.
+        self.assertGreater(time.monotonic() - started, 5 * 1.5)
+        self.assertLess(time.monotonic() - started, 5 * 1.5 + 10)
+        self.assertEqual(sorted(os.listdir(self.work)), before)
+        # There is room again.
+        answer = host.get(target, connection=host.connection(60))
+        self.assertEqual(answer.json["code"], "pdf.too-slow")
+        self.assertEqual(host.stop(), 0)
+        self.assertIn("pdf.too-slow", host.read_log())
+
+    def test_without_typst(self):
+        host = self.host
+        host.start("--typst", os.path.join(host.directory, "not-there"))
+        self.assertFalse(host.get("/api/v1/server").json["pdf"])
+        self.assertFalse(os.path.exists(self.work))
+        self.the_books()
+        refused = host.get("/reports/trial-balance?from=2026-01-01&to=2026-12-31&format=pdf")
+        self.assertEqual((refused.status, refused.json["code"]), (501, "pdf.unavailable"))
+        self.assertEqual(host.get("/reports/trial-balance?from=2026-01-01&to=2026-12-31").status, 200)
+        self.assertEqual(host.stop(), 0)
+        self.assertIn("pdf-unavailable", host.read_log())
+
+    def test_a_typst_that_is_too_old_or_something_else(self):
+        host = self.host
+        for said in ("typst 0.13.1 (abc)", "cat 9.1", ""):
+            path = os.path.join(host.directory, "other")
+            with open(path, "w", encoding="utf-8") as file:
+                file.write(f"#!/bin/sh\necho '{said}'\n")
+            os.chmod(path, 0o755)
+            code, out, _ = host.run("catalog", "--json", "--typst", path)
+            self.assertEqual(code, 0)
+            told = json.loads(out)["pdf"]
+            self.assertFalse(told["available"], said)
+            self.assertTrue(told["detail"], said)
+        code, out, _ = host.run("catalog", "--json", "--typst", self.a_typst("exit 1"))
+        self.assertEqual(json.loads(out)["pdf"], {"available": True, "typst": "0.15.1"})
+
+    def test_a_directory_that_was_left_behind(self):
+        host = self.host
+        os.mkdir(self.work)
+        with open(os.path.join(self.work, "job-7.json"), "w", encoding="utf-8") as file:
+            file.write("{}")
+        host.start("--typst", self.a_typst("exit 1"))
+        self.assertNotIn("job-7.json", os.listdir(self.work))
+        self.assertIn("statement.typ", os.listdir(self.work))
+        # Killed, it leaves its directory; the next one starts all the same.
+        host.stop(signal.SIGKILL)
+        self.assertTrue(os.path.exists(self.work))
+        host.start("--typst", self.a_typst("exit 1"), "--break-lock")
+        self.assertTrue(host.get("/api/v1/server").json["pdf"])
+        # Where it is said to be, it is.
+        self.assertEqual(host.stop(), 0)
+        elsewhere = os.path.join(host.directory, "elsewhere")
+        host.start("--typst", self.a_typst("exit 1"), "--pdf-work", elsewhere)
+        self.assertIn("statement.typ", os.listdir(elsewhere))
+        self.assertFalse(os.path.exists(self.work))
+
+    def test_wrong_use(self):
+        host = self.host
+        for arguments in (("--pdf-jobs", "0"), ("--pdf-jobs", "17"), ("--pdf-lines", "0"),
+                          ("--pdf-lines", "1000001"), ("--pdf-timeout", "0"), ("--pdf-jobs", "two")):
+            code, out, error = host.run("serve", "--listen", "127.0.0.1:0", "--connection-file",
+                                        host.connection_file, *arguments)
+            self.assertEqual((code, out), (2, ""), arguments)
+            self.assertIn("gcse-server", error)
+
+
 class HowItStartsAndEnds(unittest.TestCase):
     def setUp(self):
         self.host = BookHost(BINARY)
@@ -921,10 +1197,18 @@ class HowItStartsAndEnds(unittest.TestCase):
         # For people, a line each.
         code, out, _ = host.run("catalog", storage=False)
         self.assertEqual(code, 0)
-        self.assertEqual(len(out.splitlines()), 5)
+        self.assertEqual(len(out.splitlines()), 6)
+        self.assertRegex(out.splitlines()[-1], r"^pdf     (Typst [0-9.]+|none: .+)$")
         # Where there are no data files there is nothing, which is no error.
         code, out, _ = host.run("catalog", "--json", "--data-dir", host.directory, storage=False)
-        self.assertEqual((code, json.loads(out)), (0, {"charts": [], "layouts": []}))
+        told = json.loads(out)
+        # Whether it finds Typst is told too, with the version or with why not.
+        self.assertEqual(set(catalog["pdf"]),
+                         {"available", "typst"} if catalog["pdf"]["available"] else {"available", "detail"})
+        # Without the templates there are no PDFs, with Typst or without.
+        pdf = told.pop("pdf")
+        self.assertEqual((pdf["available"], set(pdf)), (False, {"available", "detail"}))
+        self.assertEqual((code, told), (0, {"charts": [], "layouts": []}))
         self.assertEqual(host.run("catalog", "--no-such-option", storage=False)[0], 2)
 
     def test_which_company_the_books_are_is_told(self):

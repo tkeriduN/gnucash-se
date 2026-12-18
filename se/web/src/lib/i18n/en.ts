@@ -1458,6 +1458,9 @@ export const en: Messages = {
 		'report-layout.invalid': 'The layout of the reports cannot be used.',
 		'report-layout.missing': 'The server has no layouts of the reports.',
 		'report.too-large': 'The report is too large to be made in one piece. Choose a shorter period.',
+		'pdf.unavailable': 'The server cannot make PDFs: Typst is not installed.',
+		'pdf.failed': 'The report could not be made into a PDF.',
+		'pdf.too-slow': 'The report took too long to make. Choose a shorter period.',
 		'chart.not-empty':
 			'The company already has accounts. A chart is read into an empty chart of accounts only.',
 		'chart.template-unknown': 'There is no such chart of accounts to read.',

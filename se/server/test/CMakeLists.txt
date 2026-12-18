@@ -13,7 +13,8 @@ if (WITH_SQL)
   gnc_add_test (test-gcse-http test-gcse-http.cpp
     test_gcse_http_INCLUDES test_gcse_http_LIBS)
   target_compile_definitions (test-gcse-http PRIVATE
-    GCSE_OPENAPI_FILE="${CMAKE_SOURCE_DIR}/se/api/openapi.yaml")
+    GCSE_OPENAPI_FILE="${CMAKE_SOURCE_DIR}/se/api/openapi.yaml"
+    GCSE_PDF_TEMPLATES="${CMAKE_SOURCE_DIR}/se/data/pdf")
 endif()
 
 # Making a PDF: Typst is run on the templates. The tests that need Typst

@@ -17,6 +17,7 @@
 #include "catalog.hpp"
 #include "gcse-http.hpp"
 #include "json-io.hpp"
+#include "pdf.hpp"
 #include "server.hpp"
 
 #include <log.hpp>
@@ -30,9 +31,11 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 
@@ -66,9 +69,11 @@ const char* usage_text {
     "                     [--connection-file FILE] [--user NAME] [--role ROLE]\n"
     "                     [--trust-headers] [--break-lock] [--web-root DIRECTORY]\n"
     "                     [--documents DIRECTORY] [--max-document-size BYTES]\n"
+    "                     [--typst PROGRAM] [--pdf-jobs 1] [--pdf-lines 10000]\n"
+    "                     [--pdf-work DIRECTORY]\n"
     "                     [--language sv] [--timezone Europe/Stockholm]\n"
     "  gcse-server routes [--json]\n"
-    "  gcse-server catalog [--json] [--data-dir DIRECTORY]\n"
+    "  gcse-server catalog [--json] [--data-dir DIRECTORY] [--typst PROGRAM]\n"
     "  gcse-server info   [--documents DIRECTORY]\n"
     "                     [--language sv] [--timezone Europe/Stockholm]\n"
     "\n"
@@ -80,6 +85,13 @@ const char* usage_text {
     "template: bas-2026-ab-k2, bas-2026-ef or bas-2026. Without it the chart\n"
     "is empty. The templates are listed in charts.json in the directory of\n"
     "data files, share/gnucash/se (--data-dir says otherwise).\n"
+    "\n"
+    "The reports are made into PDFs by Typst (typst.app), 0.15 or later: the\n"
+    "program that --typst names, or else typst in PATH. Without it everything\n"
+    "but the PDFs works. --pdf-jobs is how many are made at the same time,\n"
+    "--pdf-lines the most lines of one report, and --pdf-work a directory that\n"
+    "the book host makes for the files it gives Typst (otherwise one beside\n"
+    "the connection file or the socket).\n"
     "\n"
     "With --web-root the web client in that directory is served, and a browser\n"
     "gets a session for a one-time code: \"gcse open\" gives one.\n"
@@ -150,14 +162,27 @@ add_storage_options (po::options_description& options)
         ("data-dir", po::value<std::string> (), "");
 }
 
-/* What comes with the program as data: from --data-dir, or from where the
+/* Where what comes with the program as data is: --data-dir, or where the
  * program is installed (or built). */
+std::string
+data_directory_of (const po::variables_map& given)
+{
+    return given.count ("data-dir") ? given["data-dir"].as<std::string> ()
+                                    : gcse::data_directory () + "/se";
+}
+
 std::expected<std::shared_ptr<const Catalog>, std::string>
 load_catalog (const po::variables_map& given)
 {
-    return Catalog::load (given.count ("data-dir")
-                          ? given["data-dir"].as<std::string> ()
-                          : gcse::data_directory () + "/se");
+    return Catalog::load (data_directory_of (given));
+}
+
+/* Typst, as --typst names it or as it is found in PATH. */
+std::expected<gcse::pdf::Program, std::string>
+find_typst (const po::variables_map& given)
+{
+    return gcse::pdf::find_program (
+        given.count ("typst") ? given["typst"].as<std::string> () : "");
 }
 
 /* Where the books are; an error text for the user if that is not said
@@ -269,7 +294,8 @@ int
 catalog (int argc, char** argv)
 {
     po::options_description options;
-    options.add_options () ("json", "") ("data-dir", po::value<std::string> (), "");
+    options.add_options () ("json", "") ("data-dir", po::value<std::string> (), "")
+        ("typst", po::value<std::string> (), "");
     std::string problem;
     auto given {parse (argc, argv, options, problem)};
     if (!given)
@@ -278,8 +304,23 @@ catalog (int argc, char** argv)
     if (!loaded)
         return failed ({"catalog.invalid", loaded.error (), ""});
     const auto& all {**loaded};
+    /* Whether the reports can be had as PDF: a book host that is started
+     * the same way finds the same Typst and the same templates. */
+    auto typst {find_typst (*given)};
+    auto templates {data_directory_of (*given) + "/pdf"};
+    std::string no_pdf;
+    if (!typst)
+        no_pdf = typst.error ();
+    else if (std::error_code failure;
+             !std::filesystem::is_regular_file (templates + "/base.typ", failure))
+        no_pdf = "The templates of the reports are not in " + templates + ".";
     if (given->count ("json"))
     {
+        json::object pdf {{"available", no_pdf.empty ()}};
+        if (no_pdf.empty ())
+            pdf["typst"] = typst->version;
+        else
+            pdf["detail"] = no_pdf;
         json::array charts;
         for (const auto& chart : all.charts ())
             charts.push_back (json::object {
@@ -293,7 +334,8 @@ catalog (int argc, char** argv)
                                              {"title", texts_json (layout.title)}});
         std::cout << json::serialize (json::object {
                          {"charts", std::move (charts)},
-                         {"layouts", std::move (layouts)}})
+                         {"layouts", std::move (layouts)},
+                         {"pdf", std::move (pdf)}})
                   << std::endl;
         return exit_ok;
     }
@@ -303,6 +345,10 @@ catalog (int argc, char** argv)
     for (const auto& layout : all.layouts ())
         std::printf ("layout  %-18s %s\n", layout.layout.id.c_str (),
                      in_language (layout.title, "en").c_str ());
+    if (no_pdf.empty ())
+        std::printf ("pdf     Typst %s\n", typst->version.c_str ());
+    else
+        std::printf ("pdf     none: %s\n", no_pdf.c_str ());
     return exit_ok;
 }
 
@@ -456,6 +502,12 @@ serve (int argc, char** argv)
         ("heartbeat", po::value<int> ()->default_value (25), "")
         ("documents", po::value<std::string> (), "")
         ("max-document-size", po::value<size_t> ()->default_value (25 * 1024 * 1024), "")
+        ("typst", po::value<std::string> (), "")
+        ("pdf-jobs", po::value<int> ()->default_value (1), "")
+        ("pdf-lines", po::value<size_t> ()->default_value (10'000), "")
+        ("pdf-work", po::value<std::string> (), "")
+        /* For tests: how long one PDF may take, in milliseconds. */
+        ("pdf-timeout", po::value<int> ()->default_value (60'000), "")
         ("quiet", "");
     std::string problem;
     auto given {parse (argc, argv, options, problem)};
@@ -516,6 +568,16 @@ serve (int argc, char** argv)
         return wrong_use ("--max-document-size is a number of bytes, at most a "
                           "gigabyte.");
 
+    auto pdf_jobs {(*given)["pdf-jobs"].as<int> ()};
+    if (pdf_jobs < 1 || pdf_jobs > 16)
+        return wrong_use ("--pdf-jobs is a number from 1 to 16.");
+    config.pdf_lines = (*given)["pdf-lines"].as<size_t> ();
+    if (config.pdf_lines < 1 || config.pdf_lines > 1'000'000)
+        return wrong_use ("--pdf-lines is a number from 1 to 1000000.");
+    auto pdf_timeout {(*given)["pdf-timeout"].as<int> ()};
+    if (pdf_timeout < 1 || pdf_timeout > 3'600'000)
+        return wrong_use ("--pdf-timeout is a number of milliseconds.");
+
     auto fail {[] (const gcse::Error& error) { return failed (error); }};
     auto ready {gcse::init_process ({option ("language"), option ("timezone")})};
     if (!ready)
@@ -535,6 +597,43 @@ serve (int argc, char** argv)
     Limits limits;
     limits.heartbeat = std::chrono::seconds {heartbeat};
     limits.log = !given->count ("quiet");
+    limits.pdf_jobs = pdf_jobs;
+
+    /* The PDFs: with Typst, if it is there. A book host without it does
+     * everything else, and says in its log why it makes none. */
+    std::shared_ptr<gcse::pdf::Renderer> renderer;
+    {
+        std::string why;
+        if (auto typst {find_typst (*given)}; !typst)
+            why = typst.error ();
+        else
+        {
+            gcse::pdf::Settings settings;
+            settings.program = typst->path;
+            settings.templates = data_directory_of (*given) + "/pdf";
+            settings.fonts = settings.templates + "/fonts";
+            /* Beside what this book host has for itself already, under a
+             * name that is the same each time: what a host that was killed
+             * left is taken away by the next one. */
+            settings.work = given->count ("pdf-work")
+                                ? option ("pdf-work")
+                                : (given->count ("connection-file")
+                                       ? option ("connection-file")
+                                       : where->path) + ".pdf-work";
+            settings.longest = std::chrono::milliseconds {pdf_timeout};
+            settings.lines = config.pdf_lines;
+            auto made {gcse::pdf::Renderer::make (std::move (settings))};
+            if (made)
+                renderer = std::move (*made);
+            else
+                why = made.error ();
+            if (renderer && limits.log)
+                log_line ({{"event", "pdf"}, {"typst", typst->version}});
+        }
+        if (!renderer && limits.log)
+            log_line ({{"event", "pdf-unavailable"}, {"detail", why}});
+        config.pdf = renderer;
+    }
     limits.large_body = config.max_document;
     limits.large_bodies = std::max (limits.large_bodies, config.max_document);
 

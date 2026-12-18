@@ -29,6 +29,8 @@ struct Limits : TransportLimits
 {
     int queue = 256;            ///< Requests waiting for the engine.
     std::chrono::milliseconds heartbeat {25000}; ///< On a stream of events.
+    int pdf_jobs = 1;           ///< PDFs that are made at the same time.
+    int pdf_waiting = 4;        ///< Requests for a PDF that wait for their turn.
 };
 
 class Server

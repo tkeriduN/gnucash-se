@@ -532,7 +532,10 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Vouchers, by date and then in the order they were entered */
+        /**
+         * Vouchers, by date and then in the order they were entered
+         * @description As a PDF (`format=pdf`) this is the journal when `sort=entered`, and otherwise the list of the vouchers, which says what it was narrowed to. A PDF has every voucher that is asked for, with its lines.
+         */
         get: operations["listVouchers"];
         put?: never;
         /**
@@ -1488,6 +1491,8 @@ export interface components {
             source: string;
             /** @description The most that one supporting document may be, in bytes. */
             max_document_size: number;
+            /** @description Whether the reports can be had as PDF (`format=pdf`). */
+            pdf: boolean;
             /** @description How a browser signs in here: with a one-time code (a book host that serves the web client on its own), or with a user name and a password (the gateway). Empty where a browser cannot sign in. */
             sign_in: ("code" | "password")[];
         };
@@ -2388,6 +2393,14 @@ export interface components {
         /** @description The language of the titles; Swedish if it is not said. */
         catalogLanguage: "sv" | "en";
         company: components["schemas"]["Id"];
+        /** @description `json`, which is what is answered when nothing is said, or `pdf`. A PDF is the whole report, set for print, in PDF/A-2a and PDF/UA-1. It has no pages of the answer, so `limit` and `after` do not go with it, and a report with more lines than the server sets is refused with 422 `report.too-large`: a shorter period is to be chosen. The answer has a `Content-Disposition` with a name for the file and is not to be kept by anything on the way. A server without Typst answers 501 `pdf.unavailable`, which `pdf` of `GET /server` says beforehand; 503 `pdf.too-slow` and `server.busy` are answered when the report took too long to set and when too many are waiting to be. */
+        reportFormat: "json" | "pdf";
+        /** @description With `format=pdf`: the language of the PDF. The language of the company if it is not said. */
+        reportLanguage: "sv" | "en";
+        /** @description With `format=pdf`: to be saved, and not shown. */
+        reportDownload: boolean;
+        /** @description With `format=pdf`: `false` leaves the accounts out, so that the headings of the report, or the boxes of the VAT report, stand alone with their sums. */
+        reportAccounts: boolean;
         account: components["schemas"]["Id"];
         voucher: components["schemas"]["Id"];
         document: components["schemas"]["Id"];
@@ -3392,6 +3405,12 @@ export interface operations {
                 limit?: components["parameters"]["limit"];
                 /** @description The `next` of the page before. */
                 after?: components["parameters"]["after"];
+                /** @description `json`, which is what is answered when nothing is said, or `pdf`. A PDF is the whole report, set for print, in PDF/A-2a and PDF/UA-1. It has no pages of the answer, so `limit` and `after` do not go with it, and a report with more lines than the server sets is refused with 422 `report.too-large`: a shorter period is to be chosen. The answer has a `Content-Disposition` with a name for the file and is not to be kept by anything on the way. A server without Typst answers 501 `pdf.unavailable`, which `pdf` of `GET /server` says beforehand; 503 `pdf.too-slow` and `server.busy` are answered when the report took too long to set and when too many are waiting to be. */
+                format?: components["parameters"]["reportFormat"];
+                /** @description With `format=pdf`: the language of the PDF. The language of the company if it is not said. */
+                language?: components["parameters"]["reportLanguage"];
+                /** @description With `format=pdf`: to be saved, and not shown. */
+                download?: components["parameters"]["reportDownload"];
             };
             header?: never;
             path: {
@@ -3408,6 +3427,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VoucherPage"];
+                    "application/pdf": string;
                 };
             };
             default: components["responses"]["Problem"];
@@ -4273,6 +4293,12 @@ export interface operations {
                 to: components["schemas"]["Date"];
                 /** @description `true` leaves out the vouchers that are not posted. Without it, and with `false`, everything that is entered counts. */
                 posted?: components["parameters"]["postedOnly"];
+                /** @description `json`, which is what is answered when nothing is said, or `pdf`. A PDF is the whole report, set for print, in PDF/A-2a and PDF/UA-1. It has no pages of the answer, so `limit` and `after` do not go with it, and a report with more lines than the server sets is refused with 422 `report.too-large`: a shorter period is to be chosen. The answer has a `Content-Disposition` with a name for the file and is not to be kept by anything on the way. A server without Typst answers 501 `pdf.unavailable`, which `pdf` of `GET /server` says beforehand; 503 `pdf.too-slow` and `server.busy` are answered when the report took too long to set and when too many are waiting to be. */
+                format?: components["parameters"]["reportFormat"];
+                /** @description With `format=pdf`: the language of the PDF. The language of the company if it is not said. */
+                language?: components["parameters"]["reportLanguage"];
+                /** @description With `format=pdf`: to be saved, and not shown. */
+                download?: components["parameters"]["reportDownload"];
             };
             header?: never;
             path: {
@@ -4289,6 +4315,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TrialBalance"];
+                    "application/pdf": string;
                 };
             };
             default: components["responses"]["Problem"];
@@ -4306,6 +4333,12 @@ export interface operations {
                 limit?: components["parameters"]["limit"];
                 /** @description The `next` of the page before. */
                 after?: components["parameters"]["after"];
+                /** @description `json`, which is what is answered when nothing is said, or `pdf`. A PDF is the whole report, set for print, in PDF/A-2a and PDF/UA-1. It has no pages of the answer, so `limit` and `after` do not go with it, and a report with more lines than the server sets is refused with 422 `report.too-large`: a shorter period is to be chosen. The answer has a `Content-Disposition` with a name for the file and is not to be kept by anything on the way. A server without Typst answers 501 `pdf.unavailable`, which `pdf` of `GET /server` says beforehand; 503 `pdf.too-slow` and `server.busy` are answered when the report took too long to set and when too many are waiting to be. */
+                format?: components["parameters"]["reportFormat"];
+                /** @description With `format=pdf`: the language of the PDF. The language of the company if it is not said. */
+                language?: components["parameters"]["reportLanguage"];
+                /** @description With `format=pdf`: to be saved, and not shown. */
+                download?: components["parameters"]["reportDownload"];
             };
             header?: never;
             path: {
@@ -4322,6 +4355,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Ledger"];
+                    "application/pdf": string;
                 };
             };
             default: components["responses"]["Problem"];
@@ -4338,6 +4372,12 @@ export interface operations {
                 limit?: components["parameters"]["limit"];
                 /** @description The `next` of the page before. */
                 after?: components["parameters"]["after"];
+                /** @description `json`, which is what is answered when nothing is said, or `pdf`. A PDF is the whole report, set for print, in PDF/A-2a and PDF/UA-1. It has no pages of the answer, so `limit` and `after` do not go with it, and a report with more lines than the server sets is refused with 422 `report.too-large`: a shorter period is to be chosen. The answer has a `Content-Disposition` with a name for the file and is not to be kept by anything on the way. A server without Typst answers 501 `pdf.unavailable`, which `pdf` of `GET /server` says beforehand; 503 `pdf.too-slow` and `server.busy` are answered when the report took too long to set and when too many are waiting to be. */
+                format?: components["parameters"]["reportFormat"];
+                /** @description With `format=pdf`: the language of the PDF. The language of the company if it is not said. */
+                language?: components["parameters"]["reportLanguage"];
+                /** @description With `format=pdf`: to be saved, and not shown. */
+                download?: components["parameters"]["reportDownload"];
             };
             header?: never;
             path: {
@@ -4354,6 +4394,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GeneralLedger"];
+                    "application/pdf": string;
                 };
             };
             default: components["responses"]["Problem"];
@@ -4370,6 +4411,14 @@ export interface operations {
                 compare?: components["parameters"]["compare"];
                 /** @description The `id` of a layout of the reports; the company's own if absent. */
                 layout?: components["parameters"]["layout"];
+                /** @description `json`, which is what is answered when nothing is said, or `pdf`. A PDF is the whole report, set for print, in PDF/A-2a and PDF/UA-1. It has no pages of the answer, so `limit` and `after` do not go with it, and a report with more lines than the server sets is refused with 422 `report.too-large`: a shorter period is to be chosen. The answer has a `Content-Disposition` with a name for the file and is not to be kept by anything on the way. A server without Typst answers 501 `pdf.unavailable`, which `pdf` of `GET /server` says beforehand; 503 `pdf.too-slow` and `server.busy` are answered when the report took too long to set and when too many are waiting to be. */
+                format?: components["parameters"]["reportFormat"];
+                /** @description With `format=pdf`: the language of the PDF. The language of the company if it is not said. */
+                language?: components["parameters"]["reportLanguage"];
+                /** @description With `format=pdf`: to be saved, and not shown. */
+                download?: components["parameters"]["reportDownload"];
+                /** @description With `format=pdf`: `false` leaves the accounts out, so that the headings of the report, or the boxes of the VAT report, stand alone with their sums. */
+                accounts?: components["parameters"]["reportAccounts"];
             };
             header?: never;
             path: {
@@ -4386,6 +4435,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Report"];
+                    "application/pdf": string;
                 };
             };
             default: components["responses"]["Problem"];
@@ -4402,6 +4452,14 @@ export interface operations {
                 compare?: components["parameters"]["compare"];
                 /** @description The `id` of a layout of the reports; the company's own if absent. */
                 layout?: components["parameters"]["layout"];
+                /** @description `json`, which is what is answered when nothing is said, or `pdf`. A PDF is the whole report, set for print, in PDF/A-2a and PDF/UA-1. It has no pages of the answer, so `limit` and `after` do not go with it, and a report with more lines than the server sets is refused with 422 `report.too-large`: a shorter period is to be chosen. The answer has a `Content-Disposition` with a name for the file and is not to be kept by anything on the way. A server without Typst answers 501 `pdf.unavailable`, which `pdf` of `GET /server` says beforehand; 503 `pdf.too-slow` and `server.busy` are answered when the report took too long to set and when too many are waiting to be. */
+                format?: components["parameters"]["reportFormat"];
+                /** @description With `format=pdf`: the language of the PDF. The language of the company if it is not said. */
+                language?: components["parameters"]["reportLanguage"];
+                /** @description With `format=pdf`: to be saved, and not shown. */
+                download?: components["parameters"]["reportDownload"];
+                /** @description With `format=pdf`: `false` leaves the accounts out, so that the headings of the report, or the boxes of the VAT report, stand alone with their sums. */
+                accounts?: components["parameters"]["reportAccounts"];
             };
             header?: never;
             path: {
@@ -4418,6 +4476,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Report"];
+                    "application/pdf": string;
                 };
             };
             default: components["responses"]["Problem"];
@@ -4660,6 +4719,14 @@ export interface operations {
             query?: {
                 /** @description `true` leaves out the vouchers that are not posted. Without it, and with `false`, everything that is entered counts. */
                 posted?: components["parameters"]["postedOnly"];
+                /** @description `json`, which is what is answered when nothing is said, or `pdf`. A PDF is the whole report, set for print, in PDF/A-2a and PDF/UA-1. It has no pages of the answer, so `limit` and `after` do not go with it, and a report with more lines than the server sets is refused with 422 `report.too-large`: a shorter period is to be chosen. The answer has a `Content-Disposition` with a name for the file and is not to be kept by anything on the way. A server without Typst answers 501 `pdf.unavailable`, which `pdf` of `GET /server` says beforehand; 503 `pdf.too-slow` and `server.busy` are answered when the report took too long to set and when too many are waiting to be. */
+                format?: components["parameters"]["reportFormat"];
+                /** @description With `format=pdf`: the language of the PDF. The language of the company if it is not said. */
+                language?: components["parameters"]["reportLanguage"];
+                /** @description With `format=pdf`: to be saved, and not shown. */
+                download?: components["parameters"]["reportDownload"];
+                /** @description With `format=pdf`: `false` leaves the accounts out, so that the headings of the report, or the boxes of the VAT report, stand alone with their sums. */
+                accounts?: components["parameters"]["reportAccounts"];
             };
             header?: never;
             path: {
@@ -4677,6 +4744,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VatReport"];
+                    "application/pdf": string;
                 };
             };
             default: components["responses"]["Problem"];

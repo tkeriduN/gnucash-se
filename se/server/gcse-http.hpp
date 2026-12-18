@@ -33,6 +33,11 @@
 #include <utility>
 #include <vector>
 
+namespace gcse::pdf
+{
+class Renderer;
+}
+
 namespace gcse::http
 {
 
@@ -134,6 +139,11 @@ struct Config
     std::shared_ptr<const gcse::DocumentFiles> documents;
     /** The most that one file may be, in bytes. */
     size_t max_document = 25 * 1024 * 1024;
+    /** Makes the reports into PDFs. None: a report is not to be had as
+     *  one (pdf.unavailable). */
+    std::shared_ptr<const gcse::pdf::Renderer> pdf;
+    /** The most lines of a report that is made into a PDF. */
+    size_t pdf_lines = 10'000;
 };
 
 /** What a request comes to before the engine is asked: an answer, or a
@@ -154,6 +164,9 @@ public:
     bool wants_file = false;
     std::shared_ptr<gcse::StoredFile> file; ///< Where the work finds it.
     bool head = false;            ///< Answer without the body.
+    /** The answer is a PDF, which is slow to make: whoever handles the
+     *  request lets only so many of them be under way. */
+    bool heavy = false;
 };
 
 /** One route, for the comparison with the description of the API. */
