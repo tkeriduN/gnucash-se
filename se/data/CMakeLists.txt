@@ -12,7 +12,8 @@
 set (se_DATA charts.json)
 set (se_LAYOUTS report-layouts/bas-2026.json report-layouts/by-type.json)
 set (se_VAT vat/bas-2026.json)
-set (se_PDF pdf/base.typ pdf/format.typ pdf/statement.typ pdf/texts.json)
+set (se_PDF pdf/base.typ pdf/format.typ pdf/journal.typ pdf/ledger.typ
+  pdf/statement.typ pdf/texts.json pdf/trial-balance.typ pdf/vat.typ)
 # Inter 4.1, as its makers publish it (github.com/rsms/inter), under the SIL
 # Open Font License, which is beside it.
 set (se_PDF_FONTS pdf/fonts/InterVariable.ttf pdf/fonts/OFL.txt)
