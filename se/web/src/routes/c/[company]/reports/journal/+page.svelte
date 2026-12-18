@@ -21,6 +21,7 @@ and its lines.
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import { formatAmount, fromApi, zero } from '#lib/money.js';
 	import { fiscalYearOf, postedParameter, readQuery } from '#lib/reports/period.js';
+	import { pdfAddress } from '#lib/reports/pdf.js';
 	import type { PageProps } from './$types';
 
 	type Voucher = Schemas['Voucher'];
@@ -97,11 +98,22 @@ and its lines.
 <div class="mx-auto flex max-w-6xl flex-col gap-4">
 	<h1 class="text-xl font-semibold">
 		{j.title}
-		<span class="hidden text-base font-normal print:inline"> – {company.info?.name}</span>
 	</h1>
-	<p class="text-sm text-muted-foreground print:hidden">{j.intro}</p>
+	<p class="text-sm text-muted-foreground">{j.intro}</p>
 
-	<ReportControls companyId={params.company} {query} {fallback} />
+	<ReportControls
+		companyId={params.company}
+		{query}
+		{fallback}
+		output={{
+			address: pdfAddress(
+				'/vouchers',
+				{ sort: 'entered', from: query.from, to: query.to, ...postedParameter(query) },
+				i18n.language
+			),
+			title: j.title
+		}}
+	/>
 
 	{#if failure}
 		<Alert.Root variant="destructive">
@@ -110,7 +122,7 @@ and its lines.
 		</Alert.Root>
 	{/if}
 
-	<p class="text-sm text-muted-foreground print:hidden" role="status">
+	<p class="text-sm text-muted-foreground" role="status">
 		{#if !loaded}
 			{t.app.loading}
 		{:else if vouchers.length === 0}
@@ -123,7 +135,7 @@ and its lines.
 	{#if vouchers.length > 0}
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 		<div
-			class="overflow-x-auto rounded-lg border print:overflow-visible print:border-0"
+			class="overflow-x-auto rounded-lg border"
 			role="region"
 			aria-labelledby="journal-caption"
 			tabindex="0"
@@ -188,7 +200,7 @@ and its lines.
 	{/if}
 
 	{#if next}
-		<div class="flex gap-2 print:hidden">
+		<div class="flex gap-2">
 			<Button variant="outline" disabled={loading} onclick={() => load(true)}>{r.more}</Button>
 			<Button variant="ghost" disabled={loading} onclick={loadAll}>{r.all}</Button>
 		</div>

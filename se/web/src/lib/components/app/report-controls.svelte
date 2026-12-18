@@ -3,17 +3,15 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 What every report is asked with: the period, whether vouchers that are not
-posted are counted, and a button to print it. The answers are kept in the
+posted are counted, and the report as PDF, to open or to send. The answers are kept in the
 address of the page (src/lib/reports/period.ts); a view puts its own
 fields beside these through the snippet.
 -->
 <script lang="ts">
-	import PrinterIcon from '@lucide/svelte/icons/printer';
 	import type { Snippet } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
-	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { parseDateInput, today } from '#lib/dates.js';
@@ -26,6 +24,7 @@ fields beside these through the snippet.
 		type ReportQuery
 	} from '#lib/reports/period.js';
 	import NativeSelect from './native-select.svelte';
+	import ReportOutput from './report-output.svelte';
 
 	let {
 		companyId,
@@ -33,7 +32,8 @@ fields beside these through the snippet.
 		fallback,
 		more = {},
 		children,
-		options
+		options,
+		output
 	}: {
 		companyId: string;
 		/** What the address says now. */
@@ -46,6 +46,9 @@ fields beside these through the snippet.
 		children?: Snippet;
 		/** The view's own switches, beside the one for vouchers not posted. */
 		options?: Snippet;
+		/** The report as PDF below the company (src/lib/reports/pdf.ts), and
+		 *  its name; none while there is nothing to make it of. */
+		output?: { address: string; title: string };
 	} = $props();
 
 	const r = $derived(i18n.t.reports);
@@ -113,7 +116,7 @@ fields beside these through the snippet.
 	);
 </script>
 
-<search class="flex flex-wrap items-end gap-4 print:hidden" aria-label={r.controls}>
+<search class="flex flex-wrap items-end gap-4" aria-label={r.controls}>
 	{@render children?.()}
 	<div class="flex flex-col gap-1.5">
 		<Label for="report-period">{r.period}</Label>
@@ -168,19 +171,17 @@ fields beside these through the snippet.
 		{r.includeDrafts}
 	</label>
 	{@render options?.()}
-	<Button type="button" variant="outline" class="ml-auto" onclick={() => window.print()}>
-		<PrinterIcon aria-hidden="true" />
-		{r.print}
-	</Button>
+	{#if output}
+		<ReportOutput
+			{companyId}
+			address={output.address}
+			title={output.title}
+			period={`${query.from} – ${query.to}`}
+		/>
+	{/if}
 	{#if invalid}
 		<p id="report-period-error" class="w-full text-xs text-destructive" role="alert">
 			{r.periodInvalid}
 		</p>
 	{/if}
 </search>
-
-<!-- On paper: what the report is of, in place of the fields. -->
-<p class="hidden text-sm print:block">
-	{r.printedPeriod(query.from, query.to)}
-	{query.drafts ? r.printedWithDrafts : r.printedPostedOnly}
-</p>

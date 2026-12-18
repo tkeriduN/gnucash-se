@@ -35,7 +35,7 @@ account, and what an administrator of the organisation sees to.
 </script>
 
 <div class="flex min-h-svh flex-col">
-	<header class="border-b bg-muted/40 print:hidden">
+	<header class="border-b bg-muted/40">
 		<div class="mx-auto flex max-w-5xl flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2">
 			<span class="text-sm font-semibold">{t.app.name}</span>
 			<nav aria-label={t.desk.nav} class="flex flex-1 flex-wrap items-center gap-1">

@@ -40,7 +40,7 @@ of it in whole kronor.
      able to reach that frame to scroll it. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <div
-	class="overflow-x-auto rounded-lg border print:overflow-visible print:border-0"
+	class="overflow-x-auto rounded-lg border"
 	role="region"
 	aria-labelledby="vat-report-caption"
 	tabindex="0"

@@ -19,6 +19,7 @@ to. The server lays the report out; this shows it.
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import { formatAmount, fromApi, zero } from '#lib/money.js';
 	import { fiscalYearOf, postedParameter, readQuery, writeQuery } from '#lib/reports/period.js';
+	import { pdfAddress } from '#lib/reports/pdf.js';
 	import ReportControls from './report-controls.svelte';
 
 	let { companyId, kind }: { companyId: string; kind: 'balance' | 'result' } = $props();
@@ -102,10 +103,28 @@ to. The server lays the report out; this shows it.
 <div class="mx-auto flex max-w-6xl flex-col gap-4">
 	<h1 class="text-xl font-semibold">
 		{title}
-		<span class="hidden text-base font-normal print:inline"> – {company.info?.name}</span>
 	</h1>
 
-	<ReportControls {companyId} {query} {fallback} {more}>
+	<ReportControls
+		{companyId}
+		{query}
+		{fallback}
+		{more}
+		output={{
+			address: pdfAddress(
+				`/reports/${kind}`,
+				{
+					from: query.from,
+					to: query.to,
+					...postedParameter(query),
+					compare: compare ? 'previous-year' : undefined,
+					accounts: headingsOnly ? false : undefined
+				},
+				i18n.language
+			),
+			title
+		}}
+	>
 		{#snippet options()}
 			<label class="flex h-8 items-center gap-2 text-sm">
 				<input
@@ -152,7 +171,7 @@ to. The server lays the report out; this shows it.
 		     be able to reach that frame to scroll it. -->
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 		<div
-			class="overflow-x-auto rounded-lg border print:overflow-visible print:border-0"
+			class="overflow-x-auto rounded-lg border"
 			role="region"
 			aria-labelledby="statement-caption"
 			tabindex="0"

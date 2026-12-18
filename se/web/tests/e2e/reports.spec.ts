@@ -117,7 +117,7 @@ test('the ledger of an account is read like a page of the account book', async (
 	await expect(table).toBeVisible();
 });
 
-test('the whole ledger is read account after account, and printed', async ({
+test('the whole ledger is read account after account, and made a PDF of', async ({
 	signedIn: page,
 	host
 }) => {
@@ -140,16 +140,29 @@ test('the whole ledger is read account after account, and printed', async ({
 	await expectAccessible(page);
 	await picture(page, 'ledger-all-sv-light');
 
-	// On paper: the report, what it is of, and nothing around it.
-	await page.emulateMedia({ media: 'print' });
-	await expect(page.getByRole('navigation', { name: 'Huvudmeny' })).toBeHidden();
-	await expect(page.getByRole('button', { name: 'Skriv ut' })).toBeHidden();
-	await expect(
-		page.getByText(`Perioden ${year}-01-01 – ${year}-12-31. Endast bokförda verifikationer.`)
-	).toBeVisible();
-	await expect(page.getByRole('heading', { level: 1 })).toContainText('Testbolaget AB');
-	await picture(page, 'ledger-print');
-	await page.emulateMedia({ media: 'screen' });
+	// As a PDF: the server sets the whole ledger, in the language of the
+	// page, and the browser opens it in a tab of its own.
+	const made = page.waitForResponse((response) => response.url().includes('format=pdf'));
+	const tab = page.waitForEvent('popup');
+	await page.getByRole('button', { name: 'PDF', exact: true }).click();
+	const pdf = await made;
+	expect(pdf.status()).toBe(200);
+	expect(pdf.headers()['content-type']).toBe('application/pdf');
+	const asked = new URL(pdf.url());
+	expect(asked.pathname).toMatch(/\/reports\/general-ledger$/);
+	expect(Object.fromEntries(asked.searchParams)).toEqual({
+		from: `${year}-01-01`,
+		to: `${year}-12-31`,
+		posted: 'true',
+		format: 'pdf',
+		language: 'sv'
+	});
+	// The file opens in a tab of its own (which a browser without a viewer
+	// of PDFs downloads), and no link is needed for it.
+	await (await tab).close();
+	await expect(page.getByRole('link', { name: 'Öppna PDF:en' })).toHaveCount(0);
+	// A book host on its own sends no mail.
+	await expect(page.getByRole('button', { name: 'Skicka …' })).toHaveCount(0);
 
 	// Another period: chosen in the list, or typed with the short forms.
 	await page.getByLabel('Från och med').fill(`${year}-02-01`);
@@ -289,11 +302,6 @@ test('the result report sums the period and the year, in the layout of the compa
 	await expect(table.locator('tr[data-kind="total"]')).toHaveCount(1);
 	await expectAccessible(page);
 	await picture(page, 'result-report-sv-light');
-	// On paper too.
-	await page.emulateMedia({ media: 'print' });
-	await expect(page.getByRole('checkbox', { name: 'Visa konton' })).toBeHidden();
-	await expect(page.getByRole('heading', { level: 1 })).toContainText('Testbolaget AB');
-	await page.emulateMedia({ media: 'screen' });
 
 	// A company that keeps a chart after BAS chooses the layout for it:
 	// the same accounts, under the headings that BAS has.

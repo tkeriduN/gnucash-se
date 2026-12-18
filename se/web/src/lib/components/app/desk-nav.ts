@@ -33,6 +33,12 @@ export function deskPages(): DeskPage[] {
 			permission: 'companies.create'
 		},
 		{
+			id: 'mail',
+			label: (t) => t.desk.mail,
+			href: resolve('/(desk)/admin/mail'),
+			permission: 'mail.manage'
+		},
+		{
 			id: 'log',
 			label: (t) => t.desk.log,
 			href: resolve('/(desk)/admin/log'),

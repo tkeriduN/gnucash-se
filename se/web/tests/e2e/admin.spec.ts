@@ -121,6 +121,7 @@ test('an administrator adds a user, who chooses a password with the link', async
 		'Mitt konto',
 		'Användare',
 		'Alla företag',
+		'E-post',
 		'Logg'
 	]);
 	await desk(page).getByRole('link', { name: 'Användare' }).click();
@@ -143,7 +144,7 @@ test('an administrator adds a user, who chooses a password with the link', async
 
 	// The link is handed over; whoever adds the user never sees a password.
 	await expect(page.getByRole('heading', { name: 'Länk för eva' })).toBeVisible();
-	const link = await page.getByRole('dialog').getByLabel('Länk').inputValue();
+	const link = await page.getByRole('dialog').getByRole('textbox', { name: 'Länk' }).inputValue();
 	const token = /#set-password=([0-9a-f]{64})$/.exec(link)![1];
 	await expectAccessible(page);
 	await picture(page, 'gateway-user-link-sv-light');
@@ -184,14 +185,16 @@ test('an administrator adds a user, who chooses a password with the link', async
 
 	// Another name; and a new link for one who has forgotten.
 	await row.getByRole('button', { name: 'Åtgärder för eva' }).click();
-	await page.getByRole('menuitem', { name: 'Byt namn' }).click();
+	await page.getByRole('menuitem', { name: 'Ändra namn och e-post' }).click();
 	await page.getByRole('dialog').getByLabel('Namn').fill('Eva Lind-Berg');
 	await page.getByRole('dialog').getByRole('button', { name: 'Spara' }).click();
 	await expect(row).toContainText('Eva Lind-Berg');
 	await row.getByRole('button', { name: 'Åtgärder för eva' }).click();
 	await page.getByRole('menuitem', { name: 'Ny länk för lösenord' }).click();
 	await expect(page.getByRole('heading', { name: 'Länk för eva' })).toBeVisible();
-	expect(await page.getByRole('dialog').getByLabel('Länk').inputValue()).not.toContain(token);
+	expect(
+		await page.getByRole('dialog').getByRole('textbox', { name: 'Länk' }).inputValue()
+	).not.toContain(token);
 	await page.getByRole('dialog').getByRole('button', { name: 'Klar' }).click();
 
 	// The last administrator stays one.

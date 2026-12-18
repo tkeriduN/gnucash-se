@@ -2,8 +2,8 @@
 SPDX-License-Identifier: AGPL-3.0-or-later
 SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
-The settings of a company: its details, the layout of its reports and its
-voucher series. What was settled when the books were set up (currency,
+The settings of a company: its details, the layout of its reports, its
+voucher series and, behind the gateway, the mail account it sends from. What was settled when the books were set up (currency,
 language, the start of the fiscal year) is shown and cannot be changed.
 -->
 <script lang="ts">
@@ -12,6 +12,7 @@ language, the start of the fiscal year) is shown and cannot be changed.
 	import { api, idempotencyKey, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
 	import AccountCombobox from '#lib/components/app/account-combobox.svelte';
+	import MailAccount from '#lib/components/app/mail-account.svelte';
 	import NativeSelect from '#lib/components/app/native-select.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -462,6 +463,14 @@ language, the start of the fiscal year) is shown and cannot be changed.
 				</table>
 			</div>
 		</section>
+
+		{#if company.can('mail.send')}
+			<section class="flex flex-col gap-3" aria-labelledby="settings-mail">
+				<h2 id="settings-mail" class="text-base font-semibold">{t.mail.accountTitle}</h2>
+				<p class="text-sm text-muted-foreground">{t.mail.accountHelp}</p>
+				<MailAccount companyId={params.company} mayChange={company.can('mail.manage')} />
+			</section>
+		{/if}
 	</div>
 {/if}
 

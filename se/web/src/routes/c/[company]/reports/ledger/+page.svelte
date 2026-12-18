@@ -25,6 +25,7 @@ it, or all the accounts one after the other, as the bound book was.
 	import { today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import { fiscalYearOf, postedParameter, readQuery, writeQuery } from '#lib/reports/period.js';
+	import { pdfAddress } from '#lib/reports/pdf.js';
 	import { loadBooks, type Books } from '#lib/vouchers/books.js';
 	import type { PageProps } from './$types';
 
@@ -159,7 +160,7 @@ it, or all the accounts one after the other, as the bound book was.
 		}
 	}
 
-	/** Everything that is left, for the printer: page after page. */
+	/** Everything that is left: page after page. */
 	async function loadAll() {
 		for (let guard = 0; next && guard < 1000; ++guard) await load(true);
 	}
@@ -192,10 +193,29 @@ it, or all the accounts one after the other, as the bound book was.
 <div class="mx-auto flex max-w-6xl flex-col gap-4">
 	<h1 class="text-xl font-semibold">
 		{r.ledger.title}
-		<span class="hidden text-base font-normal print:inline"> – {company.info?.name}</span>
 	</h1>
 
-	<ReportControls companyId={params.company} {query} {fallback} {more}>
+	<ReportControls
+		companyId={params.company}
+		{query}
+		{fallback}
+		{more}
+		output={all || accountId
+			? {
+					address: pdfAddress(
+						all ? '/reports/general-ledger' : '/reports/ledger',
+						{
+							...(all ? {} : { account: accountId }),
+							from: query.from,
+							to: query.to,
+							...postedParameter(query)
+						},
+						i18n.language
+					),
+					title: r.ledger.title
+				}
+			: undefined}
+	>
 		<div class="flex flex-col gap-1.5">
 			<Label for="ledger-mode">{r.ledger.mode}</Label>
 			<NativeSelect
@@ -257,7 +277,7 @@ it, or all the accounts one after the other, as the bound book was.
 		</Alert.Root>
 	{/if}
 
-	<p class="text-sm text-muted-foreground print:hidden" role="status">
+	<p class="text-sm text-muted-foreground" role="status">
 		{#if !loaded || (loading && sections.length === 0)}
 			{t.app.loading}
 		{:else if !all && !accountId}
@@ -286,7 +306,7 @@ it, or all the accounts one after the other, as the bound book was.
 	{/each}
 
 	{#if next}
-		<div class="flex gap-2 print:hidden">
+		<div class="flex gap-2">
 			<Button variant="outline" disabled={loading} onclick={() => load(true)}>{r.more}</Button>
 			<Button variant="ghost" disabled={loading} onclick={loadAll}>{r.all}</Button>
 		</div>
