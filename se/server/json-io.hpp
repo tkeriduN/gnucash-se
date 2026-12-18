@@ -30,6 +30,8 @@ boost::json::object to_json (const gcse::CompanyInfo& company);
 boost::json::object to_json (const gcse::Series& series);
 boost::json::object to_json (const gcse::Account& account);
 boost::json::object to_json (const gcse::ChartLoaded& loaded);
+boost::json::object to_json (const gcse::SieCheck& check);
+boost::json::object to_json (const gcse::SieImport& made);
 boost::json::object to_json (const gcse::Voucher& voucher);
 boost::json::object to_json (const gcse::VoucherTemplate& made);
 boost::json::object to_json (const gcse::Document& document);
@@ -81,6 +83,8 @@ Read<ChartRequest> read_chart_request (const std::string& body);
 
 Read<gcse::AccountChange> read_account_change (const std::string& body);
 Read<gcse::NewVoucher> read_new_voucher (const std::string& body);
+/** The series here for each series in a SIE file: {"A": "V"}. */
+Read<std::map<std::string, std::string>> read_sie_series (const std::string& text);
 Read<gcse::NewVoucherTemplate> read_new_voucher_template (
     const std::string& body);
 Read<gcse::CorrectionRequest> read_correction_request (const std::string& body);

@@ -210,3 +210,18 @@ for this answer than for others.
 
 The web client has a page, SIE import, where a file is chosen, looked at and imported, and where the choices
 are shown when they matter. An empty company is offered it beside the charts of accounts.
+
+### 8.1 As built: API and command line (`feat/sie-api`)
+
+- `POST /companies/{company}/sie/check`, `POST …/sie/imports` and `GET …/sie/imports`. The list is read with
+  `vouchers.read`: it says where vouchers come from. There is no operation of its own for dimensions and objects;
+  they come with the voucher and its lines, and 83 operations in all are enough.
+- **The plan is named in the address, `plan_etag`,** and not in `If-Match`: an operation takes `If-Match` or
+  `Idempotency-Key`, never both, and an import needs the key. A plan that is no longer the one that was shown is
+  answered with 412 `conflict`. The etag covers what the plan would do, so other choices that come to the
+  same plan have the same etag.
+- The import is refused with 409 `sie.stopped` or `sie.not-confirmed`, and nothing has changed then.
+- The gateway waits half an hour for the answer to an import, and `gcse` does too. A proxy in front of it has
+  to be told the same.
+- A voucher in the API has `origin` (its import, and its number, date and signature in the file), and
+  its lines have `objects`.

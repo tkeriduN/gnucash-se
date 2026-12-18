@@ -50,6 +50,7 @@ tags:
   - name: history
   - name: reports
   - name: vat
+  - name: sie
   - name: events
   - name: account
   - name: administration
@@ -1571,6 +1572,103 @@ paths:
               schema: { $ref: "#/components/schemas/ReportLayoutList" }
         default: { $ref: "#/components/responses/Problem" }
 
+  /companies/{company}/sie/check:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    post:
+      tags: [sie]
+      operationId: checkSieFile
+      summary: What importing a SIE file would do
+      description: >
+        The body is the file itself, of SIE type 1 to 4, as for
+        `uploadDocument`. What is in it, what would become of it here and what
+        there is to look at; nothing is changed, and the file is not kept. What
+        is not chosen in the address is suggested, and the answer says what it
+        is. `importSieFile` is given the `etag` of the answer.
+      parameters:
+        - $ref: "#/components/parameters/sieEncoding"
+        - $ref: "#/components/parameters/sieKind"
+        - $ref: "#/components/parameters/sieSeries"
+        - $ref: "#/components/parameters/sieDifferenceAccount"
+        - $ref: "#/components/parameters/sieLockDate"
+        - $ref: "#/components/parameters/sieRedate"
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: What was found, also when the file cannot be imported.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SieCheck" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/sie/imports:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [sie]
+      operationId: listSieImports
+      summary: The imports that were made, the first one first
+      responses:
+        "200":
+          description: The imports.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SieImportList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [sie]
+      operationId: importSieFile
+      summary: Import a SIE file
+      description: >
+        All of it is read in, or nothing. The body is the same file, and the
+        address has the same choices, as when it was checked; `plan_etag` is the
+        `etag` of that answer, and if the same thing would not be done
+        any more, the answer is 412 and nothing is done. The vouchers of
+        a company's books are posted with the numbers of the file, which cannot
+        be undone; vouchers from another system are preliminary. The file is
+        kept among the supporting documents. It can take minutes, and the
+        company answers nobody else while it goes on.
+      parameters:
+        - name: name
+          in: query
+          required: true
+          description: The name of the file. A path before it is left out.
+          schema: { type: string, minLength: 1, maxLength: 1000 }
+        - name: plan_etag
+          in: query
+          required: true
+          description: The `etag` of the check that the import was decided on.
+          schema: { $ref: "#/components/schemas/ETagValue" }
+        - name: confirmed
+          in: query
+          description: >
+            Everything that the check said has to be confirmed is right. Needed
+            if there was such a thing.
+          schema: { type: boolean }
+        - $ref: "#/components/parameters/sieEncoding"
+        - $ref: "#/components/parameters/sieKind"
+        - $ref: "#/components/parameters/sieSeries"
+        - $ref: "#/components/parameters/sieDifferenceAccount"
+        - $ref: "#/components/parameters/sieLockDate"
+        - $ref: "#/components/parameters/sieRedate"
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "201":
+          description: The import.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SieImport" }
+        default: { $ref: "#/components/responses/Problem" }
+
   /companies/{company}/vat/boxes:
     parameters:
       - $ref: "#/components/parameters/company"
@@ -1837,6 +1935,44 @@ components:
         With a browser session, on every request that changes something: the
         `csrf_token` of the session.
       schema: { type: string }
+    sieEncoding:
+      name: encoding
+      in: query
+      description: The character set of the file. Guessed if it is not given.
+      schema: { enum: [cp437, utf-8, windows-1252] }
+    sieKind:
+      name: kind
+      in: query
+      description: >
+        `books`: the books of the company, posted with the numbers of the file.
+        `vouchers`: vouchers from another system, entered as preliminary.
+        Judged by what is in the file if it is not given.
+      schema: { enum: [books, vouchers] }
+    sieSeries:
+      name: series
+      in: query
+      description: >
+        The series here for series in the file, as a JSON object:
+        `{"A": "V"}`. Those that are not in it get the one that is suggested.
+      schema: { type: string, maxLength: 8000 }
+    sieDifferenceAccount:
+      name: difference_account
+      in: query
+      description: >
+        The number of the account for what the opening balances do not come to.
+      schema: { type: string, maxLength: 64 }
+    sieLockDate:
+      name: lock_date
+      in: query
+      description: Post the books through this day. For `books`.
+      schema: { $ref: "#/components/schemas/Date" }
+    sieRedate:
+      name: redate
+      in: query
+      description: >
+        Date vouchers in a posted period the first open day, and say in their
+        text what their date was. For `vouchers`.
+      schema: { type: boolean }
     ifMatch:
       name: If-Match
       in: header
@@ -2509,6 +2645,11 @@ components:
             Needed on an account in another currency, and only there: the
             amount in the account's currency, with the same sign.
         text: { type: string, maxLength: 1000 }
+        objects:
+          type: array
+          description: What the line is about. A line that is written again without them has none.
+          maxItems: 100
+          items: { $ref: "#/components/schemas/LineObject" }
 
     VoucherLine:
       type: object
@@ -2521,6 +2662,32 @@ components:
         amount: { $ref: "#/components/schemas/Amount" }
         foreign_amount: { $ref: "#/components/schemas/Amount" }
         text: { type: string }
+        objects:
+          type: array
+          description: What the line is about. Absent if nothing was said.
+          items: { $ref: "#/components/schemas/LineObject" }
+
+    LineObject:
+      type: object
+      description: A cost centre, a project or the like, as SIE has them.
+      required: [dimension, code]
+      additionalProperties: false
+      properties:
+        dimension: { type: string, pattern: "^[1-9][0-9]{0,2}$", description: "E.g. `1` for cost centres, `6` for projects." }
+        code: { type: string, minLength: 1, maxLength: 1000 }
+        name: { type: string, maxLength: 1000 }
+        dimension_name: { type: string, description: The company's name for the dimension. Not read when written. }
+
+    VoucherOrigin:
+      type: object
+      description: Where the voucher was before it was imported.
+      required: [import]
+      additionalProperties: false
+      properties:
+        import: { type: integer, minimum: 1, description: The number of the import. }
+        voucher: { type: string, description: "Series and number in the file, e.g. `A 12`; or `#IB` and the like for what was made from balances." }
+        entered: { $ref: "#/components/schemas/Date", description: The day that it was entered there. }
+        signature: { type: string, description: Who entered it there. }
 
     NewVoucher:
       type: object
@@ -2572,6 +2739,7 @@ components:
         vat_transfer:
           $ref: "#/components/schemas/VatPeriodKey"
           description: The VAT period whose VAT the voucher moves to the settlement account.
+        origin: { $ref: "#/components/schemas/VoucherOrigin" }
         documents:
           type: array
           description: The supporting documents, in the order they were put there. Absent if there are none.
@@ -2607,6 +2775,7 @@ components:
         note: { type: string }
         added_at: { $ref: "#/components/schemas/Time" }
         added_by: { type: string }
+        import: { type: integer, minimum: 1, description: The SIE import that moved the books here with this file. It cannot be deleted. }
         vouchers:
           type: array
           description: The vouchers that it is on. Empty in the inbox.
@@ -2919,6 +3088,125 @@ components:
         number: { type: integer }
         voucher: { $ref: "#/components/schemas/Id" }
         document: { $ref: "#/components/schemas/Id" }
+
+    SieFinding:
+      type: object
+      required: [weight, code]
+      additionalProperties: false
+      properties:
+        weight:
+          enum: [stops, confirm, remark]
+          description: >
+            `stops`: it cannot be imported as it is. `confirm`: somebody has to
+            say that it is right. `remark`: good to know.
+        code: { type: string, description: "Stable; e.g. `sie.voucher-not-balanced`." }
+        line: { type: integer, minimum: 1, description: "The line in the file, if it is about one." }
+        detail: { type: string, description: What it is about. }
+
+    SieSeries:
+      type: object
+      required: [in_file, code, is_new, vouchers, renumbered]
+      additionalProperties: false
+      properties:
+        in_file: { type: string, description: May be empty. }
+        code: { type: string, description: The series here. }
+        is_new: { type: boolean, description: It would be made. }
+        vouchers: { type: integer }
+        first: { type: integer, minimum: 1, description: The first number. Absent for vouchers that are not posted. }
+        last: { type: integer, minimum: 1 }
+        gaps: { type: string, description: "Numbers that the file does not have: `5-7, 12`." }
+        renumbered: { type: boolean, description: The numbers of the file cannot be kept. }
+
+    SieCheck:
+      type: object
+      required:
+        [sha256, encoding, samples, kind, years, accounts, new_accounts, other_names,
+         series, vouchers, balance_vouchers, in_posted_period, findings,
+         more_findings, stopped, to_confirm, etag]
+      additionalProperties: false
+      properties:
+        sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+        encoding: { enum: [cp437, utf-8, windows-1252] }
+        samples:
+          type: array
+          description: Texts of the file with letters beyond a to z, as they are read.
+          items: { type: string }
+        type: { type: integer, minimum: 1, description: The SIE type. }
+        program: { type: string }
+        program_version: { type: string }
+        written: { $ref: "#/components/schemas/Date" }
+        company: { type: string, description: The company's name in the file. }
+        organisation_number: { type: string }
+        kind: { enum: [books, vouchers] }
+        years:
+          type: array
+          description: Fiscal years that are read in, the first one first.
+          items:
+            type: object
+            required: [start, end]
+            additionalProperties: false
+            properties:
+              start: { $ref: "#/components/schemas/Date" }
+              end: { $ref: "#/components/schemas/Date" }
+        accounts: { type: integer, description: Accounts in the file. }
+        new_accounts: { type: integer, description: Those that would be made. }
+        other_names:
+          type: array
+          description: Accounts that are here under another name, which they keep.
+          items:
+            type: object
+            required: [number, here, in_file]
+            additionalProperties: false
+            properties:
+              number: { type: string }
+              here: { type: string }
+              in_file: { type: string }
+        series:
+          type: array
+          items: { $ref: "#/components/schemas/SieSeries" }
+        vouchers: { type: integer, description: Vouchers of the file that would be read in. }
+        balance_vouchers: { type: integer, description: "Vouchers that would be made from balances: opening balances, and years that the file has no vouchers for." }
+        difference: { $ref: "#/components/schemas/Amount", description: What the opening balances come to. Absent if that is zero. }
+        difference_account: { type: string, description: The number of the account that it would be put on. }
+        lock_date: { $ref: "#/components/schemas/Date", description: The books would be posted through this day. }
+        in_posted_period: { type: integer, description: Vouchers with a date in a posted period. }
+        open_day: { $ref: "#/components/schemas/Date", description: The first day that can be entered on. }
+        findings:
+          type: array
+          items: { $ref: "#/components/schemas/SieFinding" }
+        more_findings: { type: integer, description: Findings beyond those that are listed. }
+        stopped: { type: boolean, description: It cannot be imported as it is. }
+        to_confirm: { type: boolean, description: "`confirmed` is needed." }
+        etag: { $ref: "#/components/schemas/ETagValue" }
+
+    SieImport:
+      type: object
+      required: [number, imported_at, kind, file_name, sha256, vouchers, balance_vouchers, accounts]
+      additionalProperties: false
+      properties:
+        number: { type: integer, minimum: 1 }
+        imported_at: { $ref: "#/components/schemas/Time" }
+        imported_by: { type: string }
+        kind: { enum: [books, vouchers] }
+        file_name: { type: string }
+        sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+        document: { $ref: "#/components/schemas/Id", description: "The file, among the supporting documents." }
+        program: { type: string, description: The program that wrote the file. }
+        start: { $ref: "#/components/schemas/Date", description: "The fiscal year of the file, for `books`." }
+        end: { $ref: "#/components/schemas/Date" }
+        vouchers: { type: integer }
+        balance_vouchers: { type: integer }
+        accounts: { type: integer, description: Accounts that were made. }
+        series: { type: string, description: "E.g. `A 1-295, B 1-12`." }
+
+    SieImportList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/SieImport" }
 
     VerifyResult:
       type: object

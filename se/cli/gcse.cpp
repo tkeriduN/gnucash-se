@@ -127,6 +127,9 @@ const char* usage_text {
     "  vat file PERIOD --output FILE [--return N]   (- for standard out)\n"
     "  vat return PERIOD [--without-transfer] [--yes]\n"
     "  vat suggest [--accept ACCOUNT ... | --accept --all]\n"
+    "  sie check FILE [CHOICE ...]\n"
+    "  sie import FILE [CHOICE ...] [--confirmed] [--yes]\n"
+    "  sie list\n"
     "  events [--count N]\n"
     "\n"
     "An ACCOUNT is an account's number or its id. An amount is positive for\n"
@@ -147,6 +150,13 @@ const char* usage_text {
     "\"vat file\" writes is uploaded and signed at Skatteverket; without\n"
     "--return it is a draft. On a voucher, --vat-period says that it belongs to\n"
     "a period that has been reported and not to that of its date.\n"
+    "\n"
+    "\"sie import\" reads a SIE file of type 1 to 4 in, after showing what it\n"
+    "would do: a company's books, or vouchers from another system. A CHOICE is\n"
+    "--kind books|vouchers, --encoding cp437|utf-8|windows-1252,\n"
+    "--series A:V,B:W (the series here for each in the file),\n"
+    "--difference-account NUMBER, --lock-date DATE or --redate. --confirmed says\n"
+    "that what has to be confirmed is right, which --yes alone does not.\n"
     "\n"
     "The server is found through --server (http://127.0.0.1:PORT or\n"
     "unix:PATH) or --connection-file, then the environment variables\n"
@@ -375,7 +385,8 @@ private:
         beast::basic_stream<Protocol> stream {m_context};
         connect (stream);
         /* A check of the books or a large lock takes its time. */
-        stream.expires_after (std::chrono::seconds {300});
+        /* A company's books that are read in take minutes, if not more. */
+        stream.expires_after (std::chrono::minutes {30});
         bhttp::write (stream, message);
         sent = true;
         beast::flat_buffer buffer;
@@ -611,6 +622,9 @@ public:
             {"vat file", &Program::vat_file},
             {"vat return", &Program::vat_return},
             {"vat suggest", &Program::vat_suggest},
+            {"sie check", &Program::sie_check},
+            {"sie import", &Program::sie_import},
+            {"sie list", &Program::sie_list},
         };
         const std::map<std::string, Command> single {
             {"open", &Program::open},
@@ -1207,6 +1221,32 @@ private:
         return names;
     }
 
+    /* Where an imported voucher was before, on one line. */
+    static std::string origin_of (const json::value& voucher)
+    {
+        auto origin {voucher.as_object ().if_contains ("origin")};
+        if (!origin)
+            return "";
+        auto line {text (*origin, "voucher") + ", import " + text (*origin, "import")};
+        if (!text (*origin, "entered").empty ())
+            line += ", entered there " + text (*origin, "entered");
+        if (!text (*origin, "signature").empty ())
+            line += " by " + text (*origin, "signature");
+        return line;
+    }
+
+    /* What a line is about: "1 N Norr, 6 P1". */
+    static std::string objects_on (const json::value& line)
+    {
+        std::string all;
+        if (auto objects {line.as_object ().if_contains ("objects")})
+            for (const auto& one : objects->as_array ())
+                all += (all.empty () ? "" : ", ") + text (one, "dimension") + " " +
+                    text (one, "code") +
+                    (text (one, "name").empty () ? "" : " " + text (one, "name"));
+        return all;
+    }
+
     void show_voucher (const json::value& voucher)
     {
         pairs ({{"Voucher", text (voucher, "voucher").empty ()
@@ -1223,9 +1263,11 @@ private:
                 {"Reason", text (voucher, "reason")},
                 {"VAT period", text (voucher, "vat_period")},
                 {"Moves the VAT of", text (voucher, "vat_transfer")},
+                {"Imported", origin_of (voucher)},
                 {"Documents", documents_on (voucher)},
                 {"Id", text (voucher, "id")}});
         std::vector<std::vector<std::string>> rows;
+        bool any_objects {false};
         for (const auto& line : list (voucher, "lines"))
         {
             auto amount {text (line, "amount")};
@@ -1234,9 +1276,19 @@ private:
                              text (line, "account_name"),
                              credit ? "" : amount, credit ? amount.substr (1) : "",
                              text (line, "foreign_amount"), text (line, "text")});
+            any_objects |= !objects_on (line).empty ();
+        }
+        std::vector<std::string> head {"Account", "Name", "Debit>", "Credit>",
+                                       "Foreign>", "Text"};
+        if (any_objects)
+        {
+            head.push_back ("Objects");
+            size_t row {0};
+            for (const auto& line : list (voucher, "lines"))
+                rows[row++].push_back (objects_on (line));
         }
         std::cout << "\n";
-        table ({"Account", "Name", "Debit>", "Credit>", "Foreign>", "Text"}, rows);
+        table (head, rows);
     }
 
     int voucher_show ()
@@ -1564,6 +1616,16 @@ private:
                 {"Id", text (document, "id")}});
     }
 
+    static std::string content_of (const std::string& file)
+    {
+        std::ifstream in {file, std::ios::binary};
+        std::stringstream content;
+        content << in.rdbuf ();
+        if (!in || content.str ().empty ())
+            throw Failure {exit_usage, file + " cannot be read, or is empty."};
+        return content.str ();
+    }
+
     int document_add ()
     {
         argument (0, "which file");
@@ -1572,11 +1634,7 @@ private:
         for (size_t i = 0; i < arguments (); ++i)
         {
             auto file {argument (i, "which file")};
-            std::ifstream in {file, std::ios::binary};
-            std::stringstream content;
-            content << in.rdbuf ();
-            if (!in || content.str ().empty ())
-                throw Failure {exit_usage, file + " cannot be read, or is empty."};
+            auto content {content_of (file)};
             auto name {has ("name") ? option ("name")
                                     : file.substr (file.rfind ('/') + 1)};
             auto path {base () + "/documents?name=" + encoded (name)};
@@ -1584,7 +1642,7 @@ private:
                 if (has (more))
                     path += std::string {"&"} + more + "=" + encoded (option (more));
             auto made {taken (m_client.request (
-                "POST", path, content.str (),
+                "POST", path, content,
                 {{"Content-Type", "application/octet-stream"},
                  {"Idempotency-Key", random_key ()}}))};
             if (raw (made))
@@ -2151,6 +2209,158 @@ private:
         return exit_ok;
     }
 
+    /* --- SIE --- */
+
+    /* The choices on the command line, as the address has them. */
+    std::string sie_choices () const
+    {
+        std::string query {"?redate="};
+        query += has ("redate") ? "true" : "false";
+        for (const auto& [name, sent_as] : std::map<const char*, const char*> {
+                 {"kind", "kind"},
+                 {"encoding", "encoding"},
+                 {"difference-account", "difference_account"},
+                 {"lock-date", "lock_date"}})
+            if (has (name))
+                query += std::string {"&"} + sent_as + "=" + encoded (option (name));
+        if (has ("series"))
+        {
+            json::object series;
+            std::stringstream all {option ("series")};
+            for (std::string one; std::getline (all, one, ',');)
+            {
+                auto colon {one.rfind (':')};
+                if (colon == std::string::npos || colon + 1 == one.size ())
+                    wrong_use ("--series is FILE:HERE for each series, with a "
+                               "comma between them.");
+                series[one.substr (0, colon)] = one.substr (colon + 1);
+            }
+            query += "&series=" + encoded (json::serialize (series));
+        }
+        return query;
+    }
+
+    Reply check_sie (const std::string& content)
+    {
+        return taken (m_client.request (
+            "POST", base () + "/sie/check" + sie_choices (), content,
+            {{"Content-Type", "application/octet-stream"}}));
+    }
+
+    void show_sie (const json::value& check)
+    {
+        std::string years;
+        for (const auto& year : list (check, "years"))
+            years += (years.empty () ? "" : ", ") + text (year, "start") + " to " +
+                text (year, "end");
+        auto accounts {text (check, "accounts") + " in the file, " +
+                       text (check, "new_accounts") + " new"};
+        auto made {text (check, "vouchers")};
+        if (text (check, "balance_vouchers") != "0")
+            made += " and " + text (check, "balance_vouchers") + " from balances";
+        pairs ({{"Company", text (check, "company")},
+                {"Organisation number", text (check, "organisation_number")},
+                {"Program", text (check, "program") + " " +
+                                text (check, "program_version")},
+                {"Written", text (check, "written")},
+                {"Character set", text (check, "encoding")},
+                {"Read as", text (check, "kind")},
+                {"Fiscal years", years},
+                {"Accounts", accounts},
+                {"Vouchers", made},
+                {"Not in balance", text (check, "difference")},
+                {"That goes on", text (check, "difference").empty ()
+                                     ? "" : text (check, "difference_account")},
+                {"Posted through", text (check, "lock_date")}});
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& one : list (check, "series"))
+            rows.push_back ({text (one, "in_file"), text (one, "code"),
+                             text (one, "vouchers"), text (one, "first"),
+                             text (one, "last"), text (one, "gaps")});
+        if (!rows.empty ())
+        {
+            std::cout << "\n";
+            table ({"Series", "Here", "Vouchers>", "First>", "Last>", "Not there"},
+                   rows);
+        }
+        rows.clear ();
+        for (const auto& one : list (check, "findings"))
+            rows.push_back ({text (one, "weight"), text (one, "code"),
+                             text (one, "line"), text (one, "detail")});
+        if (!rows.empty ())
+        {
+            std::cout << "\n";
+            table ({"", "What", "Line>", "About"}, rows);
+            if (text (check, "more_findings") != "0")
+                std::cout << "(And " << text (check, "more_findings") << " more.)\n";
+        }
+    }
+
+    int sie_check ()
+    {
+        auto content {content_of (argument (0, "which file"))};
+        no_more (1);
+        auto check {check_sie (content)};
+        if (!raw (check))
+            show_sie (check.json);
+        return check.json.as_object ().at ("stopped").as_bool () ? exit_refused
+                                                                 : exit_ok;
+    }
+
+    int sie_import ()
+    {
+        auto file {argument (0, "which file")};
+        no_more (1);
+        auto content {content_of (file)};
+        auto check {check_sie (content)};
+        if (!m_json)
+        {
+            show_sie (check.json);
+            std::cout << "\n";
+        }
+        const auto& found {check.json.as_object ()};
+        if (found.at ("stopped").as_bool ())
+            throw Failure {exit_refused, "It cannot be imported as it is."};
+        bool to_confirm {found.at ("to_confirm").as_bool ()};
+        if (to_confirm && !has ("confirmed") && has ("yes"))
+            throw Failure {exit_refused,
+                           "There is something to confirm: look at it, and give "
+                           "--confirmed if it is right."};
+        confirm (to_confirm ? "Is what has to be confirmed right, and is the file to "
+                              "be imported?"
+                            : "Import the file?");
+        auto made {taken (m_client.request (
+            "POST",
+            base () + "/sie/imports" + sie_choices () + "&name=" +
+                encoded (file.substr (file.rfind ('/') + 1)) + "&plan_etag=" +
+                encoded (text (check.json, "etag")) +
+                (to_confirm ? "&confirmed=true" : ""),
+            content,
+            {{"Content-Type", "application/octet-stream"},
+             {"Idempotency-Key", random_key ()}}))};
+        if (raw (made))
+            return exit_ok;
+        std::cout << "Import " << text (made.json, "number") << " made: "
+                  << vouchers (text (made.json, "vouchers")) << " read in, "
+                  << text (made.json, "accounts") << " accounts made.\n";
+        return exit_ok;
+    }
+
+    int sie_list ()
+    {
+        no_more (0);
+        auto all {call ("GET", base () + "/sie/imports")};
+        if (raw (all))
+            return exit_ok;
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& one : list (all.json, "items"))
+            rows.push_back ({text (one, "number"), text (one, "imported_at"),
+                             text (one, "file_name"), text (one, "kind"),
+                             text (one, "vouchers"), text (one, "series")});
+        table ({"No>", "Imported", "File", "Read as", "Vouchers>", "Series"}, rows);
+        return exit_ok;
+    }
+
     int vat_suggest ()
     {
         auto found {call ("GET", base () + "/vat/suggestions")};
@@ -2274,6 +2484,9 @@ main (int argc, char** argv)
         ("vat-settlement-account", value (), "")
         ("vat-rounding-account", value (), "")("return", value (), "")
         ("without-transfer", "")("accept", "")
+        ("kind", value (), "")("encoding", value (), "")
+        ("difference-account", value (), "")("lock-date", value (), "")
+        ("redate", "")("confirmed", "")
         ("words", po::value<std::vector<std::string>> (), "");
     po::positional_options_description positional;
     positional.add ("words", -1);

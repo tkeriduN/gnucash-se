@@ -778,6 +778,64 @@ class HowItStartsAndEnds(unittest.TestCase):
         self.assertEqual(send(b"four", "name=a&note=%1B%5B2Jrad%0Atv%C3%A5").json["note"], "[2Jrad\ntvå")
         self.assertEqual(host.get("/documents").status, 200)
 
+    def test_a_sie_file_is_looked_at_and_then_read_in(self):
+        host = self.host
+        host.create()
+        host.start()
+        directory = host.storage[len("sqlite3://"):] + ".documents"
+        content = ('#FLAGGA 0\r\n#SIETYP 4\r\n#FNAMN "Annat namn"\r\n#RAR 0 20250101 20251231\r\n'
+                   '#KONTO 1930 "F\u00f6retagskonto"\r\n#KONTO 2081 Aktiekapital\r\n#KONTO 5010 Hyra\r\n'
+                   '#IB 0 1930 100\r\n#IB 0 2081 -100\r\n#UB 0 1930 50\r\n#UB 0 2081 -100\r\n#RES 0 5010 50\r\n'
+                   '#VER A 12 20250415 "Hyra hemlig"\r\n{\r\n#TRANS 5010 {} 50\r\n#TRANS 1930 {} -50\r\n}\r\n'
+                   ).encode("cp437")
+        name = hashlib.sha256(content).hexdigest()
+        stored = os.path.join(directory, name[:2], name)
+
+        def send(path, body=content, **headers):
+            return host.request("POST", path, body=body,
+                                headers={key.replace("_", "-"): value for key, value in headers.items()})
+
+        checked = send("/sie/check")
+        self.assertEqual(checked.status, 200, checked)
+        self.assertEqual((checked.json["stopped"], checked.json["new_accounts"]), (False, 3), checked.json)
+        # Looked at and not kept, and nothing has been done.
+        self.assertFalse(os.path.exists(stored))
+        self.assertEqual(host.get("/accounts").json["items"], [])
+        self.assertEqual(send("/sie/check", b"").status, 400)
+
+        etag = checked.json["etag"]
+        self.assertEqual(send("/sie/imports?name=bok.se").status, 400)
+        self.assertEqual(send("/sie/imports?name=bok.se&plan_etag=other").status, 412)
+        self.assertEqual(send(f"/sie/imports?name=bok.se&plan_etag={etag}", content + b"\r\n").status, 412)
+        self.assertFalse(os.path.exists(stored))
+        wanted, key = f"/sie/imports?name=bok.se&plan_etag={etag}", {"Idempotency_Key": "import-2025"}
+        made = send(wanted, **key)
+        self.assertEqual(made.status, 201, made)
+        self.assertEqual((made.json["kind"], made.json["vouchers"], made.json["series"]), ("books", 1, "A 12-12"))
+        # A lost answer is asked for again, and nothing is done twice.
+        self.assertEqual(send(wanted, **key).json, made.json)
+        self.assertEqual(len(host.get("/sie/imports").json["items"]), 1)
+        self.assertTrue(os.path.exists(stored))
+
+        self.assertEqual(host.get("/documents?inbox=true").json["items"], [])
+        document = host.get(f"/documents/{made.json['document']}")
+        self.assertEqual(document.json["import"], 1)
+        refused = host.request("DELETE", f"/documents/{made.json['document']}",
+                               headers={"If-Match": document.headers["etag"]})
+        self.assertEqual((refused.status, refused.code), (409, "document.of-import"))
+        again = send("/sie/check").json["etag"]
+        self.assertEqual(send(f"/sie/imports?name=bok.se&plan_etag={again}").code, "sie.stopped")
+        self.assertEqual(host.request("POST", "/verify").json, {"issues": []})
+        self.assertEqual(host.stop(), 0)
+        self.assertNotIn("hemlig", host.read_log())
+
+        # The same after a restart.
+        host.start()
+        self.assertEqual(host.get("/sie/imports").json["items"], [made.json])
+        self.assertEqual(host.request("POST", "/verify").json, {"issues": []})
+        posted = [one["voucher"] for one in host.get("/vouchers").json["items"]]
+        self.assertEqual(posted, ["IB 1", "A 12"])
+
     def test_a_name_is_only_a_name(self):
         host = self.host
         host.create()
@@ -804,7 +862,7 @@ class HowItStartsAndEnds(unittest.TestCase):
         code, out, _ = self.host.run("routes", "--json")
         self.assertEqual(code, 0)
         routes = json.loads(out)
-        self.assertEqual(len(routes), 63)
+        self.assertEqual(len(routes), 66)
         self.assertIn(
             {
                 "method": "POST",

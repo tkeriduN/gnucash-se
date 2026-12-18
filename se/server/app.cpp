@@ -121,6 +121,11 @@ status_for (const gcse::Error& error)
         {"document.posted", 409},
         {"document.not-posted", 409},
         {"document.struck", 409},
+        {"document.of-import", 409},
+        {"sie.stopped", 409},
+        {"sie.chart-missing", 503},
+        {"sie.not-confirmed", 409},
+        {"sie.import-failed", 409},
         {"auth.forbidden", 403},
         {"request.origin", 403},
         {"not-found", 404},
@@ -427,6 +432,51 @@ yes_or_no (const Context& context, const char* name)
     return std::nullopt;
 }
 
+const gcse::Error chart_missing {
+    "sie.chart-missing", "The server has no chart of accounts to take types from.", ""};
+
+/* What is chosen for a SIE file, in the address of the request that brings
+ * it. */
+std::expected<gcse::SieChoices, Response>
+sie_choices (const Context& context)
+{
+    if (!context.config.documents)
+        return refuse ({"documents.unavailable",
+                        "The company has no directory for documents.", ""});
+    gcse::SieChoices choices;
+    choices.encoding = query (context, "encoding");
+    choices.kind = query (context, "kind");
+    if (auto series {query (context, "series")}; !series.empty ())
+    {
+        auto read {read_sie_series (series)};
+        if (!read)
+            return refuse (read.error ());
+        choices.series = std::move (*read);
+    }
+    choices.difference_account = query (context, "difference_account");
+    choices.lock_date = query (context, "lock_date");
+    auto redate {yes_or_no (context, "redate")};
+    if (!redate)
+        return bad_query ("redate", "true or false is expected.");
+    choices.redate = redate->value_or (false);
+    return choices;
+}
+
+/* The chart that accounts in a SIE file get their types and headings from:
+ * the company's own if it began with one, and otherwise BAS. */
+std::shared_ptr<const gcse::ChartSource>
+chart_for_sie (const gcse::Company& company,
+               const std::shared_ptr<const Catalog>& catalog)
+{
+    if (!catalog)
+        return nullptr;
+    auto info {company.info ()};
+    auto entry {info ? catalog->chart (info->chart_template) : nullptr};
+    if (!entry)
+        entry = catalog->chart ("bas-2026");
+    return entry ? std::make_shared<gcse::ChartSource> (entry->source) : nullptr;
+}
+
 /* A voucher after something was done about a document on it. */
 Response
 with_document (const gcse::Result<gcse::Voucher>& voucher, const std::string& id,
@@ -580,7 +630,7 @@ year_start (gcse::Company& company, const std::string& key)
         gcse::Error {"fiscal-year.not-found", "There is no such fiscal year.", ""});
 }
 
-const std::array<Route, 63> routes_table {{
+const std::array<Route, 66> routes_table {{
     {"GET", "/health", "getHealth", Permission::None, false, false, false,
      nullptr},
     {"GET", "/server", "getServer", Permission::None, false, false, false,
@@ -1402,6 +1452,78 @@ const std::array<Route, 63> routes_table {{
          return [items = std::move (items)] (gcse::Company&)
          { return json_response (200, json::object {{"items", items}}); };
      }},
+
+    /* SIE. Design: docs/design/14-sie-import.md. */
+    {"POST", "/companies/{company}/sie/check", "checkSieFile",
+     Permission::PostingLock, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         auto choices {sie_choices (context)};
+         if (!choices)
+             return std::unexpected (std::move (choices.error ()));
+         return [choices = *choices, file = context.file,
+                 files = context.config.documents,
+                 catalog = context.config.catalog] (gcse::Company& company)
+         {
+             auto bytes {files->read (file->sha256)};
+             auto chart {chart_for_sie (company, catalog)};
+             if (!bytes)
+                 return problem (gcse::Error {
+                     "document.file-unreadable", "The file cannot be read.", ""});
+             if (!chart)
+                 return problem (chart_missing);
+             return answer (company.check_sie (*bytes, choices, *chart));
+         };
+     }, true},
+    {"GET", "/companies/{company}/sie/imports", "listSieImports",
+     Permission::VouchersRead, false, false, false,
+     [] (const Context&) -> Made
+     {
+         return [] (gcse::Company& company)
+         {
+             auto all {company.sie_imports ()};
+             if (!all)
+                 return problem (all.error ());
+             return json_response (200, list_json (*all));
+         };
+     }},
+    {"POST", "/companies/{company}/sie/imports", "importSieFile",
+     Permission::PostingLock, false, true, false,
+     [] (const Context& context) -> Made
+     {
+         auto choices {sie_choices (context)};
+         if (!choices)
+             return std::unexpected (std::move (choices.error ()));
+         auto confirmed {yes_or_no (context, "confirmed")};
+         if (!confirmed)
+             return bad_query ("confirmed", "true or false is expected.");
+         auto etag {query (context, "plan_etag")};
+         if (etag.empty ())
+             return bad_query ("plan_etag",
+                               "The etag of the check of the file is needed.");
+         gcse::NewDocument made;
+         made.name = query (context, "name");
+         if (gcse::clean_file_name (made.name).empty ())
+             return refuse ({"document.name-missing",
+                             "The document needs a name.", "name"});
+         return [made, choices = *choices, confirmed = confirmed->value_or (false),
+                 file = context.file, etag,
+                 catalog = context.config.catalog] (gcse::Company& company) mutable
+         {
+             auto chart {chart_for_sie (company, catalog)};
+             if (!chart)
+                 return problem (chart_missing);
+             made.file = *file;
+             auto imported {
+                 company.import_sie (made, choices, *chart, etag, confirmed)};
+             auto response {answer (imported, 201)};
+             if (imported)
+                 response.changed = {"company", "accounts", "vouchers", "documents",
+                                     "series", "fiscal-years", "lock", "vat",
+                                     "history", "sie"};
+             return response;
+         };
+     }, true},
 
     /* VAT. Design: docs/design/13-vat.md. */
     {"GET", "/companies/{company}/vat/boxes", "listVatBoxes",

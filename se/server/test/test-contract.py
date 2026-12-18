@@ -578,6 +578,7 @@ def books(host, client):
     post("/vouchers", voucher("2026-03-01", "5.00"), expect=422, headers={"Idempotency-Key": "voucher-0001"})
 
     vat(client, accounts)
+    sie(client)
 
 
 def vat(client, accounts):
@@ -678,6 +679,87 @@ def vat(client, accounts):
                  {"date": "2026-02-10", "reason": "Dubbelt", "vat_period": "202601"})
     assert fixed.json["correction"]["vat_period"] == "202601", fixed.json
     assert call("POST", "/verify", expect=200).json == {"issues": []}
+
+
+SIE_VOUCHERS = """#FLAGGA 0
+#PROGRAM "Löneprogrammet" 2.1
+#FORMAT PC8
+#GEN 20260430
+#SIETYP 4
+#DIM 6 Projekt
+#OBJEKT 6 P1 "Projekt ett"
+#VER L 7 20260425 "Löner april" 20260426 bo
+{
+#TRANS 5010 {6 P1} 100.00 "" "Anna Öberg"
+#TRANS 1930 {} -100.00
+}
+""".encode("cp437")
+
+SIE_BOOKS = """#FLAGGA 0
+#FORMAT PC8
+#SIETYP 4
+#FNAMN "Provbolaget"
+#RAR 0 20260101 20261231
+#KONTO 1930 Bank
+#IB 0 1930 100.00
+#VER A 1 20260425 Hyra
+{
+#TRANS 5010 {} 50
+#TRANS 1930 {} -50
+}
+""".encode("cp437")
+
+
+def sie(client):
+    """SIE: vouchers from another system; and what is said of a file that
+    has the books of a company, which this one has already."""
+    get, post = client.get, client.post
+    sends = {"Content-Type": "application/octet-stream"}
+    checked = post("/sie/check", SIE_VOUCHERS, headers=sends, expect=200).json
+    assert (checked["kind"], checked["encoding"], checked["program"]) == ("vouchers", "cp437", "Löneprogrammet")
+    assert (checked["stopped"], checked["to_confirm"], checked["vouchers"]) == (False, False, 1), checked
+    assert "Anna Öberg" in checked["samples"] or "Löneprogrammet" in checked["samples"], checked["samples"]
+    chosen = "&".join(("kind=vouchers", "encoding=cp437", "series=%7B%22L%22%3A%22A%22%7D", "difference_account=2099",
+                       "lock_date=2026-04-30", "redate=true"))
+    assert post(f"/sie/check?{chosen}", SIE_VOUCHERS, headers=sends, expect=200).json["series"][0]["code"] == "A"
+    post("/sie/check?redate=perhaps", SIE_VOUCHERS, headers=sends, expect=400)
+    post("/sie/check?series=A", SIE_VOUCHERS, headers=sends, expect=400)
+
+    books_file = post("/sie/check?kind=books", SIE_BOOKS, headers=sends, expect=200).json
+    assert books_file["stopped"] and books_file["kind"] == "books", books_file
+    assert "sie.year-has-vouchers" in [one["code"] for one in books_file["findings"]], books_file
+    not_one = post("/sie/check", b"<html>", headers=sends, expect=200).json
+    assert not_one["stopped"] and not_one["findings"][0]["code"] == "sie.not-a-sie-file", not_one
+
+    def wanted(check, more=""):
+        return f"/sie/imports?name=l%C3%B6n.si&plan_etag={check['etag']}{more}"
+
+    assert get("/sie/imports").json == {"items": []}
+    everything = f"&{chosen}&confirmed=false"
+    post(wanted({"etag": "stale"}, everything), SIE_VOUCHERS, headers=sends, expect=412)
+    post("/sie/imports?name=x", SIE_VOUCHERS, headers=sends, expect=400)
+    checked = post(f"/sie/check?{chosen}", SIE_VOUCHERS, headers=sends, expect=200).json
+    keyed = sends | {"Idempotency-Key": "sie-0001"}
+    made = post(wanted(checked, everything), SIE_VOUCHERS, headers=keyed)
+    assert (made.json["number"], made.json["vouchers"], made.json["file_name"]) == (1, 1, "lön.si"), made.json
+    assert post(wanted(checked, everything), SIE_VOUCHERS, headers=keyed).json == made.json
+    assert get("/sie/imports").json["items"] == [made.json]
+    again = post("/sie/check", SIE_VOUCHERS, headers=sends, expect=200).json
+    assert again["to_confirm"], again
+    post(wanted(again), SIE_VOUCHERS, headers=sends, expect=409)
+    post(wanted(again).replace("l%C3%B6n.si", ""), SIE_VOUCHERS, headers=sends, expect=422)
+
+    voucher = next(one for one in get("/vouchers?limit=1000").json["items"] if "origin" in one)
+    assert voucher["origin"] == {"import": 1, "voucher": "L 7", "entered": "2026-04-26", "signature": "bo"}, voucher
+    pay = next(line for line in voucher["lines"] if "objects" in line)
+    assert pay["objects"] == [{"dimension": "6", "code": "P1", "name": "Projekt ett", "dimension_name": "Projekt"}]
+    # They are written as they were read.
+    lines = [{name: line[name] for name in ("account", "amount", "text", "objects") if name in line}
+             for line in voucher["lines"]]
+    changed = client.call("PUT", f"/vouchers/{voucher['id']}", {"date": voucher["date"], "text": "Löner", "lines": lines},
+                          headers={"If-Match": voucher["etag"]}, expect=200).json
+    assert [line.get("objects") for line in changed["lines"]] == [line.get("objects") for line in voucher["lines"]]
+    assert client.call("POST", "/verify", expect=200).json == {"issues": []}
 
 
 def main():

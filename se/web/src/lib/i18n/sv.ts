@@ -1242,6 +1242,7 @@ export const sv = {
 		'sie.stopped': 'Filen kan inte importeras som den är. Granska den igen för att se varför.',
 		'sie.not-confirmed': 'Det finns något i filen som måste bekräftas innan den importeras.',
 		'sie.import-failed': 'Importen gick inte att genomföra. Inget har ändrats.',
+		'sie.chart-missing': 'Servern har ingen kontoplan att hämta kontotyper från.',
 		'document.reason-missing': 'Skriv varför underlaget är fel.',
 		'template.not-found': 'Konteringsmallen finns inte.',
 		'template.name-missing': 'Mallen behöver ett namn.',

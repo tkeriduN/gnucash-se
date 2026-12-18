@@ -34,6 +34,18 @@ line_json (const gcse::VoucherLine& line)
                          {"amount", line.amount}};
     put (object, "foreign_amount", line.foreign_amount);
     put (object, "text", line.text);
+    if (!line.objects.empty ())
+    {
+        json::array objects;
+        for (const auto& one : line.objects)
+        {
+            json::object made {{"dimension", one.dimension}, {"code", one.code}};
+            put (made, "name", one.name);
+            put (made, "dimension_name", one.dimension_name);
+            objects.push_back (std::move (made));
+        }
+        object["objects"] = std::move (objects);
+    }
     return object;
 }
 
@@ -307,6 +319,15 @@ to_json (const gcse::Voucher& voucher)
     put (object, "reason", voucher.reason);
     put (object, "vat_period", voucher.vat_period);
     put (object, "vat_transfer", voucher.vat_transfer);
+    if (voucher.origin)
+    {
+        json::object origin;
+        origin["import"] = voucher.origin->import;
+        put (origin, "voucher", voucher.origin->voucher);
+        put (origin, "entered", voucher.origin->entered);
+        put (origin, "signature", voucher.origin->signature);
+        object["origin"] = std::move (origin);
+    }
     if (!voucher.documents.empty ())
     {
         json::array documents;
@@ -341,6 +362,8 @@ to_json (const gcse::Document& document)
                          {"etag", document.etag}};
     put (object, "note", document.note);
     put (object, "added_by", document.added_by);
+    if (document.import > 0)
+        object["import"] = document.import;
     json::array vouchers;
     for (const auto& voucher : document.vouchers)
     {
@@ -408,6 +431,100 @@ to_json (const gcse::ChartLoaded& loaded)
     return {{"template", loaded.template_id},
             {"accounts", loaded.accounts},
             {"skipped", std::move (skipped)}};
+}
+
+json::object
+to_json (const gcse::SieCheck& check)
+{
+    auto texts {[] (const std::vector<std::string>& from)
+                {
+                    json::array array;
+                    for (const auto& text : from)
+                        array.emplace_back (text);
+                    return array;
+                }};
+    json::array years;
+    for (const auto& year : check.years)
+        years.push_back (json::object {{"start", year.start}, {"end", year.end}});
+    json::array names;
+    for (const auto& name : check.other_names)
+        names.push_back (json::object {{"number", name.number},
+                                       {"here", name.here},
+                                       {"in_file", name.in_file}});
+    json::array series;
+    for (const auto& one : check.series)
+    {
+        json::object object {{"in_file", one.in_file},
+                             {"code", one.code},
+                             {"is_new", one.is_new},
+                             {"vouchers", one.vouchers},
+                             {"renumbered", one.renumbered}};
+        if (one.first > 0)
+        {
+            object["first"] = one.first;
+            object["last"] = one.last;
+        }
+        put (object, "gaps", one.gaps);
+        series.push_back (std::move (object));
+    }
+    json::array findings;
+    for (const auto& finding : check.findings)
+    {
+        json::object object {{"weight", finding.weight}, {"code", finding.code}};
+        if (finding.line > 0)
+            object["line"] = finding.line;
+        put (object, "detail", finding.detail);
+        findings.push_back (std::move (object));
+    }
+    json::object object {{"sha256", check.sha256},
+                         {"encoding", check.encoding},
+                         {"samples", texts (check.samples)},
+                         {"kind", check.kind},
+                         {"years", std::move (years)},
+                         {"accounts", check.accounts},
+                         {"new_accounts", check.new_accounts},
+                         {"other_names", std::move (names)},
+                         {"series", std::move (series)},
+                         {"vouchers", check.vouchers},
+                         {"balance_vouchers", check.balance_vouchers},
+                         {"in_posted_period", check.in_posted_period},
+                         {"findings", std::move (findings)},
+                         {"more_findings", check.more_findings},
+                         {"stopped", check.stopped},
+                         {"to_confirm", check.to_confirm},
+                         {"etag", check.etag}};
+    if (check.type > 0)
+        object["type"] = check.type;
+    put (object, "program", check.program);
+    put (object, "program_version", check.program_version);
+    put (object, "written", check.written);
+    put (object, "company", check.company);
+    put (object, "organisation_number", check.organisation_number);
+    put (object, "difference", check.difference);
+    put (object, "difference_account", check.difference_account);
+    put (object, "lock_date", check.lock_date);
+    put (object, "open_day", check.open_day);
+    return object;
+}
+
+json::object
+to_json (const gcse::SieImport& made)
+{
+    json::object object {{"number", made.number},
+                         {"imported_at", rfc3339 (made.time)},
+                         {"kind", made.kind},
+                         {"file_name", made.file_name},
+                         {"sha256", made.sha256},
+                         {"vouchers", made.vouchers},
+                         {"balance_vouchers", made.balance_vouchers},
+                         {"accounts", made.accounts}};
+    put (object, "imported_by", made.imported_by);
+    put (object, "document", made.document);
+    put (object, "program", made.program);
+    put (object, "start", made.start);
+    put (object, "end", made.end);
+    put (object, "series", made.series);
+    return object;
 }
 
 json::object
@@ -855,11 +972,54 @@ read_new_voucher (const std::string& body)
                 made.amount = line.string ("amount", true, 32);
                 made.foreign_amount = line.string ("foreign_amount", false, 32);
                 made.text = line.string ("text", false, 1000);
+                if (auto objects {line.array ("objects", false)})
+                {
+                    if (objects->size () > 100)
+                        line.fail ("objects", "A line has at most 100 objects.");
+                    for (size_t j = 0; j < objects->size () && j < 100; ++j)
+                    {
+                        ObjectReader object {
+                            (*objects)[j],
+                            line.field ("objects[" + std::to_string (j) + "]")};
+                        gcse::LineObject one {};
+                        one.dimension = object.string ("dimension", true, 3);
+                        one.code = object.string ("code", true, 1000);
+                        one.name = object.string ("name", false, 1000);
+                        /* As it was read: it is the company's. */
+                        object.string ("dimension_name", false, 1000);
+                        object.finish ();
+                        line.take (object.error ());
+                        made.objects.push_back (std::move (one));
+                    }
+                }
                 line.finish ();
                 in.take (line.error ());
                 out.lines.push_back (std::move (made));
             }
         });
+}
+
+Read<std::map<std::string, std::string>>
+read_sie_series (const std::string& text)
+{
+    boost::system::error_code failed;
+    auto value {json::parse (text, failed)};
+    std::map<std::string, std::string> series;
+    auto wrong {[] { return std::unexpected (gcse::Error {
+        "request.invalid",
+        "A JSON object with the series here for each in the file is expected.",
+        "series"}); }};
+    if (failed || !value.is_object () || value.as_object ().size () > 1000)
+        return wrong ();
+    for (const auto& one : value.as_object ())
+    {
+        if (!one.value ().is_string () || one.key ().size () > 1000 ||
+            one.value ().as_string ().size () > 64)
+            return wrong ();
+        series.emplace (std::string {one.key ()},
+                        std::string {one.value ().as_string ()});
+    }
+    return series;
 }
 
 Read<gcse::NewVoucherTemplate>

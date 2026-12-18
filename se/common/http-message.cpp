@@ -82,12 +82,14 @@ bool
 is_upload (const Request& request)
 {
     const std::string before {"/api/v1/companies/"};
-    const std::string after {"/documents"};
     const auto& path {request.path};
-    return request.method == "POST" && path.size () > before.size () + after.size () &&
-        path.compare (0, before.size (), before) == 0 &&
-        path.compare (path.size () - after.size (), after.size (), after) == 0 &&
-        path.find ('/', before.size ()) == path.size () - after.size ();
+    if (request.method != "POST" || path.compare (0, before.size (), before) != 0)
+        return false;
+    auto company_ends {path.find ('/', before.size ())};
+    if (company_ends == std::string::npos || company_ends == before.size ())
+        return false;
+    auto what {path.substr (company_ends)};
+    return what == "/documents" || what == "/sie/check" || what == "/sie/imports";
 }
 
 Response
