@@ -73,6 +73,9 @@ struct SupervisorSettings
     std::string companies_dir; ///< DATA/companies: a directory for each slug.
     std::string run_dir;       ///< DATA/run: the sockets.
     size_t max_document = 25 * 1024 * 1024; ///< Told to the book hosts.
+    std::string typst;         ///< Told to the book hosts, if it is said.
+    int pdf_jobs = 1;          ///< PDFs that a book host makes at the same time.
+    int pdf_lines = 10000;     ///< The most lines of a report as a PDF.
     size_t loading_at_once = 2;
     std::chrono::milliseconds start_timeout {120000};
     std::chrono::milliseconds stop_timeout {20000};

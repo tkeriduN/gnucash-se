@@ -88,7 +88,8 @@ Result<AdoptedCompany> adopt_company (const Config& config, Store& store,
                                       const Actor& actor);
 
 /** What comes with gcse-server as data, as it tells it ("catalog
- *  --json"): the charts of accounts and the report layouts. */
+ *  --json"): the charts of accounts and the report layouts, and whether
+ *  it finds the Typst that makes the reports into PDFs. */
 Result<std::string> read_catalog (const Config& config);
 
 } // namespace gcse::gateway

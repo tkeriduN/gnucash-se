@@ -276,6 +276,17 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             catalog = parsed.as_object ();
     }
 
+    /* Whether the book hosts make PDFs: what gcse-server said when it was
+     * asked for its catalog. */
+    bool makes_pdfs () const
+    {
+        auto pdf {catalog.if_contains ("pdf")};
+        auto available {pdf && pdf->is_object ()
+                            ? pdf->as_object ().if_contains ("available")
+                            : nullptr};
+        return available && available->is_bool () && available->as_bool ();
+    }
+
     asio::io_context& net;
     FrontSettings settings;
     StoreThread& store;
@@ -487,6 +498,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                                                   {"source", settings.source_url},
                                                   {"max_document_size",
                                                    settings.config.max_document},
+                                                  {"pdf", makes_pdfs ()},
                                                   {"sign_in", json::array {"password"}}}));
             std::ifstream file {settings.openapi_file, std::ios::binary};
             if (!file)
@@ -1463,6 +1475,9 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         auto limits {settings.upstream};
         if (request.path.ends_with ("/sie/imports"))
             limits.answer = limits.sie_import;
+        else if (auto format {request.query.find ("format")};
+                 format != request.query.end () && format->second == "pdf")
+            limits.answer = limits.pdf;
         ask_book_host (
             net, std::move (upstream), limits,
             [self = shared_from_this (), turn, id, changes] (UpstreamAnswer answer)

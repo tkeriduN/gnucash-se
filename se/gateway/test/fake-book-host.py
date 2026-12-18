@@ -186,6 +186,9 @@ def catalog():
                     "description": {"sv": "", "en": ""}, "report_layout": "bas-2026"}],
         "layouts": [{"id": "bas-2026", "title": {"sv": "BAS", "en": "BAS"}},
                     {"id": "by-type", "title": {"sv": "Efter kontotyp", "en": "By account type"}}],
+        # It has the Typst that it is told of, and none of its own.
+        "pdf": {"available": True, "typst": "0.15.1"} if "--typst" in sys.argv
+        else {"available": False, "detail": "typst is not there."},
     }), flush=True)
 
 

@@ -559,6 +559,13 @@ read_catalog (const Config& config)
     Spawn what;
     what.program = config.server_binary;
     what.arguments = {"catalog", "--json"};
+    /* It says whether it finds Typst too: the one that the book hosts will
+     * be told of. */
+    if (!config.pdf.typst.empty ())
+    {
+        what.arguments.push_back ("--typst");
+        what.arguments.push_back (config.pdf.typst);
+    }
     what.environment = child_environment ();
     auto done {run (what, std::chrono::seconds {60})};
     if (!done)

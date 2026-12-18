@@ -120,6 +120,19 @@ class TheSettings(Commands):
             code, _, error = other.run("user", "list")
             self.assertNotEqual(code, 0, size)
             self.assertIn("megabytes", error)
+        # How the PDFs are made, likewise.
+        self.assertIn("[pdf]\ntypst = /usr/local/bin/typst\njobs = 1\nlines = 10000", text)
+        for setting, most in (("jobs = 0", 16), ("jobs = 17", 16), ("jobs = two", 16), ("lines = 0", 1000000),
+                              ("lines = 1000001", 1000000), ("lines = -5", 1000000), ("lines = 99999999999", 1000000)):
+            with open(other.config, "w", encoding="utf-8") as file:
+                file.write(f"data-dir = {other.data}\npublic-url = http://127.0.0.1:8743\n[pdf]\n{setting}\n")
+            code, _, error = other.run("user", "list")
+            self.assertNotEqual(code, 0, setting)
+            self.assertIn(f"a number from 1 to {most}", error)
+            self.assertIn(":4", error)
+        with open(other.config, "w", encoding="utf-8") as file:
+            file.write(f"data-dir = {other.data}\npublic-url = http://127.0.0.1:8743\n[pdf]\nfonts = /usr/share\n")
+        self.assertNotEqual(other.run("user", "list")[0], 0)
 
     def test_the_database_of_the_companies_is_described_whole(self):
         gateway = self.gateway

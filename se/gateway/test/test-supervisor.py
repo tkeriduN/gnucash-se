@@ -13,6 +13,7 @@ real one. Only Python's standard library.
 
 import fcntl
 import hashlib
+import http.client
 import json
 import os
 import signal
@@ -81,6 +82,15 @@ class WithTheStandIn(unittest.TestCase):
                 json.dump(plan, file)
         return company
 
+    def server(self, ready):
+        """What the gateway that said @a ready tells anyone about itself."""
+        connection = http.client.HTTPConnection("127.0.0.1", int(ready["url"].rsplit(":", 1)[1]), timeout=30)
+        try:
+            connection.request("GET", "/api/v1/server")
+            return json.loads(connection.getresponse().read())
+        finally:
+            connection.close()
+
     def starts(self, company):
         """Every time the company's book host was started with "serve"."""
         path = os.path.join(self.gateway.company_directory(company), "starts.jsonl")
@@ -108,6 +118,10 @@ class WithTheStandIn(unittest.TestCase):
         self.assertIn("--trust-headers", arguments)
         self.assertEqual(arguments[arguments.index("--language") + 1], "sv")
         self.assertEqual(arguments[arguments.index("--timezone") + 1], "Europe/Stockholm")
+        # How it makes PDFs: with the Typst that it finds itself, when none is named.
+        self.assertEqual(arguments[arguments.index("--pdf-jobs") + 1], "1")
+        self.assertEqual(arguments[arguments.index("--pdf-lines") + 1], "10000")
+        self.assertNotIn("--typst", arguments)
         # Stopped in good order the last time (it never ran): nothing to break.
         self.assertNotIn("--break-lock", arguments)
         # Where the books are is said in the environment, never as an argument.
@@ -128,6 +142,28 @@ class WithTheStandIn(unittest.TestCase):
         gateway.start()
         gateway.wait_state(company["id"], "ready")
         self.assertNotIn("--break-lock", self.starts(company)[-1]["arguments"])
+        self.assertEqual(gateway.stop(), 0)
+
+    def test_the_book_hosts_are_told_how_the_pdfs_are_to_be_made(self):
+        gateway = self.gateway
+        gateway.pdf = {"typst": "/opt/typst/typst", "jobs": 3, "lines": 2500}
+        gateway.write_config()
+        company = self.company()
+        ready = gateway.start()
+        gateway.wait_state(company["id"], "ready")
+        (start,) = self.starts(company)
+        arguments = start["arguments"]
+        self.assertEqual(arguments[arguments.index("--typst") + 1], "/opt/typst/typst")
+        self.assertEqual(arguments[arguments.index("--pdf-jobs") + 1], "3")
+        self.assertEqual(arguments[arguments.index("--pdf-lines") + 1], "2500")
+        # The catalog is asked for with the same Typst, so that what the
+        # gateway says of PDFs is what its book hosts will do: the stand-in
+        # says that it has Typst when it is told of one.
+        self.assertIs(self.server(ready)["pdf"], True)
+        self.assertEqual(gateway.stop(), 0)
+        gateway.pdf = {}
+        gateway.write_config()
+        self.assertIs(self.server(gateway.start())["pdf"], False)
         self.assertEqual(gateway.stop(), 0)
 
     def test_one_that_ends_is_started_again_and_what_it_left_is_broken(self):

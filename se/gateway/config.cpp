@@ -145,7 +145,7 @@ load_config (const std::string& path)
         {
             if (line == "[postgres]")
                 has_postgres = true;
-            else if (line != "[book-hosts]" && line != "[documents]")
+            else if (line != "[book-hosts]" && line != "[documents]" && line != "[pdf]")
                 return std::unexpected (wrong (path, number, "there is no section " + line));
             section = line.substr (1, line.size () - 2);
             continue;
@@ -218,6 +218,19 @@ load_config (const std::string& path)
                 return std::unexpected (wrong (
                     path, number, name + " is a number of megabytes from 1 to 1024"));
             config.max_document = static_cast<size_t> (std::stoi (value)) * 1024 * 1024;
+        }
+        else if (full == "pdf.typst")
+            config.pdf.typst = value;
+        else if (full == "pdf.jobs" || full == "pdf.lines")
+        {
+            int most {full == "pdf.jobs" ? 16 : 1000000};
+            if (value.size () > 7 ||
+                value.find_first_not_of ("0123456789") != std::string::npos ||
+                std::stoi (value) < 1 || std::stoi (value) > most)
+                return std::unexpected (wrong (
+                    path, number,
+                    name + " is a number from 1 to " + std::to_string (most)));
+            (full == "pdf.jobs" ? config.pdf.jobs : config.pdf.lines) = std::stoi (value);
         }
         else
             return std::unexpected (wrong (path, number, "there is no setting " + full));
