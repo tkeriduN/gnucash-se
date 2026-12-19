@@ -19,6 +19,7 @@ An account leads to its page of the ledger for the same period.
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import { formatAmount, fromApi, sum } from '#lib/money.js';
 	import { fiscalYearOf, postedParameter, readQuery, writeQuery } from '#lib/reports/period.js';
+	import { pdfAddress } from '#lib/reports/pdf.js';
 	import type { PageProps } from './$types';
 
 	let { params }: PageProps = $props();
@@ -71,10 +72,21 @@ An account leads to its page of the ledger for the same period.
 <div class="mx-auto flex max-w-6xl flex-col gap-4">
 	<h1 class="text-xl font-semibold">
 		{b.title}
-		<span class="hidden text-base font-normal print:inline"> – {company.info?.name}</span>
 	</h1>
 
-	<ReportControls companyId={params.company} {query} {fallback} />
+	<ReportControls
+		companyId={params.company}
+		{query}
+		{fallback}
+		output={{
+			address: pdfAddress(
+				'/reports/trial-balance',
+				{ from: query.from, to: query.to, ...postedParameter(query) },
+				i18n.language
+			),
+			title: b.title
+		}}
+	/>
 
 	{#if failure}
 		<Alert.Root variant="destructive">
@@ -90,14 +102,14 @@ An account leads to its page of the ledger for the same period.
 			{query.drafts ? r.noEntriesWithDrafts : r.noEntries}
 		</p>
 	{:else}
-		<p class="text-sm text-muted-foreground print:hidden" role="status">
+		<p class="text-sm text-muted-foreground" role="status">
 			{b.count(balance.rows.length)}
 		</p>
 		<!-- A wide table scrolls inside its own frame, and the keyboard has to
 		     be able to reach that frame to scroll it. -->
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 		<div
-			class="overflow-x-auto rounded-lg border print:overflow-visible print:border-0"
+			class="overflow-x-auto rounded-lg border"
 			role="region"
 			aria-labelledby="trial-balance-caption"
 			tabindex="0"

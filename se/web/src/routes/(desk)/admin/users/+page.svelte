@@ -3,14 +3,15 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 The users, for an administrator of the organisation: add one (they choose
-their own password with a link), rename, disable and let in again, and
-make a new link for one who has forgotten their password.
+their own password with a link, which can go to them by mail), change their
+name and address, disable and let in again, and make a new link for one who
+has forgotten their password.
 -->
 <script lang="ts">
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { api, unwrap, type Schemas } from '#lib/api/client.js';
+	import { api, ApiError, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
 	import SecretOnce from '#lib/components/app/secret-once.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
@@ -40,7 +41,17 @@ make a new link for one who has forgotten their password.
 			failure = describeFailure(error).message;
 		}
 	}
-	onMount(load);
+	/** Whether the server has a mail account to send links with. */
+	let serverMail = $state(false);
+
+	onMount(() => {
+		void load();
+		void unwrap(api.GET('/mail-account'))
+			.then(() => (serverMail = true))
+			.catch((error: unknown) => {
+				if (!(error instanceof ApiError) || error.code !== 'mail.no-account') serverMail = true;
+			});
+	});
 
 	/* --- A new user, and the link that is handed over ------------------- */
 
@@ -48,17 +59,38 @@ make a new link for one who has forgotten their password.
 	let username = $state('');
 	let displayName = $state('');
 	let administrator = $state(false);
+	let email = $state('');
+	let sendLink = $state(true);
 	let addFailure = $state('');
 	let busy = $state(false);
-	/** The link that was just made, and whose it is: shown once. */
-	let link = $state<{ username: string; url: string; expires: string } | null>(null);
+	/** The link that was just made, and whose it is: shown once, unless it
+	 *  went to them by mail. */
+	let link = $state<{
+		username: string;
+		url: string;
+		expires: string;
+		invitation?: Schemas['Invitation'];
+	} | null>(null);
 
 	function openAdd() {
 		username = '';
 		displayName = '';
 		administrator = false;
+		email = '';
+		sendLink = true;
 		addFailure = '';
 		addOpen = true;
+	}
+
+	const sending = $derived(serverMail && sendLink && email.trim() !== '');
+
+	function made(user: string, made: Schemas['PasswordLink']) {
+		link = {
+			username: user,
+			url: made.url ?? '',
+			expires: made.expires_at,
+			...(made.invitation ? { invitation: made.invitation } : {})
+		};
 	}
 
 	async function add(event: SubmitEvent) {
@@ -67,21 +99,19 @@ make a new link for one who has forgotten their password.
 		busy = true;
 		addFailure = '';
 		try {
-			const made = await unwrap(
+			const created = await unwrap(
 				api.POST('/users', {
 					body: {
 						username: username.trim().toLowerCase(),
 						...(displayName.trim() ? { display_name: displayName.trim() } : {}),
+						...(email.trim() ? { email: email.trim() } : {}),
+						...(sending ? { send_link: true } : {}),
 						administrator
 					}
 				})
 			);
 			addOpen = false;
-			link = {
-				username: made.user.username,
-				url: made.link.url ?? '',
-				expires: made.link.expires_at
-			};
+			made(created.user.username, created.link);
 			await load();
 		} catch (error) {
 			addFailure = describeFailure(error).message;
@@ -90,14 +120,17 @@ make a new link for one who has forgotten their password.
 		}
 	}
 
-	async function newLink(user: User) {
+	async function newLink(user: User, send = false) {
 		try {
-			const made = await unwrap(
-				api.POST('/users/{username}/password-link', {
-					params: { path: { username: user.username } }
-				})
+			made(
+				user.username,
+				await unwrap(
+					api.POST('/users/{username}/password-link', {
+						params: { path: { username: user.username } },
+						...(send ? { body: { send: true } } : {})
+					})
+				)
 			);
-			link = { username: user.username, url: made.url ?? '', expires: made.expires_at };
 		} catch (error) {
 			toast.error(describeFailure(error).message);
 		}
@@ -115,14 +148,16 @@ make a new link for one who has forgotten their password.
 		await load();
 	}
 
-	/* --- Another name ---------------------------------------------------- */
+	/* --- Another name or address ------------------------------------------ */
 
 	let renamed = $state<User | null>(null);
 	let newName = $state('');
+	let newEmail = $state('');
 
 	function openRename(user: User) {
 		renamed = user;
 		newName = user.display_name;
+		newEmail = user.email ?? '';
 	}
 
 	async function rename(event: SubmitEvent) {
@@ -130,7 +165,7 @@ make a new link for one who has forgotten their password.
 		if (!renamed) return;
 		const user = renamed;
 		renamed = null;
-		await change(user, { display_name: newName.trim() });
+		await change(user, { display_name: newName.trim(), email: newEmail.trim() });
 	}
 </script>
 
@@ -158,6 +193,7 @@ make a new link for one who has forgotten their password.
 					<tr class="border-b">
 						<th scope="col" class="px-3 py-2 font-medium">{d.username}</th>
 						<th scope="col" class="px-3 py-2 font-medium">{d.displayName}</th>
+						<th scope="col" class="px-3 py-2 font-medium">{d.emailColumn}</th>
 						<th scope="col" class="px-3 py-2 font-medium">{d.state}</th>
 						<th scope="col" class="px-3 py-2 font-medium">{d.lastLogin}</th>
 						<th scope="col" class="w-12 px-3 py-2"><span class="sr-only">{d.actions}</span></th>
@@ -173,6 +209,7 @@ make a new link for one who has forgotten their password.
 								{/if}
 							</th>
 							<td class="px-3 py-2">{user.display_name}</td>
+							<td class="px-3 py-2 break-all">{user.email ?? ''}</td>
 							<td class="px-3 py-2">{d.states[user.state]}</td>
 							<td class="px-3 py-2 font-mono text-xs whitespace-nowrap">
 								{user.last_login_at ? localMoment(user.last_login_at) : d.never}
@@ -194,12 +231,17 @@ make a new link for one who has forgotten their password.
 									</DropdownMenu.Trigger>
 									<DropdownMenu.Content align="end" class="w-64">
 										<DropdownMenu.Item onSelect={() => openRename(user)}>
-											{d.rename}
+											{d.editUser}
 										</DropdownMenu.Item>
 										{#if user.state !== 'disabled'}
 											<DropdownMenu.Item onSelect={() => newLink(user)}>
 												{d.newLink}
 											</DropdownMenu.Item>
+											{#if user.email && serverMail}
+												<DropdownMenu.Item onSelect={() => newLink(user, true)}>
+													{d.sendNewLink}
+												</DropdownMenu.Item>
+											{/if}
 										{/if}
 										<DropdownMenu.Item
 											onSelect={() => change(user, { administrator: !user.administrator })}
@@ -256,6 +298,36 @@ make a new link for one who has forgotten their password.
 					bind:value={displayName}
 				/>
 			</div>
+			<div class="flex flex-col gap-1.5">
+				<Label for="user-email">{d.email}</Label>
+				<Input
+					id="user-email"
+					name="user-email"
+					type="email"
+					maxlength={254}
+					autocomplete="off"
+					autocapitalize="none"
+					autocorrect="off"
+					spellcheck="false"
+					aria-describedby="user-email-help"
+					bind:value={email}
+				/>
+				<p id="user-email-help" class="text-xs text-muted-foreground">{d.emailHelp}</p>
+			</div>
+			<div class="flex flex-col gap-1">
+				<div class="flex items-center gap-2">
+					<Checkbox
+						id="user-send-link"
+						bind:checked={sendLink}
+						disabled={!serverMail || !email.trim()}
+						aria-describedby="user-send-link-help"
+					/>
+					<Label for="user-send-link">{d.sendLink}</Label>
+				</div>
+				<p id="user-send-link-help" class="text-xs text-muted-foreground">
+					{!serverMail ? d.sendLinkNoAccount : !email.trim() ? d.sendLinkNeedsAddress : ''}
+				</p>
+			</div>
 			<div class="flex items-center gap-2">
 				<Checkbox id="user-administrator" bind:checked={administrator} />
 				<Label for="user-administrator">{d.organisationAdministrator}</Label>
@@ -282,11 +354,31 @@ make a new link for one who has forgotten their password.
 	}}
 >
 	<Dialog.Content class="sm:max-w-lg">
-		{#if link}
+		{#if link?.invitation?.sent}
+			<Dialog.Header>
+				<Dialog.Title>{d.linkSentTitle(link.username)}</Dialog.Title>
+				<Dialog.Description>{d.linkSentBody(link.invitation.to)}</Dialog.Description>
+			</Dialog.Header>
+			<p class="text-sm text-muted-foreground">{d.linkExpires(localMoment(link.expires))}</p>
+			<Dialog.Footer>
+				<Button type="button" onclick={() => (link = null)}>{d.done}</Button>
+			</Dialog.Footer>
+		{:else if link}
 			<Dialog.Header>
 				<Dialog.Title>{d.linkTitle(link.username)}</Dialog.Title>
 				<Dialog.Description>{d.linkBody}</Dialog.Description>
 			</Dialog.Header>
+			{#if link.invitation}
+				<Alert.Root variant="destructive">
+					<Alert.Title>{d.linkNotSent(link.invitation.to)}</Alert.Title>
+					{#if link.invitation.code}
+						<Alert.Description>
+							{i18n.error(link.invitation.code)}
+							{#if link.invitation.reply}{t.mail.serverSaid(link.invitation.reply)}{/if}
+						</Alert.Description>
+					{/if}
+				</Alert.Root>
+			{/if}
 			<SecretOnce id="password-link" label={d.theLink} value={link.url} />
 			<p class="text-sm text-muted-foreground">{d.linkExpires(localMoment(link.expires))}</p>
 			<Dialog.Footer>
@@ -305,18 +397,34 @@ make a new link for one who has forgotten their password.
 	<Dialog.Content class="sm:max-w-md">
 		{#if renamed}
 			<Dialog.Header>
-				<Dialog.Title>{d.rename}</Dialog.Title>
+				<Dialog.Title>{d.editUser}</Dialog.Title>
 				<Dialog.Description>{renamed.username}</Dialog.Description>
 			</Dialog.Header>
-			<form id="rename-form" class="flex flex-col gap-1.5" novalidate onsubmit={rename}>
-				<Label for="rename-name">{d.displayName}</Label>
-				<Input
-					id="rename-name"
-					name="rename-name"
-					maxlength={200}
-					autocomplete="off"
-					bind:value={newName}
-				/>
+			<form id="rename-form" class="flex flex-col gap-4" novalidate onsubmit={rename}>
+				<div class="flex flex-col gap-1.5">
+					<Label for="rename-name">{d.displayName}</Label>
+					<Input
+						id="rename-name"
+						name="rename-name"
+						maxlength={200}
+						autocomplete="off"
+						bind:value={newName}
+					/>
+				</div>
+				<div class="flex flex-col gap-1.5">
+					<Label for="rename-email">{d.email}</Label>
+					<Input
+						id="rename-email"
+						name="rename-email"
+						type="email"
+						maxlength={254}
+						autocomplete="off"
+						autocapitalize="none"
+						autocorrect="off"
+						spellcheck="false"
+						bind:value={newEmail}
+					/>
+				</div>
 			</form>
 			<Dialog.Footer>
 				<Button type="button" variant="outline" onclick={() => (renamed = null)}>

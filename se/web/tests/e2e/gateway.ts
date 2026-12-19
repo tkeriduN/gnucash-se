@@ -3,9 +3,18 @@
 
 import { expect, type Page } from '@playwright/test';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { BookHost, test as base } from './bookhost';
 
 /**
@@ -16,12 +25,107 @@ import { BookHost, test as base } from './bookhost';
  */
 export type Company = { id: string; name: string };
 
+/** A message that the SMTP server of the tests took: its envelope, and the
+ *  message as it came. */
+export type Taken = { from: string; to: string[]; tls: boolean; data: string };
+
+/**
+ * An SMTP server to send to: se/gateway/test/smtp-sink.py with STARTTLS
+ * and a certificate of its own, which the gateway is told to trust. It
+ * keeps what it takes as files, and refuses mail to the addresses that it
+ * is given.
+ */
+export class MailSink {
+	readonly directory: string;
+	readonly certificate: string;
+	port = 0;
+	#process: ChildProcess | undefined;
+
+	constructor(directory: string) {
+		this.directory = join(directory, 'mail');
+		mkdirSync(join(this.directory, 'out'), { recursive: true });
+		this.certificate = join(this.directory, 'sink.pem');
+		const made = spawnSync(
+			'openssl',
+			[
+				'req',
+				'-x509',
+				'-newkey',
+				'ec',
+				'-pkeyopt',
+				'ec_paramgen_curve:P-256',
+				'-nodes',
+				'-keyout',
+				join(this.directory, 'sink.key'),
+				'-out',
+				this.certificate,
+				'-days',
+				'2',
+				'-subj',
+				'/CN=localhost',
+				'-addext',
+				'subjectAltName=DNS:localhost,IP:127.0.0.1'
+			],
+			{ encoding: 'utf8' }
+		);
+		if (made.status !== 0) throw new Error(`openssl: ${made.stderr}`);
+	}
+
+	async start(...refuse: string[]) {
+		// Playwright runs in se/web, as for the built client.
+		const script = resolve('../gateway/test/smtp-sink.py');
+		const child = spawn(
+			'python3',
+			[
+				'-I',
+				script,
+				'--out',
+				join(this.directory, 'out'),
+				'--starttls',
+				this.certificate,
+				join(this.directory, 'sink.key'),
+				...(refuse.length > 0 ? ['--refuse', ...refuse] : [])
+			],
+			{ stdio: ['ignore', 'pipe', 'inherit'] }
+		);
+		this.#process = child;
+		const first = await new Promise<string>((resolveLine, reject) => {
+			let seen = '';
+			child.stdout.on('data', (chunk: Buffer) => {
+				seen += chunk.toString();
+				if (seen.includes('\n')) resolveLine(seen.split('\n')[0]);
+			});
+			child.on('exit', (code) => reject(new Error(`smtp-sink.py ended with ${code}`)));
+		});
+		this.port = (JSON.parse(first) as { port: number }).port;
+	}
+
+	stop() {
+		this.#process?.kill();
+	}
+
+	/** What it has taken, in the order it came. */
+	messages(): Taken[] {
+		const out = join(this.directory, 'out');
+		return readdirSync(out)
+			.filter((name) => name.endsWith('.json'))
+			.map((name) => Number(name.slice(0, -5)))
+			.sort((a, b) => a - b)
+			.map((number) => ({
+				...(JSON.parse(readFileSync(join(out, `${number}.json`), 'utf8')) as Omit<Taken, 'data'>),
+				data: readFileSync(join(out, `${number}.eml`), 'latin1')
+			}));
+	}
+}
+
 export class Gateway {
 	readonly directory = mkdtempSync(join(tmpdir(), 'gcse-web-gateway-'));
 	readonly config = join(this.directory, 'gateway.conf');
 	url = '';
 	/** The password of every user that add() gives one to. */
 	readonly passwords = new Map<string, string>();
+	/** The SMTP server that the mail accounts of the tests send to. */
+	readonly mail = new MailSink(this.directory);
 	#process: ChildProcess | undefined;
 	#key = '';
 
@@ -64,6 +168,11 @@ export class Gateway {
 				`web-root = ${BookHost.webRoot()}`,
 				'[book-hosts]',
 				'first-backoff-ms = 100',
+				// The SMTP server of the tests is on this machine, with a
+				// certificate of its own.
+				'[mail]',
+				'allow-private-hosts = yes',
+				`ca-file = ${this.mail.certificate}`,
 				''
 			].join('\n'),
 			{ mode: 0o600 }
@@ -106,6 +215,7 @@ export class Gateway {
 
 	/** Start serving, and wait until every company can be worked with. */
 	async start(administrator: string) {
+		await this.mail.start('nej@exempel.se');
 		this.#key = this.run<{ token: string }>('key', 'add', administrator).token;
 		const child = spawn(Gateway.binary(), ['serve', '--config', this.config, '--quiet'], {
 			env: this.#environment(),
@@ -138,6 +248,7 @@ export class Gateway {
 			child.kill('SIGTERM');
 			await new Promise((done) => child.on('exit', done));
 		}
+		this.mail.stop();
 		rmSync(this.directory, { recursive: true, force: true });
 	}
 

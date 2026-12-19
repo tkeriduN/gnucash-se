@@ -17,6 +17,7 @@ import LockIcon from '@lucide/svelte/icons/lock';
 import ReceiptTextIcon from '@lucide/svelte/icons/receipt-text';
 import ScaleIcon from '@lucide/svelte/icons/scale';
 import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
+import SendIcon from '@lucide/svelte/icons/send';
 import SettingsIcon from '@lucide/svelte/icons/settings';
 import UsersIcon from '@lucide/svelte/icons/users';
 import type { Component } from 'svelte';
@@ -167,6 +168,15 @@ export function destinations(company: string): Destination[] {
 			href: resolve('/c/[company]/sie', { company }),
 			icon: FileInputIcon,
 			permission: 'posting.lock'
+		},
+		{
+			// Only behind the gateway is there a permission of this name.
+			id: 'sent',
+			group: 'system',
+			label: (t) => t.nav.sent,
+			href: resolve('/c/[company]/sent', { company }),
+			icon: SendIcon,
+			permission: 'mail.send'
 		},
 		{
 			id: 'settings',

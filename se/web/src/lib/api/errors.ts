@@ -27,10 +27,17 @@ const withDetail = new Set([
 	'vat.check-failed'
 ]);
 
+/* What a mail server said when it would not take a message: the gateway
+ * puts it last in the detail, after these words. */
+const serverSaid = ' The server said: ';
+
 export function describeFailure(error: unknown): Failure {
 	if (!(error instanceof ApiError))
 		return { message: i18n.error(undefined), field: '', conflict: false };
 	let message = i18n.error(error.code);
 	if (withDetail.has(error.code) && error.detail) message += ` ${error.detail}`;
+	const said = error.code.startsWith('mail.') ? error.detail.indexOf(serverSaid) : -1;
+	if (said >= 0)
+		message += ` ${i18n.t.mail.serverSaid(error.detail.slice(said + serverSaid.length))}`;
 	return { message, field: error.field, conflict: error.status === 412 };
 }

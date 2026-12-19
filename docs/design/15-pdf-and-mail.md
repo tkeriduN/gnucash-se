@@ -437,6 +437,39 @@ says to whom it went. The link is as before: one use, 72 hours.
   "send the link".
 - The page **Sent**.
 
+### 11.1 As built (`feat/web-pdf-mail`)
+
+- `report-output.svelte` is beside the period of every report (`report-controls.svelte` takes `output`: the
+  address of the PDF below the company, from `src/lib/reports/pdf.ts`, and the report's name) and of the VAT
+  period. **PDF** fetches the file first and opens it in a tab of its own (`blob:`), so that a refusal
+  (`report.too-large`, `pdf.unavailable`) is said on the page and not as JSON in a new tab; a browser that will
+  not open a tab after the wait gets a link. The PDF is in the language of the page (`language`), whatever the
+  company's. The whole ledger, a ledger account, the journal and the VAT report carry their choices along
+  (`posted`, `compare`, `accounts`).
+- **Send…** (`send-dialog.svelte`) is shown to whoever has `mail.send`. It asks for the company's account
+  first and, when there is none, says where it is set. The recipients are one field of the type `email` with
+  `multiple`, and commas, semicolons and spaces all separate them (`src/lib/mail/recipients.ts`). One
+  `Idempotency-Key` is used for what is in the form: sending again after a lost answer sends nothing twice,
+  and a changed message gets a new key. What the mail server said is shown after the code's text
+  (`describeFailure`).
+- `mail-account.svelte` is the account, for a company under **Settings** (read with `mail.send`, changed with
+  `mail.manage`) and for the server at **E-mail** under the administration (`/admin/mail`, `mail.manage`). The
+  password is a field of the type `password` with `autocomplete="new-password"`, so that a browser does not
+  fill in the user's own; a stored one is kept unless a new one is typed or "remove" is ticked. The usual port
+  follows the encryption (587 and 465) unless another was typed. A test message is sent from the same place.
+- `sent-mail.svelte` is the log, a page at a time: **Sent** in the company's menu (`mail.send`) and below the
+  server's account. Each attachment has its name, size and SHA-256.
+- **Users** has an address per user, "send the link by e-mail" when a user is added (on when there is an
+  address and the server has an account), and "send a new link by e-mail". A link that was sent is not shown;
+  one that could not be is shown once, with why.
+- The rules for paper are gone from `layout.css`, and with them the `print:` classes, the company names that
+  only paper showed and the texts about printing.
+- Tests: `tests/e2e/mail.spec.ts` against `smtp-sink.py` with STARTTLS and a certificate of its own, which the
+  gateway of the browser tests trusts (`MailSink` in `tests/e2e/gateway.ts`; every gateway of the tests has
+  one): the account set and tried, a report sent to two (the PDF in the message), what the mail server
+  refuses, the log, a reader who sends nothing, and an invitation by mail. `reports.spec.ts` opens the whole
+  ledger as a PDF from a book host on its own, which shows no **Send…**.
+
 ## 12. Tests
 
 - Each report is made in Swedish and English and its text read back (`pdftotext`): headings, accounts, and

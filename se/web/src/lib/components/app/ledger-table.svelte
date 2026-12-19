@@ -54,7 +54,7 @@ after it, and what it closes with.
 				({account.currency})
 			</span>{/if}
 	</h2>
-	<div class="overflow-x-auto rounded-lg border print:overflow-visible print:border-0">
+	<div class="overflow-x-auto rounded-lg border">
 		<table class="w-full min-w-[46rem] text-sm">
 			<caption class="sr-only">{r.ledgerCaption(title)}</caption>
 			<thead class="bg-muted/50 text-left text-xs text-muted-foreground">

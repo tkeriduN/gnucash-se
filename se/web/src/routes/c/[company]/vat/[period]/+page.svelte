@@ -9,7 +9,6 @@ Nothing is sent to Skatteverket: the file is uploaded and signed there.
 -->
 <script lang="ts">
 	import DownloadIcon from '@lucide/svelte/icons/download';
-	import PrinterIcon from '@lucide/svelte/icons/printer';
 	import { tick, untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
@@ -18,6 +17,7 @@ Nothing is sent to Skatteverket: the file is uploaded and signed there.
 	import { page } from '$app/state';
 	import { api, idempotencyKey, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
+	import ReportOutput from '#lib/components/app/report-output.svelte';
 	import VatBoxesTable from '#lib/components/app/vat-boxes-table.svelte';
 	import VatState from '#lib/components/app/vat-state.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
@@ -28,6 +28,7 @@ Nothing is sent to Skatteverket: the file is uploaded and signed there.
 	import { localMoment } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import { formatAmount, formatApi, fromApi, zero } from '#lib/money.js';
+	import { pdfAddress } from '#lib/reports/pdf.js';
 	import { fileAddress, lastReturn, periodName, type VatReport } from '#lib/vat/periods.js';
 	import type { PageProps } from './$types';
 
@@ -176,14 +177,13 @@ Nothing is sent to Skatteverket: the file is uploaded and signed there.
 
 <div class="mx-auto flex max-w-5xl flex-col gap-6">
 	<div class="flex flex-col gap-2">
-		<p class="print:hidden">
+		<p>
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above -->
 			<a class="text-sm text-primary underline underline-offset-4" href={list}>{v.backToList}</a>
 		</p>
 		<div class="flex flex-wrap items-center gap-3">
 			<h1 class="text-xl font-semibold">
 				{title}
-				<span class="hidden text-base font-normal print:inline"> – {company.info?.name}</span>
 			</h1>
 			{#if plan}<VatState period={plan.period} />{/if}
 		</div>
@@ -233,10 +233,7 @@ Nothing is sent to Skatteverket: the file is uploaded and signed there.
 		<p class="text-sm text-muted-foreground" role="status">{failure ? '' : t.app.loading}</p>
 	{:else}
 		<section class="flex flex-col gap-3" aria-label={v.reportCaption(name)}>
-			<search
-				class="flex flex-wrap items-center gap-4 print:hidden"
-				aria-label={t.reports.controls}
-			>
+			<search class="flex flex-wrap items-center gap-4" aria-label={t.reports.controls}>
 				<label class="flex h-8 items-center gap-2 text-sm">
 					<input
 						type="checkbox"
@@ -264,14 +261,17 @@ Nothing is sent to Skatteverket: the file is uploaded and signed there.
 					/>
 					{v.allBoxes}
 				</label>
-				<Button type="button" variant="outline" class="ml-auto" onclick={() => window.print()}>
-					<PrinterIcon aria-hidden="true" />
-					{t.reports.print}
-				</Button>
+				<ReportOutput
+					companyId={params.company}
+					address={pdfAddress(
+						`/vat/periods/${params.period}`,
+						{ posted: drafts ? undefined : true, accounts: accounts ? undefined : false },
+						i18n.language
+					)}
+					{title}
+					period={`${plan.period.start} – ${plan.period.end}`}
+				/>
 			</search>
-			<p class="hidden text-sm print:block">
-				{drafts ? t.reports.printedWithDrafts : t.reports.printedPostedOnly}
-			</p>
 			<VatBoxesTable companyId={params.company} report={shown} {accounts} {all} />
 		</section>
 
@@ -298,7 +298,7 @@ Nothing is sent to Skatteverket: the file is uploaded and signed there.
 			</section>
 		{/if}
 
-		<section class="flex flex-col gap-3 print:hidden" aria-labelledby="vat-report-it">
+		<section class="flex flex-col gap-3" aria-labelledby="vat-report-it">
 			<h2 id="vat-report-it" class="text-base font-semibold">
 				{plan.period.state === 'changed' ? r.again : r.title}
 			</h2>
@@ -355,7 +355,7 @@ Nothing is sent to Skatteverket: the file is uploaded and signed there.
 		</section>
 
 		{#if plan.period.returns.length > 0}
-			<section class="flex flex-col gap-2 print:hidden" aria-labelledby="vat-returns">
+			<section class="flex flex-col gap-2" aria-labelledby="vat-returns">
 				<h2 id="vat-returns" class="text-base font-semibold">{v.returnsTitle}</h2>
 				<div class="overflow-x-auto rounded-lg border">
 					<table class="w-full text-sm">

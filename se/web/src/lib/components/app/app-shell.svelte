@@ -83,7 +83,7 @@ header with search, and who is logged in.
 <svelte:window {onkeydown} />
 
 <Sidebar.Provider bind:open={sidebarOpen}>
-	<Sidebar.Root collapsible="icon" class="print:hidden">
+	<Sidebar.Root collapsible="icon">
 		<Sidebar.Header>
 			{#if company.reachable.length > 1}
 				<!-- Behind the gateway a user may have several companies: from
@@ -220,7 +220,7 @@ header with search, and who is logged in.
 	</Sidebar.Root>
 	<Sidebar.Inset>
 		<header
-			class="sticky top-0 z-10 flex h-12 shrink-0 items-center gap-2 border-b bg-background/95 px-3 print:hidden"
+			class="sticky top-0 z-10 flex h-12 shrink-0 items-center gap-2 border-b bg-background/95 px-3"
 		>
 			<Sidebar.Trigger />
 			<Button
@@ -277,7 +277,7 @@ header with search, and who is logged in.
 				</DropdownMenu.Root>
 			</div>
 		</header>
-		<main id="main" tabindex="-1" class="flex-1 p-4 outline-none md:p-6 print:p-0">
+		<main id="main" tabindex="-1" class="flex-1 p-4 outline-none md:p-6">
 			{@render children()}
 		</main>
 	</Sidebar.Inset>
