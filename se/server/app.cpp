@@ -10,6 +10,7 @@
 #include "catalog.hpp"
 #include "json-io.hpp"
 #include "log.hpp"
+#include "pdf.hpp"
 #include "static.hpp"
 
 #include <vat.hpp>
@@ -19,8 +20,11 @@
 #include <cctype>
 #include <charconv>
 #include <cstdio>
+#include <cstring>
+#include <ctime>
 #include <expected>
 #include <fstream>
+#include <map>
 #include <random>
 #include <set>
 #include <sstream>
@@ -373,6 +377,289 @@ posted_only (const Context& context)
     return std::nullopt;
 }
 
+/* "documents" and the like: true, false, or not said; nothing if it is
+ * neither. */
+std::optional<std::optional<bool>>
+yes_or_no (const Context& context, const char* name)
+{
+    auto text {query (context, name)};
+    if (text.empty ())
+        return std::optional<bool> {};
+    if (text == "true" || text == "false")
+        return std::optional<bool> {text == "true"};
+    return std::nullopt;
+}
+
+/* The name of a file in Content-Disposition (RFC 6266): as it is, with
+ * everything but plain letters and digits encoded. */
+std::string
+disposition (const std::string& name, bool shown)
+{
+    std::string encoded;
+    for (unsigned char c : name)
+        if (std::isalnum (c) || c == '.' || c == '-' || c == '_')
+            encoded += static_cast<char> (c);
+        else
+        {
+            char hex[4];
+            std::snprintf (hex, sizeof hex, "%%%02X", c);
+            encoded += hex;
+        }
+    return std::string {shown ? "inline" : "attachment"} + "; filename*=UTF-8''" +
+        encoded;
+}
+
+/* --- The reports as PDF ----------------------------------------------- */
+
+/* What is asked of a report as a file. */
+struct AsPdf
+{
+    std::shared_ptr<const gcse::pdf::Renderer> renderer;
+    size_t lines = 0;      /* The most that the report may have. */
+    std::string language;
+    bool download = false;
+    bool accounts = true;  /* With the accounts under the headings. */
+};
+
+/* "format" and what goes with it: nothing for JSON, which is what is
+ * answered when nothing is said; how the PDF is to be; or why there is
+ * none. */
+std::expected<std::optional<AsPdf>, Response>
+as_pdf (const Context& context, bool has_headings = false)
+{
+    /* Only the balance report and the result report have headings to show
+     * alone, and the VAT report its boxes. */
+    if (!has_headings && !query (context, "accounts").empty ())
+        return bad_query ("accounts", "This report is not shown without its accounts.");
+    auto format {query (context, "format")};
+    if (format.empty () || format == "json")
+    {
+        for (const char* only : {"language", "download", "accounts"})
+            if (!query (context, only).empty ())
+                return bad_query (only, "This goes with format=pdf.");
+        return std::optional<AsPdf> {};
+    }
+    if (format != "pdf")
+        return bad_query ("format", "json or pdf is expected.");
+    for (const char* paged : {"limit", "after"})
+        if (!query (context, paged).empty ())
+            return bad_query (paged, "A PDF is the whole report: it has no pages.");
+    AsPdf wanted;
+    wanted.lines = context.config.pdf_lines;
+    wanted.language = query (context, "language");
+    if (wanted.language.empty ())
+        wanted.language = context.config.language;
+    else if (wanted.language != "sv" && wanted.language != "en")
+        return bad_query ("language", "sv or en is expected.");
+    auto download {yes_or_no (context, "download")};
+    if (!download)
+        return bad_query ("download", "true or false is expected.");
+    wanted.download = download->value_or (false);
+    auto accounts {yes_or_no (context, "accounts")};
+    if (!accounts)
+        return bad_query ("accounts", "true or false is expected.");
+    wanted.accounts = accounts->value_or (true);
+    /* What is asked for is right; whether it can be had comes last. */
+    if (!context.config.pdf)
+        return std::unexpected (problem (
+            501, "pdf.unavailable",
+            "This server makes no PDFs: Typst is not installed with it."));
+    wanted.renderer = context.config.pdf;
+    return std::optional<AsPdf> {std::move (wanted)};
+}
+
+/* A point in time as the company reads its clock: "2026-03-02 10:11". */
+std::string
+local_minute (int64_t seconds)
+{
+    std::time_t time {static_cast<std::time_t> (seconds)};
+    std::tm parts {};
+    char text[32] = "";
+    if (::localtime_r (&time, &parts))
+        std::strftime (text, sizeof text, "%Y-%m-%d %H:%M", &parts);
+    return text;
+}
+
+/* The name of a report, for the name of its file. */
+std::string
+report_name (const std::string& kind, const std::string& language)
+{
+    static const std::map<std::string, std::pair<const char*, const char*>> names {
+        {"balance", {"Balansrapport", "Balance report"}},
+        {"result", {"Resultatrapport", "Result report"}},
+        {"trial-balance", {"Saldobalans", "Trial balance"}},
+        {"ledger", {"Huvudbok", "General ledger"}},
+        {"journal", {"Grundbok", "Journal"}},
+        {"vouchers", {"Verifikationslista", "Vouchers"}},
+        {"vat", {"Momsrapport", "VAT report"}},
+    };
+    auto found {names.find (kind)};
+    if (found == names.end ())
+        return kind;
+    return language == "sv" ? found->second.first : found->second.second;
+}
+
+/* A part of the name of a file: without what a file system or a shell
+ * could take for something else, and not too long. */
+std::string
+name_part (const std::string& text)
+{
+    std::string part;
+    for (unsigned char c : text)
+    {
+        if (c < 0x20 || c == 0x7f || std::strchr ("/\\:*?\"<>|", c))
+            c = ' ';
+        if (c == ' ' && (part.empty () || part.back () == ' '))
+            continue;
+        part += static_cast<char> (c);
+    }
+    /* Cut between characters, not within one. */
+    size_t length {std::min<size_t> (part.size (), 60)};
+    while (length < part.size () && length > 0 &&
+           (static_cast<unsigned char> (part[length]) & 0xc0) == 0x80)
+        --length;
+    part.resize (length);
+    while (!part.empty () && (part.back () == ' ' || part.back () == '.'))
+        part.pop_back ();
+    return part;
+}
+
+/* What a PDF is of. */
+struct PdfOf
+{
+    const char* layout;    /* The template. */
+    std::string kind;      /* For the name of the file. */
+    std::string about;     /* More for the name: an account, a period. */
+    std::string from;
+    std::string to;
+};
+
+/* The answer that becomes a PDF. What the template reads is put together
+ * here, on the engine thread; Typst sets it afterwards, on a thread of
+ * its own, which is what "later" is. */
+Response
+pdf_answer (gcse::Company& company, const AsPdf& wanted, const PdfOf& of,
+            json::object report, json::object options)
+{
+    auto info {company.info ()};
+    if (!info)
+        return problem (info.error ());
+    auto now {static_cast<int64_t> (std::time (nullptr))};
+    json::object data {{"language", wanted.language},
+                       {"made", local_minute (now)},
+                       {"program", std::string {"GnuCash SE "} + GCSE_VERSION},
+                       {"company", json::object {
+                            {"name", info->name},
+                            {"organisation_number", info->organisation_number}}},
+                       {"report", std::move (report)},
+                       {"options", std::move (options)}};
+
+    std::string name {report_name (of.kind, wanted.language)};
+    for (const auto& more : {of.about, info->name})
+        if (auto part {name_part (more)}; !part.empty ())
+            name += " " + part;
+    if (!of.to.empty ())
+        name += " " + (of.from.empty () || of.from == of.to ? of.to
+                                                            : of.from + "_" + of.to);
+    name += ".pdf";
+
+    Response response;
+    response.headers.emplace_back ("Content-Type", "application/pdf");
+    response.headers.emplace_back ("Content-Disposition",
+                                   disposition (name, !wanted.download));
+    /* As for a supporting document: it may be shown in a frame of our own
+     * page, and nothing in it gets to load or run anything. */
+    response.headers.emplace_back (
+        "Content-Security-Policy",
+        "default-src 'none'; style-src 'unsafe-inline'; object-src 'self'; "
+        "frame-ancestors 'self'");
+    /* It is made anew each time, of the books as they are then. */
+    response.headers.emplace_back ("Cache-Control", "private, no-store");
+    response.heavy = true;
+    response.later = [renderer = wanted.renderer,
+                      job = gcse::pdf::Job {of.layout, json::serialize (data), now}] (
+                         Response& whole)
+    {
+        auto made {renderer->render (job)};
+        if (made)
+        {
+            whole.body = std::move (*made);
+            return;
+        }
+        bool slow {made.error ().trouble == gcse::pdf::Trouble::TooLong};
+        /* What Typst said can quote the books: it is for the log of the
+         * server, and not for the one who asked. */
+        log_event ({{"event", "error"},
+                    {"code", slow ? "pdf.too-slow" : "pdf.failed"},
+                    {"report", job.report},
+                    {"detail", made.error ().detail}});
+        whole = slow ? problem (503, "pdf.too-slow",
+                                "The report took too long to make. Choose a "
+                                "shorter period.")
+                     : problem (500, "pdf.failed", "The PDF could not be made.");
+    };
+    return response;
+}
+
+/* The vouchers as a PDF: the journal when they are in the order they were
+ * entered, otherwise the list as it was asked for, which says what it was
+ * narrowed to. */
+Response
+vouchers_pdf (gcse::Company& company, const AsPdf& wanted,
+              const gcse::VoucherQuery& query,
+              const std::vector<gcse::Voucher>& vouchers)
+{
+    /* The number of another voucher that one has to do with. */
+    auto number_of {[&company] (const std::string& id) -> std::string
+                    {
+                        if (id.empty ())
+                            return "";
+                        auto other {company.voucher (id)};
+                        return other ? other->voucher : std::string {};
+                    }};
+    json::array items;
+    items.reserve (vouchers.size ());
+    for (const auto& voucher : vouchers)
+    {
+        auto item {to_json (voucher)};
+        item["entered_local"] = local_minute (voucher.entered);
+        for (const auto& [key, id] :
+             {std::pair {"corrects_voucher", &voucher.corrects},
+              std::pair {"corrected_by_voucher", &voucher.corrected_by},
+              std::pair {"replaces_voucher", &voucher.replaces}})
+            if (auto number {number_of (*id)}; !number.empty ())
+                item[key] = number;
+        items.push_back (std::move (item));
+    }
+
+    json::object filters;
+    if (!query.series.empty ())
+        filters["series"] = query.series;
+    if (!query.account.empty ())
+    {
+        auto account {company.account (query.account)};
+        filters["account"] = account ? account->number : query.account;
+    }
+    if (!query.text.empty ())
+        filters["text"] = query.text;
+    if (!query.voucher.empty ())
+        filters["voucher"] = query.voucher;
+    if (!query.amount.empty ())
+        filters["amount"] = query.amount;
+    if (query.documents)
+        filters["documents"] = *query.documents;
+    json::object options {{"order", query.by_entry ? "entered" : "date"},
+                          {"from", query.from},
+                          {"to", query.to},
+                          {"posted_only", query.posted == true},
+                          {"filters", std::move (filters)}};
+    return pdf_answer (company, wanted,
+                       {"journal", query.by_entry ? "journal" : "vouchers", "",
+                        query.from, query.to},
+                       json::object {{"items", std::move (items)}},
+                       std::move (options));
+}
+
 /* The balance report or the result report: the period, what is counted,
  * and the layout, which is the one asked for or else the company's. */
 Made
@@ -399,7 +686,10 @@ statement (const Context& context, bool balance)
     if (!asked.empty () && !(catalog && catalog->layout (asked)))
         return refuse ({"report-layout.unknown",
                         "There is no such layout of the reports.", "layout"});
-    return [wanted, asked, catalog, balance] (gcse::Company& company)
+    auto pdf {as_pdf (context, true)};
+    if (!pdf)
+        return std::unexpected (pdf.error ());
+    return [wanted, asked, catalog, balance, pdf = *pdf] (gcse::Company& company)
     {
         auto id {asked};
         if (id.empty ())
@@ -414,22 +704,15 @@ statement (const Context& context, bool balance)
             return problem (gcse::Error {
                 "report-layout.missing",
                 "The server has no layouts of the reports.", ""});
-        return answer (balance ? company.balance_report (entry->layout, wanted)
-                               : company.result_report (entry->layout, wanted));
+        auto report {balance ? company.balance_report (entry->layout, wanted)
+                             : company.result_report (entry->layout, wanted)};
+        if (!pdf || !report)
+            return answer (report);
+        return pdf_answer (company, *pdf,
+                           {"statement", balance ? "balance" : "result", "",
+                            wanted.from, wanted.to},
+                           to_json (*report), {{"accounts", pdf->accounts}});
     };
-}
-
-/* "documents" and the like: true, false, or not said; nothing if it is
- * neither. */
-std::optional<std::optional<bool>>
-yes_or_no (const Context& context, const char* name)
-{
-    auto text {query (context, name)};
-    if (text.empty ())
-        return std::optional<bool> {};
-    if (text == "true" || text == "false")
-        return std::optional<bool> {text == "true"};
-    return std::nullopt;
 }
 
 const gcse::Error chart_missing {
@@ -486,25 +769,6 @@ with_document (const gcse::Result<gcse::Voucher>& voucher, const std::string& id
     response.changed = {"documents", "documents/" + document, "vouchers",
                         "vouchers/" + id, "history"};
     return response;
-}
-
-/* The name of a file in Content-Disposition (RFC 6266): as it is, with
- * everything but plain letters and digits encoded. */
-std::string
-disposition (const std::string& name, bool shown)
-{
-    std::string encoded;
-    for (unsigned char c : name)
-        if (std::isalnum (c) || c == '.' || c == '-' || c == '_')
-            encoded += static_cast<char> (c);
-        else
-        {
-            char hex[4];
-            std::snprintf (hex, sizeof hex, "%%%02X", c);
-            encoded += hex;
-        }
-    return std::string {shown ? "inline" : "attachment"} + "; filename*=UTF-8''" +
-        encoded;
 }
 
 /* The file for Skatteverket's e-service. It is always to be saved: what is
@@ -882,12 +1146,19 @@ const std::array<Route, 66> routes_table {{
          if (!limit)
              return bad_query ("limit", "A number from 1 to 1000 is expected.");
          wanted.limit = *limit;
-         return [wanted] (gcse::Company& company)
+         auto pdf {as_pdf (context)};
+         if (!pdf)
+             return std::unexpected (pdf.error ());
+         if (*pdf)
+             wanted.whole = (*pdf)->lines;
+         return [wanted, pdf = *pdf] (gcse::Company& company)
          {
              auto page {company.vouchers (wanted)};
              if (!page)
                  return problem (page.error ());
-             return json_response (200, list_json (page->items, page->next));
+             if (!pdf)
+                 return json_response (200, list_json (page->items, page->next));
+             return vouchers_pdf (company, *pdf, wanted, page->items);
          };
      }},
     {"POST", "/companies/{company}/vouchers", "createVoucher",
@@ -1379,8 +1650,18 @@ const std::array<Route, 66> routes_table {{
          auto posted {posted_only (context)};
          if (!posted)
              return bad_query ("posted", "true or false is expected.");
-         return [from, to, posted = *posted] (gcse::Company& company)
-         { return answer (company.trial_balance (from, to, posted)); };
+         auto pdf {as_pdf (context)};
+         if (!pdf)
+             return std::unexpected (pdf.error ());
+         return [from, to, posted = *posted, pdf = *pdf] (gcse::Company& company)
+         {
+             auto report {company.trial_balance (from, to, posted)};
+             if (!pdf || !report)
+                 return answer (report);
+             return pdf_answer (company, *pdf,
+                                {"trial-balance", "trial-balance", "", from, to},
+                                to_json (*report), {{"posted_only", posted}});
+         };
      }},
     {"GET", "/companies/{company}/reports/ledger", "getLedger",
      Permission::ReportsRead, false, false, false,
@@ -1405,8 +1686,22 @@ const std::array<Route, 66> routes_table {{
          if (!posted)
              return bad_query ("posted", "true or false is expected.");
          wanted.posted_only = *posted;
-         return [wanted] (gcse::Company& company)
-         { return answer (company.ledger (wanted)); };
+         auto pdf {as_pdf (context)};
+         if (!pdf)
+             return std::unexpected (pdf.error ());
+         if (*pdf)
+             wanted.whole = (*pdf)->lines;
+         return [wanted, pdf = *pdf] (gcse::Company& company)
+         {
+             auto report {company.ledger (wanted)};
+             if (!pdf || !report)
+                 return answer (report);
+             return pdf_answer (company, *pdf,
+                                {"ledger", "ledger", report->account.number,
+                                 wanted.from, wanted.to},
+                                to_json (*report),
+                                {{"posted_only", wanted.posted_only}});
+         };
      }},
     {"GET", "/companies/{company}/reports/general-ledger", "getGeneralLedger",
      Permission::ReportsRead, false, false, false,
@@ -1428,8 +1723,21 @@ const std::array<Route, 66> routes_table {{
          if (!posted)
              return bad_query ("posted", "true or false is expected.");
          wanted.posted_only = *posted;
-         return [wanted] (gcse::Company& company)
-         { return answer (company.general_ledger (wanted)); };
+         auto pdf {as_pdf (context)};
+         if (!pdf)
+             return std::unexpected (pdf.error ());
+         if (*pdf)
+             wanted.whole = (*pdf)->lines;
+         return [wanted, pdf = *pdf] (gcse::Company& company)
+         {
+             auto report {company.general_ledger (wanted)};
+             if (!pdf || !report)
+                 return answer (report);
+             return pdf_answer (company, *pdf,
+                                {"ledger", "ledger", "", wanted.from, wanted.to},
+                                to_json (*report),
+                                {{"posted_only", wanted.posted_only}});
+         };
      }},
 
     {"GET", "/companies/{company}/reports/balance", "getBalanceReport",
@@ -1608,9 +1916,26 @@ const std::array<Route, 66> routes_table {{
          auto posted {posted_only (context)};
          if (!posted)
              return bad_query ("posted", "true or false is expected.");
-         return [key = context.params[1], posted = *posted] (
+         auto pdf {as_pdf (context, true)};
+         if (!pdf)
+             return std::unexpected (pdf.error ());
+         return [key = context.params[1], posted = *posted, pdf = *pdf] (
                     gcse::Company& company)
-         { return answer (company.vat_report (key, posted)); };
+         {
+             auto report {company.vat_report (key, posted)};
+             if (!pdf || !report)
+                 return answer (report);
+             /* When each return was made, by the clock of the company. */
+             auto told {to_json (*report)};
+             if (auto returns {told.at ("period").as_object ().if_contains ("returns")})
+                 for (size_t index = 0; index < report->period.returns.size (); ++index)
+                     returns->as_array ().at (index).as_object ()["made_local"] =
+                         local_minute (report->period.returns[index].made);
+             return pdf_answer (company, *pdf,
+                                {"vat", "vat", "", report->period.start,
+                                 report->period.end},
+                                std::move (told), {{"accounts", pdf->accounts}});
+         };
      }},
     {"POST", "/companies/{company}/vat/periods/{period}/returns",
      "createVatReturn", Permission::PostingLock, false, true, true,
@@ -2005,6 +2330,7 @@ App::prepare (const Request& request) const
                     {"license", "AGPL-3.0-or-later"},
                     {"source", m_config.source_url},
                     {"max_document_size", m_config.max_document},
+                    {"pdf", m_config.pdf != nullptr},
                     {"sign_in", browsers ? json::array {"code"} : json::array {}}}),
                 request_id, head);
         std::ifstream file {m_config.openapi_file, std::ios::binary};
@@ -2213,6 +2539,14 @@ App::prepare (const Request& request) const
         return prepared;
     }
     prepared.work = std::move (*made);
+    /* Only the reports take a format, and they were just asked. */
+    static const std::set<std::string> reports {
+        "getBalanceReport", "getResultReport", "getTrialBalance", "getLedger",
+        "getGeneralLedger", "listVouchers", "getVatReport"};
+    if (auto format {request.query.find ("format")};
+        format != request.query.end () && format->second == "pdf" &&
+        reports.contains (route->operation))
+        prepared.heavy = true;
     return prepared;
 }
 
@@ -2268,6 +2602,14 @@ App::carry_out (Prepared& prepared, gcse::Company& company)
                         /* A file is not read to say how long it is. */
                         if (response.later && response.content_length)
                             response.later = nullptr;
+                        else if (response.later)
+                            /* How long it is, is known when it is made. */
+                            response.later =
+                                [later = std::move (response.later)] (Response& whole)
+                                {
+                                    later (whole);
+                                    gcse::http::drop_body (whole);
+                                };
                         else
                             gcse::http::drop_body (response);
                         return response;

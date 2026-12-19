@@ -35,7 +35,7 @@
   table(
     // The same widths for every account, so that the columns stand under
     // each other down the page.
-    columns: (19mm, 17mm, 1fr, 25mm, 23mm, 23mm, 25mm),
+    columns: (19mm, 20mm, 1fr, 22mm, 23mm, 23mm, 25mm),
     align: (left, left, left, left, right, right, right),
     stroke: none,
     inset: (x: 5pt, y: 2.6pt),

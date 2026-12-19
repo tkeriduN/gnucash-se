@@ -635,6 +635,8 @@ private:
             entry["queue_us"] = static_cast<int64_t> (m_note.queue * 1000);
             entry["engine_us"] = static_cast<int64_t> (m_note.engine * 1000);
         }
+        if (m_note.pdf >= 0)
+            entry["pdf_us"] = static_cast<int64_t> (m_note.pdf * 1000);
         log_event (std::move (entry));
     }
 

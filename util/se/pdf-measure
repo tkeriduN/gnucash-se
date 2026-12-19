@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+"""How long the reports take as PDF, through a book host.
+
+    cd .build/release
+    FUTURE_BUILD=release ../../util/se/future-env \\
+        ../../util/se/pdf-measure [--lines N] [--jobs N] BOOK.gnucash ...
+
+Each book is a company in SQLite, such as gcse-bench generates. A copy of
+it is served, so the book stays as it is. Every report is asked for as a
+PDF for the last fiscal year, its first quarter and its first month: the
+time in the engine (putting the report together), the time in Typst, the
+size and the pages of the file, and the most memory that the book host
+used. The program has to be built with optimisation
+(docs/build-environment.md), and Typst and pdfinfo have to be installed.
+"""
+
+import argparse
+import calendar
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+def memory(pid, field):
+    """A line of /proc/PID/status, in megabytes."""
+    with open(f"/proc/{pid}/status", encoding="utf-8") as file:
+        for line in file:
+            if line.startswith(field + ":"):
+                return int(line.split()[1]) // 1024
+    return 0
+
+
+class Host:
+    """A book host that serves a copy of a book."""
+
+    def __init__(self, build, book, lines, jobs):
+        self.directory = tempfile.mkdtemp(prefix="gcse-pdf-measure-")
+        copy = os.path.join(self.directory, "book.gnucash")
+        shutil.copyfile(book, copy)
+        connection = os.path.join(self.directory, "connection.json")
+        environment = {**os.environ, "GCSE_STORAGE_URI": "sqlite3://" + copy, "GNC_UNINSTALLED": "YES",
+                       "GNC_BUILDDIR": build}
+        began = time.monotonic()
+        self.process = subprocess.Popen(
+            [os.path.join(build, "bin", "gcse-server"), "serve", "--listen", "127.0.0.1:0", "--connection-file",
+             connection, "--quiet", "--pdf-lines", str(lines), "--pdf-jobs", str(jobs)],
+            env=environment, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        line = self.process.stdout.readline()
+        if not line:
+            raise RuntimeError(f"the book host ended with {self.process.wait()}")
+        ready = json.loads(line)
+        self.loaded = time.monotonic() - began
+        with open(connection, encoding="utf-8") as file:
+            self.token = json.load(file)["token"]
+        self.root = ready["url"] + "/api/v1"
+        self.base = self.root + "/companies/" + ready["company"]
+
+    def ask(self, target):
+        """(status, headers, body, seconds)"""
+        address = target if target.startswith("http") else self.base + target
+        request = urllib.request.Request(address, headers={"Authorization": "Bearer " + self.token})
+        began = time.monotonic()
+        try:
+            with urllib.request.urlopen(request, timeout=3600) as answer:
+                body = answer.read()
+                return answer.status, dict(answer.headers), body, time.monotonic() - began
+        except urllib.error.HTTPError as refused:
+            return refused.code, dict(refused.headers), refused.read(), time.monotonic() - began
+
+    def json(self, target):
+        status, _, body, _ = self.ask(target)
+        if status != 200:
+            raise RuntimeError(f"{target}: {status} {body[:300]!r}")
+        return json.loads(body)
+
+    def close(self):
+        self.process.terminate()
+        self.process.wait(timeout=120)
+        self.process.stdout.close()
+        shutil.rmtree(self.directory, ignore_errors=True)
+
+
+def lines_of(host, target, count):
+    """The lines of a report that comes in pages, counted as the limit counts them."""
+    total, after = 0, ""
+    while True:
+        page = host.json(f"{target}&limit=1000" + (f"&after={after}" if after else ""))
+        total += count(page)
+        after = page.get("next", "")
+        if not after:
+            return total
+
+
+def most_lines(host, target):
+    """The account with the most lines in the period."""
+    counted, accounts, after = {}, {}, ""
+    while True:
+        page = host.json(f"{target}&limit=1000" + (f"&after={after}" if after else ""))
+        for section in page["accounts"]:
+            account = section["account"]
+            accounts[account["id"]] = account
+            counted[account["id"]] = counted.get(account["id"], 0) + len(section["lines"])
+        after = page.get("next", "")
+        if not after:
+            most = max(counted, key=counted.get)
+            return {"number": accounts[most]["number"], "account": most}
+
+
+def pages_of(directory, pdf):
+    path = os.path.join(directory, "report.pdf")
+    with open(path, "wb") as file:
+        file.write(pdf)
+    told = subprocess.run(["pdfinfo", path], capture_output=True, text=True, check=True).stdout
+    return int(re.search(r"^Pages:\s+(\d+)", told, re.M).group(1))
+
+
+def timing(headers, name):
+    found = re.search(name + r";dur=([0-9.]+)", headers.get("Server-Timing", ""))
+    return float(found.group(1)) / 1000 if found else None
+
+
+def measure(build, book, lines, jobs):
+    host = Host(build, book, lines, jobs)
+    try:
+        if not host.json(host.root + "/server")["pdf"]:
+            raise RuntimeError("the book host makes no PDFs: is Typst installed?")
+        year = host.json("/fiscal-years")["items"][-1]
+        start, end = year["start"], year["end"]
+        first = int(start[5:7])
+        quarter = f"{start[:5]}{first + 2:02d}-{calendar.monthrange(int(start[:4]), first + 2)[1]}"
+        month = f"{start[:8]}{calendar.monthrange(int(start[:4]), first)[1]}"
+        periods = (("year", end), ("quarter", quarter), ("month", month))
+        rows = host.json(f"/reports/trial-balance?from={start}&to={end}")["rows"]
+        largest = most_lines(host, f"/reports/general-ledger?from={start}&to={end}")
+        print(f"\n### {os.path.basename(book)}\n")
+        print(f"Loaded in {host.loaded:.1f} s; {len(rows)} accounts in the trial balance of {start[:4]}; the book host "
+              f"uses {memory(host.process.pid, 'VmRSS')} MB. The account with the most lines is {largest['number']}. "
+              f"At most {lines} lines for one PDF, {jobs} at a time.\n")
+        print("| Report | Period | Lines | Engine | Typst | Whole request | Pages | File |")
+        print("|---|---|---|---|---|---|---|---|")
+
+        def voucher_lines(page):
+            return sum(1 + len(voucher["lines"]) for voucher in page["items"])
+
+        def ledger_lines(page):
+            return sum(1 + len(account["lines"]) for account in page["accounts"])
+
+        reports = [("Balance report", "/reports/balance?", None, periods[:1]),
+                   ("Result report", "/reports/result?compare=previous-year&", None, periods[:1]),
+                   ("Trial balance", "/reports/trial-balance?", None, periods[:1]),
+                   (f"Ledger, account {largest['number']}", f"/reports/ledger?account={largest['account']}&",
+                    lambda page: len(page["lines"]), periods),
+                   ("General ledger", "/reports/general-ledger?", ledger_lines, periods),
+                   ("Journal", "/vouchers?sort=entered&", voucher_lines, periods)]
+        for name, target, count, wanted in reports:
+            for period, to in wanted:
+                narrowed = f"{target}from={start}&to={to}"
+                counted = lines_of(host, narrowed, count) if count else ""
+                status, headers, body, seconds = host.ask(narrowed + "&format=pdf")
+                if status != 200:
+                    code = json.loads(body).get("code", status)
+                    print(f"| {name} | {period} | {counted} | | | {seconds:.2f} s | | refused: `{code}` |")
+                    continue
+                print(f"| {name} | {period} | {counted} | {timing(headers, 'engine'):.2f} s | "
+                      f"{timing(headers, 'pdf'):.2f} s | {seconds:.2f} s | {pages_of(host.directory, body)} | "
+                      f"{len(body) / 1e6:.1f} MB |")
+                sys.stdout.flush()
+        print(f"\nThe most memory that the book host used: {memory(host.process.pid, 'VmHWM')} MB "
+              f"({memory(host.process.pid, 'VmRSS')} MB at the end).")
+    finally:
+        host.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("books", nargs="+", metavar="BOOK.gnucash")
+    parser.add_argument("--lines", type=int, default=10000, help="the most lines of one PDF (--pdf-lines)")
+    parser.add_argument("--jobs", type=int, default=1, help="PDFs made at the same time (--pdf-jobs)")
+    parser.add_argument("--build", default=os.getcwd(), help="the build directory (this one)")
+    arguments = parser.parse_args()
+    for book in arguments.books:
+        measure(os.path.abspath(arguments.build), os.path.abspath(book), arguments.lines, arguments.jobs)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

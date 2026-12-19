@@ -779,6 +779,10 @@ paths:
       tags: [vouchers]
       operationId: listVouchers
       summary: Vouchers, by date and then in the order they were entered
+      description: >
+        As a PDF (`format=pdf`) this is the journal when `sort=entered`, and
+        otherwise the list of the vouchers, which says what it was narrowed
+        to. A PDF has every voucher that is asked for, with its lines.
       parameters:
         - name: order
           in: query
@@ -823,12 +827,16 @@ paths:
           schema: { type: boolean }
         - $ref: "#/components/parameters/limit"
         - $ref: "#/components/parameters/after"
+        - $ref: "#/components/parameters/reportFormat"
+        - $ref: "#/components/parameters/reportLanguage"
+        - $ref: "#/components/parameters/reportDownload"
       responses:
         "200":
           description: One page of vouchers.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/VoucherPage" }
+            application/pdf: { schema: { type: string, format: binary } }
         default: { $ref: "#/components/responses/Problem" }
     post:
       tags: [vouchers]
@@ -1445,12 +1453,16 @@ paths:
         - { name: from, in: query, required: true, schema: { $ref: "#/components/schemas/Date" } }
         - { name: to, in: query, required: true, schema: { $ref: "#/components/schemas/Date" } }
         - $ref: "#/components/parameters/postedOnly"
+        - $ref: "#/components/parameters/reportFormat"
+        - $ref: "#/components/parameters/reportLanguage"
+        - $ref: "#/components/parameters/reportDownload"
       responses:
         "200":
           description: The trial balance.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TrialBalance" }
+            application/pdf: { schema: { type: string, format: binary } }
         default: { $ref: "#/components/responses/Problem" }
 
   /companies/{company}/reports/ledger:
@@ -1467,12 +1479,16 @@ paths:
         - $ref: "#/components/parameters/postedOnly"
         - $ref: "#/components/parameters/limit"
         - $ref: "#/components/parameters/after"
+        - $ref: "#/components/parameters/reportFormat"
+        - $ref: "#/components/parameters/reportLanguage"
+        - $ref: "#/components/parameters/reportDownload"
       responses:
         "200":
           description: One page of the ledger.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Ledger" }
+            application/pdf: { schema: { type: string, format: binary } }
         default: { $ref: "#/components/responses/Problem" }
 
   /companies/{company}/reports/general-ledger:
@@ -1493,12 +1509,16 @@ paths:
         - $ref: "#/components/parameters/postedOnly"
         - $ref: "#/components/parameters/limit"
         - $ref: "#/components/parameters/after"
+        - $ref: "#/components/parameters/reportFormat"
+        - $ref: "#/components/parameters/reportLanguage"
+        - $ref: "#/components/parameters/reportDownload"
       responses:
         "200":
           description: One page of the general ledger.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/GeneralLedger" }
+            application/pdf: { schema: { type: string, format: binary } }
         default: { $ref: "#/components/responses/Problem" }
 
   /companies/{company}/reports/balance:
@@ -1519,12 +1539,17 @@ paths:
         - $ref: "#/components/parameters/postedOnly"
         - $ref: "#/components/parameters/compare"
         - $ref: "#/components/parameters/layout"
+        - $ref: "#/components/parameters/reportFormat"
+        - $ref: "#/components/parameters/reportLanguage"
+        - $ref: "#/components/parameters/reportDownload"
+        - $ref: "#/components/parameters/reportAccounts"
       responses:
         "200":
           description: The report.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Report" }
+            application/pdf: { schema: { type: string, format: binary } }
         default: { $ref: "#/components/responses/Problem" }
 
   /companies/{company}/reports/result:
@@ -1544,12 +1569,17 @@ paths:
         - $ref: "#/components/parameters/postedOnly"
         - $ref: "#/components/parameters/compare"
         - $ref: "#/components/parameters/layout"
+        - $ref: "#/components/parameters/reportFormat"
+        - $ref: "#/components/parameters/reportLanguage"
+        - $ref: "#/components/parameters/reportDownload"
+        - $ref: "#/components/parameters/reportAccounts"
       responses:
         "200":
           description: The report.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Report" }
+            application/pdf: { schema: { type: string, format: binary } }
         default: { $ref: "#/components/responses/Problem" }
 
   /report-layouts:
@@ -1760,12 +1790,17 @@ paths:
         says what reporting the period would do.
       parameters:
         - $ref: "#/components/parameters/postedOnly"
+        - $ref: "#/components/parameters/reportFormat"
+        - $ref: "#/components/parameters/reportLanguage"
+        - $ref: "#/components/parameters/reportDownload"
+        - $ref: "#/components/parameters/reportAccounts"
       responses:
         "200":
           description: The report.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/VatReport" }
+            application/pdf: { schema: { type: string, format: binary } }
         default: { $ref: "#/components/responses/Problem" }
 
   /companies/{company}/vat/periods/{period}/returns:
@@ -1870,6 +1905,41 @@ components:
       in: path
       required: true
       schema: { $ref: "#/components/schemas/Id" }
+    reportFormat:
+      name: format
+      in: query
+      description: >
+        `json`, which is what is answered when nothing is said, or `pdf`.
+        A PDF is the whole report, set for print, in PDF/A-2a and PDF/UA-1.
+        It has no pages of the answer, so `limit` and `after` do not go with
+        it, and a report with more lines than the server sets is refused with
+        422 `report.too-large`: a shorter period is to be chosen. The answer
+        has a `Content-Disposition` with a name for the file and is not to
+        be kept by anything on the way. A server without Typst answers 501
+        `pdf.unavailable`, which `pdf` of `GET /server` says beforehand;
+        503 `pdf.too-slow` and `server.busy` are answered when the report
+        took too long to set and when too many are waiting to be.
+      schema: { enum: [json, pdf] }
+    reportLanguage:
+      name: language
+      in: query
+      description: >
+        With `format=pdf`: the language of the PDF. The language of the
+        company if it is not said.
+      schema: { enum: [sv, en] }
+    reportDownload:
+      name: download
+      in: query
+      description: "With `format=pdf`: to be saved, and not shown."
+      schema: { type: boolean }
+    reportAccounts:
+      name: accounts
+      in: query
+      description: >
+        With `format=pdf`: `false` leaves the accounts out, so that the
+        headings of the report, or the boxes of the VAT report, stand alone
+        with their sums.
+      schema: { type: boolean }
     account:
       name: account
       in: path
@@ -2350,7 +2420,7 @@ components:
 
     ServerInfo:
       type: object
-      required: [name, version, license, source, max_document_size, sign_in]
+      required: [name, version, license, source, max_document_size, pdf, sign_in]
       additionalProperties: false
       properties:
         name: { type: string }
@@ -2358,6 +2428,7 @@ components:
         license: { type: string }
         source: { type: string, description: Where the source code of this very program is offered. }
         max_document_size: { type: integer, minimum: 1, description: "The most that one supporting document may be, in bytes." }
+        pdf: { type: boolean, description: "Whether the reports can be had as PDF (`format=pdf`)." }
         sign_in:
           type: array
           description: >

@@ -67,6 +67,17 @@ struct Config
      *  ([documents] max-size, in megabytes). */
     size_t max_document = 25 * 1024 * 1024;
 
+    /** The reports as PDF ([pdf]): the Typst that the book hosts run,
+     *  empty for the one in PATH; how many PDFs a book host makes at the
+     *  same time; and the most lines of one report. */
+    struct Pdf
+    {
+        std::string typst;
+        int jobs = 1;
+        int lines = 10000;
+    };
+    Pdf pdf;
+
     std::string control_database () const { return data_dir + "/control.sqlite"; }
     /** Whether the public address is one that cookies are marked Secure
      *  for. */

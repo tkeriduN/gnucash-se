@@ -72,6 +72,7 @@ function serverCodes(): string[] {
 		'chart',
 		'report-layout',
 		'report',
+		'pdf',
 		'voucher',
 		'template',
 		'document',

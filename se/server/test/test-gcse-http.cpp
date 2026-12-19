@@ -12,15 +12,21 @@
 
 #include <catalog.hpp>
 #include <gcse-http.hpp>
+#include <pdf.hpp>
 #include <static.hpp>
 
 #include <boost/json.hpp>
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <fstream>
 #include <map>
+#include <regex>
 #include <set>
 #include <string>
 #include <vector>
+
+#include <sys/stat.h>
 
 using namespace gcse::http;
 namespace json = boost::json;
@@ -2386,5 +2392,418 @@ TEST_F (BrowserTest, OnlyWhereTheBookHostServesTheClient)
     local.method = "POST";
     local.path = "/api/v1/session/codes";
     EXPECT_EQ (ask (behind, local).code (), "session.unavailable");
+}
+
+/* --- The reports as PDF ----------------------------------------------- */
+
+namespace
+{
+
+/* Stands in for Typst: it writes what it was given to read where the PDF
+ * is to be, so that the test sees what a template would have read. */
+const char* const copying {
+    "for word in \"$@\"; do\n"
+    "  out=$word\n"
+    "  case $word in data=*) data=${word#data=} ;; esac\n"
+    "done\n"
+    "{ printf '%%PDF-1.7\\n'; cat \"$data\"; } > \"$out\""};
+
+class PdfTest : public HttpTest
+{
+protected:
+    void SetUp () override
+    {
+        HttpTest::SetUp ();
+        use (copying);
+        m_january = post ("/vouchers", voucher ("2026-01-15", "100.00"));
+        ASSERT_EQ (m_january.status (), 201) << m_january.response.body;
+        ASSERT_EQ (lock ("2026-01-31").status (), 200);
+        ASSERT_EQ (post ("/vouchers", voucher ("2026-02-15", "50.00")).status (), 201);
+    }
+
+    /* The book host with this script for Typst, or with none. */
+    void use (const char* script, size_t lines = 10'000,
+              std::chrono::milliseconds longest = std::chrono::seconds {30})
+    {
+        Config config;
+        config.trust_headers = true;
+        config.token = token;
+        config.authority = authority;
+        config.openapi_file = GCSE_OPENAPI_FILE;
+        config.catalog = *Catalog::load (gcse::data_directory () + "/se");
+        config.language = test_language;
+        config.pdf_lines = lines;
+        /* The one before goes first, and its directory with it. */
+        m_app.reset ();
+        if (script)
+        {
+            gcse::pdf::Settings settings;
+            settings.program = std::string {m_dir} + "/typst";
+            std::ofstream {settings.program, std::ios::trunc} << "#!/bin/sh\n"
+                                                              << script << "\n";
+            ::chmod (settings.program.c_str (), 0755);
+            settings.templates = GCSE_PDF_TEMPLATES;
+            settings.fonts = std::string {GCSE_PDF_TEMPLATES} + "/fonts";
+            settings.work = std::string {m_dir} + "/pdf-work";
+            settings.longest = longest;
+            auto renderer {gcse::pdf::Renderer::make (settings)};
+            ASSERT_TRUE (renderer.has_value ()) << renderer.error ();
+            config.pdf = std::move (*renderer);
+        }
+        m_app = std::make_unique<App> (config);
+        m_app->set_company (m_id);
+    }
+
+    /* What the template was given to read. */
+    static json::object given (const Answer& answer)
+    {
+        const auto& body {answer.response.body};
+        if (body.rfind ("%PDF-1.7\n", 0) != 0)
+        {
+            ADD_FAILURE () << "not what the script writes: " << body.substr (0, 200);
+            return {};
+        }
+        std::error_code failure;
+        auto read {json::parse (body.substr (9), failure)};
+        if (failure || !read.is_object ())
+        {
+            ADD_FAILURE () << "not JSON: " << body.substr (0, 200);
+            return {};
+        }
+        return read.as_object ();
+    }
+
+    /* The name that the file is given. */
+    static std::string name_of (const Answer& answer, bool shown = true)
+    {
+        auto said {answer.header ("Content-Disposition")};
+        const std::string start {std::string {shown ? "inline" : "attachment"} +
+                                 "; filename*=UTF-8''"};
+        if (said.rfind (start, 0) != 0)
+            return "(" + said + ")";
+        return url_decode (said.substr (start.size ())).value_or ("(not decoded)");
+    }
+
+    Answer m_january;
+};
+
+const std::string year {"from=2026-01-01&to=2026-12-31"};
+
+} // namespace
+
+TEST_F (PdfTest, EveryReportIsToBeHadAsAPdf)
+{
+    struct Report
+    {
+        std::string target;
+        std::string swedish;
+        std::string english;
+        const char* holds; /* What the template finds in "report". */
+    };
+    const std::string period {"2026-01-01_2026-12-31.pdf"};
+    const std::vector<Report> reports {
+        {"/reports/balance?" + year, "Balansrapport Testbolaget AB " + period,
+         "Balance report Testbolaget AB " + period, "rows"},
+        {"/reports/result?" + year, "Resultatrapport Testbolaget AB " + period,
+         "Result report Testbolaget AB " + period, "rows"},
+        {"/reports/trial-balance?" + year, "Saldobalans Testbolaget AB " + period,
+         "Trial balance Testbolaget AB " + period, "rows"},
+        {"/reports/ledger?account=" + m_accounts["1930"] + "&" + year,
+         "Huvudbok 1930 Testbolaget AB " + period,
+         "General ledger 1930 Testbolaget AB " + period, "lines"},
+        {"/reports/general-ledger?" + year, "Huvudbok Testbolaget AB " + period,
+         "General ledger Testbolaget AB " + period, "accounts"},
+        {"/vouchers?sort=entered&" + year, "Grundbok Testbolaget AB " + period,
+         "Journal Testbolaget AB " + period, "items"},
+        {"/vouchers?" + year, "Verifikationslista Testbolaget AB " + period,
+         "Vouchers Testbolaget AB " + period, "items"},
+        /* A list that has no period says none in its name. */
+        {"/vouchers?series=A", "Verifikationslista Testbolaget AB.pdf",
+         "Vouchers Testbolaget AB.pdf", "items"},
+    };
+    for (const auto& report : reports)
+    {
+        SCOPED_TRACE (report.target);
+        auto answer {get (report.target + "&format=pdf")};
+        ASSERT_EQ (answer.status (), 200) << answer.response.body;
+        EXPECT_EQ (answer.header ("Content-Type"), "application/pdf");
+        EXPECT_EQ (name_of (answer), said (report.swedish.c_str (),
+                                           report.english.c_str ()));
+        /* Nothing in it gets to load or run anything, and nobody keeps
+         * it: it is made anew of the books as they are. */
+        EXPECT_NE (answer.header ("Content-Security-Policy").find ("default-src 'none'"),
+                   std::string::npos);
+        EXPECT_EQ (answer.header ("Cache-Control"), "private, no-store");
+        EXPECT_FALSE (answer.header ("X-Request-Id").empty ());
+
+        auto data {given (answer)};
+        ASSERT_FALSE (data.empty ());
+        EXPECT_EQ (data.at ("language").as_string (), test_language);
+        EXPECT_TRUE (std::regex_match (
+            std::string {data.at ("made").as_string ()},
+            std::regex {"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}"}));
+        EXPECT_EQ (std::string {data.at ("program").as_string ()}.rfind ("GnuCash SE ", 0),
+                   0U);
+        EXPECT_EQ (data.at ("company").as_object ().at ("name").as_string (),
+                   "Testbolaget AB");
+        EXPECT_EQ (data.at ("company").as_object ().at ("organisation_number").as_string (),
+                   "556000-0000");
+        EXPECT_TRUE (data.at ("report").as_object ().contains (report.holds));
+        EXPECT_TRUE (data.at ("options").is_object ());
+
+        /* Without the format it is what it was. */
+        auto plain {get (report.target)};
+        EXPECT_EQ (plain.status (), 200);
+        EXPECT_TRUE (plain.header ("Content-Disposition").empty ());
+        EXPECT_TRUE (plain.body.is_object ());
+        EXPECT_EQ (get (report.target + "&format=json").response.body.size (),
+                   plain.response.body.size ());
+    }
+
+    /* The report is the same as the one that is answered as JSON. */
+    auto pdf {given (get ("/reports/trial-balance?" + year + "&format=pdf"))};
+    auto plain {get ("/reports/trial-balance?" + year)};
+    EXPECT_EQ (pdf.at ("report"), plain.body);
+    EXPECT_FALSE (pdf.at ("options").as_object ().at ("posted_only").as_bool ());
+    pdf = given (get ("/reports/trial-balance?" + year + "&posted=true&format=pdf"));
+    EXPECT_TRUE (pdf.at ("options").as_object ().at ("posted_only").as_bool ());
+
+    /* Asked for with HEAD, it is made and not sent. */
+    auto head {call ("HEAD", "/reports/trial-balance?" + year + "&format=pdf")};
+    EXPECT_EQ (head.status (), 200);
+    EXPECT_TRUE (head.response.body.empty ());
+    EXPECT_EQ (head.header ("Content-Type"), "application/pdf");
+    ASSERT_TRUE (head.response.content_length.has_value ());
+    EXPECT_GT (*head.response.content_length, 100U);
+}
+
+TEST_F (PdfTest, TheLanguageAndWhetherItIsSaved)
+{
+    const std::string report {"/reports/result?" + year + "&format=pdf"};
+    auto english {get (report + "&language=en&download=true")};
+    ASSERT_EQ (english.status (), 200) << english.response.body;
+    EXPECT_EQ (name_of (english, false),
+               "Result report Testbolaget AB 2026-01-01_2026-12-31.pdf");
+    EXPECT_EQ (given (english).at ("language").as_string (), "en");
+
+    auto swedish {get (report + "&language=sv&download=false")};
+    ASSERT_EQ (swedish.status (), 200) << swedish.response.body;
+    EXPECT_EQ (name_of (swedish),
+               "Resultatrapport Testbolaget AB 2026-01-01_2026-12-31.pdf");
+    EXPECT_EQ (given (swedish).at ("language").as_string (), "sv");
+
+    for (const auto& [wrong, field] :
+         {std::pair {"&language=de", "language"}, std::pair {"&language=", ""},
+          std::pair {"&download=perhaps", "download"},
+          std::pair {"&accounts=some", "accounts"}})
+    {
+        SCOPED_TRACE (wrong);
+        auto refused {get (report + wrong)};
+        if (*field)
+        {
+            EXPECT_EQ (refused.status (), 400);
+            EXPECT_EQ (refused.text ("field"), field);
+        }
+        else
+            /* Said without a value, it is not said. */
+            EXPECT_EQ (refused.status (), 200);
+    }
+}
+
+TEST_F (PdfTest, OnlyWhatGoesWithAPdf)
+{
+    const std::string trial {"/reports/trial-balance?" + year};
+    const std::string balance {"/reports/balance?" + year};
+    auto refused {[this] (const std::string& target)
+                  {
+                      auto answer {get (target)};
+                      EXPECT_EQ (answer.status (), 400) << target;
+                      EXPECT_EQ (answer.code (), "request.invalid") << target;
+                      return answer.text ("field");
+                  }};
+    EXPECT_EQ (refused (trial + "&format=xml"), "format");
+    EXPECT_EQ (refused (trial + "&format=PDF"), "format");
+    /* What says how a PDF is to be, is not said of anything else. */
+    EXPECT_EQ (refused (trial + "&language=en"), "language");
+    EXPECT_EQ (refused (trial + "&format=json&download=true"), "download");
+    EXPECT_EQ (refused (balance + "&accounts=false"), "accounts");
+    /* A PDF is the whole report. */
+    EXPECT_EQ (refused ("/vouchers?format=pdf&limit=10"), "limit");
+    EXPECT_EQ (refused ("/vouchers?format=pdf&after=abc"), "after");
+    EXPECT_EQ (refused ("/reports/general-ledger?" + year + "&format=pdf&limit=10"),
+               "limit");
+    EXPECT_EQ (refused ("/reports/ledger?account=" + m_accounts["1930"] + "&" + year +
+                        "&format=pdf&after=abc"), "after");
+    /* Only the reports with headings or boxes are shown without their
+     * accounts. */
+    EXPECT_EQ (refused (trial + "&format=pdf&accounts=false"), "accounts");
+    auto with {given (get (balance + "&format=pdf"))};
+    EXPECT_TRUE (with.at ("options").as_object ().at ("accounts").as_bool ());
+    auto without {given (get (balance + "&format=pdf&accounts=false"))};
+    EXPECT_FALSE (without.at ("options").as_object ().at ("accounts").as_bool ());
+    /* What the report itself refuses, it refuses as before. */
+    EXPECT_EQ (refused ("/reports/trial-balance?format=pdf"), "from");
+    EXPECT_EQ (get (balance + "&layout=nothing&format=pdf").code (),
+               "report-layout.unknown");
+    /* An address that is no report takes no notice. */
+    EXPECT_EQ (get ("/accounts?format=pdf").header ("Content-Type").rfind (
+                   "application/json", 0), 0U);
+}
+
+TEST_F (PdfTest, TheJournalAndTheListOfVouchers)
+{
+    auto corrected {post ("/vouchers/" + m_january.text ("id") + "/correction",
+                          json::object {{"date", "2026-02-20"},
+                                        {"reason", "Fel konto"}})};
+    ASSERT_EQ (corrected.status (), 201) << corrected.response.body;
+
+    auto journal {given (get ("/vouchers?sort=entered&format=pdf"))};
+    ASSERT_FALSE (journal.empty ());
+    const auto& options {journal.at ("options").as_object ()};
+    EXPECT_EQ (options.at ("order").as_string (), "entered");
+    EXPECT_FALSE (options.at ("posted_only").as_bool ());
+    EXPECT_TRUE (options.at ("filters").as_object ().empty ());
+    const auto& items {journal.at ("report").as_object ().at ("items").as_array ()};
+    /* January's, February's, and what the correction made. */
+    ASSERT_GE (items.size (), 3U);
+    const auto& first {items[0].as_object ()};
+    EXPECT_EQ (first.at ("voucher").as_string (), "A 1");
+    EXPECT_TRUE (std::regex_match (
+        std::string {first.at ("entered_local").as_string ()},
+        std::regex {"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}"}));
+    /* A voucher that has to do with another says which, by the number
+     * that a reader knows it by; one without a number is not named. */
+    EXPECT_FALSE (first.contains ("corrected_by_voucher"));
+    EXPECT_FALSE (first.at ("corrected_by").as_string ().empty ());
+    bool found {false};
+    for (const auto& item : items)
+    {
+        const auto& voucher {item.as_object ()};
+        auto corrects {voucher.if_contains ("corrects")};
+        if (!corrects || corrects->as_string () != m_january.text ("id"))
+            continue;
+        found = true;
+        EXPECT_EQ (voucher.at ("corrects_voucher").as_string (), "A 1");
+    }
+    EXPECT_TRUE (found);
+
+    /* The list says what it was narrowed to; an account by its number. */
+    auto list {given (get ("/vouchers?series=A&text=Hyra&documents=false&amount=100&"
+                           "voucher=A1&posted=true&account=" + m_accounts["1930"] +
+                           "&" + year + "&format=pdf"))};
+    ASSERT_FALSE (list.empty ());
+    const auto& narrowed {list.at ("options").as_object ()};
+    EXPECT_EQ (narrowed.at ("order").as_string (), "date");
+    EXPECT_EQ (narrowed.at ("from").as_string (), "2026-01-01");
+    EXPECT_EQ (narrowed.at ("to").as_string (), "2026-12-31");
+    EXPECT_TRUE (narrowed.at ("posted_only").as_bool ());
+    const auto& filters {narrowed.at ("filters").as_object ()};
+    EXPECT_EQ (filters.at ("series").as_string (), "A");
+    EXPECT_EQ (filters.at ("account").as_string (), "1930");
+    EXPECT_EQ (filters.at ("text").as_string (), "Hyra");
+    EXPECT_EQ (filters.at ("voucher").as_string (), "A1");
+    EXPECT_EQ (filters.at ("amount").as_string (), "100");
+    EXPECT_FALSE (filters.at ("documents").as_bool ());
+    EXPECT_EQ (list.at ("report").as_object ().at ("items").as_array ().size (), 1U);
+}
+
+TEST_F (PdfTest, AReportThatIsTooLargeIsRefusedWhole)
+{
+    /* Two vouchers of two lines are six lines of the journal, and four of
+     * the ledger and its two accounts likewise. */
+    use (copying, 5);
+    for (const std::string& target :
+         {std::string {"/vouchers?sort=entered&format=pdf"},
+          "/reports/general-ledger?" + year + "&format=pdf"})
+    {
+        auto refused {get (target)};
+        EXPECT_EQ (refused.status (), 422) << target;
+        EXPECT_EQ (refused.code (), "report.too-large") << target;
+        EXPECT_TRUE (refused.header ("Content-Disposition").empty ());
+    }
+    const std::string bank {"/reports/ledger?account=" + m_accounts["1930"] + "&" + year};
+    EXPECT_EQ (get (bank + "&format=pdf").status (), 200);
+    use (copying, 1);
+    EXPECT_EQ (get (bank + "&format=pdf").code (), "report.too-large");
+    /* As JSON they come a page at a time, as before. */
+    EXPECT_EQ (get ("/vouchers?sort=entered").status (), 200);
+    EXPECT_EQ (get ("/reports/general-ledger?" + year).status (), 200);
+    EXPECT_EQ (get (bank).status (), 200);
+    use (copying, 6);
+    EXPECT_EQ (get ("/vouchers?sort=entered&format=pdf").status (), 200);
+    EXPECT_EQ (get ("/reports/general-ledger?" + year + "&format=pdf").status (), 200);
+}
+
+TEST_F (PdfTest, WithoutTypstThereAreNoPdfs)
+{
+    EXPECT_TRUE (get ("/api/v1/server").body.as_object ().at ("pdf").as_bool ());
+    use (nullptr);
+    EXPECT_FALSE (get ("/api/v1/server").body.as_object ().at ("pdf").as_bool ());
+    auto refused {get ("/reports/trial-balance?" + year + "&format=pdf")};
+    /* Not for now, but for as long as the server is as it is. */
+    EXPECT_EQ (refused.status (), 501);
+    EXPECT_EQ (refused.code (), "pdf.unavailable");
+    EXPECT_EQ (get ("/vouchers?format=pdf").code (), "pdf.unavailable");
+    /* Everything else is as it was. */
+    EXPECT_EQ (get ("/reports/trial-balance?" + year).status (), 200);
+    EXPECT_EQ (get ("/reports/trial-balance?" + year + "&format=json").status (), 200);
+}
+
+TEST_F (PdfTest, WhatTypstSaysStaysOnTheServer)
+{
+    use ("echo 'error: Hyra 1930 is not to be seen' >&2; exit 1");
+    auto failed {get ("/reports/trial-balance?" + year + "&format=pdf")};
+    EXPECT_EQ (failed.status (), 500);
+    EXPECT_EQ (failed.code (), "pdf.failed");
+    EXPECT_EQ (failed.header ("Content-Type").rfind ("application/problem+json", 0), 0U);
+    EXPECT_TRUE (failed.header ("Content-Disposition").empty ());
+    EXPECT_EQ (failed.response.body.find ("not to be seen"), std::string::npos);
+    EXPECT_FALSE (failed.header ("X-Request-Id").empty ());
+
+    /* One that says it went well and made nothing. */
+    use ("exit 0");
+    EXPECT_EQ (get ("/reports/trial-balance?" + year + "&format=pdf").code (),
+               "pdf.failed");
+
+    use ("sleep 30", 10'000, std::chrono::milliseconds {300});
+    auto started {std::chrono::steady_clock::now ()};
+    auto slow {get ("/reports/trial-balance?" + year + "&format=pdf")};
+    EXPECT_EQ (slow.status (), 503);
+    EXPECT_EQ (slow.code (), "pdf.too-slow");
+    EXPECT_LT (std::chrono::steady_clock::now () - started, std::chrono::seconds {10});
+    /* The books are answered about as before. */
+    EXPECT_EQ (get ("/reports/trial-balance?" + year).status (), 200);
+}
+
+TEST_F (PdfTest, APdfIsKnownForWhatItIsBeforeTheEngine)
+{
+    auto prepared {[this] (const std::string& target)
+                   {
+                       auto made {request ("GET", target, "",
+                                           {{"x-gcse-user", "anna"},
+                                            {"x-gcse-role", "reader"}})};
+                       made.local_socket = true;
+                       return m_app->prepare (made);
+                   }};
+    for (const auto& target :
+         {"/reports/balance?" + year, "/reports/result?" + year,
+          "/reports/trial-balance?" + year,
+          "/reports/ledger?account=" + m_accounts["1930"] + "&" + year,
+          "/reports/general-ledger?" + year, std::string {"/vouchers?sort=entered"}})
+    {
+        EXPECT_TRUE (prepared (target + "&format=pdf").heavy) << target;
+        EXPECT_FALSE (prepared (target).heavy) << target;
+        EXPECT_FALSE (prepared (target + "&format=json").heavy) << target;
+    }
+    /* Not what is refused before it gets to the engine, and nothing that
+     * is not a report. */
+    EXPECT_FALSE (prepared ("/reports/trial-balance?format=pdf").heavy);
+    EXPECT_FALSE (prepared ("/accounts?format=pdf").heavy);
+    /* What the engine hands on is marked, for the thread that makes it. */
+    auto work {prepared ("/reports/trial-balance?" + year + "&format=pdf")};
+    auto response {m_app->run (work, *m_company)};
+    EXPECT_TRUE (response.heavy);
+    EXPECT_TRUE (static_cast<bool> (response.later));
+    EXPECT_TRUE (response.body.empty ());
 }
 

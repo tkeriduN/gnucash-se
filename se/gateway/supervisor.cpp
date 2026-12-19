@@ -296,7 +296,16 @@ struct Supervisor::Impl : std::enable_shared_from_this<Supervisor::Impl>
                           settings.companies_dir + "/" + host->spec.slug +
                               "/documents",
                           "--max-document-size",
-                          std::to_string (settings.max_document)};
+                          std::to_string (settings.max_document),
+                          "--pdf-jobs",
+                          std::to_string (settings.pdf_jobs),
+                          "--pdf-lines",
+                          std::to_string (settings.pdf_lines)};
+        if (!settings.typst.empty ())
+        {
+            what.arguments.push_back ("--typst");
+            what.arguments.push_back (settings.typst);
+        }
         if (break_lock)
             what.arguments.push_back ("--break-lock");
         what.environment =

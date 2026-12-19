@@ -177,6 +177,9 @@ command_serve (int argc, char** argv)
     settings.companies_dir = companies_dir;
     settings.run_dir = run_dir;
     settings.max_document = config->max_document;
+    settings.typst = config->pdf.typst;
+    settings.pdf_jobs = config->pdf.jobs;
+    settings.pdf_lines = config->pdf.lines;
     settings.loading_at_once = static_cast<size_t> (config->book_hosts.loading_at_once);
     settings.start_timeout = std::chrono::milliseconds {config->book_hosts.start_timeout};
     settings.stop_timeout = std::chrono::milliseconds {config->book_hosts.stop_timeout};

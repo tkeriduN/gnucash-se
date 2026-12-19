@@ -41,6 +41,9 @@ struct UpstreamLimits
     std::chrono::milliseconds answer {120000};
     /** For the answer to an import of a company's books. */
     std::chrono::milliseconds sie_import {1800000};
+    /** For a report as a PDF: each takes a book host up to a minute, and
+     *  a few may be before it in the line. */
+    std::chrono::milliseconds pdf {420000};
     size_t body = 64 * 1024 * 1024;
 };
 

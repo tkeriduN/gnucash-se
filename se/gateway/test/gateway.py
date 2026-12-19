@@ -107,6 +107,7 @@ class Gateway:
         self.settings = {"data-dir": self.data, "public-url": public_url, "listen": "127.0.0.1:0"}
         self.postgres = {}
         self.book_hosts = {}
+        self.pdf = {}
         self.process = None
         self.log = []          # What the gateway wrote to standard error, a line of JSON each.
         self.since = 0         # Where in the log the gateway that runs now began.
@@ -121,6 +122,9 @@ class Gateway:
         if self.book_hosts:
             lines.append("[book-hosts]")
             lines += [f"{name} = {value}" for name, value in self.book_hosts.items()]
+        if self.pdf:
+            lines.append("[pdf]")
+            lines += [f"{name} = {value}" for name, value in self.pdf.items()]
         if os.path.exists(self.config):
             os.remove(self.config)
         with open(os.open(self.config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:

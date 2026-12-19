@@ -326,6 +326,30 @@ class PassedOn(Served):
         self.assertEqual(self.call("GET", path, company=self.a, key="cia").status, 404)
         self.assertEqual(self.call("GET", path, company=self.b, key="cia").status, 404)
 
+    def test_a_report_as_a_pdf_comes_through(self):
+        made = self.call("GET", "/server", key=None).json["pdf"]
+        if not made and os.environ.get("GCSE_REQUIRE_PDF"):
+            self.fail("the book hosts make no PDFs, and here they have to (GCSE_REQUIRE_PDF)")
+        target = "/reports/trial-balance?from=2026-01-01&to=2026-12-31&format=pdf&language=en"
+        answer = self.call("GET", target, key="bob", company=self.a)
+        if made:
+            self.assertEqual(answer.status, 200, answer)
+            self.assertEqual(answer.headers["content-type"], "application/pdf")
+            self.assertEqual(answer.headers["content-disposition"],
+                             "inline; filename*=UTF-8''Trial%20balance%20Alfa%20AB%202026-01-01_2026-12-31.pdf")
+            self.assertIn("default-src 'none'", answer.headers["content-security-policy"])
+            self.assertEqual(answer.headers["cache-control"], "private, no-store")
+            self.assertEqual(answer.headers["x-content-type-options"], "nosniff")
+            self.assertTrue(answer.body.startswith(b"%PDF-"), answer.body[:20])
+        else:
+            self.assertEqual((answer.status, answer.json["code"]), (501, "pdf.unavailable"), answer)
+        # Only for who reaches the company, as its books are.
+        self.assertEqual(self.call("GET", target, key="cia", company=self.a).status, 404)
+        self.assertEqual(self.call("GET", target, key=None, company=self.a).status, 401)
+        # What is wrong with the request is said by the book host, as it is.
+        wrong = self.call("GET", target + "&limit=5", key="bob", company=self.a)
+        self.assertEqual((wrong.status, wrong.json["field"]), (400, "limit"), wrong)
+
     def test_who_may_not_send_a_file_is_told_before_it_is_sent(self):
         def head(key, company, length=20 * 1024 * 1024, more=""):
             authorization = f"Authorization: Bearer {self.keys.get(key, key)}\r\n" if key else ""
