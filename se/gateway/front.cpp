@@ -10,6 +10,8 @@
 #include "admin.hpp"
 #include "companies.hpp"
 #include "logins.hpp"
+#include "mail.hpp"
+#include "mailing.hpp"
 #include "secrets.hpp"
 
 #include <http-message.hpp>
@@ -21,6 +23,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <ctime>
 #include <cstdio>
 #include <fstream>
 #include <map>
@@ -150,7 +153,8 @@ server_permissions (const Caller& caller)
 {
     json::array permissions;
     if (administrator (caller))
-        for (const char* name : {"users.manage", "companies.create", "audit.read"})
+        for (const char* name :
+             {"users.manage", "companies.create", "audit.read", "mail.manage"})
             permissions.emplace_back (name);
     return permissions;
 }
@@ -167,6 +171,10 @@ company_permissions (const std::string& role)
             permissions.emplace_back (name);
     if (role == "administrator")
         permissions.emplace_back ("members.manage");
+    if (may_send_mail (role))
+        permissions.emplace_back ("mail.send");
+    if (may_manage_mail (role))
+        permissions.emplace_back ("mail.manage");
     return permissions;
 }
 
@@ -313,6 +321,10 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
     Hashers hashers {net};
     /* Where companies are made: one at a time, a few may wait. */
     Hashers makers {net, 1, 4};
+    /* Where messages are handed in: each may take a minute. */
+    Hashers mailers {net, 2, 8};
+    std::map<std::string, size_t> mailing; ///< Messages on their way, by account.
+    std::set<std::string> mailing_keys;    ///< Their Idempotency-Keys, by account.
     asio::steady_timer sweep_timer {net};
     bool sweeping = false;
 
@@ -870,6 +882,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                 if (outcome->own_session_ended)
                     outcome->response.headers.emplace_back ("Set-Cookie",
                                                             self->session_cookie (""));
+                if (outcome->invite)
+                    return self->send_invitation (turn, std::move (*outcome->invite));
                 self->answer (turn, std::move (outcome->response));
             });
     }
@@ -1008,6 +1022,32 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
 
     /* --- A new company ------------------------------------------------- */
 
+    /* The Idempotency-Key of the request, which is needed to @a what;
+     * nothing, and it has been answered, if there is none or it is not
+     * one. */
+    std::optional<std::string> idempotency_key (const TurnPtr& turn, const char* what)
+    {
+        auto key {turn->exchange->request ().header ("idempotency-key")};
+        if (!key)
+        {
+            answer (turn, problem (400, "idempotency.key-missing",
+                                   std::string {"Idempotency-Key is needed to "} + what + ".",
+                                   "Idempotency-Key", turn->note.request_id));
+            return std::nullopt;
+        }
+        if (key->size () < 8 || key->size () > 128 ||
+            key->find_first_not_of ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+                                    "0123456789._~-") != std::string::npos)
+        {
+            answer (turn, problem (400, "request.invalid",
+                                   "The Idempotency-Key is 8 to 128 letters, digits and "
+                                   ". _ ~ -.",
+                                   "Idempotency-Key", turn->note.request_id));
+            return std::nullopt;
+        }
+        return *key;
+    }
+
     void make_company (const TurnPtr& turn, const Caller& caller)
     {
         const auto& request {turn->exchange->request ()};
@@ -1020,18 +1060,9 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                            "Content-Type: application/json is needed.");
         /* Making a company takes a while, and an answer that got lost
          * must not make a second one when it is asked for again. */
-        auto key {request.header ("idempotency-key")};
+        auto key {idempotency_key (turn, "make a company")};
         if (!key)
-            return answer (turn, problem (400, "idempotency.key-missing",
-                                          "Idempotency-Key is needed to make a company.",
-                                          "Idempotency-Key", turn->note.request_id));
-        if (key->size () < 8 || key->size () > 128 ||
-            key->find_first_not_of ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-                                    "0123456789._~-") != std::string::npos)
-            return answer (turn, problem (400, "request.invalid",
-                                          "The Idempotency-Key is 8 to 128 letters, "
-                                          "digits and . _ ~ -.",
-                                          "Idempotency-Key", turn->note.request_id));
+            return;
         boost::system::error_code unreadable;
         auto parsed {json::parse (request.body, unreadable)};
         NewCompany wanted;
@@ -1241,12 +1272,401 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             });
     }
 
+    /* --- Mail ---------------------------------------------------------- */
+
+    /* A message on its way: it counts against its account's limit, and
+     * its key against being sent twice, until it is answered. */
+    struct Mailing
+    {
+        std::string owner; ///< The account's: a company's id, or empty.
+        std::string key;   ///< The caller's Idempotency-Key with their name, or empty.
+        bool ended = false;
+    };
+    using MailingPtr = std::shared_ptr<Mailing>;
+
+    MailingPtr begin_mailing (const std::string& owner, const std::string& key)
+    {
+        ++mailing[owner];
+        if (!key.empty ())
+            mailing_keys.insert (owner + "\n" + key);
+        return std::make_shared<Mailing> (Mailing {owner, key, false});
+    }
+
+    void end_mailing (const MailingPtr& on_way)
+    {
+        if (on_way->ended)
+            return;
+        on_way->ended = true;
+        leave (mailing, on_way->owner);
+        if (!on_way->key.empty ())
+            mailing_keys.erase (on_way->owner + "\n" + on_way->key);
+    }
+
+    /* What is known of an account before a message is sent with it. */
+    struct MailPrepared
+    {
+        std::optional<MailAccountRecord> account;
+        std::optional<SentMail> replay;
+        int64_t count = 0;
+    };
+
+    /* Ask for the account, whether the key has sent already and how many
+     * were sent in the last hour; then @a go on with the account, or the
+     * request has been answered. */
+    void prepare_mail (const TurnPtr& turn, const MailingPtr& on_way,
+                       std::function<void (MailAccountRecord)> go)
+    {
+        auto since {static_cast<int64_t> (std::time (nullptr)) - 3600};
+        store.ask (
+            [owner = on_way->owner, key = on_way->key, since] (Store& database)
+            {
+                MailPrepared prepared;
+                prepared.account = database.mail_account (owner);
+                prepared.replay = database.sent_with_key (owner, key);
+                prepared.count = database.mail_count_since (owner, since);
+                return prepared;
+            },
+            [self = shared_from_this (), turn, on_way,
+             go = std::move (go)] (std::optional<MailPrepared> prepared)
+            {
+                if (!prepared)
+                {
+                    self->end_mailing (on_way);
+                    return self->refuse (turn, 503, "server.unavailable",
+                                         "The server cannot answer right now.");
+                }
+                /* Sent with this key before: that is the answer, and
+                 * nothing is sent. */
+                if (prepared->replay)
+                {
+                    self->end_mailing (on_way);
+                    auto response {json_response (201, sent_mail_json (*prepared->replay))};
+                    response.headers.emplace_back ("Idempotent-Replay", "true");
+                    return self->answer (turn, std::move (response));
+                }
+                if (!prepared->account)
+                {
+                    self->end_mailing (on_way);
+                    return self->refuse (turn, 409, "mail.no-account",
+                                         on_way->owner.empty ()
+                                             ? "The server has no mail account."
+                                             : "The company has no mail account.");
+                }
+                /* What is on its way counts too, this one aside. */
+                auto counted {prepared->count +
+                              static_cast<int64_t> (self->mailing[on_way->owner]) - 1};
+                if (counted >= self->settings.config.mail.per_hour)
+                {
+                    self->end_mailing (on_way);
+                    return self->refuse (turn, 429, "mail.limit",
+                                         "As many messages as may be sent in an hour have "
+                                         "been sent. Try again later.",
+                                         60);
+                }
+                go (std::move (*prepared->account));
+            });
+    }
+
+    /* A message that was not sent, refused as what went wrong. */
+    void mail_failed (const TurnPtr& turn, const SentMail& sent)
+    {
+        auto status {failure_status (sent.code)};
+        refuse (turn, status, sent.code.c_str (),
+                failure_detail ({false, sent.code, sent.reply}), status == 503 ? 5 : 0);
+    }
+
+    /* Hand @a message in with @a account on a thread of its own, write it
+     * down, and give @a answered what the log has of it. One that never
+     * got to the server (it is too large, too many are being sent) is
+     * given to @a answered as not sent, and is not written down. */
+    void hand_in (const TurnPtr& turn, const std::string& sender, const std::string& kind,
+                  const MailAccountRecord& account,
+                  std::shared_ptr<mail::Message> message, const MailingPtr& on_way,
+                  std::function<void (const SentMail&)> answered)
+    {
+        SentMail record;
+        record.owner = account.owner;
+        record.kind = kind;
+        record.sender = sender;
+        record.to = message->to;
+        record.subject = message->subject;
+        record.request_id = turn->note.request_id;
+        record.idempotency_key = on_way->key;
+        if (auto wrong {mail::check_message (*message)})
+        {
+            end_mailing (on_way);
+            record.code = wrong->code;
+            return answered (record);
+        }
+        bool asked {mailers.ask (
+            [config = settings.config, account, message]
+            { return deliver (config, account, *message); },
+            [self = shared_from_this (), turn, record, on_way,
+             answered] (Delivery delivery) mutable
+            {
+                record.at = static_cast<int64_t> (std::time (nullptr));
+                record.attachments = std::move (delivery.attached);
+                record.sent = delivery.outcome.sent;
+                record.code = delivery.outcome.code;
+                record.reply = delivery.outcome.reply;
+                record.message_id = delivery.message_id;
+                self->store.ask (
+                    [record] (Store& database) { return database.record_mail (record); },
+                    [self, turn, record, on_way,
+                     answered] (std::optional<int64_t> id) mutable
+                    {
+                        self->end_mailing (on_way);
+                        /* What went, went, whether or not it got into the
+                         * log: the server's log says that it did not. */
+                        if (!id)
+                            gcse::http::log_event ({{"event", "error"},
+                                                    {"detail", "A message was handed in and not written down."},
+                                                    {"request_id", turn->note.request_id}});
+                        else
+                            record.id = *id;
+                        answered (record);
+                    });
+            })};
+        if (!asked)
+        {
+            end_mailing (on_way);
+            record.code = "server.busy";
+            answered (record);
+        }
+    }
+
+    void send_mail (const TurnPtr& turn, const Caller& caller, const Reach& reach)
+    {
+        const auto& request {turn->exchange->request ()};
+        if (request.method != "POST")
+            return refuse (turn, 405, "method.not-allowed",
+                           "Messages are sent and listed.");
+        if (!may_send_mail (effective_role (reach, caller.key)))
+            return refuse (turn, 403, "auth.forbidden",
+                           "The caller's role does not allow this.");
+        if (!is_json (request.header ("content-type")))
+            return refuse (turn, 415, "request.media-type",
+                           "Content-Type: application/json is needed.");
+        auto key {idempotency_key (turn, "send a message")};
+        if (!key)
+            return;
+        auto wanted {read_new_mail (request.body)};
+        if (!wanted)
+            return refuse (turn, wanted.error (), 400);
+        const auto& id {reach.company.id};
+        /* The key is the caller's own: another user's is another key. */
+        auto own_key {caller.user.username + ":" + *key};
+        if (mailing_keys.contains (id + "\n" + own_key))
+            return refuse (turn, 409, "idempotency.in-progress",
+                           "A message with this Idempotency-Key is being sent.", 1);
+        auto on_way {begin_mailing (id, own_key)};
+        auto message {std::make_shared<mail::Message> (
+            mail::Message {wanted->to, wanted->subject, wanted->text, {}})};
+        prepare_mail (
+            turn, on_way,
+            [self = shared_from_this (), turn, caller, reach, on_way, message,
+             addresses = wanted->attachments] (MailAccountRecord account)
+            {
+                self->attach (turn, caller, reach, addresses, 0, std::move (account),
+                              message, on_way);
+            });
+    }
+
+    /* Fetch the attachments one after the other from the company's book
+     * host, as the caller: nobody attaches what they could not read. */
+    void attach (const TurnPtr& turn, const Caller& caller, const Reach& reach,
+                 const std::vector<std::string>& addresses, size_t at,
+                 MailAccountRecord account, std::shared_ptr<mail::Message> message,
+                 const MailingPtr& on_way)
+    {
+        if (at == addresses.size ())
+            return hand_in (turn, caller.user.username, "message", account, message, on_way,
+                            [self = shared_from_this (), turn] (const SentMail& sent)
+                            {
+                                if (!sent.sent)
+                                    return self->mail_failed (turn, sent);
+                                self->answer (turn, json_response (201, sent_mail_json (sent)));
+                            });
+        const auto& id {reach.company.id};
+        auto field {"attachments[" + std::to_string (at) + "]"};
+        auto status {supervisor.status (id)};
+        std::string state {state_of (id)};
+        if (stopping || state != "ready" || !status)
+        {
+            end_mailing (on_way);
+            return refuse (turn, 503, state == "loading" ? "company.loading"
+                                                          : "company.unavailable",
+                           "The company's books cannot be read right now.",
+                           state == "loading" ? 1 : 30);
+        }
+        if (in_flight[id] >= settings.requests_per_company)
+        {
+            end_mailing (on_way);
+            return refuse (turn, 503, "server.busy",
+                           "The server has too much to do right now.");
+        }
+        ++in_flight[id];
+        UpstreamRequest upstream;
+        upstream.socket = status->socket;
+        upstream.method = "GET";
+        upstream.target = *attachment_target (id, addresses[at]);
+        upstream.headers.emplace_back ("Host", "localhost");
+        upstream.headers.emplace_back ("Accept", "application/pdf");
+        upstream.headers.emplace_back ("X-GCSE-User", caller.user.username);
+        upstream.headers.emplace_back ("X-GCSE-Role", effective_role (reach, caller.key));
+        upstream.headers.emplace_back ("X-GCSE-Request-Id", turn->note.request_id);
+        auto limits {settings.upstream};
+        limits.answer = limits.pdf;
+        auto failed {[self = shared_from_this (), turn, on_way, field] (
+                         int status, const char* code, const std::string& detail)
+                     {
+                         self->end_mailing (on_way);
+                         self->answer (turn, problem (status, code, detail, field,
+                                                      turn->note.request_id));
+                     }};
+        ask_book_host (
+            net, std::move (upstream), limits,
+            [self = shared_from_this (), turn, caller, reach, addresses, at,
+             account = std::move (account), message, on_way, failed,
+             field] (UpstreamAnswer answer) mutable
+            {
+                self->leave (self->in_flight, reach.company.id);
+                if (answer.failure == UpstreamFailure::NotReached ||
+                    answer.failure == UpstreamFailure::Lost)
+                    return failed (503, "company.loading",
+                                   "The company's books are being read.");
+                if (answer.failure != UpstreamFailure::None || answer.status == 401)
+                    return failed (502, "upstream.failed",
+                                   "The company's books could not be asked.");
+                /* What the book host refused the report with is what the
+                 * message is refused with, at the attachment. */
+                if (answer.status != 200)
+                {
+                    boost::system::error_code unreadable;
+                    auto parsed {json::parse (answer.body, unreadable)};
+                    const json::object* said {!unreadable && parsed.is_object ()
+                                                  ? &parsed.as_object () : nullptr};
+                    auto text {[said] (const char* name)
+                               {
+                                   auto found {said ? said->if_contains (name) : nullptr};
+                                   return found && found->is_string ()
+                                       ? std::string {found->as_string ()} : std::string {};
+                               }};
+                    auto code {text ("code")};
+                    if (code.empty () || answer.status < 400 || answer.status > 599)
+                        return failed (502, "upstream.failed",
+                                       "The company's books could not be asked.");
+                    return failed (answer.status, code.c_str (), text ("detail"));
+                }
+                auto type {answer.header ("content-type")};
+                if (!type || lower (type->substr (0, type->find (';'))) != "application/pdf")
+                    return failed (400, "mail.attachment-invalid",
+                                   "The attachment is not a PDF.");
+                auto disposition {answer.header ("content-disposition")};
+                auto name {disposition ? disposition_name (*disposition) : std::string {}};
+                if (name.empty ())
+                    name = "attachment-" + std::to_string (at + 1) + ".pdf";
+                message->attachments.push_back ({name, "application/pdf",
+                                                 std::move (answer.body)});
+                self->attach (turn, caller, reach, addresses, at + 1, std::move (account),
+                              message, on_way);
+            },
+            [self = shared_from_this (), id, failed] (
+                UpstreamAnswer, std::shared_ptr<UpstreamStream> stream)
+            {
+                stream->close ();
+                self->leave (self->in_flight, id);
+                failed (400, "mail.attachment-invalid", "The attachment is not a PDF.");
+            });
+    }
+
+    /* A message that only says that the account works, to an address that
+     * whoever sees to the account gives. */
+    void test_mail (const TurnPtr& turn, const Caller& caller,
+                    const std::optional<Reach>& reach)
+    {
+        const auto& request {turn->exchange->request ()};
+        if (request.method != "POST")
+            return refuse (turn, 405, "method.not-allowed", "A test message is sent.");
+        if (reach ? !may_manage_mail (effective_role (*reach, caller.key))
+                  : !administrator (caller))
+            return refuse (turn, 403, "auth.forbidden", "The caller may not do this.");
+        if (!is_json (request.header ("content-type")))
+            return refuse (turn, 415, "request.media-type",
+                           "Content-Type: application/json is needed.");
+        auto to {read_test_mail (request.body)};
+        if (!to)
+            return refuse (turn, to.error (), 400);
+        auto message {std::make_shared<mail::Message> (
+            test_message (*to, reach ? reach->company.language : std::string {},
+                          reach ? reach->company.name : std::string {}))};
+        auto on_way {begin_mailing (reach ? reach->company.id : std::string {}, "")};
+        prepare_mail (turn, on_way,
+                      [self = shared_from_this (), turn, on_way, message,
+                       sender = caller.user.username] (MailAccountRecord account)
+                      {
+                          self->hand_in (turn, sender, "test", account, message, on_way,
+                                         [self, turn] (const SentMail& sent)
+                                         {
+                                             if (!sent.sent)
+                                                 return self->mail_failed (turn, sent);
+                                             self->answer (turn, json_response (
+                                                                     200, sent_mail_json (sent)));
+                                         });
+                      });
+    }
+
+    /* The link that an administrator made, sent from the server's account.
+     * The answer has the link only if it was not sent, so that whoever
+     * made it can hand it over in another way. */
+    void send_invitation (const TurnPtr& turn, Outcome::Invite invite)
+    {
+        auto message {std::make_shared<mail::Message> (
+            invitation (settings.config, invite.user,
+                        link_address (settings.config, invite.link), invite.link.expires_at))};
+        auto on_way {begin_mailing ("", "")};
+        hand_in (turn, turn->note.user, "invitation", invite.account, message, on_way,
+                 [self = shared_from_this (), turn, invite] (const SentMail& sent)
+                 {
+                     auto link {link_json (self->settings.config, invite.link)};
+                     json::object invitation {{"to", invite.user.email}, {"sent", sent.sent}};
+                     if (!sent.code.empty ())
+                         invitation["code"] = sent.code;
+                     if (!sent.reply.empty ())
+                         invitation["reply"] = sent.reply;
+                     if (sent.sent)
+                         link.erase ("url");
+                     link["invitation"] = std::move (invitation);
+                     if (!invite.with_user)
+                         return self->answer (turn, json_response (201, link));
+                     self->answer (turn, json_response (
+                                             201, json::object {{"user", user_json (invite.user)},
+                                                                {"link", link}}));
+                 });
+    }
+
     /* The caller is known. */
     void known (const TurnPtr& turn, const Known& known, const std::string& rest,
                 const std::string& company, bool reads)
     {
         const auto& request {turn->exchange->request ()};
         const auto& caller {*known.caller};
+
+        /* Mail is the gateway's: it sends, with the accounts that it keeps.
+         * What it only reads out of its database is among the rest. */
+        const auto company_root {"/companies/" + company};
+        if (rest == "/mail-account/test")
+            return test_mail (turn, caller, std::nullopt);
+        if (!company.empty () && (rest == company_root + "/mail-account/test" ||
+                                  (rest == company_root + "/mail" &&
+                                   request.method != "GET" && request.method != "HEAD")))
+        {
+            if (!known.company)
+                return refuse (turn, 404, "company.not-found", "There is no such company.");
+            if (rest == company_root + "/mail")
+                return send_mail (turn, caller, *known.company);
+            return test_mail (turn, caller, known.company);
+        }
 
         /* What the gateway answers out of its own database. The members
          * of a company are among it: that part of a company's address

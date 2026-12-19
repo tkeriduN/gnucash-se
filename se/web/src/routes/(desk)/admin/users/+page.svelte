@@ -79,7 +79,7 @@ make a new link for one who has forgotten their password.
 			addOpen = false;
 			link = {
 				username: made.user.username,
-				url: made.link.url,
+				url: made.link.url ?? '',
 				expires: made.link.expires_at
 			};
 			await load();
@@ -97,7 +97,7 @@ make a new link for one who has forgotten their password.
 					params: { path: { username: user.username } }
 				})
 			);
-			link = { username: user.username, url: made.url, expires: made.expires_at };
+			link = { username: user.username, url: made.url ?? '', expires: made.expires_at };
 		} catch (error) {
 			toast.error(describeFailure(error).message);
 		}

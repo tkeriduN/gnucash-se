@@ -212,6 +212,7 @@ command_user (int argc, char** argv)
         ("action", po::value<std::string> (), "")
         ("username", po::value<std::string> (), "")
         ("display-name", po::value<std::string> (), "")
+        ("email", po::value<std::string> (), "")
         ("admin", "")
         ("administrator", po::value<std::string> (), "")
         ("disabled", po::value<std::string> (), "");
@@ -263,7 +264,8 @@ command_user (int argc, char** argv)
             username,
             given->count ("display-name") ? (*given)["display-name"].as<std::string> ()
                                           : "",
-            given->count ("admin") != 0, by)};
+            given->count ("admin") != 0, by,
+            given->count ("email") ? (*given)["email"].as<std::string> () : "")};
         if (!user)
             return failed (user.error ());
         auto link {store.create_password_link (username, by)};
@@ -286,13 +288,16 @@ command_user (int argc, char** argv)
         UserChange change;
         if (given->count ("display-name"))
             change.display_name = (*given)["display-name"].as<std::string> ();
+        if (given->count ("email"))
+            change.email = (*given)["email"].as<std::string> ();
         change.administrator = yes_or_no (*given, "administrator", problem);
         change.disabled = yes_or_no (*given, "disabled", problem);
         if (!problem.empty ())
             return wrong_use (problem);
-        if (!change.display_name && !change.administrator && !change.disabled)
+        if (!change.display_name && !change.administrator && !change.disabled &&
+            !change.email)
             return wrong_use ("user set changes --display-name, --administrator "
-                              "yes|no or --disabled yes|no.");
+                              "yes|no, --disabled yes|no or --email ADDRESS.");
         auto user {store.update_user (username, change, by)};
         if (!user)
             return failed (user.error ());

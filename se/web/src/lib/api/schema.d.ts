@@ -246,7 +246,7 @@ export interface paths {
         put?: never;
         /**
          * Add a user
-         * @description For an administrator of the organisation. The user has no password: the answer carries a link, once, to hand over to them, and they choose one themselves. A user name is 3 to 64 of a-z, 0-9 and `. _ @ -`; it is the signature in the books, so it is never changed and never given to anyone else.
+         * @description For an administrator of the organisation. The user has no password: the answer carries a link, once, to hand over to them, and they choose one themselves; or, with `send_link`, the link is sent to their e-mail address from the server's mail account, and is in the answer only if it could not be sent. A user name is 3 to 64 of a-z, 0-9 and `. _ @ -`; it is the signature in the books, so it is never changed and never given to anyone else.
          */
         post: operations["createUser"];
         delete?: never;
@@ -294,7 +294,7 @@ export interface paths {
         put?: never;
         /**
          * A new link for a user to choose a password with
-         * @description For an administrator of the organisation, in a browser session (a key changes no password), for a user who has forgotten their password or lost the first link. The links that the user had are good no more; the password they have holds until the new link is used.
+         * @description For an administrator of the organisation, in a browser session (a key changes no password), for a user who has forgotten their password or lost the first link. The links that the user had are good no more; the password they have holds until the new link is used. With `send`, the link is sent to the user's e-mail address from the server's mail account and is not in the answer, unless it could not be sent (`invitation` says how it went).
          */
         post: operations["createPasswordLink"];
         delete?: never;
@@ -315,6 +315,74 @@ export interface paths {
          * @description The gateway's own log, the latest first: sign-ins, and every change to users, links, keys, members and companies. All of it is for an administrator of the organisation; with `company`, what is about that company is also for the company's administrator. What is done in a company's books is in the company's history instead.
          */
         get: operations["listAuditLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mail-account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The server's mail account, which invitations are sent with
+         * @description For an administrator of the organisation. The password is never given, only whether there is one.
+         */
+        get: operations["getServerMailAccount"];
+        /**
+         * Set the server's mail account
+         * @description For an administrator of the organisation, in a browser session: a key does not change where invitations go, since whoever reads them can choose passwords. Without `password` the password that is set stays; an empty one takes it away. The account is checked as it is written, not tried: send a test message for that.
+         */
+        put: operations["setServerMailAccount"];
+        post?: never;
+        /**
+         * Take the server's mail account away
+         * @description For an administrator of the organisation, in a browser session. Invitations are then not sent.
+         */
+        delete: operations["removeServerMailAccount"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mail-account/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a test message with the server's mail account
+         * @description For an administrator of the organisation. The answer comes when the mail server has taken the message or refused it; a refusal says what the server said.
+         */
+        post: operations["testServerMailAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What was sent with the server's mail account
+         * @description For an administrator of the organisation: invitations and test messages, the latest first, sent or not.
+         */
+        get: operations["listServerMail"];
         put?: never;
         post?: never;
         delete?: never;
@@ -391,6 +459,84 @@ export interface paths {
          * @description For the company's administrator and for an administrator of the organisation. The user reaches the company no more, from now.
          */
         delete: operations["removeMember"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/mail-account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The company's mail account, which what it sends is sent with
+         * @description For those who may send (`mail.send`). The password is never given, only whether there is one. `404 mail.no-account` when the company has none.
+         */
+        get: operations["getMailAccount"];
+        /**
+         * Set the company's mail account
+         * @description For the company's administrator (`mail.manage`). Without `password` the password that is set stays; an empty one takes it away. The password is kept sealed with a key of the gateway's own. The account is checked as it is written, not tried: send a test message for that.
+         */
+        put: operations["setMailAccount"];
+        post?: never;
+        /**
+         * Take the company's mail account away
+         * @description For the company's administrator (`mail.manage`). The company then sends nothing.
+         */
+        delete: operations["removeMailAccount"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/mail-account/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a test message with the company's mail account
+         * @description For the company's administrator (`mail.manage`), in the company's language. It counts against the limit per hour as any message does.
+         */
+        post: operations["testMailAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/mail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * What the company sent
+         * @description For those who may send (`mail.send`): every message tried, the latest first, with its recipients, its subject, its attachments and how it went. The messages themselves are not kept.
+         */
+        get: operations["listSentMail"];
+        put?: never;
+        /**
+         * Send a message, with reports of the company as PDFs
+         * @description For those who may send (`mail.send`), with the company's mail account. Each attachment is the address of a report as a PDF in the same company, which is made as the caller asks for it and with the caller's role. What the book host refuses a report with is what the message is refused with, at `attachments[N]`. The answer comes when the mail server has taken the message, or refused it: then with `502` and the code of what went wrong, and what the server said in `detail`. `Idempotency-Key` is needed: asked again with a key that a message was sent with, the answer is that message, with `Idempotent-Replay: true`, and nothing is sent; a message that was not sent can be tried again with the same key. `429 mail.limit` when the company has sent as many as it may in an hour.
+         */
+        post: operations["sendMail"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1389,6 +1535,8 @@ export interface components {
             administrator: boolean;
             created_at: components["schemas"]["Time"];
             last_login_at?: components["schemas"]["Time"];
+            /** @description Where a link to choose a password can be sent. */
+            email?: string;
         };
         UserList: {
             items: components["schemas"]["User"][];
@@ -1397,16 +1545,108 @@ export interface components {
             username: string;
             display_name?: string;
             administrator?: boolean;
+            email?: string;
+            /** @description Send the link to `email` from the server's mail account, and do not give it in the answer unless it could not be sent. */
+            send_link?: boolean;
         };
         UserChange: {
             display_name?: string;
             disabled?: boolean;
             administrator?: boolean;
+            /** @description An empty one takes the address away. */
+            email?: string;
         };
         PasswordLink: {
-            /** @description The address that the user opens to choose a password. Whoever has it can choose the password: it is handed over so that only the user sees it. */
-            url: string;
+            /** @description The address that the user opens to choose a password. Whoever has it can choose the password: it is handed over so that only the user sees it. Absent when it was sent to the user. */
+            url?: string;
             expires_at: components["schemas"]["Time"];
+            invitation?: components["schemas"]["Invitation"];
+        };
+        /** @description How sending the link to the user went. */
+        Invitation: {
+            to: string;
+            sent: boolean;
+            /** @description Why it was not sent, e.g. `mail.refused`. */
+            code?: string;
+            /** @description What the mail server said last, on one line. */
+            reply?: string;
+        };
+        PasswordLinkRequest: {
+            /** @description Send the link to the user's e-mail address from the server's mail account. */
+            send?: boolean;
+        };
+        MailAccount: {
+            /** @description The SMTP server. */
+            host: string;
+            port: number;
+            /**
+             * @description `starttls`: begun on a plain connection (port 587); `tls`: from the start (465). Always required.
+             * @enum {unknown}
+             */
+            security: "starttls" | "tls";
+            /** @description Absent when the server asks for no login. */
+            username?: string;
+            password_set: boolean;
+            from_name?: string;
+            from_address: string;
+            reply_to?: string;
+            /** @description Ends every message, after a line with `-- `. */
+            signature?: string;
+            updated_at: components["schemas"]["Time"];
+            updated_by: string;
+        };
+        MailAccountChange: {
+            host: string;
+            /** @default 587 */
+            port?: number;
+            /**
+             * @default starttls
+             * @enum {unknown}
+             */
+            security?: "starttls" | "tls";
+            username?: string;
+            /** @description Absent keeps the password that is set; empty takes it away. */
+            password?: string;
+            from_name?: string;
+            from_address: string;
+            reply_to?: string;
+            signature?: string;
+        };
+        MailTest: {
+            to: string;
+        };
+        NewMail: {
+            to: string[];
+            subject: string;
+            text?: string;
+            /** @description The address of each report below the company's own, with `format=pdf`: `/reports/balance?from=2026-01-01&to=2026-12-31&format=pdf`. Together at most 20 MB. */
+            attachments?: string[];
+        };
+        SentMail: {
+            id: string;
+            at: components["schemas"]["Time"];
+            /** @enum {unknown} */
+            kind: "message" | "test" | "invitation";
+            /** @description The user who sent it. */
+            sender: string;
+            to: string[];
+            subject: string;
+            attachments: {
+                name: string;
+                /** @description In bytes. */
+                size: number;
+                sha256: string;
+            }[];
+            sent: boolean;
+            /** @description Why it was not sent. */
+            code?: string;
+            /** @description What the mail server said last, on one line. */
+            reply?: string;
+            message_id?: string;
+        };
+        SentMailPage: {
+            items: components["schemas"]["SentMail"][];
+            next?: string;
         };
         CreatedUser: {
             user: components["schemas"]["User"];
@@ -1478,7 +1718,7 @@ export interface components {
              * @enum {unknown}
              */
             login: "gateway" | "token" | "browser";
-            /** @description What the caller may do that belongs to no company: `users.manage`, `companies.create`, `audit.read`. Nothing, on a book host that is run on its own. For a client to show the right things; the server decides for itself with every request. */
+            /** @description What the caller may do that belongs to no company: `mail.manage`, `users.manage`, `companies.create`, `audit.read`. Nothing, on a book host that is run on its own. For a client to show the right things; the server decides for itself with every request. */
             permissions: string[];
             /** @description Only with a browser session: the value to send in `X-GCSE-CSRF` with every request that changes something. */
             csrf_token?: string;
@@ -2894,7 +3134,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PasswordLinkRequest"];
+            };
+        };
         responses: {
             /** @description The link. */
             201: {
@@ -2930,6 +3174,131 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getServerMailAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailAccount"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setServerMailAccount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailAccountChange"];
+            };
+        };
+        responses: {
+            /** @description The account as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailAccount"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    removeServerMailAccount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The server has no mail account. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    testServerMailAccount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailTest"];
+            };
+        };
+        responses: {
+            /** @description The message was handed in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SentMail"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listServerMail: {
+        parameters: {
+            query?: {
+                /** @description The most items wanted; the server may give fewer. */
+                limit?: components["parameters"]["limit"];
+                /** @description The `next` of the page before. */
+                after?: components["parameters"]["after"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the log. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SentMailPage"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -3065,6 +3434,173 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getMailAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailAccount"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setMailAccount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailAccountChange"];
+            };
+        };
+        responses: {
+            /** @description The account as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailAccount"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    removeMailAccount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The company has no mail account. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    testMailAccount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailTest"];
+            };
+        };
+        responses: {
+            /** @description The message was handed in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SentMail"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listSentMail: {
+        parameters: {
+            query?: {
+                /** @description The most items wanted; the server may give fewer. */
+                limit?: components["parameters"]["limit"];
+                /** @description The `next` of the page before. */
+                after?: components["parameters"]["after"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the log. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SentMailPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    sendMail: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMail"];
+            };
+        };
+        responses: {
+            /** @description The message, as the log has it. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SentMail"];
+                };
             };
             default: components["responses"]["Problem"];
         };

@@ -48,6 +48,7 @@ add_library (gcse-gateway-core STATIC
   front.cpp
   logins.cpp
   mail.cpp
+  mailing.cpp
   secrets.cpp
   serve.cpp
   store.cpp
@@ -60,6 +61,7 @@ add_library (gcse-gateway-core STATIC
   front.hpp
   logins.hpp
   mail.hpp
+  mailing.hpp
   secrets.hpp
   store-thread.hpp
   store.hpp

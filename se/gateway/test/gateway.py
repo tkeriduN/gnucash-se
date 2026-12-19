@@ -108,6 +108,7 @@ class Gateway:
         self.postgres = {}
         self.book_hosts = {}
         self.pdf = {}
+        self.mail = {}
         self.process = None
         self.log = []          # What the gateway wrote to standard error, a line of JSON each.
         self.since = 0         # Where in the log the gateway that runs now began.
@@ -125,6 +126,9 @@ class Gateway:
         if self.pdf:
             lines.append("[pdf]")
             lines += [f"{name} = {value}" for name, value in self.pdf.items()]
+        if self.mail:
+            lines.append("[mail]")
+            lines += [f"{name} = {value}" for name, value in self.mail.items()]
         if os.path.exists(self.config):
             os.remove(self.config)
         with open(os.open(self.config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:

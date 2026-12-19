@@ -61,6 +61,17 @@ if (Python3_Interpreter_FOUND)
       ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
       TIMEOUT 900)
 
+    # Mail through the gateway: the accounts, sending with reports as PDFs,
+    # the log, the limit per hour and invitations, against smtp-sink.py.
+    # Skipped where openssl is missing.
+    add_test (NAME test-gcse-gateway-mail-api
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-mail-api.py
+              $<TARGET_FILE:gcse-gateway> $<TARGET_FILE:gcse-server> $<TARGET_FILE:gcse>)
+    set_tests_properties (test-gcse-gateway-mail-api PROPERTIES
+      ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
+      SKIP_RETURN_CODE 77
+      TIMEOUT 900)
+
     # The gateway against the description of the API: every operation that
     # it answers or passes on. Skipped where PyYAML or jsonschema is
     # missing, as test-gcse-contract is.

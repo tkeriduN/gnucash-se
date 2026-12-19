@@ -8,9 +8,11 @@
  *
  *  Everything here is done with the database and nothing else, on its
  *  thread: the front has found out who asks, and does afterwards what
- *  only it can (closes streams, forgets the cookie). What takes more than
- *  the database (a new password, a new company) is the front's own.
- *  Design: docs/design/11-gateway.md, sections 4 and 5.3.
+ *  only it can (closes streams, forgets the cookie, sends an invitation).
+ *  What takes more than the database (a new password, a new company, a
+ *  message) is the front's own. Design: docs/design/11-gateway.md,
+ *  sections 4 and 5.3, and docs/design/15-pdf-and-mail.md, sections 7, 9
+ *  and 10.
  */
 
 #ifndef GCSE_GATEWAY_ADMIN_HPP
@@ -74,10 +76,28 @@ struct Outcome
     std::vector<std::string> ended_sessions;
     /** and one of them is the asker's own. */
     bool own_session_ended = false;
+
+    /** A link to choose a password with, to be sent from the server's
+     *  account before it is answered: the front sends it on a thread of
+     *  its own, and the answer says how it went. */
+    struct Invite
+    {
+        User user;
+        PasswordLink link;
+        MailAccountRecord account;
+        /** The answer is a new user's, with the link in it. */
+        bool with_user = false;
+    };
+    std::optional<Invite> invite;
 };
 
 /** Whether the address (below /api/v1) is one of those answered here. */
 bool admin_address (const std::string& rest);
+
+/** What a role in a company may do with mail: send ("mail.send"), and
+ *  see to the company's account ("mail.manage"). */
+bool may_send_mail (const std::string& role);
+bool may_manage_mail (const std::string& role);
 
 /** Answer the request. @a rest is its address below /api/v1. */
 Outcome admin_request (Store& store, const Config& config, const Asker& asker,

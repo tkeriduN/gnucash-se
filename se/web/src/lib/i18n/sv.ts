@@ -1259,7 +1259,9 @@ export const sv = {
 			'key.revoked': 'Återkallade API-nyckel',
 			'member.set': 'Gav roll i företag',
 			'member.removed': 'Tog bort roll i företag',
-			'company.created': 'Skapade företag'
+			'company.created': 'Skapade företag',
+			'mail.account-set': 'Ställde in e-postkonto',
+			'mail.account-removed': 'Tog bort e-postkonto'
 		} as Record<string, string>
 	},
 	common: {
@@ -1384,6 +1386,36 @@ export const sv = {
 		conflict: 'Någon annan har ändrat detta sedan du läste det. Det senaste visas nu.',
 		'precondition.required': 'Ändringen måste utgå från en känd version.',
 		'idempotency.key-reused': 'Samma nyckel användes för en annan begäran.',
+		'mail.host-invalid': 'Servern anges som ett värdnamn eller en IPv4-adress.',
+		'mail.port-invalid': 'Porten är ett tal från 1 till 65535.',
+		'mail.security-invalid': 'Anslutningen krypteras med STARTTLS eller TLS från början.',
+		'mail.username-invalid': 'Kontot är högst 256 tecken på en rad.',
+		'mail.password-invalid': 'Lösenordet är högst 1 024 tecken på en rad.',
+		'mail.name-invalid': 'Namnet är högst 200 tecken på en rad.',
+		'mail.address-invalid':
+			'Adressen går inte att skicka e-post till: namn@domän, utan namn framför.',
+		'mail.signature-invalid': 'Signaturen är högst 2 000 tecken text.',
+		'mail.recipients-missing': 'Vem ska meddelandet till?',
+		'mail.too-many-recipients': 'Ett meddelande går till högst 20 mottagare.',
+		'mail.subject-invalid': 'Ämnet är 1 till 200 tecken på en rad.',
+		'mail.text-invalid': 'Texten är högst 100 000 tecken.',
+		'mail.attachment-invalid': 'Bilagan är inte en rapport som PDF i samma företag.',
+		'mail.too-large': 'Bilagorna är tillsammans större än 20 MB.',
+		'mail.no-account': 'Det finns inget e-postkonto inställt.',
+		'mail.limit':
+			'Så många meddelanden som får skickas på en timme är skickade. Försök igen senare.',
+		'mail.private-host':
+			'E-postservern ligger på ett internt nät, vilket serverns inställningar inte tillåter.',
+		'mail.unreachable': 'E-postservern gick inte att nå.',
+		'mail.no-answer': 'E-postservern svarade inte i tid.',
+		'mail.tls-failed':
+			'Det gick inte att ansluta krypterat till e-postservern, eller så är dess certifikat inte betrott.',
+		'mail.login-failed': 'E-postservern godtog inte kontot och lösenordet.',
+		'mail.refused': 'E-postservern tog inte emot meddelandet.',
+		'mail.failed': 'Meddelandet gick inte att lämna till e-postservern.',
+		'mail.password-unreadable': 'E-postkontots lösenord går inte längre att läsa. Ange det igen.',
+		'user.email-missing': 'Användaren har ingen e-postadress att skicka länken till.',
+		'idempotency.in-progress': 'Samma begäran håller redan på att utföras.',
 		'reload-required': 'Servern måste läsa in bokföringen på nytt.',
 		'server.busy': 'Servern har för mycket att göra just nu. Försök igen strax.',
 		'server.unavailable': 'Servern kan inte svara just nu. Försök igen strax.',

@@ -320,9 +320,12 @@ CREATE TABLE mail_log (
   code TEXT NOT NULL DEFAULT '',
   reply TEXT NOT NULL DEFAULT '',
   message_id TEXT NOT NULL DEFAULT '',
-  request_id TEXT NOT NULL DEFAULT ''
+  request_id TEXT NOT NULL DEFAULT '',
+  idempotency_key TEXT NOT NULL DEFAULT ''
 ) STRICT;
 CREATE INDEX mail_log_owner ON mail_log (organisation_id, owner, id);
+CREATE INDEX mail_log_key ON mail_log (organisation_id, owner, idempotency_key)
+  WHERE idempotency_key <> '';
 )sql"};
 
 /* What takes a database from one version to the next, in order: the
@@ -1562,54 +1565,84 @@ Store::record_mail (const SentMail& mail)
                                                 {"sha256", attached.sha256}});
     Statement {m_impl->db,
                "INSERT INTO mail_log (at, organisation_id, owner, kind, sender, recipients,"
-               " subject, attachments, sent, code, reply, message_id, request_id)"
-               " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"}
-        .integer (m_impl->now ()).text (m_organisation).text (mail.owner).text (mail.kind)
+               " subject, attachments, sent, code, reply, message_id, request_id,"
+               " idempotency_key)"
+               " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"}
+        .integer (mail.at ? mail.at : m_impl->now ()).text (m_organisation)
+        .text (mail.owner).text (mail.kind)
         .text (mail.sender).text (json::serialize (to)).text (mail.subject)
         .text (json::serialize (attachments)).integer (mail.sent ? 1 : 0).text (mail.code)
-        .text (mail.reply).text (mail.message_id).text (mail.request_id).run ();
+        .text (mail.reply).text (mail.message_id).text (mail.request_id)
+        .text (mail.idempotency_key).run ();
     return sqlite3_last_insert_rowid (m_impl->db);
 }
+
+namespace
+{
+
+const char* sent_columns {
+    "SELECT id, at, owner, kind, sender, recipients, subject, attachments, sent, code,"
+    "       reply, message_id, request_id"
+    "  FROM mail_log"};
+
+SentMail
+read_sent (const Statement& statement)
+{
+    SentMail mail;
+    mail.id = statement.column_integer (0);
+    mail.at = statement.column_integer (1);
+    mail.owner = statement.column_text (2);
+    mail.kind = statement.column_text (3);
+    mail.sender = statement.column_text (4);
+    for (const auto& address : json::parse (statement.column_text (5)).as_array ())
+        mail.to.emplace_back (address.as_string ());
+    mail.subject = statement.column_text (6);
+    for (const auto& item : json::parse (statement.column_text (7)).as_array ())
+    {
+        const auto& attached {item.as_object ()};
+        mail.attachments.push_back ({json::value_to<std::string> (attached.at ("name")),
+                                     attached.at ("size").to_number<int64_t> (),
+                                     json::value_to<std::string> (attached.at ("sha256"))});
+    }
+    mail.sent = statement.column_integer (8) != 0;
+    mail.code = statement.column_text (9);
+    mail.reply = statement.column_text (10);
+    mail.message_id = statement.column_text (11);
+    mail.request_id = statement.column_text (12);
+    return mail;
+}
+
+} // namespace
 
 std::vector<SentMail>
 Store::sent_mail (const SentQuery& query) const
 {
     std::vector<SentMail> all;
-    Statement statement {
-        m_impl->db,
-        "SELECT id, at, owner, kind, sender, recipients, subject, attachments, sent, code,"
-        "       reply, message_id, request_id"
-        "  FROM mail_log"
-        " WHERE organisation_id = ?1 AND owner = ?2 AND (?3 = 0 OR id < ?3)"
-        " ORDER BY id DESC LIMIT ?4"};
+    const auto sql {std::string {sent_columns} +
+                    " WHERE organisation_id = ?1 AND owner = ?2 AND (?3 = 0 OR id < ?3)"
+                    " ORDER BY id DESC LIMIT ?4"};
+    Statement statement {m_impl->db, sql.c_str ()};
     statement.text (m_organisation).text (query.owner).integer (query.before)
         .integer (std::clamp (query.limit, 1, 1000));
     while (statement.step ())
-    {
-        SentMail mail;
-        mail.id = statement.column_integer (0);
-        mail.at = statement.column_integer (1);
-        mail.owner = statement.column_text (2);
-        mail.kind = statement.column_text (3);
-        mail.sender = statement.column_text (4);
-        for (const auto& address : json::parse (statement.column_text (5)).as_array ())
-            mail.to.emplace_back (address.as_string ());
-        mail.subject = statement.column_text (6);
-        for (const auto& item : json::parse (statement.column_text (7)).as_array ())
-        {
-            const auto& attached {item.as_object ()};
-            mail.attachments.push_back ({json::value_to<std::string> (attached.at ("name")),
-                                         attached.at ("size").to_number<int64_t> (),
-                                         json::value_to<std::string> (attached.at ("sha256"))});
-        }
-        mail.sent = statement.column_integer (8) != 0;
-        mail.code = statement.column_text (9);
-        mail.reply = statement.column_text (10);
-        mail.message_id = statement.column_text (11);
-        mail.request_id = statement.column_text (12);
-        all.push_back (std::move (mail));
-    }
+        all.push_back (read_sent (statement));
     return all;
+}
+
+std::optional<SentMail>
+Store::sent_with_key (const std::string& owner, const std::string& key) const
+{
+    if (key.empty ())
+        return std::nullopt;
+    const auto sql {std::string {sent_columns} +
+                    " WHERE organisation_id = ?1 AND owner = ?2"
+                    "   AND idempotency_key = ?3 AND sent = 1"
+                    " ORDER BY id DESC LIMIT 1"};
+    Statement statement {m_impl->db, sql.c_str ()};
+    statement.text (m_organisation).text (owner).text (key);
+    if (!statement.step ())
+        return std::nullopt;
+    return read_sent (statement);
 }
 
 int64_t
