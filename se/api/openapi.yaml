@@ -389,7 +389,8 @@ paths:
         For an administrator of the organisation. A user is never removed,
         only disabled: what they signed in the books stays theirs. One who
         is disabled is signed out at once and none of their keys is good.
-        The last administrator that is not disabled stays one.
+        The last administrator that is not disabled stays one. `email` is
+        changed only in a browser session, since links are sent to it.
       parameters:
         - $ref: "#/components/parameters/csrf"
       requestBody:
@@ -485,7 +486,9 @@ paths:
         For an administrator of the organisation, in a browser session: a
         key does not change where invitations go, since whoever reads them
         can choose passwords. Without `password` the password that is set
-        stays; an empty one takes it away. The account is checked as it is
+        stays, as long as the server, port, encryption and account stay the
+        same (otherwise `422 mail.password-required`); an empty one takes
+        it away. The account is checked as it is
         written, not tried: send a test message for that.
       parameters:
         - $ref: "#/components/parameters/csrf"
@@ -699,7 +702,9 @@ paths:
       x-gcse-served-by: [gateway]
       description: >
         For the company's administrator (`mail.manage`). Without `password`
-        the password that is set stays; an empty one takes it away. The
+        the password that is set stays, as long as the server, port,
+        encryption and account stay the same (otherwise `422
+        mail.password-required`); an empty one takes it away. The
         password is kept sealed with a key of the gateway's own. The account
         is checked as it is written, not tried: send a test message for
         that.

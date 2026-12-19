@@ -4,11 +4,12 @@
 """An SMTP server for the tests: it takes messages and keeps them as files,
 or refuses, hangs or drops the connection as it is told.
 
-    smtp-sink.py --out DIR [--tls CERT KEY | --starttls CERT KEY]
+    smtp-sink.py --out DIR [--port N] [--tls CERT KEY | --starttls CERT KEY]
                  [--login USER PASSWORD] [--refuse ADDRESS ...]
                  [--behave normal|refuse-sender|hang-greeting|hang-data|drop-data]
 
-It listens on 127.0.0.1, on a port of its own, and says which on its first
+It listens on 127.0.0.1, on a port of its own unless one is given (the
+preview of util/se/web-preview has a fixed one), and says which on its first
 line of output: {"port": N}. Each message that it takes is DIR/N.eml, as it
 came, and DIR/N.json: the envelope, the user that logged in and whether
 the connection was encrypted. Every command that it is given is a line of
@@ -32,7 +33,7 @@ class Sink(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
 
     def __init__(self, settings):
-        super().__init__(("127.0.0.1", 0), Handler)
+        super().__init__(("127.0.0.1", settings.port), Handler)
         self.settings = settings
         self.lock = threading.Lock()
         self.count = 0
@@ -191,6 +192,7 @@ class Handler(socketserver.BaseRequestHandler):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True)
+    parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--tls", nargs=2, metavar=("CERT", "KEY"))
     parser.add_argument("--starttls", nargs=2, metavar=("CERT", "KEY"))
     parser.add_argument("--login", nargs=2, metavar=("USER", "PASSWORD"))

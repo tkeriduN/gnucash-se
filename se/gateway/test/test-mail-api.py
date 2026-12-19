@@ -176,6 +176,17 @@ class AnAccount(unittest.TestCase):
         self.assertNotIn(MAIL_PASSWORD.encode(), GATEWAY.stored())
         logged = [json.loads(row[3]) for row in audit_rows(GATEWAY, "mail.account-set")]
         self.assertEqual([entry["password"] for entry in logged[-2:]], ["set", "kept"])
+        # The password is kept only for the server and the account that it
+        # was given for: elsewhere it would be told to someone else's server.
+        without = {key: value for key, value in account().items() if key != "password"}
+        for moved in ({"host": "smtp.annan.se"}, {"port": 2525}, {"security": "tls"},
+                      {"username": "någon-annan"}):
+            refused = anna.call("PUT", path, {**without, **moved})
+            self.assertEqual((refused.status, refused.code, refused.json.get("field")),
+                             (422, "mail.password-required", "password"), refused)
+        self.assertEqual(anna.call("GET", path).json["host"], "127.0.0.1")
+        self.assertEqual(anna.call("PUT", path, {**without, "from_name": "Alfa Aktiebolag"}).status, 200)
+        self.assertEqual(anna.call("PUT", path, account()).status, 200)
         # A key of the company's administrator sees to it as well.
         self.assertEqual(with_key("GET", path, "anna").status, 200)
 
@@ -256,7 +267,8 @@ class Sending(unittest.TestCase):
         for address in ("/../members?format=pdf", "/reports/./balance?format=pdf", "/reports/balance",
                         "/reports/balance?format=json", "/reports/balance?format=pdf&format=pdf",
                         "/reports/%2e%2e/x?format=pdf", "reports/balance?format=pdf",
-                        f"/../../companies/{C['id']}/reports/balance?format=pdf", "/reports/balance?format=pdf#x"):
+                        f"/../../companies/{C['id']}/reports/balance?format=pdf", "/reports/balance?format=pdf#x",
+                        "/reports/balance?format=pdf&form%61t=json"):
             refused = self.send(bob, {**body, "attachments": [address]}, "fel-bilaga-0001")
             self.assertEqual((refused.status, refused.code, refused.json.get("field")),
                              (400, "mail.attachment-invalid", "attachments[0]"), address)
@@ -418,6 +430,8 @@ class Invitations(unittest.TestCase):
         invitation = made.json["link"]["invitation"]
         self.assertEqual((invitation["sent"], invitation["code"]), (False, "mail.refused"))
         # An address is changed, and taken away.
+        # A key changes no address that a link is sent to.
+        self.assertEqual(with_key("PATCH", "/users/nils", "anna", {"email": "x@annan.se"}).status, 403)
         changed = anna.call("PATCH", "/users/nils", {"email": "nils@exempel.se"})
         self.assertEqual(changed.json["email"], "nils@exempel.se")
         self.assertEqual(anna.call("PATCH", "/users/nils", {"email": "inte en adress"}).code, "user.email-invalid")

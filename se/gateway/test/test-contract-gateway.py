@@ -129,7 +129,7 @@ def mail(host, client, sink, browser):
     assert "url" not in made.json["link"] and made.json["link"]["invitation"]["sent"], made
     linked = post("/api/v1/users/gun/password-link", {"send": True}, headers=browser, login=False)
     assert linked.json["invitation"]["sent"], linked
-    call("PATCH", "/api/v1/users/gun", {"email": "gun.ek@kontrakt.se"}, expect=200)
+    call("PATCH", "/api/v1/users/gun", {"email": "gun.ek@kontrakt.se"}, headers=browser, login=False, expect=200)
     page = get("/api/v1/mail?limit=1")
     get(f"/api/v1/mail?limit=1&after={page.json['next']}")
     call("DELETE", "/api/v1/mail-account", headers=browser, login=False, expect=204)

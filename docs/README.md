@@ -15,6 +15,7 @@ locally on one computer. What Swedish law requires but does not fit into GnuCash
 - supporting documents kept as they came, on the vouchers they belong to (BFL ch. 5 §§ 6–7 and ch. 7),
 - VAT per period, with a file (eSKD) for the e-service of Skatteverket, the Swedish Tax Agency,
 - SIE import: a company's books from another program, with the numbers that the vouchers had,
+- every report as an archivable PDF, sent by e-mail from the company's own account with a log of what was sent,
 - on the way: SIE export and invoices; later SRU, iXBRL and switching between
   yearly editions of BAS (the standard Swedish chart of accounts).
 

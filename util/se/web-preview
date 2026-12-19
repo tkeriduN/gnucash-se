@@ -9,6 +9,8 @@
 #                                  vouchers, and some in the inbox
 #   util/se/web-preview vat        give the first company VAT boxes and quarters
 #   util/se/web-preview sie        one more company, moved in from a made-up SIE file
+#   util/se/web-preview mail       a mail account for the first company, which sends
+#                                  to the SMTP server of the preview
 #   util/se/web-preview stop       stop what is running
 #
 #   util/se/web-preview book-host  instead: a book host on its own, with one company
@@ -33,11 +35,18 @@
 # prints instead; it has a one-time code in it that is good for five minutes.
 # The showcase page http://127.0.0.1:8743/dev/components needs no sign-in.
 #
+# Mail goes nowhere: an SMTP server of the tests (se/gateway/test/smtp-sink.py)
+# runs beside the gateway, on 127.0.0.1 and the port after the gateway's, with
+# STARTTLS and a certificate that the gateway trusts, and keeps every message
+# as a file in .build/gw-preview/mail/out/. "mail" gives the first company an
+# account that sends there; the server's account (for invitations) is set in
+# the browser, under Administration, with the same server and port.
+#
 # Before starting: build the server (docs/build-environment.md) and the
 # client ((cd se/web && npm ci && npm run build)).
 #
 # Environment variables:
-#   WEB_PREVIEW_PORT   the port (default: 8743)
+#   WEB_PREVIEW_PORT   the port (default: 8743); the SMTP server has the next
 #   WEB_PREVIEW_CHART  the chart template of a new example company (default:
 #                      bas-2026-ab-k2; "-" gives an empty chart of accounts)
 #   WEB_PREVIEW_VAT_START  the day that "vat" has VAT reported from (default:
@@ -48,6 +57,7 @@ set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 src=$(CDPATH= cd -- "$here/../.." && pwd)
 port=${WEB_PREVIEW_PORT:-8743}
+smtp=$((port + 1))
 build="$src/.build/${FUTURE_BUILD:-future}"
 data="$src/.build/web-preview"
 # A short name: the path to the sockets of the book hosts below it may be at
@@ -81,7 +91,7 @@ start)
         -e GCSE_GATEWAY_CONFIG="$gateway/gateway.conf" \
         "$image" sh -c '
             set -e
-            build=$1 gateway=$2 port=$3 chart=$4 old=$5
+            build=$1 gateway=$2 port=$3 chart=$4 old=$5 src=$6 smtp=$7
             run() { "$build/bin/gcse-gateway" "$@"; }
             if [ ! -f "$gateway/gateway.conf" ]; then
                 umask 077
@@ -136,8 +146,23 @@ start)
                 run member set "$(id "$first")" bodil reader > /dev/null
                 run member set "$(id "$second")" bodil accountant > /dev/null
             fi
+            # The SMTP server of the preview, and the certificate that the
+            # gateway trusts it with: made once, kept between runs.
+            mkdir -p "$gateway/mail/out"
+            if [ ! -f "$gateway/mail/sink.pem" ]; then
+                openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+                    -keyout "$gateway/mail/sink.key" -out "$gateway/mail/sink.pem" \
+                    -days 3650 -subj /CN=localhost \
+                    -addext subjectAltName=DNS:localhost,IP:127.0.0.1 2> /dev/null
+            fi
+            grep -q "^\[mail\]" "$gateway/gateway.conf" ||
+                printf "%s\n" "[mail]" "allow-private-hosts = yes" \
+                    "ca-file = $gateway/mail/sink.pem" >> "$gateway/gateway.conf"
+            python3 -I "$src/se/gateway/test/smtp-sink.py" --out "$gateway/mail/out" \
+                --port "$smtp" --starttls "$gateway/mail/sink.pem" "$gateway/mail/sink.key" \
+                > /dev/null &
             exec "$build/bin/gcse-gateway" serve
-        ' sh "$build" "$gateway" "$port" "$chart" "$data"
+        ' sh "$build" "$gateway" "$port" "$chart" "$data" "$src" "$smtp"
     ;;
 links)
     for user in anna bodil; do
@@ -194,6 +219,28 @@ sie)
             trap "\"$build/bin/gcse-gateway\" key revoke anna $id > /dev/null" EXIT
             GCSE_KEY=$(field token) "$src/util/se/example-sie" --to "http://127.0.0.1:$port"
         ' sh "$build" "$src" "$port"
+    ;;
+mail)
+    # With a key that is made for this and good no more afterwards. It is
+    # never written out.
+    podman exec -e GCSE_GATEWAY_ALLOW_ROOT=yes \
+        -e GCSE_GATEWAY_CONFIG="$gateway/gateway.conf" "$name" sh -c '
+            set -e
+            build=$1 port=$2 smtp=$3
+            field() { printf "%s" "$made" | sed "s/.*\"$1\":\"\([^\"]*\)\".*/\1/"; }
+            company=$("$build/bin/gcse-gateway" company list --json |
+                sed "s/[{]/\n&/g" | sed -n "/Provbolaget AB/s/.*\"id\":\"\([0-9a-f]*\)\".*/\1/p")
+            made=$("$build/bin/gcse-gateway" key add anna --name example-mail --json)
+            id=$(field id)
+            trap "\"$build/bin/gcse-gateway\" key revoke anna $id > /dev/null" EXIT
+            GCSE_TOKEN=$(field token) GCSE_SERVER="http://127.0.0.1:$port" GCSE_COMPANY=$company
+            export GCSE_TOKEN GCSE_SERVER GCSE_COMPANY
+            "$build/bin/gcse" mail set --host 127.0.0.1 --port "$smtp" --security starttls \
+                --from-name "Provbolaget AB" --from-address ekonomi@provbolaget.example \
+                --signature "Provbolaget AB"
+        ' sh "$build" "$port" "$smtp"
+    echo "web-preview: what is sent is kept in $gateway/mail/out/"
+    echo "web-preview: the server's account is set in the browser: 127.0.0.1, port $smtp, STARTTLS"
     ;;
 book-host)
     built

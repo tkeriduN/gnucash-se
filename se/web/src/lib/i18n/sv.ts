@@ -1317,7 +1317,8 @@ export const sv = {
 		username: 'Konto',
 		usernameHelp: 'Lämnas tomt om servern inte kräver inloggning.',
 		password: 'Lösenord',
-		passwordKept: 'Ett lösenord är sparat. Lämna fältet tomt för att behålla det.',
+		passwordKept:
+			'Ett lösenord är sparat. Lämna fältet tomt för att behålla det, så länge servern och kontot är desamma.',
 		removePassword: 'Ta bort det sparade lösenordet',
 		fromName: 'Avsändarnamn',
 		fromAddress: 'Avsändaradress',
@@ -1483,6 +1484,7 @@ export const sv = {
 		'mail.security-invalid': 'Anslutningen krypteras med STARTTLS eller TLS från början.',
 		'mail.username-invalid': 'Kontot är högst 256 tecken på en rad.',
 		'mail.password-invalid': 'Lösenordet är högst 1 024 tecken på en rad.',
+		'mail.password-required': 'Skriv lösenordet igen när servern eller kontot ändras.',
 		'mail.name-invalid': 'Namnet är högst 200 tecken på en rad.',
 		'mail.address-invalid':
 			'Adressen går inte att skicka e-post till: namn@domän, utan namn framför.',

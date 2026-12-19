@@ -276,7 +276,7 @@ export interface paths {
         head?: never;
         /**
          * Change a user
-         * @description For an administrator of the organisation. A user is never removed, only disabled: what they signed in the books stays theirs. One who is disabled is signed out at once and none of their keys is good. The last administrator that is not disabled stays one.
+         * @description For an administrator of the organisation. A user is never removed, only disabled: what they signed in the books stays theirs. One who is disabled is signed out at once and none of their keys is good. The last administrator that is not disabled stays one. `email` is changed only in a browser session, since links are sent to it.
          */
         patch: operations["updateUser"];
         trace?: never;
@@ -337,7 +337,7 @@ export interface paths {
         get: operations["getServerMailAccount"];
         /**
          * Set the server's mail account
-         * @description For an administrator of the organisation, in a browser session: a key does not change where invitations go, since whoever reads them can choose passwords. Without `password` the password that is set stays; an empty one takes it away. The account is checked as it is written, not tried: send a test message for that.
+         * @description For an administrator of the organisation, in a browser session: a key does not change where invitations go, since whoever reads them can choose passwords. Without `password` the password that is set stays, as long as the server, port, encryption and account stay the same (otherwise `422 mail.password-required`); an empty one takes it away. The account is checked as it is written, not tried: send a test message for that.
          */
         put: operations["setServerMailAccount"];
         post?: never;
@@ -480,7 +480,7 @@ export interface paths {
         get: operations["getMailAccount"];
         /**
          * Set the company's mail account
-         * @description For the company's administrator (`mail.manage`). Without `password` the password that is set stays; an empty one takes it away. The password is kept sealed with a key of the gateway's own. The account is checked as it is written, not tried: send a test message for that.
+         * @description For the company's administrator (`mail.manage`). Without `password` the password that is set stays, as long as the server, port, encryption and account stay the same (otherwise `422 mail.password-required`); an empty one takes it away. The password is kept sealed with a key of the gateway's own. The account is checked as it is written, not tried: send a test message for that.
          */
         put: operations["setMailAccount"];
         post?: never;

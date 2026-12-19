@@ -383,7 +383,10 @@ says to whom it went. The link is as before: one use, 72 hours.
   whoever could point it at a server of their own with a key would read the next invitation. A company's
   account can be changed with a key of its administrator, who could read the company's reports anyway.
 - **An account** is `MailAccountChange` in and `MailAccount` out: the password is never given, only
-  `password_set`. Without `password` the password that is set stays; an empty one takes it away. The account
+  `password_set`. Without `password` the password that is set stays; an empty one takes it away. It stays only
+  while the server, the port, the encryption and the login stay the same: otherwise `422
+  mail.password-required`, so that whoever may change the account cannot point it at a server of their own and
+  be told the password there (found by the security review). The account
   is checked as `mail::check_account()` checks it (the field is named), not tried: the test message is for
   that. The password is sealed on the database's thread with `mail.key`; a key that cannot be read or made is
   `503 server.unavailable`.
@@ -553,3 +556,36 @@ Logs: `.build/release/pdf-measure2.log`.
   own process, and is in section 13.1.
 - The same request varies by up to a third from one run to the next (the server is shared). A year of
   50 000 vouchers is too large as one PDF of the journal or the general ledger: a quarter of it is not.
+
+## 14. Security review
+
+A review of all seven branches against `future` (2026-12-18), reading the code. Header and SMTP injection,
+the running of Typst, the addresses of attachments, DNS rebinding, the options given to libcurl, the
+permissions, CSRF, idempotency, `mail.key` and the web client held up. What was changed after it, in
+`chore/pdf-mail-documentation`:
+
+- **A kept password went to a new server.** A `PUT` of an account without `password` kept the password that
+  was set, whatever happened to the host. Whoever may change the account could point it at a server of their
+  own, send a test message, and be told the password there in `AUTH`: a valid certificate is no protection
+  when the domain is theirs. Now the password is kept only while the server, the port, the encryption and the
+  login stay the same; otherwise `422 mail.password-required` (in `Store::set_mail_account()`, so for the
+  company's account and the server's alike, and for `gcse`).
+- **A key changed where links go.** An organisation administrator's key could change a user's `email`, and
+  the next link sent from a browser would go there. `email` is now changed in a browser session only, as a
+  link is sent from one.
+- **An encoded name in an attachment's address** (`form%61t=json`) was not counted as `format`. The book host
+  answered JSON, which the gateway refused, as it takes only `application/pdf`; now the address is refused
+  first: a name in its query has no `%`.
+
+Not changed, on purpose or for later:
+
+- A sealed password is not bound to its account (no associated data): it could be moved between rows by one
+  who can write to the control database, who has more than that already.
+- The test of private addresses does not know every reserved range (for example 198.18.0.0/15 and 6to4), nor
+  the gateway's own public address. A connection still needs TLS with a certificate that the host's name is
+  in, and what such a server says back is cut to a line of 300 characters.
+- What the SMTP server says when it refuses is shown to whoever sent and is in the log of the company. That is
+  what makes a refusal understood.
+- A company's administrator can send the test message, with its fixed text, to any address.
+- A PDF is shown inline from the gateway's address. Typst makes no active content; were files of the user ever
+  put in a PDF, `download=true` would be the safer default for them.

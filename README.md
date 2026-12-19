@@ -38,14 +38,15 @@ interfaces still change, and it is not ready to keep a company's real books.
 
 | Built | Next, in this order |
 |---|---|
-| Fixed locks, voucher numbering, corrections, processing history and fiscal years in the engine | PDF and e-mail |
-| A book host per company with API v1 (94 operations) and the command-line client `gcse` | Customer and supplier invoices |
-| The web client: registration, voucher list and search, general ledger, trial balance, journal, balance and result reports, posting, corrections, history, fiscal years, settings | SIE export, single sign-on, installers |
-| The gateway: sign-in, sessions, API keys, roles per company, several companies, administration in the web client | Bank import, tax forms (SRU), annual reports (iXBRL) |
+| Fixed locks, voucher numbering, corrections, processing history and fiscal years in the engine | Customer and supplier invoices |
+| A book host per company with API v1 (94 operations) and the command-line client `gcse` | SIE export, single sign-on, installers |
+| The web client: registration, voucher list and search, general ledger, trial balance, journal, balance and result reports, posting, corrections, history, fiscal years, settings | Bank import, tax forms (SRU), annual reports (iXBRL) |
+| The gateway: sign-in, sessions, API keys, roles per company, several companies, administration in the web client | |
 | Charts of accounts from BAS 2026 (limited companies, sole traders) and report layouts that follow the chart | |
 | Supporting documents: an inbox, and the document beside the voucher | |
 | VAT: a box in the VAT return per account, the report of a period, and the file for Skatteverket, the Swedish Tax Agency. The file has not been tried in Skatteverket's e-service yet | |
 | SIE import: a company moves here from another program with its numbers, and vouchers are read in from a payroll program for example. It reads SIE types 1–4 of format 4C, and has not been tried with recent exports from the programs that are most used today | |
+| Every report as a PDF made on the server (PDF/A and PDF/UA), sent by e-mail from the company's own account, with a log of what was sent; invitations of new users by e-mail. Not tried with a real mail service yet | |
 
 The plan in full is in [`docs/roadmap.md`](docs/roadmap.md).
 
@@ -92,6 +93,14 @@ left out unless asked for.
 program. The result report is built the same way.
 
 ![The balance report for the first quarter](docs/images/balance-report.png)
+
+**PDF and e-mail.** Every report is a PDF that the server makes, in PDF/A for archiving and tagged for screen
+readers, and can be sent from the company's own mail account with a few words. What is sent is logged, with a
+checksum of each attachment.
+
+![The send dialog over the balance report: to, subject and message, with the report as a PDF attachment](docs/images/send-report.png)
+
+![The first page of the balance report as a PDF](docs/images/balance-report-pdf.png)
 
 **VAT.** The VAT of a period, box by box as in the Swedish VAT return, with the accounts behind each amount.
 When the period is reported, the VAT is transferred to the settlement account, the period is posted, and

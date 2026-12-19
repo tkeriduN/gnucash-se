@@ -104,6 +104,10 @@ pdf_address (const std::string& address)
         if (end == std::string::npos)
             end = query.size ();
         auto pair {query.substr (at, end - at)};
+        /* A name is as it is written, so that format is counted however
+         * the rest is encoded. */
+        if (pair.substr (0, pair.find ('=')).find ('%') != std::string::npos)
+            return false;
         if (pair.rfind ("format=", 0) == 0)
         {
             ++formats;

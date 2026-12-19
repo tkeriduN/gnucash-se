@@ -27,6 +27,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <sstream>
 
 using namespace gcse::gateway;
@@ -1440,12 +1441,29 @@ TEST_F (StoreTest, a_mail_account_is_kept_with_its_password_sealed)
     EXPECT_FALSE (m_store->mail_account (""));
 
     /* Changed with the password kept as it was. */
-    account.host = "smtp2.provbolaget.se";
+    account.signature = "Hälsningar";
     account.sealed_password = "";
     auto kept {m_store->set_mail_account (account, true, admin)};
     ASSERT_TRUE (kept);
-    EXPECT_EQ (kept->host, "smtp2.provbolaget.se");
+    EXPECT_EQ (kept->signature, "Hälsningar");
     EXPECT_EQ (unseal (key, kept->sealed_password), password);
+    /* But not for another server, port, encryption or login: the password
+     * would be told to a server it was not given for. */
+    for (auto change : std::vector<std::function<void (MailAccountRecord&)>> {
+             [] (MailAccountRecord& a) { a.host = "smtp.annan.se"; },
+             [] (MailAccountRecord& a) { a.port = 587; },
+             [] (MailAccountRecord& a) { a.security = "starttls"; },
+             [] (MailAccountRecord& a) { a.username = "någon@annan.se"; }})
+    {
+        auto moved {account};
+        change (moved);
+        auto refused {m_store->set_mail_account (moved, true, admin)};
+        ASSERT_FALSE (refused);
+        EXPECT_EQ (refused.error ().code, "mail.password-required");
+        EXPECT_EQ (refused.error ().field, "password");
+    }
+    EXPECT_EQ (m_store->mail_account (company.id)->host, "smtp.provbolaget.se");
+    account.host = "smtp2.provbolaget.se";
     /* And without one. */
     auto none {m_store->set_mail_account (account, false, admin)};
     EXPECT_EQ (none->sealed_password, "");

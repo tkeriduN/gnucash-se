@@ -3,6 +3,7 @@
 
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { spawnSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Gateway, type Company } from '../e2e/gateway';
@@ -198,6 +199,39 @@ test('the pictures of the README', async ({ browser }) => {
 		await page.goto(`${at}/reports/balance?from=2026-01-01&to=2026-03-31`);
 		await table();
 		await picture(page, 'balance-report');
+
+		// The same report as the PDF that the server makes, its first page.
+		const pdf = await page.request.get(
+			`/api/v1/companies/${company.id}/reports/balance?from=2026-01-01&to=2026-03-31&format=pdf&language=en`
+		);
+		expect(pdf.headers()['content-type']).toBe('application/pdf');
+		const pdfFile = join(gateway.directory, 'balance-report.pdf');
+		writeFileSync(pdfFile, await pdf.body());
+		const drawn = spawnSync('pdftoppm', [
+			'-png',
+			'-r',
+			'110',
+			'-singlefile',
+			pdfFile,
+			`${out}/balance-report-pdf`
+		]);
+		expect(drawn.status).toBe(0);
+
+		// Sent by mail from the company's own account, to the SMTP server of
+		// the script.
+		await gateway.api('PUT', `/companies/${company.id}/mail-account`, {
+			host: '127.0.0.1',
+			port: gateway.mail.port,
+			from_name: 'Nordlys Konsult AB',
+			from_address: 'ekonomi@nordlys.example'
+		});
+		await page.getByRole('button', { name: 'Send …' }).click();
+		const send = page.getByRole('dialog', { name: 'Send by e-mail' });
+		await send.getByLabel('To').fill('auditor@revision.example');
+		await picture(page, 'send-report');
+		await send.getByRole('button', { name: 'Send', exact: true }).click();
+		await expect(page.getByText('Sent to auditor@revision.example.')).toBeVisible();
+		await expect(send).toBeHidden();
 
 		// VAT is reported by the quarter. The chart has come with the boxes.
 		await page.goto(`${at}/settings`);
