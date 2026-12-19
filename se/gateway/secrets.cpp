@@ -5,6 +5,13 @@
 
 #include <sodium.h>
 
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <thread>
 #include <vector>
 
 namespace gcse::gateway
@@ -139,6 +146,137 @@ forget (std::string& secret)
     if (!secret.empty ())
         sodium_memzero (secret.data (), secret.size ());
     secret.clear ();
+}
+
+namespace
+{
+
+/* 32 bytes from 64 hexadecimal digits; false if they are not that. */
+bool
+raw_key (const std::string& key, unsigned char (&raw)[crypto_secretbox_KEYBYTES])
+{
+    size_t length = 0;
+    return key.size () == 2 * sizeof raw &&
+           sodium_hex2bin (raw, sizeof raw, key.data (), key.size (), nullptr, &length,
+                           nullptr) == 0 &&
+           length == sizeof raw;
+}
+
+/* The key in the file, if it is one and this user's alone. */
+std::optional<std::string>
+read_key (int descriptor)
+{
+    struct stat status {};
+    if (::fstat (descriptor, &status) != 0 || !S_ISREG (status.st_mode) ||
+        status.st_uid != ::geteuid () || (status.st_mode & 077) != 0)
+        return std::nullopt;
+    char text[80] {};
+    auto got {::read (descriptor, text, sizeof text - 1)};
+    if (got < 64)
+        return std::nullopt;
+    std::string key {text, 64};
+    unsigned char raw[crypto_secretbox_KEYBYTES];
+    bool good {raw_key (key, raw) &&
+               (got == 64 || (got == 65 && text[64] == '\n'))};
+    sodium_memzero (raw, sizeof raw);
+    sodium_memzero (text, sizeof text);
+    if (!good)
+        return std::nullopt;
+    return key;
+}
+
+} // namespace
+
+std::optional<std::string>
+mail_key (const std::string& path)
+{
+    /* Made with O_EXCL, so that of two processes that find no file one
+     * makes it and the other reads what was made; that one waits a
+     * little if it comes before the key has been written. */
+    for (int attempt = 0; attempt < 40; ++attempt)
+    {
+        int made {::open (path.c_str (), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                          0600)};
+        if (made >= 0)
+        {
+            auto key {random_hex (crypto_secretbox_KEYBYTES)};
+            auto line {key + "\n"};
+            /* A default ACL of the directory can give more than the mode
+             * asked for. */
+            bool written {::fchmod (made, 0600) == 0 &&
+                          ::write (made, line.data (), line.size ()) ==
+                              static_cast<ssize_t> (line.size ()) &&
+                          ::fsync (made) == 0};
+            ::close (made);
+            forget (line);
+            if (!written)
+            {
+                ::unlink (path.c_str ());
+                return std::nullopt;
+            }
+            return key;
+        }
+        if (errno != EEXIST)
+            return std::nullopt;
+        int descriptor {::open (path.c_str (), O_RDONLY | O_NOFOLLOW | O_CLOEXEC)};
+        if (descriptor < 0)
+            return std::nullopt;
+        auto key {read_key (descriptor)};
+        struct stat status {};
+        bool still_empty {!key && ::fstat (descriptor, &status) == 0 && status.st_size < 64 &&
+                          status.st_uid == ::geteuid ()};
+        ::close (descriptor);
+        if (key || !still_empty)
+            return key;
+        std::this_thread::sleep_for (std::chrono::milliseconds {50});
+    }
+    return std::nullopt;
+}
+
+std::string
+seal (const std::string& key, const std::string& plain)
+{
+    unsigned char raw[crypto_secretbox_KEYBYTES];
+    if (!raw_key (key, raw))
+        return "";
+    std::vector<unsigned char> sealed (crypto_secretbox_NONCEBYTES + crypto_secretbox_MACBYTES +
+                                       plain.size ());
+    randombytes_buf (sealed.data (), crypto_secretbox_NONCEBYTES);
+    crypto_secretbox_easy (sealed.data () + crypto_secretbox_NONCEBYTES,
+                           reinterpret_cast<const unsigned char*> (plain.data ()), plain.size (),
+                           sealed.data (), raw);
+    sodium_memzero (raw, sizeof raw);
+    return hex (sealed.data (), sealed.size ());
+}
+
+std::optional<std::string>
+unseal (const std::string& key, const std::string& sealed)
+{
+    unsigned char raw[crypto_secretbox_KEYBYTES];
+    if (!raw_key (key, raw))
+        return std::nullopt;
+    std::vector<unsigned char> bytes (sealed.size () / 2);
+    size_t length = 0;
+    if (sealed.size () % 2 != 0 ||
+        sodium_hex2bin (bytes.data (), bytes.size (), sealed.data (), sealed.size (), nullptr,
+                        &length, nullptr) != 0 ||
+        length < crypto_secretbox_NONCEBYTES + crypto_secretbox_MACBYTES)
+    {
+        sodium_memzero (raw, sizeof raw);
+        return std::nullopt;
+    }
+    std::string plain (length - crypto_secretbox_NONCEBYTES - crypto_secretbox_MACBYTES, '\0');
+    bool opened {crypto_secretbox_open_easy (
+                     reinterpret_cast<unsigned char*> (plain.data ()),
+                     bytes.data () + crypto_secretbox_NONCEBYTES,
+                     length - crypto_secretbox_NONCEBYTES, bytes.data (), raw) == 0};
+    sodium_memzero (raw, sizeof raw);
+    if (!opened)
+    {
+        forget (plain);
+        return std::nullopt;
+    }
+    return plain;
 }
 
 } // namespace gcse::gateway

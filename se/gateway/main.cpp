@@ -11,6 +11,7 @@
  */
 
 #include "commands.hpp"
+#include "mail.hpp"
 #include "secrets.hpp"
 
 #include <cstdlib>
@@ -18,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include <curl/curl.h>
 #include <libpq-fe.h>
 #include <sodium.h>
 #include <sqlite3.h>
@@ -137,17 +139,25 @@ version (const std::vector<std::string>& more)
         std::cerr << "gcse-gateway: libsodium could not be started.\n";
         return exit_failed;
     }
+    if (!mail::start ())
+    {
+        std::cerr << "gcse-gateway: libcurl could not be started.\n";
+        return exit_failed;
+    }
     auto pq {PQlibVersion ()};
     auto pq_version {std::to_string (pq / 10000) + "." + std::to_string (pq % 10000)};
     if (json)
         std::cout << "{\"name\":\"gcse-gateway\",\"version\":" << quoted (GCSE_VERSION)
                   << ",\"libraries\":{\"libsodium\":" << quoted (sodium_version_string ())
                   << ",\"sqlite\":" << quoted (sqlite3_libversion ())
-                  << ",\"libpq\":" << quoted (pq_version) << "}}\n";
+                  << ",\"libpq\":" << quoted (pq_version)
+                  << ",\"libcurl\":" << quoted (curl_version_info (CURLVERSION_NOW)->version)
+                  << "}}\n";
     else
         std::cout << "gcse-gateway (GnuCash SE) " << GCSE_VERSION << "\n"
                   << "libsodium " << sodium_version_string () << ", SQLite "
-                  << sqlite3_libversion () << ", libpq " << pq_version << "\n";
+                  << sqlite3_libversion () << ", libpq " << pq_version << ", libcurl "
+                  << curl_version_info (CURLVERSION_NOW)->version << "\n";
     return exit_ok;
 }
 
@@ -188,6 +198,11 @@ main (int argc, char** argv)
     if (!start_secrets ())
     {
         std::cerr << "gcse-gateway: libsodium could not be started.\n";
+        return exit_failed;
+    }
+    if (!mail::start ())
+    {
+        std::cerr << "gcse-gateway: libcurl could not be started.\n";
         return exit_failed;
     }
     /* The command is argv[0] of its own options. */

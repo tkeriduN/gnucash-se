@@ -65,6 +65,22 @@ bool same_secret (const std::string& given, const std::string& expected);
 /** Write over a text that held a secret, and empty it. */
 void forget (std::string& secret);
 
+/** The key that the passwords of mail accounts are sealed with, from the
+ *  file at @a path: 32 random bytes as 64 hexadecimal digits. Made there
+ *  if there is no file, readable by this user alone; two processes that
+ *  make it at once get the same key. Nothing if the file cannot be read
+ *  or made, holds something else, is someone else's or can be read by
+ *  others. Design 15, section 7. */
+std::optional<std::string> mail_key (const std::string& path);
+
+/** @a plain sealed with @a key (crypto_secretbox: XSalsa20 and Poly1305),
+ *  as hexadecimal digits: a nonce of its own and the box. */
+std::string seal (const std::string& key, const std::string& plain);
+
+/** What seal() sealed; nothing if @a sealed was not sealed with @a key or
+ *  has been changed. */
+std::optional<std::string> unseal (const std::string& key, const std::string& sealed);
+
 } // namespace gcse::gateway
 
 #endif /* GCSE_GATEWAY_SECRETS_HPP */

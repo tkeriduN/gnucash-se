@@ -133,6 +133,19 @@ class TheSettings(Commands):
         with open(other.config, "w", encoding="utf-8") as file:
             file.write(f"data-dir = {other.data}\npublic-url = http://127.0.0.1:8743\n[pdf]\nfonts = /usr/share\n")
         self.assertNotEqual(other.run("user", "list")[0], 0)
+        # How e-mail is sent, likewise.
+        self.assertIn("[mail]\nallow-private-hosts = no\nca-file = /etc/ssl/certs/my-relay.pem\ntimeout = 60\n"
+                      "per-hour = 100", text)
+        for setting, why in (("allow-private-hosts = maybe", "yes or no"), ("ca-file = relay.pem", "a whole path"),
+                             ("timeout = 0", "a number from 1 to 600"), ("timeout = 601", "a number from 1 to 600"),
+                             ("per-hour = 0", "a number from 1 to 100000"),
+                             ("per-hour = 1000000", "a number from 1 to 100000"), ("host = smtp.example.se", "no setting")):
+            with open(other.config, "w", encoding="utf-8") as file:
+                file.write(f"data-dir = {other.data}\npublic-url = http://127.0.0.1:8743\n[mail]\n{setting}\n")
+            code, _, error = other.run("user", "list")
+            self.assertNotEqual(code, 0, setting)
+            self.assertIn(why, error)
+            self.assertIn(":4", error)
 
     def test_the_database_of_the_companies_is_described_whole(self):
         gateway = self.gateway

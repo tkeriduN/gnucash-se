@@ -145,7 +145,8 @@ load_config (const std::string& path)
         {
             if (line == "[postgres]")
                 has_postgres = true;
-            else if (line != "[book-hosts]" && line != "[documents]" && line != "[pdf]")
+            else if (line != "[book-hosts]" && line != "[documents]" && line != "[pdf]" &&
+                     line != "[mail]")
                 return std::unexpected (wrong (path, number, "there is no section " + line));
             section = line.substr (1, line.size () - 2);
             continue;
@@ -231,6 +232,31 @@ load_config (const std::string& path)
                     path, number,
                     name + " is a number from 1 to " + std::to_string (most)));
             (full == "pdf.jobs" ? config.pdf.jobs : config.pdf.lines) = std::stoi (value);
+        }
+        else if (full == "mail.allow-private-hosts")
+        {
+            auto answer {yes_or_no (value)};
+            if (!answer)
+                return std::unexpected (wrong (path, number, name + " is yes or no"));
+            config.mail.allow_private_hosts = *answer;
+        }
+        else if (full == "mail.ca-file")
+        {
+            if (value.front () != '/')
+                return std::unexpected (wrong (path, number, name + " is a whole path"));
+            config.mail.ca_file = value;
+        }
+        else if (full == "mail.timeout" || full == "mail.per-hour")
+        {
+            int most {full == "mail.timeout" ? 600 : 100000};
+            if (value.size () > 6 ||
+                value.find_first_not_of ("0123456789") != std::string::npos ||
+                std::stoi (value) < 1 || std::stoi (value) > most)
+                return std::unexpected (wrong (
+                    path, number,
+                    name + " is a number from 1 to " + std::to_string (most)));
+            (full == "mail.timeout" ? config.mail.timeout : config.mail.per_hour) =
+                std::stoi (value);
         }
         else
             return std::unexpected (wrong (path, number, "there is no setting " + full));

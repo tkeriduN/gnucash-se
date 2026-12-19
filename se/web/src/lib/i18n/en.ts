@@ -1371,6 +1371,7 @@ export const en: Messages = {
 		'user.exists': 'The user name is taken. A user name is never used again.',
 		'user.name-invalid':
 			'A user name is 3–64 characters: a–z, 0–9, full stop, underscore, @ and hyphen.',
+		'user.email-invalid': 'The e-mail address is not one: name@domain.',
 		'user.disabled': 'The user is disabled.',
 		'user.last-administrator':
 			'The last administrator cannot be disabled or made an ordinary user.',
