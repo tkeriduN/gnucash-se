@@ -161,6 +161,104 @@ balance (const std::string& language)
 ],"difference":["0.00","0.00","0.00"]}})json";
 }
 
+/* What a template reads: what every report has, around @a report as the
+ * API answers it and @a options. */
+std::string
+framed (const std::string& language, const std::string& report,
+        const std::string& options = "{}")
+{
+    return R"({"language":")" + language + R"json(","made":"2026-12-18 17:40",
+"program":"GnuCash SE test",
+"company":{"name":"Provbolaget AB","organisation_number":"556677-8899"},
+"report":)json" + report + R"(,"options":)" + options + "}";
+}
+
+/* A trial balance of one account with that name. */
+std::string
+trial_balance (const std::string& name)
+{
+    return R"json({"from":"2026-01-01","to":"2026-11-30","currency":"SEK","rows":[
+{"account":"a1","number":"1930","name":")json" + name + R"json(","type":"asset",
+ "opening":"100000.00","debit":"25000.00","credit":"43750.50","closing":"81249.50"},
+{"account":"a2","number":"2440","name":"Leverantörsskulder","type":"liability",
+ "opening":"-100000.00","debit":"43750.50","credit":"25000.00","closing":"-81249.50"}],
+"debit":"68750.50","credit":"68750.50"})json";
+}
+
+/* A general ledger of two accounts. One entry is not posted, and its text
+ * is written as if it were Typst. */
+const char* const general_ledger = R"json({"from":"2026-01-01","to":"2026-03-31","currency":"SEK","accounts":[
+{"account":{"id":"a1","number":"1930","name":"Företagskonto","currency":"SEK"},
+ "opening":"10000.00","debit":"1250.00","credit":"800.50","closing":"10449.50","continued":false,"more":false,
+ "lines":[
+  {"voucher_id":"v1","voucher":"A 1","date":"2026-01-15","text":"Betalning från kund","amount":"1250.00",
+   "balance":"11250.00","posted":true,"counter_accounts":["2611","3001"]},
+  {"voucher_id":"v2","date":"2026-02-01","text":"Hyra #strong[februari] $x$","amount":"-800.50",
+   "balance":"10449.50","posted":false,"counter_accounts":["5010"]}]},
+{"account":{"id":"a2","number":"2611","name":"Utgående moms, 25 %","currency":"SEK"},
+ "opening":"0.00","debit":"0.00","credit":"250.00","closing":"-250.00","continued":false,"more":false,
+ "lines":[
+  {"voucher_id":"v1","voucher":"A 1","date":"2026-01-15","text":"Betalning från kund","amount":"-250.00",
+   "balance":"-250.00","posted":true,"counter_accounts":["1930","3001"]}]}]})json";
+
+/* The ledger of one account, as the API answers for it. */
+const char* const one_account = R"json({"account":{"id":"a1","number":"1930","name":"Företagskonto","currency":"SEK"},
+"from":"2026-01-01","to":"2026-03-31","opening":"10000.00","closing":"11250.00","debit":"1250.00","credit":"0.00",
+"lines":[
+ {"voucher_id":"v1","voucher":"A 1","date":"2026-01-15","text":"Betalning från kund","amount":"1250.00",
+  "balance":"11250.00","posted":true,"counter_accounts":["2611","3001"]}]})json";
+
+/* Two vouchers: one that is posted, with a line that has a text and an
+ * object, and one that is not, with the time of the company beside the
+ * time it was entered. */
+const char* const vouchers = R"json({"items":[
+{"id":"v1","date":"2026-03-02","text":"Kontorsmaterial","series":"A","posted":true,"voucher":"A 7","number":7,
+ "signature":"anna","entered_at":"2026-03-02T10:11:12Z","sequence":7,
+ "lines":[
+  {"account":"a","account_number":"6110","account_name":"Kontorsmateriel","amount":"400.00","text":"Pennor",
+   "objects":[{"dimension":"1","code":"100","name":"Kontoret"}]},
+  {"account":"b","account_number":"2641","account_name":"Debiterad ingående moms","amount":"100.00"},
+  {"account":"c","account_number":"1930","account_name":"Företagskonto","amount":"-500.00"}]},
+{"id":"v2","date":"2026-03-05","text":"#panic(\"no\") <label> @ref _x_","series":"A","posted":false,
+ "entered_at":"2026-03-05T08:00:00Z","entered_local":"2026-03-05 09:00","sequence":8,
+ "lines":[
+  {"account":"d","account_number":"5010","account_name":"Lokalhyra","amount":"12000.00"},
+  {"account":"c","account_number":"1930","account_name":"Företagskonto","amount":"-12000.00"}]}]})json";
+
+/* A VAT report of a quarter that has been reported once. */
+const char* const vat_report = R"json({"period":{"key":"2026-Q3","start":"2026-07-01","end":"2026-09-30","ended":true,
+ "state":"reported","to_pay":"12345","due":"2026-11-12",
+ "returns":[{"number":1,"made_at":"2026-11-02T09:30:00Z","organisation_number":"556677-8899","sha256":"ab",
+             "boxes":[],"made_by":"anna","voucher":"A 31"}]},
+"currency":"SEK","posted_only":true,
+"boxes":[
+ {"number":"05","section":"sales","title":"Momspliktig försäljning som inte ingår i ruta 06, 07 eller 08",
+  "amount":"200000.40","declared":"200000",
+  "accounts":[{"account":"x","number":"3001","name":"Försäljning inom Sverige, 25 % moms","amount":"200000.40"}]},
+ {"number":"10","section":"output","title":"Utgående moms 25 %","amount":"50000.10","declared":"50000",
+  "accounts":[{"account":"y","number":"2611","name":"Utgående moms, 25 %","amount":"50000.10"}]},
+ {"number":"48","section":"input","title":"Ingående moms att dra av","amount":"37655.00","declared":"37655",
+  "accounts":[{"account":"z","number":"2641","name":"Debiterad ingående moms","amount":"37655.00"}]},
+ {"number":"49","section":"total","title":"Moms att betala eller få tillbaka","amount":"12345.10",
+  "declared":"12345","accounts":[]}],
+"remarks":[
+ {"code":"preliminary","stops":false,"text":"Det finns preliminära verifikationer i perioden.","accounts":[],"count":3},
+ {"code":"tax-without-box","stops":true,"text":"Moms är bokförd på konton utan momsruta.",
+  "accounts":[{"account":"w","number":"2650","name":"Redovisningskonto för moms","amount":"12.00"}]}],
+"transfers":[],"moved":[]})json";
+
+/* With one text put in the place of another. */
+std::string
+with (std::string text, const std::string& from, const std::string& to)
+{
+    auto at {text.find (from)};
+    if (at == std::string::npos)
+        ADD_FAILURE () << from << " is not in the data.";
+    else
+        text.replace (at, from.size (), to);
+    return text;
+}
+
 /* Typst as the tests find it, or nothing. */
 std::string
 typst ()
@@ -177,6 +275,33 @@ typst ()
             FAIL () << "GCSE_REQUIRE_PDF is set and Typst was not found.";    \
         GTEST_SKIP () << "Typst is not installed.";                           \
     }
+
+/* The PDF of a job, and its text; the test is passed over where the text
+ * cannot be read. */
+#define SET_AND_READ(text, renderer, scratch, ...)                            \
+    std::string text;                                                         \
+    {                                                                         \
+        auto made {(renderer)->render (__VA_ARGS__)};                         \
+        ASSERT_TRUE (made) << made.error ().detail;                           \
+        EXPECT_NE (made->find ("pdfaid:part"), std::string::npos);            \
+        EXPECT_NE (made->find ("pdfuaid:part"), std::string::npos);           \
+        text = text_of (scratch, *made);                                      \
+    }                                                                         \
+    if (text.empty ())                                                        \
+    {                                                                         \
+        if (required ())                                                      \
+            FAIL () << "GCSE_REQUIRE_PDF is set and pdftotext was not found."; \
+        GTEST_SKIP () << "pdftotext is not installed.";                       \
+    }
+
+/* Every one of them is in the text. */
+#define EXPECT_SAID(text, ...)                                                \
+    for (const char* expected : {__VA_ARGS__})                                \
+        EXPECT_TRUE (says (text, expected)) << expected << "\n" << text
+
+#define EXPECT_NOT_SAID(text, ...)                                            \
+    for (const char* absent : {__VA_ARGS__})                                  \
+        EXPECT_FALSE (says (text, absent)) << absent << "\n" << text
 
 } // namespace
 
@@ -422,6 +547,276 @@ TEST (Typst, says_when_the_balance_report_does_not_balance)
         GTEST_SKIP () << "pdftotext is not installed.";
     EXPECT_TRUE (says (text, "går inte jämnt upp")) << text;
     EXPECT_NE (text.find ("−" "12,50"), std::string::npos) << text;
+}
+
+TEST (Settable, replaces_what_no_pdf_for_the_archive_may_hold)
+{
+    /* Control characters, as they are in JSON: escaped. */
+    EXPECT_EQ (settable (R"({"a":"x\u0007y\u001Fz\u0000"})"),
+               R"({"a":"x\ufffdy\ufffdz\ufffd"})");
+    EXPECT_EQ (settable (R"({"a":"x\by\fz"})"), R"({"a":"x\ufffdy\ufffdz"})");
+    EXPECT_EQ (settable (R"({"a":"\u007f\u0085\ufeff\ufffe\ue000\uF8FF"})"),
+               R"({"a":"\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd"})");
+    /* And as they are: U+0085, U+FEFF, U+E000, U+F0000 and U+10FFFD. */
+    EXPECT_EQ (settable ("\"a\xc2\x85" "b\xef\xbb\xbf" "c\xee\x80\x80" "d\xf3\xb0\x80\x80"
+                         "e\xf4\x8f\xbf\xbd" "f\""),
+               "\"a\xef\xbf\xbd" "b\xef\xbf\xbd" "c\xef\xbf\xbd" "d\xef\xbf\xbd"
+               "e\xef\xbf\xbd" "f\"");
+    /* A pair of escapes is one character; half a pair is none, wherever
+     * it is. */
+    EXPECT_EQ (settable (R"("\udb80\udc00 \ud83d \ude00 \ud83dx \ud83d\u00")"),
+               R"("\ufffd \ufffd \ufffd \ufffdx \ufffd\u00")");
+}
+
+TEST (Settable, leaves_everything_else_as_it_was)
+{
+    for (const char* kept :
+         {R"({"a":"Räksmörgås – 25 %, “citat” and \"this\"","b":[1,2.50,true,null]})",
+          R"("a\tb\nc\rd \/ \\ \\u0007 \\\\b")",
+          /* A face as a pair of escapes, and other escapes that are letters. */
+          R"("\ud83d\ude00 \u00e5 \u20ac \uffff")",
+          "\"Fika \xf0\x9f\x98\x80 \xe6\xbc\xa2\xe5\xad\x97 \xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d\"",
+          "", "\\", "\"\\", "\"\\u00",
+          /* What is not UTF-8 is for Typst to refuse. */
+          "\"\xe6\xbc\"", "\"\xff\xfe\"", "\"\xc3"})
+        EXPECT_EQ (settable (kept), kept) << kept;
+}
+
+TEST (Typst, sets_the_trial_balance)
+{
+    NEEDS_TYPST (program);
+    Scratch scratch;
+    auto renderer {Renderer::make (settings_for (scratch, program))};
+    ASSERT_TRUE (renderer) << renderer.error ();
+    SET_AND_READ (text, *renderer, scratch,
+                  {"trial-balance",
+                   framed ("sv", trial_balance (R"(#import \"x.typ\" *Företagskonto*)"),
+                           R"({"posted_only":true})"),
+                   1797615600});
+    EXPECT_SAID (text, "Saldobalans", "Provbolaget AB · 556677-8899",
+                 "Period 2026-01-01 – 2026-11-30", "Endast bokförda verifikationer",
+                 "Belopp i SEK", "Konto", "Namn", "Ingående saldo", "Debet", "Kredit",
+                 "Utgående saldo", "1930", "#import \"x.typ\" *Företagskonto*", "100 000,00",
+                 "25 000,00", "43 750,50", "81 249,50", "2440", "−" "81 249,50",
+                 "Summa · 2 konton", "68 750,50", "Sida 1 av 1");
+
+    SET_AND_READ (english, *renderer, scratch,
+                  {"trial-balance",
+                   framed ("en", trial_balance ("Bank"), R"({"posted_only":false})"),
+                   1797615600});
+    EXPECT_SAID (english, "Trial balance", "With vouchers that are not posted",
+                 "Amounts in SEK", "Opening balance", "Closing balance", "Total · 2 accounts",
+                 "100,000.00", "−" "81,249.50", "Page 1 of 1");
+}
+
+TEST (Typst, sets_the_general_ledger)
+{
+    NEEDS_TYPST (program);
+    Scratch scratch;
+    auto renderer {Renderer::make (settings_for (scratch, program))};
+    ASSERT_TRUE (renderer) << renderer.error ();
+    SET_AND_READ (text, *renderer, scratch,
+                  {"ledger", framed ("sv", general_ledger, R"({"posted_only":false})"),
+                   1797615600});
+    EXPECT_SAID (text, "Huvudbok", "Period 2026-01-01 – 2026-03-31",
+                 "Med preliminära verifikationer", "Belopp i SEK", "1930 Företagskonto",
+                 "Datum", "Ver.nr", "Text", "Motkonto", "Saldo", "Ingående saldo 10 000,00",
+                 "2026-01-15 A 1 Betalning från kund 2611, 3001 1 250,00 11 250,00",
+                 "2026-02-01 Preliminär Hyra #strong[februari] $x$ 5010 800,50 10 449,50",
+                 "Periodens omslutning 1 250,00 800,50", "Utgående saldo 10 449,50",
+                 "2611 Utgående moms, 25 %", "Utgående saldo −" "250,00");
+    /* A credit is in its column without a sign. */
+    EXPECT_NOT_SAID (text, "−" "800,50");
+
+    SET_AND_READ (nothing, *renderer, scratch,
+                  {"ledger",
+                   framed ("sv", R"({"from":"2026-01-01","to":"2026-03-31","currency":"SEK","accounts":[]})"),
+                   1797615600});
+    EXPECT_SAID (nothing, "Huvudbok", "Inga rörelser i perioden.");
+}
+
+TEST (Typst, sets_the_ledger_of_one_account_in_english)
+{
+    NEEDS_TYPST (program);
+    Scratch scratch;
+    auto renderer {Renderer::make (settings_for (scratch, program))};
+    ASSERT_TRUE (renderer) << renderer.error ();
+    SET_AND_READ (text, *renderer, scratch,
+                  {"ledger", framed ("en", one_account, R"({"posted_only":true})"), 1797615600});
+    EXPECT_SAID (text, "General ledger", "Period 2026-01-01 – 2026-03-31",
+                 "Posted vouchers only", "1930 Företagskonto",
+                 "Date Voucher Text Against Debit Credit Balance", "Opening balance 10,000.00",
+                 "2026-01-15 A 1 Betalning från kund 2611, 3001 1,250.00 11,250.00",
+                 "Debits and credits of the period 1,250.00 0.00",
+                 "Closing balance 11,250.00", "Page 1 of 1");
+    EXPECT_NOT_SAID (text, "Not posted", "Amounts in");
+}
+
+TEST (Typst, sets_a_long_ledger_over_pages_with_the_headings_on_each)
+{
+    NEEDS_TYPST (program);
+    Scratch scratch;
+    auto renderer {Renderer::make (settings_for (scratch, program))};
+    ASSERT_TRUE (renderer) << renderer.error ();
+    std::string lines;
+    for (int index = 1; index <= 150; ++index)
+        lines += std::string {index > 1 ? "," : ""} + R"({"voucher_id":"v","voucher":"A )" +
+                 std::to_string (index) +
+                 R"(","date":"2026-01-15","text":"Betalning","amount":"1.00","balance":")" +
+                 std::to_string (10000 + index) + R"(.00","posted":true,"counter_accounts":["3001"]})";
+    auto report {std::string {R"({"account":{"id":"a1","number":"1930","name":"Företagskonto"},)"} +
+                 R"("from":"2026-01-01","to":"2026-03-31","opening":"10000.00","closing":"10150.00",)" +
+                 R"("debit":"150.00","credit":"0.00","lines":[)" + lines + "]}"};
+    auto made {(*renderer)->render ({"ledger", framed ("sv", report), 1797615600})};
+    ASSERT_TRUE (made) << made.error ().detail;
+    auto text {text_of (scratch, *made)};
+    if (text.empty ())
+        GTEST_SKIP () << "pdftotext is not installed.";
+
+    std::vector<std::string> pages;
+    for (size_t from = 0; from < text.size ();)
+    {
+        auto to {text.find ('\f', from)};
+        if (to == std::string::npos)
+            to = text.size ();
+        if (to > from)
+            pages.push_back (text.substr (from, to - from));
+        from = to + 1;
+    }
+    ASSERT_GE (pages.size (), 3u) << text;
+    auto last {std::to_string (pages.size ())};
+    for (size_t index = 0; index < pages.size (); ++index)
+    {
+        auto place {"Sida " + std::to_string (index + 1) + " av " + last};
+        EXPECT_SAID (pages[index], "Provbolaget AB · 556677-8899",
+                     "Huvudbok · 2026-01-01 – 2026-03-31", "Motkonto", "Utskriven 2026-12-18 17:40",
+                     place.c_str ());
+    }
+    EXPECT_SAID (pages.front (), "Ingående saldo 10 000,00", "A 1 Betalning");
+    EXPECT_SAID (pages.back (), "A 150 Betalning 3001 1,00 10 150,00", "Utgående saldo 10 150,00");
+}
+
+TEST (Typst, sets_the_journal_in_the_order_of_entry)
+{
+    NEEDS_TYPST (program);
+    Scratch scratch;
+    auto renderer {Renderer::make (settings_for (scratch, program))};
+    ASSERT_TRUE (renderer) << renderer.error ();
+    auto options {R"({"order":"entered","from":"2026-03-01","to":"2026-03-31","posted_only":false})"};
+    SET_AND_READ (text, *renderer, scratch,
+                  {"journal", framed ("sv", vouchers, options), 1797615600});
+    EXPECT_SAID (text, "Grundbok", "Period 2026-03-01 – 2026-03-31",
+                 "Med preliminära verifikationer", "2 verifikationer", "Konto", "Namn", "Text",
+                 "Debet", "Kredit", "A 7 2026-03-02 Kontorsmaterial",
+                 "Registrerad 2026-03-02 10:11 av anna",
+                 "6110 Kontorsmateriel Pennor · 1:100 400,00",
+                 "2641 Debiterad ingående moms 100,00", "1930 Företagskonto 500,00",
+                 /* The one that is not posted has no number, and the time
+                  * that the server worked out for the company. */
+                 "Preliminär 2026-03-05 #panic(\"no\") <label> @ref _x_",
+                 "Registrerad 2026-03-05 09:00", "5010 Lokalhyra 12 000,00");
+    EXPECT_NOT_SAID (text, "Verifikationslista", "−", "08:00");
+
+    SET_AND_READ (english, *renderer, scratch,
+                  {"journal", framed ("en", vouchers, options), 1797615600});
+    EXPECT_SAID (english, "Journal", "With vouchers that are not posted", "2 vouchers",
+                 "Account", "Debit", "Credit", "Entered 2026-03-02 10:11 by anna",
+                 "Not posted 2026-03-05", "12,000.00");
+}
+
+TEST (Typst, sets_the_list_of_vouchers_by_date)
+{
+    NEEDS_TYPST (program);
+    Scratch scratch;
+    auto renderer {Renderer::make (settings_for (scratch, program))};
+    ASSERT_TRUE (renderer) << renderer.error ();
+    SET_AND_READ (text, *renderer, scratch,
+                  {"journal",
+                   framed ("sv", vouchers, R"({"order":"date","to":"2026-03-31","posted_only":true})"),
+                   1797615600});
+    EXPECT_SAID (text, "Verifikationslista", "Period 2026-03-31",
+                 "Endast bokförda verifikationer", "A 7 2026-03-02 Kontorsmaterial");
+    EXPECT_NOT_SAID (text, "Grundbok");
+
+    SET_AND_READ (nothing, *renderer, scratch,
+                  {"journal", framed ("sv", R"({"items":[]})"), 1797615600});
+    /* Without a period, the line under the heading begins with what there
+     * is. */
+    EXPECT_SAID (nothing, "Verifikationslista Med preliminära verifikationer · 0 verifikationer",
+                 "Inga verifikationer.");
+}
+
+TEST (Typst, sets_the_vat_report)
+{
+    NEEDS_TYPST (program);
+    Scratch scratch;
+    auto renderer {Renderer::make (settings_for (scratch, program))};
+    ASSERT_TRUE (renderer) << renderer.error ();
+    SET_AND_READ (text, *renderer, scratch,
+                  {"vat", framed ("sv", vat_report), 1797615600});
+    EXPECT_SAID (text, "Momsrapport 2026-Q3", "Period 2026-07-01 – 2026-09-30",
+                 "Endast bokförda verifikationer", "Belopp i SEK",
+                 "Redovisad 2026-11-02 09:30 av anna · A 31 (redovisning 1)", "Ruta", "Bokfört",
+                 "Deklareras", "hela kronor",
+                 "Momspliktig försäljning eller uttag exklusive moms",
+                 "05 Momspliktig försäljning som inte ingår i ruta 06, 07 eller 08 200 000,40 200 000",
+                 "3001 Försäljning inom Sverige, 25 % moms 200 000,40",
+                 "Utgående moms på försäljning eller uttag", "10 Utgående moms 25 % 50 000,10 50 000",
+                 "Ingående moms", "48 Ingående moms att dra av 37 655,00 37 655",
+                 "Moms att betala eller få tillbaka", "12 345,10 12 345", "Att se över",
+                 "Det finns preliminära verifikationer i perioden. Antal: 3.",
+                 "Hindrar redovisningen: Moms är bokförd på konton utan momsruta.",
+                 "2650 Redovisningskonto för moms");
+    EXPECT_NOT_SAID (text, "Perioden är inte redovisad");
+
+    SET_AND_READ (short_one, *renderer, scratch,
+                  {"vat", framed ("sv", vat_report, R"({"accounts":false})"), 1797615600});
+    EXPECT_SAID (short_one, "05 Momspliktig försäljning", "200 000,40 200 000");
+    EXPECT_NOT_SAID (short_one, "3001 Försäljning inom Sverige", "2611 Utgående moms, 25 %");
+}
+
+TEST (Typst, sets_the_vat_report_of_a_period_that_is_not_reported_in_english)
+{
+    NEEDS_TYPST (program);
+    Scratch scratch;
+    auto renderer {Renderer::make (settings_for (scratch, program))};
+    ASSERT_TRUE (renderer) << renderer.error ();
+    auto report {with (vat_report, R"("returns":[{"number":1,"made_at":"2026-11-02T09:30:00Z","organisation_number":"556677-8899","sha256":"ab",
+             "boxes":[],"made_by":"anna","voucher":"A 31"}])", R"("returns":[])")};
+    report = with (report, R"("posted_only":true)", R"("posted_only":false)");
+    SET_AND_READ (text, *renderer, scratch, {"vat", framed ("en", report), 1797615600});
+    EXPECT_SAID (text, "VAT report 2026-Q3", "With vouchers that are not posted",
+                 "Amounts in SEK", "The period has not been reported. Due 2026-11-12.", "Box",
+                 "In the books", "Declared", "whole kronor",
+                 "Taxable sales or withdrawals, VAT excluded", "Output VAT on sales or withdrawals",
+                 "Input VAT", "VAT to pay or be refunded", "200,000.40 200,000", "To look over",
+                 "Keeps the period from being reported:", "Number: 3.");
+    EXPECT_NOT_SAID (text, "Reported 2026");
+}
+
+TEST (Typst, sets_a_text_in_any_script_and_with_any_character)
+{
+    NEEDS_TYPST (program);
+    Scratch scratch;
+    auto settings {settings_for (scratch, program)};
+    auto renderer {Renderer::make (settings)};
+    ASSERT_TRUE (renderer) << renderer.error ();
+    auto before {names_in (settings.work)};
+    /* A face, Chinese, Hebrew and Greek, a bell, a mark of byte order, a
+     * character of private use and half a pair: with any one of the last
+     * four, or with the first two and no typeface that has them, Typst
+     * makes no PDF for the archive at all. */
+    auto name {std::string {"Fika \xf0\x9f\x98\x80 \xe6\xbc\xa2\xe5\xad\x97 "
+                            "\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d \xce\x95\xce\xbb "} +
+               R"(a\u0007b)" + "\xef\xbb\xbf" + "c\xee\x80\x80" + R"(d\ud83de)"};
+    SET_AND_READ (text, *renderer, scratch,
+                  {"trial-balance", framed ("sv", trial_balance (name)), 1797615600});
+    EXPECT_EQ (names_in (settings.work), before);
+    /* The characters are in the file as they were written, whatever sign
+     * they were drawn with. */
+    EXPECT_SAID (text, "Saldobalans", "Fika \xf0\x9f\x98\x80 \xe6\xbc\xa2\xe5\xad\x97",
+                 "\xce\x95\xce\xbb", "a\xef\xbf\xbd" "b\xef\xbf\xbd" "c\xef\xbf\xbd" "d\xef\xbf\xbd" "e",
+                 "81 249,50");
 }
 
 TEST (Typst, makes_the_same_file_of_the_same_request)

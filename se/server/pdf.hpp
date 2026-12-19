@@ -12,10 +12,12 @@
 #define GCSE_PDF_HPP
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <memory>
 #include <string>
+#include <string_view>
 
 namespace gcse::pdf
 {
@@ -53,6 +55,13 @@ struct Settings
     std::uint64_t memory = std::uint64_t {4} << 30;
     /** The largest PDF, in bytes. */
     std::uint64_t largest = std::uint64_t {256} << 20;
+    /** The most lines of one report: entries of a ledger, vouchers and
+     *  their lines. A line takes Typst about 1.3 ms and 95 kB of memory
+     *  at the most, and a little over 1 kB of the file (design 15,
+     *  section 13). The
+     *  renderer does not count them; the one who puts the report together
+     *  asks the company for no more than this. */
+    std::size_t lines = 10'000;
 };
 
 /** One PDF to make. */
@@ -79,6 +88,14 @@ struct Failure
      *  what Typst says can quote the data. */
     std::string detail;
 };
+
+/** JSON text with every character that cannot be set in a PDF for the
+ *  archive replaced by U+FFFD: control characters other than tab and the
+ *  ends of lines, U+FEFF, U+FFFE, what is left of a surrogate pair, and
+ *  the private-use areas. A character that is written as an escape is
+ *  seen as well. Typst refuses the whole report for one of them
+ *  (design 15, section 4.2). render() does this to its data. */
+std::string settable (std::string_view json);
 
 /** Makes PDFs. render() may be called from several threads at once. */
 class Renderer

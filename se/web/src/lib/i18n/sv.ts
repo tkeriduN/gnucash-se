@@ -1446,6 +1446,7 @@ export const sv = {
 		'report-layout.unknown': 'Rapportuppställningen finns inte.',
 		'report-layout.invalid': 'Rapportuppställningen går inte att använda.',
 		'report-layout.missing': 'Servern saknar rapportuppställningar.',
+		'report.too-large': 'Rapporten är för stor för att göras i ett stycke. Välj en kortare period.',
 		'chart.not-empty': 'Företaget har redan konton. En kontoplan läses bara in i en tom kontoplan.',
 		'chart.template-unknown': 'Den kontoplanen finns inte att läsa in.',
 		'chart.template-unreadable': 'Kontoplanens fil går inte att läsa på servern.',

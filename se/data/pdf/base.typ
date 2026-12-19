@@ -25,6 +25,12 @@
 // Figures that stand under each other: every digit the same width.
 #let figures(body) = text(number-width: "tabular", body)
 
+// A date or a time, with digits of the same width. The hyphens between
+// them are set as in running text: as figures they would stand apart.
+#let day(value) = {
+  value.split("-").map(part => text(number-width: "tabular", part)).join("-")
+}
+
 #let ink = luma(10%)
 #let quiet = luma(35%)
 #let rule = 0.6pt + luma(45%)
@@ -38,7 +44,11 @@
   let number = company.at("organisation_number", default: "")
   set document(title: title + ", " + company.name, author: company.name)
   set text(
-    font: "Inter",
+    // Inter, and for what it lacks the typefaces that Typst carries. Last
+    // Resort has a sign for every character there is, so that a text in a
+    // script that none of them knows is shown as that, and the report is
+    // made all the same.
+    font: ("Inter", "DejaVu Sans Mono", "Libertinus Serif", "Last Resort High-Efficiency"),
     size: 8.5pt,
     fill: ink,
     lang: data.language,
@@ -76,10 +86,7 @@
   heading(level: 1, title)
   block(below: 12pt, {
     set text(fill: quiet)
-    if period != "" [#t.period #period]
-    for note in notes {
-      [ · #note]
-    }
+    ((if period != "" { (t.period + " " + period,) } else { () }) + notes).join(" · ")
   })
   body
 }

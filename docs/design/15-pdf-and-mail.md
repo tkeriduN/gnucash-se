@@ -89,6 +89,7 @@ In `se/data/pdf/`, installed with the other data of the server:
 | `texts.json` | every text of the templates, in Swedish and English |
 | `statement.typ`, `trial-balance.typ`, `ledger.typ`, `journal.typ`, `vat.typ` | one for each kind of report |
 | `fonts/InterVariable.ttf` | Inter 4.1 (OFL-1.1), the typeface of the web client |
+| `fonts/LastResortHE-Regular.ttf` | Last Resort 18.000 of the Unicode Consortium (OFL-1.1): a sign for every character that no other typeface has (section 4.2) |
 
 - **Language:** `language=sv|en` on the request; without it, the company's. It decides the texts and how
   amounts are written (`−1 234,50` and `−1,234.50`); dates are ISO in both.
@@ -116,6 +117,34 @@ In `se/data/pdf/`, installed with the other data of the server:
 - `test-gcse-pdf`: 15 cases; the name of an account written as Typst code (`#import`, `$1+1$`, `#panic()`)
   comes out as it was written.
 
+### 4.2 As built (`feat/report-pdfs`)
+
+- `trial-balance.typ`; `ledger.typ`, which sets the general ledger and one account alone (the answer of
+  `getGeneralLedger` or of `getLedger`: with `accounts` or without); `journal.typ`, which is the journal when
+  `options.order` is `entered` and the list of vouchers otherwise; `vat.typ`.
+- `options`, beyond what the report says itself: `posted_only` (trial balance, ledger, vouchers), `order`,
+  `from` and `to` (vouchers), `accounts` (statements and VAT: false leaves the accounts out). A voucher or a
+  VAT return can carry its time in the company's time zone (`entered_local`, `made_local`); without it the
+  time of the API is shown as it is, in UTC.
+- The ledger has the same column widths for every account, so that the amounts stand under each other down
+  the page. A credit is in its own column, without a sign. A voucher that is not posted says so where its
+  number would be.
+- **Any text can be set.** Typst refuses to write a PDF/A or a PDF/UA with a character that no typeface
+  draws, or with one that the standard forbids: one emoji in the text of one voucher would stop every report
+  that the voucher is in. So:
+  - the typefaces are Inter, then the two that Typst carries (DejaVu Sans Mono, Libertinus Serif: Hebrew,
+    Arabic, symbols), then **Last Resort**, which has a sign for every character of Unicode: a box that says
+    which script it belongs to. An emoji or a Chinese name is drawn as such a box, and is still in the file as
+    the character it is, for searching and copying;
+  - `pdf::settable()` replaces what cannot be in the file at all with U+FFFD: control characters other than
+    tab and the ends of lines, U+FEFF, U+FFFE, half a surrogate pair and the private-use areas. It is done on
+    the JSON text, to characters as they are and as escapes, by `Renderer::render()` itself, so that no
+    caller can leave it out.
+- `test-gcse-pdf`: 26 cases. Each template is set in Swedish and English and read back; a ledger of 150
+  entries goes over several pages with the header, the head of the table and "page x of y" on each; a text
+  with an emoji, Chinese, Hebrew, a bell, a byte-order mark, a private-use character and half a pair is set,
+  and the file meets both standards.
+
 ## 5. The reports as PDF in the API
 
 No new operations: the operations of the reports take `format=pdf`.
@@ -139,9 +168,27 @@ No new operations: the operations of the reports take `format=pdf`.
 ## 6. Large reports
 
 A general ledger of a whole book can be thousands of pages. Putting it together takes the engine thread, and
-setting it takes Typst time and memory. Both are measured with 10 000 and 50 000 vouchers (section 13), and
-from that a limit on the number of lines of one PDF is set. A request over it is answered
-`422 report.too-large`, with the limit, so that the client can say: choose a shorter period.
+setting it takes Typst time and memory. Both are measured (section 13), and from that a limit on the number
+of lines of one PDF is set. A request over it is answered `422 report.too-large`, so that the client can say:
+choose a shorter period.
+
+### 6.1 As built (`feat/report-pdfs`)
+
+- What Typst needs grows with the lines of the tables and with little else: 1.0 to 1.3 ms and 65 to 95 kB
+  of memory for a line, and a little over 1 kB of the file. Other ways of setting the same lines (a grid for each line,
+  tables of 200 lines, rows of a fixed height) cost the same or a third less; only lines that are not a
+  table at all cost a third as much, and they would say nothing of columns and headers to assistive
+  technology. So the tables stay, and the number of lines is limited.
+- **The limit is 10 000 lines** of one report (`pdf::Settings::lines`; a setting of the server from branch
+  3): at most about 13 seconds, 1 GB and a file of 13 MB, which can also be sent by mail. The limit on time is 60
+  seconds and on memory 4 GiB, which is room for four times that.
+- The command layer gives a report whole or not at all: `whole` on `VoucherQuery`, `LedgerQuery` and
+  `GeneralLedgerQuery` is the most lines that are wanted. The page size and the cursor are then not used,
+  and with more lines than that the answer is `report.too-large` (on the field `to`), before the lines are
+  made. A line is an entry of a ledger, and each account of the general ledger is one more; a voucher is one
+  line and each line of it one more.
+- The balance report, the result report, the trial balance and the VAT report have at most a line for each
+  account of the chart (1 280 in BAS 2026: under two seconds), and no limit.
 
 ## 7. Mail accounts
 
@@ -230,4 +277,28 @@ says to whom it went. The link is as before: one use, 72 hours.
 
 ## 13. Measured
 
-Filled in when measured (branch 2).
+### 13.1 Typst (branch 2)
+
+Typst 0.15.1 on the build server (one core at a time; `--pdf-standard a-2a,ua-1`), on data made up for the
+purpose, with the templates as they are.
+
+| Report | Lines | Pages | Time | Memory (most) | File |
+|---|---|---|---|---|---|
+| Journal, 2 000 vouchers | 8 000 | 145 | 9 s | 0.6 GB | 8 MB |
+| Journal, 5 000 vouchers | 20 000 | 361 | 25 s | 1.3 GB | 21 MB |
+| Journal, 10 000 vouchers | 40 000 | 722 | 39 s | 2.6 GB | 43 MB |
+| General ledger, 2 000 vouchers | 6 000 | 100 | 9 s | 0.6 GB | 8 MB |
+| General ledger, 5 000 vouchers | 15 000 | 247 | 23 s | 1.5 GB | 20 MB |
+| General ledger, 10 000 vouchers | 30 000 | 493 | 40 s | 2.9 GB | 40 MB |
+
+A line of the journal has five cells and one of the ledger seven: about 1.0 and 1.3 ms a line, 65 and 95 kB
+of memory, and 1.1 and 1.3 kB of the file. (The two rows of 5 000 vouchers were measured while the server
+was building, and are a little slow for that.)
+
+- The time is in the layout of the tables (`layout_table` in `--timings`: 5.9 of 8.4 seconds), in one pass.
+- The tags for assistive technology make the file 13 to 20 times larger (7.1 MB against 0.3 MB for 6 000
+  lines of seven cells) and cost almost nothing in time and memory. They are kept.
+- The variable Inter costs nothing against a static one, and tabular figures nothing against none.
+
+What it takes to put the reports together, and the whole way through the book host with books of 10 000 and
+50 000 vouchers, is measured in branch 3, where there is an address to ask.

@@ -405,6 +405,11 @@ struct VoucherQuery
     /** Only vouchers that have a document that is not struck out, or only
      *  those that have none. */
     std::optional<bool> documents;
+    /** Not a page but all of it, for a report that is made in one piece:
+     *  @a limit and @a after are not used, and the answer is refused with
+     *  "report.too-large" when it has more lines than this: a voucher is
+     *  one line and each line of it one more. 0 for pages. */
+    size_t whole = 0;
 };
 
 /* --- Supporting documents --------------------------------------------- */
@@ -657,6 +662,11 @@ struct LedgerQuery
     int limit = 500;
     std::string after;       ///< The cursor from the page before.
     bool posted_only = false; ///< Leave out vouchers that are not posted.
+    /** Not a page but all of it, for a report that is made in one piece:
+     *  @a limit and @a after are not used, and the answer is refused with
+     *  "report.too-large" when it has more lines than this: every entry
+     *  is one. 0 for pages. */
+    size_t whole = 0;
 };
 
 /** One page of an account's ledger for a period. @a opening, @a debit,
@@ -682,6 +692,11 @@ struct GeneralLedgerQuery
     int limit = 500;         ///< Lines in all, over the accounts of the page.
     std::string after;
     bool posted_only = false;
+    /** Not a page but all of it, for a report that is made in one piece:
+     *  @a limit and @a after are not used, and the answer is refused with
+     *  "report.too-large" when it has more lines than this: every entry
+     *  is one, and every account one more. 0 for pages. */
+    size_t whole = 0;
 };
 
 /** One account of the general ledger. Its sums are for the whole period.

@@ -64,6 +64,17 @@ refuse (std::string code, std::string message, std::string field = "")
         Error {std::move (code), std::move (message), std::move (field)});
 }
 
+/* The answer to the one who asked for a whole report that has more lines
+ * than was allowed. */
+std::unexpected<Error>
+too_large ()
+{
+    return refuse ("report.too-large",
+                   "The report has more lines than can be made in one piece. "
+                   "Choose a shorter period.",
+                   "to");
+}
+
 std::string
 text (const char* value)
 {
@@ -4897,10 +4908,12 @@ Company::vouchers (const VoucherQuery& query) const
         wanted.matches = matches;
     wanted.descending = query.descending;
     wanted.by_entry = query.by_entry;
-    wanted.limit = static_cast<size_t> (std::clamp (query.limit, 1, 1000));
+    wanted.limit = query.whole > 0
+                       ? std::numeric_limits<size_t>::max ()
+                       : static_cast<size_t> (std::clamp (query.limit, 1, 1000));
     /* The cursor is the place of the last voucher of the page before:
      * its date, its place in the order of entry and its identity. */
-    if (!query.after.empty ())
+    if (!query.after.empty () && query.whole == 0)
     {
         long long posted = 0, sequence = 0;
         char id[GUID_ENCODING_LENGTH + 1] = "";
@@ -4912,7 +4925,19 @@ Company::vouchers (const VoucherQuery& query) const
     }
 
     auto selected {m->select (wanted)};
+    if (query.whole > 0)
+    {
+        /* Counted before anything is made of them. */
+        size_t lines = 0;
+        for (auto trans : selected.items)
+        {
+            lines += 1 + static_cast<size_t> (xaccTransCountSplits (trans));
+            if (lines > query.whole)
+                return too_large ();
+        }
+    }
     Page<Voucher> page;
+    page.items.reserve (selected.items.size ());
     for (auto trans : selected.items)
         page.items.push_back (m->to_voucher (trans));
     page.next = std::move (selected.next);
@@ -5679,11 +5704,14 @@ Company::ledger (const LedgerQuery& query) const
     if (m->broken)
         return Impl::reload ();
     /* The cursor is how many lines of the period have been given. */
-    auto skip {parse_count (query.after)};
+    auto skip {query.whole > 0 ? std::optional<size_t> {0}
+                               : parse_count (query.after)};
     if (!skip)
         return refuse ("cursor.invalid", "The cursor is not one of ours.",
                        "after");
-    auto limit {static_cast<size_t> (std::clamp (query.limit, 1, 5000))};
+    auto limit {query.whole > 0
+                    ? query.whole
+                    : static_cast<size_t> (std::clamp (query.limit, 1, 5000))};
     auto found {m->find_account (query.account)};
     if (!found)
         return refuse ("account.not-found", "There is no such account.",
@@ -5693,6 +5721,9 @@ Company::ledger (const LedgerQuery& query) const
         return std::unexpected (period.error ());
     auto sums {m->account_ledger (found, period->start, period->end,
                                   period->year_start, query.posted_only, true)};
+
+    if (query.whole > 0 && sums.period.size () > query.whole)
+        return too_large ();
 
     Ledger result {m->to_account (found), query.from, query.to,
                    m->amount (sums.opening), m->amount (sums.closing ()), {}, "",
@@ -5718,7 +5749,7 @@ Company::general_ledger (const GeneralLedgerQuery& query) const
     /* The cursor is the place of the account in the chart and how many of
      * its lines have been given: "12.500". */
     size_t first_account = 0, skip = 0;
-    if (!query.after.empty ())
+    if (!query.after.empty () && query.whole == 0)
     {
         auto dot {query.after.find ('.')};
         auto account {parse_count (query.after.substr (0, dot))};
@@ -5731,7 +5762,9 @@ Company::general_ledger (const GeneralLedgerQuery& query) const
         first_account = *account;
         skip = *lines;
     }
-    auto limit {static_cast<size_t> (std::clamp (query.limit, 1, 5000))};
+    auto limit {query.whole > 0
+                    ? std::numeric_limits<size_t>::max ()
+                    : static_cast<size_t> (std::clamp (query.limit, 1, 5000))};
     auto period {m->period (query.from, query.to)};
     if (!period)
         return std::unexpected (period.error ());
@@ -5745,6 +5778,7 @@ Company::general_ledger (const GeneralLedgerQuery& query) const
     g_list_free (list);
 
     size_t room {limit};
+    size_t counted = 0;
     for (size_t index = first_account; index < chart.size (); ++index)
     {
         auto account {chart[index]};
@@ -5754,6 +5788,11 @@ Company::general_ledger (const GeneralLedgerQuery& query) const
         auto from_line {index == first_account ? skip : 0};
         if (!sums.any || (from_line > 0 && from_line >= sums.period.size ()))
             continue;
+        /* The whole of it is given or nothing: counted before the lines
+         * of the account are made. */
+        counted += sums.period.size () + 1;
+        if (query.whole > 0 && counted > query.whole)
+            return too_large ();
         if (room == 0)
         {
             result.next = std::to_string (index) + ".0";

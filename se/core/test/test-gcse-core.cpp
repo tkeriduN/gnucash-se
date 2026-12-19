@@ -983,6 +983,95 @@ rows_of (const Result<Report>& report)
     return text;
 }
 
+
+TEST_P (CoreTest, a_report_is_given_whole_or_not_at_all)
+{
+    ASSERT_TRUE (enter ("2024-12-20", "Försäljning 2024", "3000.00", "1930",
+                        "3001"));
+    ASSERT_TRUE (enter ("2025-01-10", "Hyra", "400.00", "5010", "1930"));
+    ASSERT_TRUE (enter ("2025-01-20", "Försäljning", "1000.00", "1930", "3001"));
+    ASSERT_TRUE (enter ("2025-01-25", "Inköp", "150.00", "5010", "1930"));
+    ASSERT_TRUE (lock ("2025-01-31"));
+    ASSERT_TRUE (enter ("2025-02-03", "Hyra februari", "400.00", "5010", "1930"));
+
+    /* One account: its four entries of the year, whatever the page and
+     * the cursor say. One entry more than was allowed, and there is no
+     * report. */
+    LedgerQuery account {m_accounts["1930"], "2025-01-01", "2025-12-31"};
+    account.limit = 1;
+    account.after = "not a cursor";
+    account.whole = 4;
+    auto ledger {m_company->ledger (account)};
+    ASSERT_TRUE (ledger.has_value ()) << code (ledger);
+    EXPECT_EQ (ledger->lines.size (), 4u);
+    EXPECT_EQ (ledger->next, "");
+    EXPECT_EQ (ledger->lines.back ().balance, ledger->closing);
+    account.whole = 3;
+    auto refused {m_company->ledger (account)};
+    ASSERT_FALSE (refused.has_value ());
+    EXPECT_EQ (refused.error ().code, "report.too-large");
+    EXPECT_EQ (refused.error ().field, "to");
+    /* A shorter period is what there is to do about it. */
+    account.to = "2025-01-31";
+    EXPECT_EQ (m_company->ledger (account)->lines.size (), 3u);
+    account.posted_only = true;
+    account.to = "2025-12-31";
+    EXPECT_EQ (m_company->ledger (account)->lines.size (), 3u);
+
+    /* The whole book: eight entries on three accounts, and an account is
+     * a line too. */
+    GeneralLedgerQuery book {"2025-01-01", "2025-12-31", 1, "not a cursor"};
+    book.whole = 11;
+    auto all {m_company->general_ledger (book)};
+    ASSERT_TRUE (all.has_value ()) << code (all);
+    EXPECT_EQ (all->next, "");
+    ASSERT_EQ (all->accounts.size (), 3u);
+    size_t entries = 0;
+    for (const auto& section : all->accounts)
+    {
+        EXPECT_FALSE (section.continued);
+        EXPECT_FALSE (section.more);
+        entries += section.lines.size ();
+    }
+    EXPECT_EQ (entries, 8u);
+    book.whole = 10;
+    EXPECT_EQ (code (m_company->general_ledger (book)), "report.too-large");
+    book.posted_only = true;
+    auto posted {m_company->general_ledger (book)};
+    ASSERT_TRUE (posted.has_value ()) << code (posted);
+    EXPECT_EQ (posted->accounts.size (), 3u);
+
+    /* The vouchers of the year: four of them with two lines each. */
+    VoucherQuery list;
+    list.from = "2025-01-01";
+    list.to = "2025-12-31";
+    list.limit = 1;
+    list.after = "not a cursor";
+    list.whole = 12;
+    for (bool by_entry : {false, true})
+    {
+        list.by_entry = by_entry;
+        auto vouchers {m_company->vouchers (list)};
+        ASSERT_TRUE (vouchers.has_value ()) << code (vouchers);
+        EXPECT_EQ (vouchers->next, "");
+        ASSERT_EQ (vouchers->items.size (), 4u);
+        EXPECT_EQ (vouchers->items.front ().text, "Hyra");
+        EXPECT_EQ (vouchers->items.back ().text, "Hyra februari");
+    }
+    list.whole = 11;
+    auto too_many {m_company->vouchers (list)};
+    ASSERT_FALSE (too_many.has_value ());
+    EXPECT_EQ (too_many.error ().code, "report.too-large");
+    list.posted = true;
+    EXPECT_EQ (m_company->vouchers (list)->items.size (), 3u);
+
+    /* In pages, nothing is too large. */
+    list.whole = 0;
+    list.after = "";
+    list.posted = std::nullopt;
+    EXPECT_EQ (m_company->vouchers (list)->items.size (), 1u);
+}
+
 TEST_P (CoreTest, the_balance_report_balances_and_the_result_report_sums_up)
 {
     ASSERT_TRUE (enter ("2024-12-20", "Försäljning 2024", "3000.00", "1930",
