@@ -45,7 +45,6 @@ add_library (gcse-gateway-core STATIC
   config.cpp
   front.cpp
   logins.cpp
-  process.cpp
   secrets.cpp
   serve.cpp
   store.cpp
@@ -57,7 +56,6 @@ add_library (gcse-gateway-core STATIC
   config.hpp
   front.hpp
   logins.hpp
-  process.hpp
   secrets.hpp
   store-thread.hpp
   store.hpp

@@ -10,10 +10,12 @@ add_library (gcse-http STATIC
   app.cpp
   catalog.cpp
   json-io.cpp
+  pdf.cpp
   session.cpp
   catalog.hpp
   gcse-http.hpp
   json-io.hpp
+  pdf.hpp
   session.hpp
 )
 set_target_properties (gcse-http PROPERTIES POSITION_INDEPENDENT_CODE ON)

@@ -4,7 +4,9 @@
 # `future`): the same distribution and the same line of packages, plus what GitHub's runner
 # has installed already (compiler, git, swig, pkg-config, the Python headers).
 #
-# Build:  podman build -t localhost/gnucash-future:ubuntu26.04 util/se/containers/future-ubuntu2604
+# Build:  podman build -t localhost/gnucash-future:ubuntu26.04 \
+#           -f util/se/containers/future-ubuntu2604/Containerfile util/se
+#         (the directory is util/se, since the image takes util/se/get-typst from it)
 # Run:    util/se/future-env <command>
 
 FROM docker.io/library/ubuntu:26.04
@@ -45,6 +47,18 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       libsodium-dev libsqlite3-dev libpq-dev \
  && rm -rf /var/lib/apt/lists/*
+
+# PDF and e-mail (step 10): libcurl for the gateway's SMTP, which like the gateway's other
+# libraries is asked for only where the gateway is built; pdftotext (poppler-utils) so that
+# the tests can read back what a PDF says; openssl for the certificate of the tests' SMTP
+# server; and Typst, the program that makes the PDFs, in the version that util/se/get-typst
+# pins (curl and xz are what that script needs).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      libcurl4-openssl-dev poppler-utils openssl curl xz-utils \
+ && rm -rf /var/lib/apt/lists/*
+COPY get-typst /usr/local/sbin/get-typst
+RUN /usr/local/sbin/get-typst /usr/local/bin
 
 # The same time zone as upstream's CI; some tests depend on the time zone.
 ENV TZ=America/Los_Angeles \

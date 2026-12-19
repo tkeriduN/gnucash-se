@@ -10,18 +10,20 @@ set_target_properties (gcse-json PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_options (gcse-json PRIVATE -w)
 
 # gcse-common: a request and an answer, the roles, secrets, the log, the
-# files of the web client and the transport (HTTP/1.1 with Boost.Beast over
+# start of another program, the files of the web client and the transport (HTTP/1.1 with Boost.Beast over
 # TCP on the loopback and over a Unix socket).
 find_package (Threads REQUIRED)
 add_library (gcse-common STATIC
   http-message.cpp
   log.cpp
+  process.cpp
   roles.cpp
   secret.cpp
   static.cpp
   transport.cpp
   http-message.hpp
   log.hpp
+  process.hpp
   roles.hpp
   secret.hpp
   static.hpp

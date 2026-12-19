@@ -44,15 +44,20 @@ rebuilt, or change its base.
 The image still contains GTK and WebKit, since it is also used for the full build below.
 Besides upstream's packages it has PostgreSQL 18, `libdbd-pgsql` and valgrind (a layer of its own in the
 Containerfile, added 2026-11-27), Swedish language files, PyYAML and jsonschema (2026-12-02), and libsodium,
-SQLite and libpq with header files for the gateway (2026-12-09; the web image is rebuilt after it). Rebuild
-the image with the command below when the Containerfile is changed.
+SQLite and libpq with header files for the gateway (2026-12-09; the web image is rebuilt after it), and for
+PDF and e-mail (2026-12-18) libcurl with header files, pdftotext (poppler-utils), openssl and Typst. Typst is
+not a package of the distribution: `util/se/get-typst` fetches the program that the Typst project publishes,
+in the version pinned in that script, and holds it against its checksum. The same script installs it in the CI
+and on a server ([operations](operations.md)). Rebuild the image with the command below when the Containerfile
+is changed, and the web image after it.
 
 ## Commands
 
 The build directory `.build/` is listed in `.git/info/exclude`.
 
 ```sh
-podman build -t localhost/gnucash-future:ubuntu26.04 util/se/containers/future-ubuntu2604   # once
+podman build -t localhost/gnucash-future:ubuntu26.04 \
+    -f util/se/containers/future-ubuntu2604/Containerfile util/se                   # once
 mkdir -p .build/future && cd .build/future
 ../../util/se/future-env cmake -G Ninja -DWITH_PYTHON=ON \
     -DCMAKE_INSTALL_PREFIX="$PWD/../inst-future" ../..                    # the first time
@@ -103,6 +108,10 @@ red because of exactly that.) Run the line before every push.
   jsonschema, unless `GCSE_REQUIRE_CONTRACT` is set.
 - `test-gcse-common` (gtest) tests what the book host and the gateway share (`se/common`) by calling it. The
   transport is tested where it is used, against a server over its sockets.
+- `test-gcse-pdf` (gtest) makes PDFs with Typst from the templates in `se/data/pdf` and reads their text back
+  with pdftotext. Where either program is missing, the tests that need it are skipped, unless
+  `GCSE_REQUIRE_PDF` is set (as in `se-ci.yml`). What does not need Typst (the limits, the working directory,
+  a Typst that fails or hangs) is run everywhere, with shell scripts standing in for it.
 - **The gateway** (`bin/gcse-gateway`, [design 11](design/11-gateway.md)) is built only where libsodium,
   SQLite and libpq are present; `-DGCSE_REQUIRE_GATEWAY=ON` makes a missing library an error (that is how
   `se-ci.yml` configures). The local build directory has to be reconfigured once after the image has got the

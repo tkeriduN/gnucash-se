@@ -1,0 +1,46 @@
+{
+  "sv": {
+    "made": "Utskriven",
+    "page": "Sida",
+    "of": "av",
+    "period": "Period",
+    "posted-only": "Endast bokförda verifikationer",
+    "with-drafts": "Med preliminära verifikationer",
+    "amounts-in": "Belopp i",
+    "balance-report": "Balansrapport",
+    "result-report": "Resultatrapport",
+    "item": "Rubrik och konto",
+    "unbalanced": "Rapporten går inte jämnt upp: tillgångarna skiljer sig från eget kapital och skulder med",
+    "columns": {
+      "opening": "Ingående balans",
+      "period": "Period",
+      "closing": "Utgående balans",
+      "previous-closing": "Utgående balans året före",
+      "year": "Ackumulerat",
+      "previous-period": "Period året före",
+      "previous-year": "Ackumulerat året före"
+    }
+  },
+  "en": {
+    "made": "Made",
+    "page": "Page",
+    "of": "of",
+    "period": "Period",
+    "posted-only": "Posted vouchers only",
+    "with-drafts": "With vouchers that are not posted",
+    "amounts-in": "Amounts in",
+    "balance-report": "Balance report",
+    "result-report": "Result report",
+    "item": "Heading and account",
+    "unbalanced": "The report does not balance: the assets differ from equity and liabilities by",
+    "columns": {
+      "opening": "Opening balance",
+      "period": "Period",
+      "closing": "Closing balance",
+      "previous-closing": "Closing balance the year before",
+      "year": "Year to date",
+      "previous-period": "Period the year before",
+      "previous-year": "Year to date the year before"
+    }
+  }
+}

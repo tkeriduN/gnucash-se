@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include <http-message.hpp>
+#include <process.hpp>
 #include <roles.hpp>
 #include <secret.hpp>
 #include <transport.hpp>
@@ -25,7 +26,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <csignal>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <set>
@@ -592,4 +595,135 @@ TEST (LargeAnswers, are_sent_as_fast_as_they_are_read)
     /* And the connection goes on. */
     ASSERT_TRUE (client.say ("GET /file HTTP/1.1\r\nHost: x\r\n\r\n"));
     EXPECT_GT (client.hear ("!", 256 * 1024).size (), size);
+}
+
+/* Starting another program (process.hpp). */
+
+namespace
+{
+
+gcse::Spawn
+shell (const std::string& command)
+{
+    gcse::Spawn spawn;
+    spawn.program = "/bin/sh";
+    spawn.arguments = {"-c", command};
+    spawn.environment = {{"PATH", "/usr/local/bin:/usr/bin:/bin"}};
+    return spawn;
+}
+
+struct Directory
+{
+    std::filesystem::path path;
+    Directory ()
+    {
+        std::string pattern {
+            (std::filesystem::temp_directory_path () / "gcse-common-XXXXXX").string ()};
+        path = ::mkdtemp (pattern.data ());
+    }
+    ~Directory ()
+    {
+        std::error_code ignored;
+        std::filesystem::remove_all (path, ignored);
+    }
+};
+
+} // namespace
+
+TEST (Process, is_found_in_the_path_or_left_as_it_was)
+{
+    auto found {gcse::find_program ("sh")};
+    EXPECT_EQ (found.front (), '/');
+    EXPECT_EQ (::access (found.c_str (), X_OK), 0);
+    EXPECT_EQ (gcse::find_program ("/bin/sh"), "/bin/sh");
+    EXPECT_EQ (gcse::find_program ("gcse-no-such-program"), "gcse-no-such-program");
+    gcse::Spawn missing;
+    missing.program = "gcse-no-such-program";
+    EXPECT_FALSE (gcse::run (missing, std::chrono::seconds {5}));
+}
+
+TEST (Process, gets_the_environment_that_is_written_out_and_no_other)
+{
+    ::setenv ("GCSE_TEST_NOT_FOR_A_CHILD", "secret", 1);
+    auto spawn {shell ("echo \"$ONE-$GCSE_TEST_NOT_FOR_A_CHILD-\"; echo wrong >&2; exit 7")};
+    spawn.environment.emplace_back ("ONE", "1");
+    auto finished {gcse::run (spawn, std::chrono::seconds {10})};
+    ::unsetenv ("GCSE_TEST_NOT_FOR_A_CHILD");
+    ASSERT_TRUE (finished) << finished.error ();
+    EXPECT_EQ (finished->out, "1--\n");
+    EXPECT_EQ (finished->err, "wrong\n");
+    EXPECT_EQ (finished->ended.code, 7);
+    EXPECT_EQ (finished->ended.signal, 0);
+    EXPECT_FALSE (finished->stopped);
+}
+
+TEST (Process, works_in_the_directory_it_is_given)
+{
+    Directory directory;
+    auto spawn {shell ("pwd; echo here > made")};
+    spawn.directory = directory.path.string ();
+    auto finished {gcse::run (spawn, std::chrono::seconds {10})};
+    ASSERT_TRUE (finished) << finished.error ();
+    EXPECT_EQ (finished->out, directory.path.string () + "\n");
+    EXPECT_TRUE (std::filesystem::exists (directory.path / "made"));
+
+    /* A directory that is not there: the program is not run at all. */
+    spawn.directory = (directory.path / "none").string ();
+    EXPECT_FALSE (gcse::run (spawn, std::chrono::seconds {10}));
+}
+
+TEST (Process, is_stopped_at_the_time_limit)
+{
+    auto started {std::chrono::steady_clock::now ()};
+    auto stopped {gcse::run_to_end (shell ("sleep 30"), std::chrono::milliseconds {200})};
+    ASSERT_TRUE (stopped) << stopped.error ();
+    EXPECT_TRUE (stopped->stopped);
+    EXPECT_EQ (stopped->ended.signal, SIGKILL);
+    EXPECT_LT (std::chrono::steady_clock::now () - started, std::chrono::seconds {10});
+
+    /* run() says the same as an error. */
+    auto refused {gcse::run (shell ("sleep 30"), std::chrono::milliseconds {200})};
+    ASSERT_FALSE (refused);
+    EXPECT_NE (refused.error ().find ("too long"), std::string::npos);
+}
+
+TEST (Process, is_held_to_its_limits)
+{
+    Directory directory;
+
+    /* A file larger than it may write. */
+    auto writer {shell ("head -c 200000 /dev/zero > large")};
+    writer.directory = directory.path.string ();
+    writer.limits.file_size = 4096;
+    auto wrote {gcse::run (writer, std::chrono::seconds {10})};
+    ASSERT_TRUE (wrote) << wrote.error ();
+    EXPECT_TRUE (wrote->ended.signal == SIGXFSZ || wrote->ended.code != 0);
+    EXPECT_LE (std::filesystem::file_size (directory.path / "large"), 4096u);
+
+    /* More processor time than it may use. */
+    auto spinner {shell ("while :; do :; done")};
+    spinner.limits.cpu_seconds = 1;
+    auto started {std::chrono::steady_clock::now ()};
+    auto spun {gcse::run_to_end (spinner, std::chrono::seconds {20})};
+    ASSERT_TRUE (spun) << spun.error ();
+    EXPECT_FALSE (spun->stopped);
+    EXPECT_NE (spun->ended.signal, 0);
+    EXPECT_LT (std::chrono::steady_clock::now () - started, std::chrono::seconds {15});
+
+    /* More memory than it may have: dd asks for its block at once. */
+    auto large {shell ("dd if=/dev/zero of=/dev/null bs=512M count=1 2>/dev/null")};
+    auto without {gcse::run (large, std::chrono::seconds {20})};
+    ASSERT_TRUE (without) << without.error ();
+    EXPECT_EQ (without->ended.code, 0);
+    large.limits.memory = std::uint64_t {128} << 20;
+    auto within {gcse::run (large, std::chrono::seconds {20})};
+    ASSERT_TRUE (within) << within.error ();
+    EXPECT_NE (within->ended.code, 0);
+
+    /* The lowest priority. */
+    auto polite {shell ("nice")};
+    polite.limits.low_priority = true;
+    auto said {gcse::run (polite, std::chrono::seconds {10})};
+    ASSERT_TRUE (said) << said.error ();
+    EXPECT_EQ (said->out, "19\n");
 }
