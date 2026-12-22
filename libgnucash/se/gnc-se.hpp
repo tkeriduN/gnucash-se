@@ -795,6 +795,19 @@ int gnc_se_book_add_import (QofBook* book, const std::string& sha256,
 void gnc_se_history_release_import (QofBook* book, const std::string& sha256,
                                     const std::string& text);
 
+/** A voucher that was voided in the other program: a number, a date and a
+ *  text, and nothing that was posted. */
+struct GncSeVoided
+{
+    std::string series;
+    std::string period;         ///< The period of the series.
+    int64_t number = 0;
+    GDate date;
+    std::string text;
+    int64_t seq = 0;            ///< Its place in the order of entry.
+    GncSeOrigin origin;
+};
+
 /** Posts transactions with numbers that they bring with them. One lives for
  *  the length of an import, within one unit of work; nothing else is posted
  *  meanwhile. */
@@ -821,8 +834,13 @@ public:
     bool post (Transaction* trans, const std::string& series, int64_t number,
                int place);
 
-    /** Leave numbers out through @a number, at the end of a series. */
-    bool skip (const std::string& series, const GDate& date, int64_t number);
+    /** Take a number for a voucher that was voided there: it becomes a known
+     *  gap that has a date and a text. Its period and its place in the order
+     *  of entry are set here; @a place is as in post(). A text that there is
+     *  no room for is cut.
+     *  @return false where post() would be: no such series or fiscal year, or
+     *  a number that is not after the last one. */
+    bool post_voided (GncSeVoided voided, int place);
 
     /** The number that comes next in a series for a transaction of that day;
      *  1 where nothing has been numbered yet. */
@@ -842,8 +860,9 @@ public:
     };
     std::vector<Group> groups () const;
 
-    /** Write where the series stand, and move the lock date forward to
-     *  @a lock_date if there is one and it is later than the book's. */
+    /** Write where the series stand and what was voided, and move the lock
+     *  date forward to @a lock_date if there is one and it is later than the
+     *  book's. The processing history says what was voided. */
     void finish (const std::optional<GDate>& lock_date);
 
 private:
@@ -856,6 +875,11 @@ private:
 std::vector<std::pair<int64_t, int64_t>>
 gnc_se_book_get_known_gaps (const QofBook* book, const std::string& series,
                             const std::string& period);
+
+/** The vouchers that were voided before they came here, by series, period and
+ *  number. Each number is one of the known gaps too. gnc_se_verify() holds
+ *  them against the processing history. */
+std::vector<GncSeVoided> gnc_se_book_get_voided (const QofBook* book);
 /** @} */
 
 /** Check the locked transactions against their series: unbroken

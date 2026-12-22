@@ -2229,6 +2229,15 @@ TEST_F (SeTest, the_actor_signs_entries_without_a_signature)
 /* ------------------------------------------------------------------ */
 /* Books and vouchers from another program (design 14)                */
 
+static GncSeVoided
+voided (const char* series, int64_t number, const GDate& day,
+        const char* text = "Makulerad")
+{
+    return {series, "", number, day, text, 0,
+            {1, std::string {series} + " " + std::to_string (number),
+             date (2025, 1, 12), "Åsa"}};
+}
+
 class SeImportTest : public SeTest
 {
 protected:
@@ -2269,6 +2278,113 @@ protected:
     std::vector<Transaction*> m_posted;
 };
 
+TEST_F (SeImportTest, voided_vouchers_keep_their_date_and_text)
+{
+    auto events {gnc_se_book_get_history (m_book).size ()};
+    {
+        GncSeImporter importer {m_book, 3};
+        EXPECT_TRUE (post (importer, "A", 1, 0));
+        EXPECT_TRUE (importer.post_voided (
+            voided ("A", 3, date (2025, 1, 11), "Fel; 100 % fel"), 2));
+        EXPECT_TRUE (post (importer, "A", 4, 1));
+        importer.finish (std::nullopt);
+        importer.finish (std::nullopt); /* Nothing is written twice. */
+    }
+    EXPECT_EQ (gnc_se_book_get_known_gaps (m_book, "A", "2025"),
+               (std::vector<std::pair<int64_t, int64_t>> {{2, 3}}));
+    auto all {gnc_se_book_get_voided (m_book)};
+    ASSERT_EQ (all.size (), 1u);
+    EXPECT_EQ (all[0].series, "A");
+    EXPECT_EQ (all[0].period, "2025");
+    EXPECT_EQ (all[0].number, 3);
+    auto day {date (2025, 1, 11)};
+    EXPECT_EQ (g_date_compare (&all[0].date, &day), 0);
+    EXPECT_EQ (all[0].text, "Fel; 100 % fel");
+    EXPECT_GT (all[0].seq, seq (m_posted[1]));
+    EXPECT_EQ (all[0].origin.import, 1);
+    EXPECT_EQ (all[0].origin.voucher, "A 3");
+    EXPECT_EQ (all[0].origin.signature, "Åsa");
+    ASSERT_TRUE (all[0].origin.entered);
+
+    auto history {gnc_se_book_get_history (m_book)};
+    ASSERT_GT (history.size (), events);
+    EXPECT_EQ (history.back ().type, "voided");
+    EXPECT_NE (history.back ().text.find ("A 3, 2025-01-11, \"Fel; 100 % fel\""),
+               std::string::npos);
+    EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+}
+
+/* A long text is cut where a letter ends; many take several slots. */
+TEST_F (SeImportTest, there_is_room_for_many_voided_vouchers)
+{
+    std::string text;
+    while (text.size () < 6000)
+        text += "å;";
+    {
+        GncSeImporter importer {m_book, 401};
+        EXPECT_TRUE (importer.post_voided (
+            voided ("A", 1, date (2025, 1, 1), text.c_str ()), 0));
+        for (int i = 1; i <= 400; ++i)
+            ASSERT_TRUE (importer.post_voided (
+                voided ("A", 1 + i, date (2025, 1, 2), "Makulerad"), i));
+        importer.finish (std::nullopt);
+    }
+    auto all {gnc_se_book_get_voided (m_book)};
+    ASSERT_EQ (all.size (), 401u);
+    EXPECT_GT (all[0].text.size (), 1000u);
+    EXPECT_TRUE (text.starts_with (all[0].text));
+    EXPECT_TRUE (g_utf8_validate (all[0].text.c_str (), -1, nullptr));
+    EXPECT_EQ (all[400].number, 401);
+    EXPECT_EQ (all[400].text, "Makulerad");
+    EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+
+    /* Another import goes on after them. */
+    {
+        GncSeImporter importer {m_book, 1};
+        auto one {voided ("A", 402, date (2025, 1, 3))};
+        one.origin.import = 2;
+        EXPECT_TRUE (importer.post_voided (one, 0));
+        importer.finish (std::nullopt);
+    }
+    all = gnc_se_book_get_voided (m_book);
+    ASSERT_EQ (all.size (), 402u);
+    EXPECT_EQ (all[401].origin.import, 2);
+    EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+}
+
+TEST_F (SeImportTest, a_changed_voided_voucher_is_found)
+{
+    {
+        GncSeImporter importer {m_book, 1};
+        EXPECT_TRUE (importer.post_voided (
+            voided ("A", 1, date (2025, 1, 1), "Dubblett"), 0));
+        importer.finish (std::nullopt);
+    }
+    const std::string slot {"se-series:A:periods:2025:voided"};
+    auto stored {qof_instance_get_path_kvp<const char*> (
+        QOF_INSTANCE (m_book), {slot})};
+    ASSERT_TRUE (stored);
+    std::string was {*stored}, changed {was};
+    auto at {changed.find ("Dubblett")};
+    ASSERT_NE (at, std::string::npos);
+    changed.replace (at, 8, "Utbetald");
+    qof_instance_set_path_kvp<const char*> (
+        QOF_INSTANCE (m_book), g_strdup (changed.c_str ()), {slot});
+    auto issues {gnc_se_verify (m_book)};
+    ASSERT_EQ (issues.size (), 2u); /* One that is not known, and one gone. */
+    EXPECT_EQ (issues[0].type, GncSeIssueType::IMPORT_CHANGED);
+    EXPECT_EQ (issues[0].series, "A");
+    EXPECT_EQ (issues[0].period, "2025");
+    EXPECT_EQ (issues[0].number, 1);
+    EXPECT_EQ (issues[1].type, GncSeIssueType::IMPORT_CHANGED);
+    EXPECT_EQ (issues[1].count, 1);
+
+    qof_instance_slot_path_delete (QOF_INSTANCE (m_book), {slot});
+    issues = gnc_se_verify (m_book);
+    ASSERT_EQ (issues.size (), 1u);
+    EXPECT_EQ (issues[0].count, 1);
+}
+
 TEST_F (SeImportTest, vouchers_keep_the_numbers_they_come_with)
 {
     {
@@ -2276,7 +2392,8 @@ TEST_F (SeImportTest, vouchers_keep_the_numbers_they_come_with)
         EXPECT_TRUE (post (importer, "A", 3, 1));
         EXPECT_TRUE (post (importer, "A", 4, 0));
         EXPECT_TRUE (post (importer, "A", 8, 2));
-        EXPECT_TRUE (importer.skip ("A", date (2025, 2, 1), 9));
+        EXPECT_TRUE (importer.post_voided (voided ("A", 9, date (2025, 2, 1)),
+                                           3));
         importer.finish (date (2025, 1, 31));
         auto groups {importer.groups ()};
         ASSERT_EQ (groups.size (), 1u);
@@ -2324,8 +2441,10 @@ TEST_F (SeImportTest, what_does_not_fit_is_not_posted)
     EXPECT_FALSE (post (importer, "X", 1, 1)); /* No such series. */
     EXPECT_FALSE (post (importer, "A", 6, 1, date (2024, 12, 31)));
     EXPECT_FALSE (post (importer, "A", 6, 2)); /* More than was said. */
-    EXPECT_FALSE (importer.skip ("X", date (2025, 1, 1), 3));
-    EXPECT_FALSE (importer.skip ("A", date (2026, 1, 1), 3));
+    EXPECT_FALSE (importer.post_voided (voided ("X", 6, date (2025, 1, 1)), 1));
+    EXPECT_FALSE (importer.post_voided (voided ("A", 6, date (2026, 1, 1)), 1));
+    EXPECT_FALSE (importer.post_voided (voided ("A", 5, date (2025, 1, 1)), 1));
+    EXPECT_FALSE (importer.post_voided (voided ("A", 6, date (2025, 1, 1)), 2));
     auto uneven {fill (date (2025, 1, 10), "Uneven", 10000)};
     xaccSplitSetValue (xaccTransGetSplit (uneven, 0),
                        gnc_numeric_create (1, 100));
@@ -2972,7 +3091,7 @@ TEST_P (SeFileTest, imports_survive_save_and_load)
     gnc_se_book_set_dimension (m_book, {"1", "Kostnadsställe", ""});
     const std::vector<GncSeObject> objects {{"1", "10", "Norr; 50 %"}};
     {
-        GncSeImporter importer {m_book, 2};
+        GncSeImporter importer {m_book, 3};
         for (int i = 0; i < 2; ++i)
         {
             auto trans {fill_imported (m_book, m_sek, date (2025, 1, 10 + i),
@@ -2984,6 +3103,8 @@ TEST_P (SeFileTest, imports_survive_save_and_load)
                         date (2025, 1, 12), "Åsa"}));
             ASSERT_TRUE (importer.post (trans, "A", 3 + 2 * i, i));
         }
+        ASSERT_TRUE (importer.post_voided (
+            voided ("A", 7, date (2025, 1, 10), "Dubblett; fel"), 2));
         importer.finish (date (2025, 1, 10));
     }
     ASSERT_NO_FATAL_FAILURE (save_and_reopen ());
@@ -2996,7 +3117,11 @@ TEST_P (SeFileTest, imports_survive_save_and_load)
     EXPECT_EQ (all[1].body, large);
     EXPECT_EQ (all[10].number, 11);
     EXPECT_EQ (gnc_se_book_get_dimensions (m_book).size (), 1u);
-    EXPECT_EQ (gnc_se_book_get_known_gaps (m_book, "A", "2025").size (), 2u);
+    EXPECT_EQ (gnc_se_book_get_known_gaps (m_book, "A", "2025").size (), 3u);
+    auto kept {gnc_se_book_get_voided (m_book)};
+    ASSERT_EQ (kept.size (), 1u);
+    EXPECT_EQ (kept[0].number, 7);
+    EXPECT_EQ (kept[0].text, "Dubblett; fel");
     int with {};
     xaccAccountTreeForEachTransaction (
         gnc_book_get_root_account (m_book),

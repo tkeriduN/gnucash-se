@@ -3323,6 +3323,7 @@ gnc_se_history_text (QofBook* book)
 
 static const char* IMPORT = "import";
 static const char* DIMENSION = "dimension";
+static const char* VOIDED = "voided";
 /* What a slot holds at most: the SQL backend has 4,096 characters. */
 static const size_t SLOT_MOST_BYTES = 3500;
 
@@ -3379,6 +3380,25 @@ whole_number (const std::string& text)
     return std::stoll (text);
 }
 
+/* What iso_date() wrote. */
+static std::optional<GDate>
+stored_date (const std::string& text)
+{
+    int year, month, day;
+    if (text.size () != 10 ||
+        sscanf (text.c_str (), "%4d-%2d-%2d", &year, &month, &day) != 3 ||
+        !g_date_valid_dmy (static_cast<GDateDay> (day),
+                           static_cast<GDateMonth> (month),
+                           static_cast<GDateYear> (year)))
+        return std::nullopt;
+    GDate date;
+    g_date_clear (&date, 1);
+    g_date_set_dmy (&date, static_cast<GDateDay> (day),
+                    static_cast<GDateMonth> (month),
+                    static_cast<GDateYear> (year));
+    return date;
+}
+
 bool
 gnc_se_trans_set_origin (Transaction* trans, const GncSeOrigin& origin)
 {
@@ -3408,19 +3428,7 @@ gnc_se_trans_get_origin (const Transaction* trans)
     parts.resize (4);
     GncSeOrigin origin {static_cast<int> (whole_number (parts[0])), parts[1],
                         std::nullopt, parts[3]};
-    int year, month, day;
-    if (parts[2].size () == 10 &&
-        sscanf (parts[2].c_str (), "%4d-%2d-%2d", &year, &month, &day) == 3 &&
-        g_date_valid_dmy (static_cast<GDateDay> (day),
-                          static_cast<GDateMonth> (month),
-                          static_cast<GDateYear> (year)))
-    {
-        GDate date;
-        g_date_set_dmy (&date, static_cast<GDateDay> (day),
-                        static_cast<GDateMonth> (month),
-                        static_cast<GDateYear> (year));
-        origin.entered = date;
-    }
+    origin.entered = stored_date (parts[2]);
     return origin;
 }
 
@@ -3666,6 +3674,169 @@ unknown_gaps (const std::vector<Range>& known, int64_t first, int64_t last)
     return missing;
 }
 
+/* --- Vouchers that were voided elsewhere --- */
+
+/* The slots that hold those of a period: "voided", "voided-2", ... */
+static Path
+voided_path (const PeriodKey& key, int part)
+{
+    return {SE, "series", key.first, "periods", key.second,
+            part == 1 ? VOIDED : std::string {VOIDED} + "-" + std::to_string (part)};
+}
+
+static constexpr size_t VOIDED_FIELDS {8};
+
+static std::string
+voided_text (const GncSeVoided& one)
+{
+    return joined ({std::to_string (one.number), iso_date (one.date),
+                    std::to_string (one.seq), std::to_string (one.origin.import),
+                    one.origin.voucher,
+                    one.origin.entered ? iso_date (*one.origin.entered) : "",
+                    one.origin.signature, one.text});
+}
+
+/* What a slot is known by in the processing history. */
+static std::string
+voided_sum (const PeriodKey& key, const std::string& stored)
+{
+    std::string text;
+    put (text, key.first);
+    put (text, key.second);
+    put (text, stored);
+    return sha256 (text);
+}
+
+static std::vector<GncSeVoided>
+read_voided (const PeriodKey& key, const std::string& stored)
+{
+    std::vector<GncSeVoided> result;
+    auto parts {parted (stored)};
+    for (size_t i = 0; i + VOIDED_FIELDS <= parts.size (); i += VOIDED_FIELDS)
+    {
+        auto date {stored_date (parts[i + 1])};
+        auto number {whole_number (parts[i])};
+        if (!date || number < 1)
+            continue;
+        result.push_back ({key.first, key.second, number, *date, parts[i + 7],
+                           whole_number (parts[i + 2]),
+                           {static_cast<int> (whole_number (parts[i + 3])),
+                            parts[i + 4], stored_date (parts[i + 5]),
+                            parts[i + 6]}});
+    }
+    return result;
+}
+
+/* Goes through the slots of every period that has any. */
+template <typename Work> static void
+each_voided_slot (const QofBook* book, Work&& work)
+{
+    for (const auto& code : child_keys (inst (book), {SE, "series"}))
+        for (const auto& period :
+                 child_keys (inst (book), {SE, "series", code, "periods"}))
+        {
+            PeriodKey key {code, period};
+            for (int part = 1;; ++part)
+            {
+                auto stored {get_string (inst (book), voided_path (key, part))};
+                if (stored.empty ())
+                    break;
+                work (key, stored);
+            }
+        }
+}
+
+/* Adds slots after those that are there, and an entry in the processing
+ * history for each of them: it says what the slot has, and ends with the sum
+ * that the slot is known by. */
+static void
+write_voided (QofBook* book, const PeriodKey& key,
+              const std::vector<GncSeVoided>& voided)
+{
+    int part = 1;
+    while (!get_string (inst (book), voided_path (key, part)).empty ())
+        ++part;
+    std::string stored, told;
+    auto store = [&]
+    {
+        if (stored.empty ())
+            return;
+        set_string (inst (book), voided_path (key, part++), stored);
+        /* Translators: the vouchers, each with its number, date and text; then
+         * a checksum follows. */
+        history_append (book, VOIDED, "",
+                        text_printf (_("Voided before they were imported: %s."),
+                                     told.c_str ()) +
+                            " " + voided_sum (key, stored));
+        stored.clear ();
+        told.clear ();
+    };
+    for (const auto& one : voided)
+    {
+        auto text {voided_text (one)};
+        if (stored.size () + text.size () + 1 > SLOT_MOST_BYTES)
+            store ();
+        stored += (stored.empty () ? "" : ";") + text;
+        told += (told.empty () ? "" : "; ") + key.first + " " +
+            std::to_string (one.number) + ", " + iso_date (one.date) +
+            (one.text.empty () ? "" : ", \"" + one.text + "\"");
+    }
+    store ();
+}
+
+std::vector<GncSeVoided>
+gnc_se_book_get_voided (const QofBook* book)
+{
+    std::vector<GncSeVoided> result;
+    g_return_val_if_fail (book, result);
+    each_voided_slot (book, [&] (const PeriodKey& key, const std::string& stored)
+                      {
+                          for (auto& one : read_voided (key, stored))
+                              result.push_back (std::move (one));
+                      });
+    std::sort (result.begin (), result.end (),
+               [] (const GncSeVoided& a, const GncSeVoided& b)
+               {
+                   return std::tie (a.series, a.period, a.number) <
+                       std::tie (b.series, b.period, b.number);
+               });
+    return result;
+}
+
+/* Every slot has its entry in the history and the other way around, and its
+ * numbers are gaps that are known. */
+static void
+verify_voided (QofBook* book, std::vector<GncSeIssue>& issues)
+{
+    std::map<std::string, int> expected;
+    for (const auto& event : gnc_se_book_get_history (book))
+        if (event.type == VOIDED && event.text.size () >= SHA256_LENGTH)
+            ++expected[event.text.substr (event.text.size () - SHA256_LENGTH)];
+    each_voided_slot (book, [&] (const PeriodKey& key, const std::string& stored)
+    {
+        auto voided {read_voided (key, stored)};
+        auto known {read_gaps (book, key)};
+        if (--expected[voided_sum (key, stored)] < 0)
+            issues.push_back ({GncSeIssueType::IMPORT_CHANGED, key.first,
+                               key.second,
+                               voided.empty () ? 0 : voided[0].origin.import, 0,
+                               *guid_null ()});
+        else
+            for (const auto& one : voided)
+                if (std::none_of (known.begin (), known.end (),
+                                  [&] (const Range& gap)
+                                  { return gap.first <= one.number &&
+                                        one.number <= gap.second; }))
+                    issues.push_back ({GncSeIssueType::IMPORT_CHANGED, key.first,
+                                       key.second, one.origin.import, 0,
+                                       *guid_null ()});
+    });
+    for (const auto& [sum, missing] : expected)
+        if (missing > 0)
+            issues.push_back ({GncSeIssueType::IMPORT_CHANGED, "", "", 0,
+                               missing, *guid_null ()});
+}
+
 /* --- Posting with numbers that were given elsewhere --- */
 
 struct GncSeImporter::State
@@ -3677,6 +3848,7 @@ struct GncSeImporter::State
         int count = 0;
         int64_t first = 0;
         int64_t last = 0;
+        std::vector<GncSeVoided> voided;
     };
 
     QofBook* book;
@@ -3775,13 +3947,25 @@ GncSeImporter::post (Transaction* trans, const std::string& series,
 }
 
 bool
-GncSeImporter::skip (const std::string& series, const GDate& date,
-                     int64_t number)
+GncSeImporter::post_voided (GncSeVoided voided, int place)
 {
-    auto [key, numbered] = m->find (series, date);
-    if (!key || number > 999999999999)
+    auto [key, numbered] = m->find (voided.series, voided.date);
+    if (!key || voided.number < numbered->state.next ||
+        voided.number > 999999999999 || place < 0 || place >= m->transactions ||
+        voided.origin.import < 1)
         return false;
-    State::leave_out (*numbered, number + 1);
+    voided.period = key->second;
+    voided.seq = m->first_seq + place;
+    while (voided_text (voided).size () > SLOT_MOST_BYTES)
+    {
+        if (voided.text.empty ())
+            return false;
+        auto start {voided.text.c_str ()};
+        voided.text.resize (static_cast<size_t> (
+            g_utf8_find_prev_char (start, start + voided.text.size ()) - start));
+    }
+    State::leave_out (*numbered, voided.number + 1);
+    numbered->voided.push_back (std::move (voided));
     return true;
 }
 
@@ -3806,10 +3990,12 @@ void
 GncSeImporter::finish (const std::optional<GDate>& lock_date)
 {
     BookEdit edit {m->book};
-    for (const auto& [key, one] : m->numbered)
+    for (auto& [key, one] : m->numbered)
     {
         write_period_state (m->book, key, one.state);
         write_gaps (m->book, key, one.gaps);
+        write_voided (m->book, key, one.voided);
+        one.voided.clear ();
     }
     auto now {gnc_se_book_get_lock_date (m->book)};
     if (lock_date && g_date_valid (&*lock_date) &&
@@ -3974,6 +4160,7 @@ gnc_se_verify (QofBook* book)
                                  next_event - 1, 0, nullptr));
     verify_vat_returns (book, issues);
     verify_imports (book, issues);
+    verify_voided (book, issues);
     gnc_se_documents_verify (book, issues);
     return issues;
 }
