@@ -217,7 +217,8 @@ sie)
             made=$("$build/bin/gcse-gateway" key add anna --name example-sie --json)
             id=$(field id)
             trap "\"$build/bin/gcse-gateway\" key revoke anna $id > /dev/null" EXIT
-            GCSE_KEY=$(field token) "$src/util/se/example-sie" --to "http://127.0.0.1:$port"
+            GCSE_KEY=$(field token) "$src/util/se/example-sie" --to "http://127.0.0.1:$port" \
+                --years 3 --empty-vouchers 5 --changed-rows 12 --sru-pairs --full-chart
         ' sh "$build" "$src" "$port"
     ;;
 mail)

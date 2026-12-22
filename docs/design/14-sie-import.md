@@ -89,7 +89,8 @@ Import is in two calls with the same file: **check**, which changes nothing and 
   the processing history. The check of the books (`gnc_se_verify()`) says nothing of them, but of every other.
   The chain goes on across a known gap, so a voucher that is taken away is found even if somebody were to write
   its number down as a known gap.
-- A voucher **without rows** is not read in, and its number becomes a known gap.
+- A voucher **without rows** is not read in, and its number becomes a known gap. (Since step 9b it is kept as a
+  voided one, section 10.2.)
 - A series **that cannot be kept** gets a new code or new numbers: one without a code or with one that is not
   allowed here, numbers that are no whole numbers, or the same number twice. A proposal is made and has to be
   confirmed. The number in the file is kept beside.
@@ -146,7 +147,7 @@ Among the vouchers of the file, one with rows on 899x and equity only is marked 
 |---|---|
 | Stops | What the reader stops at; a voucher that does not balance; another currency; accounts that are neither here nor declared (4I); a date outside the fiscal year; vouchers here already in the year; a fiscal year that does not follow on those here; balances that do not come to zero; a voucher that begins before the one before it has ended; texts that the books cannot hold |
 | Has to be confirmed | Another organisation number; a wrong checksum; the same file again; series that cannot be kept; opening balances that differ from what stands here; something would be posted in a year that is closed here; there are vouchers here after the year |
-| Is said | Marked as read (#FLAGGA 1); balances in the file that do not agree with its vouchers; accounts with other names; rows with another date than their voucher, which get that of the voucher; what is not read |
+| Is said | Marked as read (#FLAGGA 1); balances in the file that do not agree with its vouchers (since step 9b this has to be confirmed, section 10.1); accounts with other names; rows with another date than their voucher, which get that of the voucher; what is not read |
 
 ## 7. What is kept
 
@@ -276,3 +277,65 @@ the first import, and there was one import.
 Tried as well with 73 files from about ten older programs, which are not passed on here: 49 could be
 imported, each with a clean check of the books afterwards; 9 were not SIE files, and 15 were stopped: 11 do not
 add up in themselves, and 4 are vouchers for the accounts of the company that they were made for.
+
+## 10. For somebody who moves here (step 9b)
+
+On 2026-12-22 the check of a real file was read through as somebody sees it who tries the program for the first
+time: a limited company's first year, some 470 vouchers and 1,200 accounts. The conclusion was that one dares to
+import it, but has to work out by oneself that none of the remarks changes an amount. This step makes the page
+say it. Four things were chosen (Isak 2026-12-22): vouchers without rows become voided ones; all accounts are
+made, and those that are not used are hidden; an administrator of the organisation can take a company away; and
+several files can be imported one after the other.
+
+### 10.1 What the check says (`feat/sie-review-summary`)
+
+- **Whether the balances agree** is an answer of its own, `reconciliation`: what #UB and #RES say against what the
+  vouchers come to, account by account, and #IB against what stands here. It says how many accounts were
+  compared, and lists those that differ. Until now an account that differed was a remark, and could be among the
+  ones that were not listed. It now has to be confirmed.
+- **Every finding is counted.** `finding_counts` has the number of each code, whatever the number that is listed
+  (at most 1,000 of each), and its *effect*: on balances, on the numbering, or none. The effect is a fixed table
+  in `sie-import.cpp`; a test reads every code in the source.
+- **What is not read in** is listed (`not_read`): a budget, balances of objects, quantities and records that are
+  not in types 1 to 4. **Changed rows** are two numbers, added and removed, and not a text.
+- The balances that become vouchers are told one by one, with date, rows and amount (`balance_entries`).
+- **Reporting codes in pairs**, `7411/7510`: the first for a balance above zero, the second for one below. They are
+  kept and shown; step 19 is to use them. Other codes that cannot be read are still left out, and said.
+- **Accounts that nothing in the file is on are made hidden**, and so is a heading with hidden accounts only. When
+  the file of a later year uses one, it is shown again. An account that was here already is not touched otherwise.
+- Why the file is taken for what it is (`kind_reason`), and whether the character set is certain.
+
+### 10.2 Voided vouchers (`feat/sie-voided-vouchers`)
+
+- A voucher that has a number and no rows in the file is kept as **voided**: its number, date and text, and the
+  program that it was in. It is a known gap that says more. It has no transaction, since the engine has none
+  without rows; it is in the settings of the book (`se-voided`), and in the entry `import` of the processing
+  history, which is chained. `gnc_se_verify()` compares the two.
+- It is in the list of vouchers, in the journal and in the PDF of the journal, at its number, and has a page. It
+  cannot be corrected or changed (409 `voucher.voided`).
+- A number that the file does not have at all is still a gap, and is shown as that.
+
+### 10.3 Taking a company away (`feat/remove-company`)
+
+What an import does cannot be undone. A company that was only a try can therefore be taken away as a whole:
+[design 11](11-gateway.md), section 14.
+
+### 10.4 The page (`feat/web-sie-review`)
+
+- In this order: which company the file goes into and whether it has vouchers; what stops it; whether the
+  balances agree; what does not come along; the file and what is read in; the choices; what has to be confirmed;
+  what is good to know; the button, and beside it that it cannot be undone.
+- Findings of one kind are one line with a count and what they affect. They are unfolded for the details, and
+  all can be downloaded as a table (CSV).
+- **Several files** are chosen at once. The page reads the year, the organisation number and whether there are
+  balances from each, sorts them by year, and leaves out one of another company, a second one for the same year,
+  and those that come after a year that is missing. They are checked and imported one at a time, since the check
+  against the year before needs that one in the books, and each is confirmed. The kind, the character set and the
+  series go along to the next file; the lock date and the account for a difference do not.
+- *Posted through* is called *Lock the books through* here, and the page says that a lock cannot be lifted.
+- If the company has no organisation number, that of the file is offered.
+- Hidden accounts are not offered where an account is chosen. When something is typed that matches them they come
+  last, and are marked.
+
+`util/se/example-sie` makes files like the one that was read through: `--empty-vouchers`, `--changed-rows`,
+`--sru-pairs`, `--full-chart` and `--years`.
