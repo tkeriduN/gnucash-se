@@ -2497,9 +2497,55 @@ private:
                 text (year, "end");
         auto accounts {text (check, "accounts") + " in the file, " +
                        text (check, "new_accounts") + " new"};
+        if (text (check, "hidden_accounts") != "0")
+            accounts += ", " + text (check, "hidden_accounts") +
+                " of them hidden: nothing in the file is on them";
         auto made {text (check, "vouchers")};
         if (text (check, "balance_vouchers") != "0")
             made += " and " + text (check, "balance_vouchers") + " from balances";
+        auto field {[&check] (const char* name)
+                    {
+                        auto found {check.is_object ()
+                                    ? check.as_object ().if_contains (name)
+                                    : nullptr};
+                        return found ? *found : json::value {};
+                    }};
+        json::value done = field ("reconciliation");
+        auto closing {text (done, "closing")};
+        std::string balances {
+            closing == "agrees" ? "agree with the file (" + text (done, "compared") +
+                                      " accounts)"
+            : closing == "differs" ? text (done, "differing") + " of " +
+                                         text (done, "compared") +
+                                         " accounts differ from the file"
+            : closing == "from-balances" ? "are made from those of the file"
+            : closing == "not-in-file" ? "are not in the file" : ""};
+        auto opening {text (done, "opening")};
+        std::string opened {
+            opening == "agrees" ? "agree with the books here"
+            : opening == "differs" ? text (done, "opening_differing") +
+                                         " accounts differ from the books here"
+            : opening == "from-file" ? "are those of the file"
+            : opening == "not-in-file" ? "are not in the file" : ""};
+        pairs ({{"Closing balances", balances}, {"Opening balances", opened}});
+        std::vector<std::vector<std::string>> differing;
+        for (const auto& one : list (done, "differences"))
+            differing.push_back ({text (one, "account"), text (one, "in_file"),
+                                  text (one, "here")});
+        if (!differing.empty ())
+            table ({"Account", "In the file>", "Its vouchers>"}, differing);
+        std::cout << "\n";
+        json::value changed = field ("changed_rows");
+        std::string changes;
+        if (text (changed, "added") != "0" || text (changed, "removed") != "0")
+            changes = text (changed, "added") + " rows added and " +
+                text (changed, "removed") + " removed in the other program";
+        std::string unread;
+        for (const auto& one : list (check, "not_read"))
+            unread += (unread.empty () ? "" : ", ") +
+                (text (one, "what") == "record" ? text (one, "record")
+                                                : text (one, "what")) +
+                " (" + text (one, "count") + ")";
         pairs ({{"Company", text (check, "company")},
                 {"Organisation number", text (check, "organisation_number")},
                 {"Program", text (check, "program") + " " +
@@ -2513,17 +2559,20 @@ private:
                 {"Not in balance", text (check, "difference")},
                 {"That goes on", text (check, "difference").empty ()
                                      ? "" : text (check, "difference_account")},
-                {"Posted through", text (check, "lock_date")}});
+                {"Posted through", text (check, "lock_date")},
+                {"Changed there", changes},
+                {"Not read in", unread}});
         std::vector<std::vector<std::string>> rows;
         for (const auto& one : list (check, "series"))
             rows.push_back ({text (one, "in_file"), text (one, "code"),
                              text (one, "vouchers"), text (one, "first"),
-                             text (one, "last"), text (one, "gaps")});
+                             text (one, "last"), text (one, "gaps"),
+                             text (one, "empty")});
         if (!rows.empty ())
         {
             std::cout << "\n";
-            table ({"Series", "Here", "Vouchers>", "First>", "Last>", "Not there"},
-                   rows);
+            table ({"Series", "Here", "Vouchers>", "First>", "Last>", "Not there",
+                    "Without rows"}, rows);
         }
         rows.clear ();
         for (const auto& one : list (check, "findings"))
@@ -2535,6 +2584,15 @@ private:
             table ({"", "What", "Line>", "About"}, rows);
             if (text (check, "more_findings") != "0")
                 std::cout << "(And " << text (check, "more_findings") << " more.)\n";
+        }
+        rows.clear ();
+        for (const auto& one : list (check, "finding_counts"))
+            rows.push_back ({text (one, "weight"), text (one, "code"),
+                             text (one, "effect"), text (one, "count")});
+        if (!rows.empty ())
+        {
+            std::cout << "\n";
+            table ({"", "What", "Changes", "How many>"}, rows);
         }
     }
 

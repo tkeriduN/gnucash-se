@@ -2775,7 +2775,8 @@ TEST_P (ChartTest, an_account_has_a_vat_box_and_a_reporting_code)
                                                     changed->etag)),
                    "account.vat-box-unknown") << box;
     }
-    for (const char* reporting : {"74-10", " 7410", "7410 ", "74  10"})
+    for (const char* reporting : {"74-10", " 7410", "7410 ", "74  10", "7411/",
+                                  "/7510", "1/2/3", "7411 /7510"})
     {
         AccountChange wrong;
         wrong.reporting_code = reporting;
@@ -2784,10 +2785,11 @@ TEST_P (ChartTest, an_account_has_a_vat_box_and_a_reporting_code)
                    "account.reporting-code-invalid") << reporting;
     }
     NewAccount output {"2611", "Utgående moms", "liability", "", "", "", false,
-                       "10", "7369"};
+                       "10", "7411/7510 R1"};
     auto created {m_company->create_account (output)};
     ASSERT_TRUE (created.has_value ()) << code (created);
     EXPECT_EQ (created->vat_box, "10");
+    EXPECT_EQ (created->reporting_code, "7411/7510 R1");
     output.number = "2612";
     output.vat_box = "99";
     EXPECT_EQ (code (m_company->create_account (output)),
@@ -2796,7 +2798,7 @@ TEST_P (ChartTest, an_account_has_a_vat_box_and_a_reporting_code)
     auto events {m_company->history (1000)->items.size ()};
     ASSERT_NO_FATAL_FAILURE (reopen ());
     EXPECT_EQ (by_number ("3001").vat_box, "05");
-    EXPECT_EQ (by_number ("2611").reporting_code, "7369");
+    EXPECT_EQ (by_number ("2611").reporting_code, "7411/7510 R1");
     EXPECT_EQ (m_company->history (1000)->items.size (), events);
 
     AccountChange none;
@@ -3861,6 +3863,70 @@ protected:
 
     Strings m_found;
 };
+
+TEST_P (SieTest, accounts_that_the_file_does_not_use_are_hidden)
+{
+    auto file {[] (int year, const std::string& cost, const std::string& opening)
+               {
+                   auto y {std::to_string (year)};
+                   return head (y) + "#KONTO 5020 El\r\n#SRU 5020 7411/7510\r\n" +
+                       opening + "#VER A 1 " + y + "0110 Kostnad\r\n{\r\n#TRANS " +
+                       cost + " {} 100\r\n#TRANS 1930 {} -100\r\n}\r\n"
+                       "#VER A 2 " + y + "0111 Tom\r\n{\r\n}\r\n";
+               }};
+    auto first {file (2025, "5010", "#IB 0 1930 500\r\n#IB 0 2081 -500\r\n"
+                      "#UB 0 1930 400\r\n#UB 0 2081 -500\r\n#RES 0 5010 100\r\n")};
+    auto checked {look (first)};
+    ASSERT_TRUE (checked.has_value ()) << code (checked);
+    EXPECT_FALSE (checked->has_vouchers);
+    EXPECT_EQ (checked->kind_reason, "balances");
+    EXPECT_TRUE (checked->encoding_certain);
+    EXPECT_EQ (checked->new_accounts, 12);
+    EXPECT_EQ (checked->hidden_accounts, 9);
+    EXPECT_EQ (checked->reconciliation.closing, "agrees");
+    EXPECT_EQ (checked->reconciliation.compared, 3);
+    EXPECT_EQ (checked->reconciliation.opening, "from-file");
+    ASSERT_EQ (checked->balance_entries.size (), 1u);
+    const auto& entry {checked->balance_entries[0]};
+    EXPECT_EQ (entry.origin, "opening");
+    EXPECT_EQ (entry.date, "2024-12-31");
+    EXPECT_EQ (entry.rows, 2);
+    EXPECT_EQ (entry.debit, "500.00");
+    ASSERT_EQ (checked->finding_counts.size (), 1u);
+    EXPECT_EQ (checked->finding_counts[0].code, "sie.voucher-without-rows");
+    EXPECT_EQ (checked->finding_counts[0].effect, "numbering");
+    EXPECT_EQ (checked->series.at (0).empty, "2");
+
+    ASSERT_TRUE (import (first).has_value ());
+    auto by_number {[this] (const std::string& number)
+                    {
+                        for (const auto& one : *m_company->accounts ())
+                            if (one.number == number)
+                                return one;
+                        ADD_FAILURE () << number;
+                        return gcse::Account {};
+                    }};
+    EXPECT_FALSE (by_number ("5010").hidden);
+    EXPECT_FALSE (by_number ("50").hidden);
+    EXPECT_TRUE (by_number ("5020").hidden);
+    EXPECT_TRUE (by_number ("40").hidden);
+    EXPECT_EQ (by_number ("5020").reporting_code, "7411/7510");
+
+    /* The next year has something on one of them. */
+    if (std::string {GetParam ()} == "xml")
+        g_usleep (1100000);
+    auto second {file (2026, "5020", "")};
+    checked = look (second);
+    ASSERT_TRUE (checked.has_value ()) << code (checked);
+    EXPECT_TRUE (checked->has_vouchers);
+    EXPECT_EQ (checked->shown_accounts, 1);
+    SieChoices choices;
+    choices.kind = "books";
+    ASSERT_TRUE (import (second, choices, true).has_value ()) << m_found.size ();
+    EXPECT_FALSE (by_number ("5020").hidden);
+    EXPECT_TRUE (by_number ("40").hidden);
+    EXPECT_TRUE (found ().empty ());
+}
 
 TEST_P (SieTest, a_company_moves_in_year_by_year)
 {

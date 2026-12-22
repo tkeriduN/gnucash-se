@@ -974,8 +974,60 @@ struct SieSeries
     int vouchers;
     int64_t first;           ///< 0 for vouchers that are not posted.
     int64_t last;
-    std::string gaps;        ///< Numbers that the file lacks: "5-7, 12".
+    std::string gaps;        ///< Numbers that the file lacks: "5–7, 12".
+    /** Numbers of vouchers that have no rows in the file. */
+    std::string empty;
     bool renumbered;
+};
+
+/** A voucher that would be made from the balances of the file. */
+struct SieBalanceVoucher
+{
+    std::string series;
+    int64_t number;
+    std::string date;
+    std::string origin;      ///< "opening", "year", "month" or "result".
+    int rows;
+    std::string debit;       ///< What the rows on the debit side come to.
+};
+
+struct SieDifference
+{
+    std::string account;
+    std::string in_file;
+    std::string here;        ///< What the vouchers of the file come to.
+};
+
+/** What the file says of its balances, against what its vouchers come to
+ *  and what stands here. The states are "agrees", "differs",
+ *  "not-in-file", "from-balances", "from-file" and "not-checked". */
+struct SieReconciliation
+{
+    std::string closing;     ///< #UB and #RES of the year of the file.
+    int compared;            ///< Accounts.
+    int differing;
+    std::vector<SieDifference> differences; ///< The first ones.
+    std::string opening;     ///< #IB against what stands here.
+    int opening_differing;
+};
+
+/** How many findings there are of a code, also of those not listed;
+ *  @a effect is "balances", "numbering" or "none". */
+struct SieFindingCount
+{
+    std::string code;
+    std::string weight;
+    std::string effect;
+    int count;
+};
+
+/** What a file has that is not read in: "budget", "object-balances",
+ *  "object-periods", "quantities", or "record" with its label. */
+struct SieNotRead
+{
+    std::string what;
+    std::string record;
+    int count;
 };
 
 struct SieOtherName
@@ -996,6 +1048,7 @@ struct SieCheck
 {
     std::string sha256;
     std::string encoding;
+    bool encoding_certain;   ///< The guess is sure.
     std::vector<std::string> samples; ///< Texts with letters beyond ASCII.
     int type;
     std::string program;
@@ -1005,15 +1058,20 @@ struct SieCheck
     std::string organisation_number;
 
     std::string kind;
+    std::string kind_reason; ///< "chosen", "balances" or "no-balances".
+    bool has_vouchers;       ///< The company has vouchers already.
     std::vector<SieYear> years; ///< To be set up, or there already.
     int accounts;            ///< In the file.
     int new_accounts;
+    int hidden_accounts;     ///< Of the new ones: nothing in the file is on them.
+    int shown_accounts;      ///< Hidden here, and used by the file.
     std::vector<SieOtherName> other_names;
     std::vector<SieSeries> series;
     int vouchers;            ///< Those of the file that would be read in.
     /** Those that would be made from balances alone: opening balances, and
      *  years that the file has no vouchers for. */
     int balance_vouchers;
+    std::vector<SieBalanceVoucher> balance_entries;
     /** What the opening balances come to, if that is not zero, and the
      *  number of the account that it would be put on. */
     std::string difference;
@@ -1021,9 +1079,16 @@ struct SieCheck
     std::string lock_date;   ///< The books would be posted through this day.
     int in_posted_period;
     std::string open_day;    ///< The first day that can be entered on.
+    SieReconciliation reconciliation;
+    /** Rows that were added to and removed from vouchers in the other
+     *  program; what the vouchers became is what is read in. */
+    int rows_added;
+    int rows_removed;
+    std::vector<SieNotRead> not_read;
 
     std::vector<SieFinding> findings;
     int more_findings;       ///< Beyond those that are listed.
+    std::vector<SieFindingCount> finding_counts;
     bool stopped;            ///< It cannot be imported as it is.
     bool to_confirm;         ///< Not without somebody saying that it is right.
     std::string etag;        ///< For import_sie().

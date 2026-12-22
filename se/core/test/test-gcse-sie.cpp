@@ -283,7 +283,7 @@ TEST (SieTest, vouchers)
     EXPECT_EQ (changed.vouchers.at (0).rows.size (), 2u);
     EXPECT_EQ (changed.rows_added, 1);
     EXPECT_EQ (changed.rows_removed, 1);
-    EXPECT_TRUE (found (changed, "sie.changed-rows", Weight::REMARK, "1 1"));
+    EXPECT_TRUE (found (changed, "sie.changed-rows", Weight::REMARK, "1 / 1"));
 
     auto uneven {read_after (one_row ("#TRANS 1930 {} 5.01\n#TRANS 3001 {} -5"))};
     EXPECT_FALSE (uneven.stopped ()); /* For whoever uses it to judge. */
@@ -393,12 +393,15 @@ TEST (SieTest, the_checksum)
 TEST (SieTest, many_mistakes_are_not_all_listed)
 {
     std::string rest;
-    for (int i = 0; i < 1000; ++i)
+    for (int i = 0; i < 1800; ++i)
         rest += "#UNKNOWN" + std::to_string (i) + " x\n";
     auto remarks {read_after (rest)};
     EXPECT_FALSE (remarks.stopped ());
-    EXPECT_EQ (remarks.findings.size (), 200u);
+    EXPECT_EQ (remarks.findings.size (), 1000u);
     EXPECT_EQ (remarks.more_findings, 800);
+    /* All of them are counted, though. */
+    EXPECT_EQ ((remarks.counts.at ({"sie.unknown-record", Weight::REMARK})), 1800);
+    EXPECT_EQ (remarks.not_read.size (), 50u);
     std::string accounts;
     for (int i = 0; i < 300; ++i)
         accounts += "#KTYP " + std::to_string (i) + " X\n";
@@ -406,7 +409,36 @@ TEST (SieTest, many_mistakes_are_not_all_listed)
     /* Nor is what has to be confirmed lost among the remarks. */
     auto summed {read ("#FLAGGA 0\n#KSUMMA\n" + accounts + "#KSUMMA 1\n")};
     EXPECT_TRUE (found (summed, "sie.checksum-wrong", Weight::CONFIRM));
-    EXPECT_EQ (summed.findings.size (), 200u);
+}
+
+TEST (SieTest, what_is_not_read_in_is_told)
+{
+    EXPECT_TRUE (read_after ("#KONTO 1930 Bank\n#IB 0 1930 0\n").not_read.empty ());
+    auto file {read_after (
+        "#ADRESS a b c d\n#OIB 0 1930 {1 10} 5\n#OUB 0 1930 {1 10} 5\n"
+        "#PBUDGET 0 202601 3001 {} -5\n#PSALDO 0 202601 3001 {1 10} -5\n"
+        "#PSALDO 0 202601 3001 {} -5\n"
+        "#VER A 1 20260110 x\n{\n#TRANS 1930 {} 1 20260110 t 3\n"
+        "#TRANS 3001 {} -1 20260110 t 0\n}\n#NYTT x\n#NYTT y\n")};
+    std::map<std::pair<Unread, std::string>, int> found;
+    for (const auto& one : file.not_read)
+        found[{one.what, one.record}] = one.count;
+    const decltype (found) expected {
+        {{Unread::RECORD, "#ADRESS"}, 1}, {{Unread::OBJECT_BALANCES, ""}, 2},
+        {{Unread::BUDGET, ""}, 1}, {{Unread::OBJECT_PERIODS, ""}, 1},
+        {{Unread::QUANTITIES, ""}, 1}, {{Unread::RECORD, "#NYTT"}, 2}};
+    EXPECT_EQ (found, expected);
+    EXPECT_EQ (file.periods.size (), 1u);
+}
+
+TEST (SieTest, whether_the_character_set_is_certain)
+{
+    EXPECT_TRUE (encoding_is_certain ("#FNAMN Bolaget"));
+    EXPECT_TRUE (encoding_is_certain ("#FNAMN \"F\x94rs\x84ljning\""));
+    EXPECT_TRUE (encoding_is_certain ("#FNAMN \"F\xf6rs\xe4ljning\""));
+    EXPECT_TRUE (encoding_is_certain ("#FNAMN Försäljning"));
+    EXPECT_FALSE (encoding_is_certain ("#FNAMN \"F\x94rs\xe4ljning\""));
+    EXPECT_FALSE (encoding_is_certain ("#FNAMN \"5 \xa7\""));
 }
 
 /* A file that has been changed at random is read or refused, and nothing

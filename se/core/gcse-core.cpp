@@ -1682,19 +1682,23 @@ struct Company::Impl
                           "account.", "vat_box"};
         if (!reporting_code)
             return std::nullopt;
-        /* Groups of letters and digits, with one space between. */
-        bool in_group {false}, right {reporting_code->size () <=
-                                      GNC_SE_REPORTING_CODE_MOST_BYTES};
-        for (auto c : *reporting_code)
+        /* Codes with one space between; a code may be a pair with "/". */
+        bool right {reporting_code->size () <= GNC_SE_REPORTING_CODE_MOST_BYTES};
+        std::string_view rest {*reporting_code};
+        while (right && !rest.empty ())
         {
-            right = right && (g_ascii_isalnum (c) || (c == ' ' && in_group));
-            in_group = c != ' ';
+            auto space {rest.find (' ')};
+            right = sie::reporting_code_is_valid (rest.substr (0, space));
+            rest = space == std::string_view::npos ? std::string_view {}
+                                                   : rest.substr (space + 1);
+            right = right && (space == std::string_view::npos || !rest.empty ());
         }
-        if (right && (reporting_code->empty () || in_group))
+        if (right)
             return std::nullopt;
         return Error {"account.reporting-code-invalid",
-                      "A reporting code is letters a-z and digits, with one "
-                      "space between two codes.", "reporting_code"};
+                      "A reporting code is letters a-z and digits, or two such "
+                      "with \"/\" between, with one space between two codes.",
+                      "reporting_code"};
     }
 
     /* Whether a voucher template has a line on the account. */
@@ -3724,7 +3728,8 @@ struct Company::Impl
                     xaccAccountGetPlaceholder (account) != 0,
                     !gnc_commodity_equal (xaccAccountGetCommodity (account),
                                           currency),
-                    gnc_se_account_get_reporting_code (account)});
+                    gnc_se_account_get_reporting_code (account),
+                    xaccAccountGetHidden (account) != 0});
         }
         g_list_free (accounts);
         for (const auto& one : gnc_se_book_get_series (book))
@@ -3856,6 +3861,7 @@ struct Company::Impl
         SieCheck result {};
         result.sha256 = planned.sha256;
         result.encoding = sie::encoding_name (file.encoding);
+        result.encoding_certain = file.encoding_certain;
         result.samples = file.samples;
         result.type = file.type;
         result.program = file.program;
@@ -3864,36 +3870,103 @@ struct Company::Impl
         result.company = file.company;
         result.organisation_number = file.organisation_number;
         result.kind = sie_kind (plan.kind);
+        result.kind_reason = plan.kind_reason == sie::KindReason::BALANCES
+            ? "balances" : plan.kind_reason == sie::KindReason::NO_BALANCES
+            ? "no-balances" : "chosen";
+        result.has_vouchers = plan.has_vouchers;
         for (const auto& one : plan.years)
             result.years.push_back ({sie::format_date (one.start),
                                      sie::format_date (one.end)});
         result.accounts = static_cast<int> (file.accounts.size ());
         for (const auto& one : plan.accounts)
-            result.new_accounts += one.heading ? 0 : 1;
+            if (!one.heading)
+            {
+                ++result.new_accounts;
+                result.hidden_accounts += one.hidden ? 1 : 0;
+            }
+        result.shown_accounts = static_cast<int> (plan.to_show.size ());
         for (const auto& one : plan.other_names)
             result.other_names.push_back ({one.number, one.here, one.in_file});
         for (const auto& one : plan.series)
             result.series.push_back ({one.in_file, one.code, one.make,
                                       one.vouchers, one.first, one.last,
-                                      one.gaps, one.renumbered});
+                                      one.gaps, one.empty, one.renumbered});
         result.vouchers = plan.posts;
         if (plan.kind == sie::Kind::BOOKS)
             for (const auto& one : plan.vouchers)
                 if (!plan.balance_series.empty () &&
                     one.series == plan.balance_series)
+                {
                     ++result.balance_vouchers;
+                    int64_t debit {0};
+                    for (const auto& row : one.rows)
+                        debit += row.amount > 0 ? row.amount : 0;
+                    result.balance_entries.push_back (
+                        {one.series, one.number, sie::format_date (one.date),
+                         one.origin == "#IB" ? "opening"
+                         : one.origin == "#RES" ? "result"
+                         : one.origin == "#PSALDO" ? "month" : "year",
+                         static_cast<int> (one.rows.size ()),
+                         sie::format_amount (debit)});
+                }
         if (plan.difference != 0)
             result.difference = sie::format_amount (plan.difference);
         result.difference_account = plan.difference_account;
         result.lock_date = date (plan.lock_date);
         result.in_posted_period = plan.in_posted_period;
         result.open_day = date (plan.open_day);
+        auto agreement {[] (sie::Agreement one)
+                        {
+                            using enum sie::Agreement;
+                            switch (one)
+                            {
+                            case AGREES: return "agrees";
+                            case DIFFERS: return "differs";
+                            case NOT_IN_FILE: return "not-in-file";
+                            case FROM_BALANCES: return "from-balances";
+                            case FROM_FILE: return "from-file";
+                            case NOT_CHECKED: break;
+                            }
+                            return "not-checked";
+                        }};
+        const auto& done {plan.reconciliation};
+        result.reconciliation = {agreement (done.closing), done.compared,
+                                 done.differing, {}, agreement (done.opening),
+                                 done.opening_differing};
+        for (const auto& one : done.differences)
+            result.reconciliation.differences.push_back (
+                {one.account, sie::format_amount (one.in_file),
+                 sie::format_amount (one.here)});
+        result.rows_added = file.rows_added;
+        result.rows_removed = file.rows_removed;
+        for (const auto& one : file.not_read)
+        {
+            using enum sie::Unread;
+            result.not_read.push_back (
+                {one.what == BUDGET ? "budget"
+                 : one.what == OBJECT_BALANCES ? "object-balances"
+                 : one.what == OBJECT_PERIODS ? "object-periods"
+                 : one.what == QUANTITIES ? "quantities" : "record",
+                 one.record, one.count});
+        }
+        auto weight {[] (sie::Weight one)
+                     {
+                         return one == sie::Weight::STOPS ? "stops"
+                             : one == sie::Weight::CONFIRM ? "confirm" : "remark";
+                     }};
         for (const auto& one : plan.findings)
-            result.findings.push_back (
-                {one.weight == sie::Weight::STOPS ? "stops"
-                 : one.weight == sie::Weight::CONFIRM ? "confirm" : "remark",
-                 one.code, one.line, one.detail});
+            result.findings.push_back ({weight (one.weight), one.code, one.line,
+                                        one.detail});
         result.more_findings = plan.more_findings;
+        for (const auto& [key, count] : plan.counts)
+        {
+            auto effect {sie::effect_of (key.first).value_or (sie::Effect::NONE)};
+            result.finding_counts.push_back (
+                {key.first, weight (key.second),
+                 effect == sie::Effect::BALANCES ? "balances"
+                 : effect == sie::Effect::NUMBERING ? "numbering" : "none",
+                 count});
+        }
         result.stopped = plan.stopped ();
         result.to_confirm = plan.to_confirm ();
 
@@ -3906,9 +3979,14 @@ struct Company::Impl
         for (const auto& one : result.years)
             digest.add (one.start + one.end);
         for (const auto& one : plan.accounts)
+        {
             for (const auto& field : {one.number, one.name, one.type, one.parent,
                                       one.reporting_code})
                 digest.add (field);
+            digest.add (one.hidden ? "hidden" : "shown");
+        }
+        for (const auto& number : plan.to_show)
+            digest.add ("show " + number);
         for (const auto& [number, code] : plan.reporting_codes)
             digest.add (number + " " + code);
         for (const auto& one : plan.vouchers)
@@ -3992,6 +4070,7 @@ struct Company::Impl
                                              ACCT_TYPE_ASSET));
             xaccAccountSetCommodity (account, currency);
             xaccAccountSetPlaceholder (account, one.heading);
+            xaccAccountSetHidden (account, one.hidden);
             gnc_account_append_child (one.parent.empty () || parent == result.end ()
                                           ? root () : parent->second, account);
             without_running_balances (account);
@@ -4001,6 +4080,13 @@ struct Company::Impl
         }
         for (const auto& [number, code] : plan.reporting_codes)
             gnc_se_account_set_reporting_code (result.at (number), code);
+        for (const auto& number : plan.to_show)
+            if (auto account {result.find (number)}; account != result.end ())
+            {
+                xaccAccountBeginEdit (account->second);
+                xaccAccountSetHidden (account->second, false);
+                xaccAccountCommitEdit (account->second);
+            }
         return result;
     }
 
@@ -4056,6 +4142,12 @@ struct Company::Impl
                 add (result, g_strdup_printf (
                     _("These numbers are not in the file: %s."),
                     one.gaps.c_str ()));
+            if (!one.empty.empty ())
+                /* Translators: the numbers of vouchers that had no rows in
+                 * the file: "5-7, 12". */
+                add (result, g_strdup_printf (
+                    _("These numbers have no rows in the file: %s."),
+                    one.empty.c_str ()));
         }
         if (made.balance_vouchers > 0)
             /* Translators: how many vouchers, and the series they are in. */

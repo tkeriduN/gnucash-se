@@ -764,6 +764,19 @@ def sie(client):
     books_file = post("/sie/check?kind=books", SIE_BOOKS, headers=sends, expect=200).json
     assert books_file["stopped"] and books_file["kind"] == "books", books_file
     assert "sie.year-has-vouchers" in [one["code"] for one in books_file["findings"]], books_file
+    # What the balances of a file are against its vouchers, and what it has that is not read in.
+    whole = SIE_BOOKS.replace(b"20260101 20261231", b"20270101 20271231").replace(b"20260425", b"20270425")
+    whole = whole.replace(b"#VER", b"#UB 0 1930 40\n#RES 0 5010 50\n#PBUDGET 0 202701 5010 {} 1\n#ADRESS a b c d\n#VER")
+    whole += b"#VER A 2 20270426 Tom\n{\n#BTRANS 5010 {} 5\n}\n"
+    told = post("/sie/check?kind=books", whole, headers=sends, expect=200).json
+    against = told["reconciliation"]
+    assert (against["closing"], against["differing"], against["opening"]) == ("differs", 1, "differs"), told
+    assert against["differences"] == [{"account": "1930", "in_file": "40.00", "here": "50.00"}], told
+    assert told["has_vouchers"] and told["kind_reason"] == "chosen" and told["series"][0]["empty"] == "2", told
+    assert told["changed_rows"] == {"added": 0, "removed": 1}, told
+    assert {"what": "budget", "count": 1} in told["not_read"], told
+    assert {"what": "record", "record": "#ADRESS", "count": 1} in told["not_read"], told
+    assert sum(one["count"] for one in told["finding_counts"]) == len(told["findings"]) + told["more_findings"], told
     not_one = post("/sie/check", b"<html>", headers=sends, expect=200).json
     assert not_one["stopped"] and not_one["findings"][0]["code"] == "sie.not-a-sie-file", not_one
 
