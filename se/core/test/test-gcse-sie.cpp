@@ -360,6 +360,7 @@ TEST (SieTest, what_is_no_sie_file)
         EXPECT_TRUE (file.stopped ());
         ASSERT_EQ (file.findings.size (), 1u);
         EXPECT_EQ (file.findings[0].code, "sie.not-a-sie-file");
+        EXPECT_EQ (file.counts.size (), 1u);
     }
     EXPECT_TRUE (is_sie (" \r\n#FLAGGA 0"));
 }

@@ -1043,6 +1043,7 @@ read (std::string_view bytes, std::optional<Encoding> encoding)
     if (!is_sie (bytes) || bytes.find ('\0') != std::string_view::npos)
     {
         file.findings.push_back ({Weight::STOPS, "sie.not-a-sie-file", 0, ""});
+        file.counts[{"sie.not-a-sie-file", Weight::STOPS}] = 1;
         return file;
     }
     file.encoding = encoding.value_or (guess_encoding (bytes));
