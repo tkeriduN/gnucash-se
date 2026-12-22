@@ -36,7 +36,7 @@
 # The showcase page http://127.0.0.1:8743/dev/components needs no sign-in.
 #
 # Mail goes nowhere: an SMTP server of the tests (se/gateway/test/smtp-sink.py)
-# runs beside the gateway, on 127.0.0.1 and the port after the gateway's, with
+# runs beside the gateway, on 127.0.0.1 and a port of its own, with
 # STARTTLS and a certificate that the gateway trusts, and keeps every message
 # as a file in .build/gw-preview/mail/out/. "mail" gives the first company an
 # account that sends there; the server's account (for invitations) is set in
@@ -46,7 +46,9 @@
 # client ((cd se/web && npm ci && npm run build)).
 #
 # Environment variables:
-#   WEB_PREVIEW_PORT   the port (default: 8743); the SMTP server has the next
+#   WEB_PREVIEW_PORT   the port (default: 8743)
+#   WEB_PREVIEW_SMTP_PORT  the port of the SMTP server (default: the one after
+#                      it); the same for "start" and "mail"
 #   WEB_PREVIEW_CHART  the chart template of a new example company (default:
 #                      bas-2026-ab-k2; "-" gives an empty chart of accounts)
 #   WEB_PREVIEW_VAT_START  the day that "vat" has VAT reported from (default:
@@ -57,7 +59,7 @@ set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 src=$(CDPATH= cd -- "$here/../.." && pwd)
 port=${WEB_PREVIEW_PORT:-8743}
-smtp=$((port + 1))
+smtp=${WEB_PREVIEW_SMTP_PORT:-$((port + 1))}
 build="$src/.build/${FUTURE_BUILD:-future}"
 data="$src/.build/web-preview"
 # A short name: the path to the sockets of the book hosts below it may be at
