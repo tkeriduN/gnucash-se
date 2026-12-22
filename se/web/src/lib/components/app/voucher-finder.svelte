@@ -60,7 +60,8 @@ among: that is where it most often belongs.
 				})
 			);
 			if (mine !== asked) return;
-			found = page.items;
+			// A voided one can have no documents.
+			found = page.items.filter((one) => !one.voided);
 			failure = '';
 		} catch (error) {
 			if (mine !== asked) return;

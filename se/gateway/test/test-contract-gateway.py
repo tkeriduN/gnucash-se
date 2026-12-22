@@ -18,6 +18,7 @@ Exits with 77 (skipped) where PyYAML or jsonschema is missing, unless
 GCSE_REQUIRE_CONTRACT is set.
 """
 
+import atexit
 import http.client
 import importlib.util
 import json
@@ -258,11 +259,14 @@ def main():
     storages = ["sqlite"] + (["postgres"] if os.environ.get("GCSE_PG_HOST") else [])
     problems = []
     log = []
+    # Also when the test fails: ctest waits for as long as somebody holds its output.
     directory = tempfile.mkdtemp(prefix="gcse-contract-mail-")
+    atexit.register(shutil.rmtree, directory, ignore_errors=True)
     sink = None
     if have_openssl():
         cert, key = certificate(directory, "sink")
         sink = Sink(directory, "--starttls", cert, key)
+        atexit.register(sink.close)
     for storage in storages:
         gateway = Gateway(binary)
         try:
@@ -307,9 +311,6 @@ def main():
             with gateway.log_lock:
                 log = list(gateway.log)
             gateway.close()
-    if sink:
-        sink.close()
-    shutil.rmtree(directory, ignore_errors=True)
 
     problems += contract.problems
     every = {operation["operationId"] for _, _, _, operation, _ in contract.operations}

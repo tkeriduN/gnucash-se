@@ -210,9 +210,11 @@ public:
                            reinterpret_cast<const guchar*> (field.data ()),
                            static_cast<gssize> (field.size ()));
     }
-    std::string etag () const
+    std::string etag () const { return hex (20); }
+    /** The first @a digits of 64. */
+    std::string hex (size_t digits) const
     {
-        return std::string {g_checksum_get_string (m_sum)}.substr (0, 20);
+        return std::string {g_checksum_get_string (m_sum)}.substr (0, digits);
     }
 
 private:
@@ -1147,6 +1149,84 @@ struct Company::Impl
         return series.empty () ? gnc_se_book_get_default_series (book) : series;
     }
 
+    VoucherOrigin to_origin (const GncSeOrigin& origin) const
+    {
+        const auto& made {imports ()};
+        auto found {made.find (origin.import)};
+        return {origin.import, found == made.end () ? "" : found->second.program,
+                origin.voucher,
+                origin.entered ? format_date (*origin.entered) : "",
+                origin.signature};
+    }
+
+    /* A voucher that was voided before it came here. It is no transaction,
+     * and is made up from what the book has of it. */
+    struct Voided
+    {
+        GDate date;
+        time64 when;
+        Voucher voucher;
+    };
+
+    mutable std::optional<std::vector<Voided>> voided_ones;
+    const std::vector<Voided>& voided () const
+    {
+        if (voided_ones)
+            return *voided_ones;
+        voided_ones.emplace ();
+        for (const auto& one : gnc_se_book_get_voided (book))
+        {
+            Voucher voucher {};
+            voucher.date = format_date (one.date);
+            voucher.text = one.text;
+            voucher.series = one.series;
+            voucher.posted = true;
+            voucher.voided = true;
+            voucher.period = one.period;
+            voucher.number = one.number;
+            voucher.voucher = one.series + " " + std::to_string (one.number);
+            voucher.sequence = one.seq;
+            voucher.origin = to_origin (one.origin);
+            if (auto made {imports ().find (one.origin.import)};
+                made != imports ().end ())
+                voucher.entered = made->second.time;
+            /* Its number in the series is what it is known by. */
+            Digest identity;
+            for (const auto& field : {std::string {"voided"}, one.series, one.period,
+                                      std::to_string (one.number)})
+                identity.add (field);
+            voucher.id = identity.hex (GUID_ENCODING_LENGTH);
+            Digest digest;
+            for (const auto& field :
+                 {voucher.id, voucher.date, voucher.text, voucher.origin->voucher,
+                  voucher.origin->entered, voucher.origin->signature})
+                digest.add (field);
+            voucher.etag = digest.etag ();
+            voided_ones->push_back ({one.date, gdate_to_time64 (one.date),
+                                     std::move (voucher)});
+        }
+        return *voided_ones;
+    }
+
+    const Voucher* find_voided (const std::string& id) const
+    {
+        const auto& all {voided ()};
+        auto found {std::find_if (all.begin (), all.end (), [&id] (const Voided& one)
+                                  { return one.voucher.id == id; })};
+        return found == all.end () ? nullptr : &found->voucher;
+    }
+
+    /* Why there is no transaction to do something with. */
+    std::unexpected<Error> no_voucher (const std::string& id,
+                                       const std::string& field = "") const
+    {
+        if (find_voided (id))
+            return refuse ("voucher.voided",
+                           "The voucher was voided before it came here. Nothing "
+                           "can be done with it.", field);
+        return refuse ("voucher.not-found", "There is no such voucher.", field);
+    }
+
     Voucher to_voucher (const Transaction* trans) const
     {
         Voucher result {};
@@ -1195,10 +1275,7 @@ struct Company::Impl
                      dimension_name (object.dimension)});
         }
         if (auto origin {gnc_se_trans_get_origin (trans)})
-            result.origin = VoucherOrigin {
-                origin->import, origin->voucher,
-                origin->entered ? format_date (*origin->entered) : "",
-                origin->signature};
+            result.origin = to_origin (*origin);
         auto link {[] (const Transaction* other) {
             return other ? id_of (xaccTransGetGUID (other)) : std::string {};
         }};
@@ -1323,7 +1400,7 @@ struct Company::Impl
             return refuse ("document.not-found", "There is no such document.");
         auto trans {find_voucher (voucher)};
         if (!trans)
-            return refuse ("voucher.not-found", "There is no such voucher.");
+            return no_voucher (voucher);
         return run ([&] () -> Result<Voucher> {
             if (auto fault {work (trans)}; fault != GncSeDocumentFault::NONE)
                 return document_refused (fault);
@@ -3666,6 +3743,25 @@ struct Company::Impl
         return made;
     }
 
+    /* The imports that were made, by their numbers. */
+    mutable std::optional<std::map<int, SieImport>> made_imports;
+    const std::map<int, SieImport>& imports () const
+    {
+        if (!made_imports)
+        {
+            made_imports.emplace ();
+            for (const auto& stored : gnc_se_book_get_imports (book))
+                made_imports->emplace (stored.number, decode_import (stored));
+        }
+        return *made_imports;
+    }
+    void forget_imports ()
+    {
+        made_imports.reset ();
+        import_files.reset ();
+        voided_ones.reset ();
+    }
+
     /* The files that the books were moved here with, and their imports. */
     mutable std::optional<std::map<std::string, int>> import_files;
     const std::map<std::string, int>& files_of_imports () const
@@ -3673,9 +3769,9 @@ struct Company::Impl
         if (!import_files)
         {
             import_files.emplace ();
-            for (const auto& stored : gnc_se_book_get_imports (book))
-                if (auto made {decode_import (stored)}; made.kind == "books")
-                    import_files->emplace (made.document, made.number);
+            for (const auto& [number, made] : imports ())
+                if (made.kind == "books")
+                    import_files->emplace (made.document, number);
         }
         return *import_files;
     }
@@ -3890,7 +3986,7 @@ struct Company::Impl
         for (const auto& one : plan.series)
             result.series.push_back ({one.in_file, one.code, one.make,
                                       one.vouchers, one.first, one.last,
-                                      one.gaps, one.empty, one.renumbered});
+                                      one.gaps, one.voided, one.renumbered});
         result.vouchers = plan.posts;
         if (plan.kind == sie::Kind::BOOKS)
             for (const auto& one : plan.vouchers)
@@ -4017,6 +4113,15 @@ struct Company::Impl
 
     /* Makes one transaction of the plan, which is still being edited.
      * @return null if where it was cannot be kept with it. */
+    static GncSeOrigin origin_of (const sie::PlannedVoucher& voucher, int import)
+    {
+        GncSeOrigin origin {import, voucher.origin, std::nullopt,
+                            voucher.signature};
+        if (voucher.entered)
+            origin.entered = sie_date (*voucher.entered);
+        return origin;
+    }
+
     Transaction* fill_in (const sie::PlannedVoucher& voucher, int import,
                           const std::unordered_map<std::string, ::Account*>& accounts)
     {
@@ -4037,11 +4142,7 @@ struct Company::Impl
                     {one.dimension, one.code, one.name});
         }
         write_lines (trans, checked);
-        GncSeOrigin origin {import, voucher.origin, std::nullopt,
-                            voucher.signature};
-        if (voucher.entered)
-            origin.entered = sie_date (*voucher.entered);
-        if (!gnc_se_trans_set_origin (trans, origin))
+        if (!gnc_se_trans_set_origin (trans, origin_of (voucher, import)))
             return nullptr;
         if (voucher.moves_result)
             gnc_se_trans_mark_result_transfer (trans);
@@ -4142,12 +4243,12 @@ struct Company::Impl
                 add (result, g_strdup_printf (
                     _("These numbers are not in the file: %s."),
                     one.gaps.c_str ()));
-            if (!one.empty.empty ())
-                /* Translators: the numbers of vouchers that had no rows in
-                 * the file: "5-7, 12". */
+            if (!one.voided.empty ())
+                /* Translators: the numbers of vouchers that had been voided:
+                 * "5-7, 12". */
                 add (result, g_strdup_printf (
-                    _("These numbers have no rows in the file: %s."),
-                    one.empty.c_str ()));
+                    _("These numbers are of voided vouchers: %s."),
+                    one.voided.c_str ()));
         }
         if (made.balance_vouchers > 0)
             /* Translators: how many vouchers, and the series they are in. */
@@ -4892,9 +4993,11 @@ Company::voucher (const std::string& id) const
     if (m->broken)
         return Impl::reload ();
     auto found {m->find_voucher (id)};
-    if (!found)
-        return refuse ("voucher.not-found", "There is no such voucher.");
-    return m->to_voucher (found);
+    if (found)
+        return m->to_voucher (found);
+    if (auto voided {m->find_voided (id)})
+        return *voided;
+    return m->no_voucher (id);
 }
 
 Result<Page<Voucher>>
@@ -4961,13 +5064,19 @@ Company::vouchers (const VoucherQuery& query) const
                        g_free (fold);
                        return found;
                    }};
+    /* Whether that is the number that is searched for. */
+    auto is_wanted {[&] (const std::string& series, int64_t number)
+                    {
+                        return number == wanted_number &&
+                            (wanted_series.empty () ||
+                             g_ascii_strcasecmp (series.c_str (),
+                                                 wanted_series.c_str ()) == 0);
+                    }};
     auto matches {[&] (const Transaction* trans)
                   {
                       if (wanted_number > 0 &&
-                          (gnc_se_trans_get_number (trans) != wanted_number ||
-                           (!wanted_series.empty () &&
-                            g_ascii_strcasecmp (m->series_of (trans).c_str (),
-                                                wanted_series.c_str ()) != 0)))
+                          !is_wanted (m->series_of (trans),
+                                      gnc_se_trans_get_number (trans)))
                           return false;
                       if (wanted_text.empty () && !wanted_amount)
                           return true;
@@ -5017,22 +5126,73 @@ Company::vouchers (const VoucherQuery& query) const
     }
 
     auto selected {m->select (wanted)};
+    /* The voided ones have no accounts, amounts or documents, and none of
+     * them is preliminary. */
+    std::vector<std::pair<Impl::VoucherKey, const Voucher*>> voided;
+    if (!account && !wanted_amount && !query.documents && query.posted != false)
+        for (const auto& one : m->voided ())
+        {
+            const auto& voucher {one.voucher};
+            Impl::VoucherKey key {wanted.by_entry ? 0 : one.when, voucher.sequence,
+                                  voucher.id};
+            if ((from && g_date_compare (&one.date, &*from) < 0) ||
+                (to && g_date_compare (&one.date, &*to) > 0) ||
+                (!query.series.empty () && voucher.series != query.series) ||
+                (wanted_number > 0 && !is_wanted (voucher.series, voucher.number)) ||
+                (!wanted_text.empty () && !has_text (voucher.text.c_str ())) ||
+                (wanted.after && (wanted.descending ? key >= *wanted.after
+                                                    : key <= *wanted.after)))
+                continue;
+            voided.emplace_back (std::move (key), &voucher);
+        }
+    std::sort (voided.begin (), voided.end ());
+    if (wanted.descending)
+        std::reverse (voided.begin (), voided.end ());
+
     if (query.whole > 0)
     {
         /* Counted before anything is made of them. */
-        size_t lines = 0;
+        size_t lines = voided.size ();
         for (auto trans : selected.items)
         {
             lines += 1 + static_cast<size_t> (xaccTransCountSplits (trans));
             if (lines > query.whole)
-                return too_large ();
+                break;
         }
+        if (lines > query.whole)
+            return too_large ();
     }
+
+    /* The page is what comes first of the two together. */
     Page<Voucher> page;
-    page.items.reserve (selected.items.size ());
-    for (auto trans : selected.items)
-        page.items.push_back (m->to_voucher (trans));
-    page.next = std::move (selected.next);
+    page.items.reserve (std::min (wanted.limit,
+                                  selected.items.size () + voided.size ()));
+    auto trans {selected.items.begin ()};
+    auto other {voided.begin ()};
+    Impl::VoucherKey last;
+    while (page.items.size () < wanted.limit &&
+           (trans != selected.items.end () || other != voided.end ()))
+    {
+        std::optional<Impl::VoucherKey> key;
+        if (trans != selected.items.end () && !voided.empty ())
+            key = m->key_of (*trans, wanted.by_entry);
+        if (trans == selected.items.end () ||
+            (other != voided.end () &&
+             (wanted.descending ? other->first > *key : other->first < *key)))
+        {
+            last = other->first;
+            page.items.push_back (*other++->second);
+            continue;
+        }
+        if (key)
+            last = std::move (*key);
+        page.items.push_back (m->to_voucher (*trans++));
+    }
+    if (voided.empty ())
+        page.next = std::move (selected.next);
+    else if (trans != selected.items.end () || other != voided.end () ||
+             !selected.next.empty ())
+        page.next = Impl::cursor_of (last);
     return page;
 }
 
@@ -5044,7 +5204,7 @@ Company::update_voucher (const std::string& id, const NewVoucher& voucher,
         return Impl::reload ();
     auto found {m->find_voucher (id)};
     if (!found)
-        return refuse ("voucher.not-found", "There is no such voucher.");
+        return m->no_voucher (id);
     if (gnc_se_trans_is_locked (found))
         return refuse ("voucher.posted",
                        "A posted voucher cannot be changed. Correct it with a "
@@ -5088,7 +5248,7 @@ Company::delete_voucher (const std::string& id, const std::string& etag)
         return Impl::reload ();
     auto found {m->find_voucher (id)};
     if (!found)
-        return refuse ("voucher.not-found", "There is no such voucher.");
+        return m->no_voucher (id);
     if (gnc_se_trans_is_locked (found))
         return refuse ("voucher.posted",
                        "A posted voucher cannot be deleted. Correct it with a "
@@ -5202,7 +5362,7 @@ Company::add_document (const NewDocument& document)
     auto trans {document.voucher.empty () ? nullptr
                                           : m->find_voucher (document.voucher)};
     if (!trans && !document.voucher.empty ())
-        return refuse ("voucher.not-found", "There is no such voucher.", "voucher");
+        return m->no_voucher (document.voucher, "voucher");
     return m->run ([&] () -> Result<Document> {
         GncSeDocument made;
         made.name = name;
@@ -5494,7 +5654,7 @@ Company::correct (const std::string& id, const CorrectionRequest& request)
         return Impl::reload ();
     auto found {m->find_voucher (id)};
     if (!found)
-        return refuse ("voucher.not-found", "There is no such voucher.");
+        return m->no_voucher (id);
     auto date {parse_date (request.date)};
     if (!date)
         return refuse ("date.invalid", "The date is not a date.", "date");
@@ -6236,8 +6396,7 @@ Company::import_sie (const NewDocument& file, const SieChoices& choices,
         if (books)
         {
             m->list_implied_series ();
-            /* One that has only vouchers without rows as well: their numbers
-             * are known gaps of it. */
+            /* One that has only voided vouchers as well. */
             for (const auto& one : plan.series)
                 gnc_se_book_add_series (m->book, one.code, "",
                                         GncSePeriodType::FISCAL_YEAR);
@@ -6277,9 +6436,10 @@ Company::import_sie (const NewDocument& file, const SieChoices& choices,
             {
                 bool done {false};
                 if (voucher.rows.empty ())
-                    done = importer.skip (voucher.series,
-                                          Impl::sie_date (voucher.date),
-                                          voucher.number);
+                    done = importer.post_voided (
+                        {voucher.series, "", voucher.number,
+                         Impl::sie_date (voucher.date), voucher.text, 0,
+                         Impl::origin_of (voucher, made.number)}, voucher.place);
                 else if (auto trans {m->fill_in (voucher, made.number, accounts)})
                     done = importer.post (trans, voucher.series, voucher.number,
                                           voucher.place);
@@ -6320,7 +6480,7 @@ Company::import_sie (const NewDocument& file, const SieChoices& choices,
         if (gnc_se_book_add_import (m->book, made.sha256,
                                     Impl::encode_import (made)) != made.number)
             return halfway ("The import could not be kept.");
-        m->import_files.reset ();
+        m->forget_imports ();
         gnc_se_history_release_import (
             m->book, made.sha256, Impl::told_of (made, planned->file, plan));
         return made;

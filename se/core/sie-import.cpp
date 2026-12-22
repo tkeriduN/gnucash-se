@@ -1218,7 +1218,7 @@ private:
                      const std::vector<std::pair<int64_t, const Voucher*>>& vouchers,
                      int64_t next)
     {
-        Ranges gaps, empty;
+        Ranges gaps, voided;
         for (const auto& [number, voucher] : vouchers)
         {
             auto made {from_file (*voucher, series.code, number, true)};
@@ -1226,9 +1226,9 @@ private:
             next = std::max (next, number + 1);
             if (made.rows.empty ())
             {
-                find (Weight::REMARK, "sie.voucher-without-rows",
-                      name_of (*voucher), voucher->line);
-                empty.add (number, number);
+                find (Weight::REMARK, "sie.voucher-voided", name_of (*voucher),
+                      voucher->line);
+                voided.add (number, number);
             }
             else
             {
@@ -1241,7 +1241,7 @@ private:
             m_plan.vouchers.push_back (std::move (made));
         }
         series.gaps = gaps.text ();
-        series.empty = empty.text ();
+        series.voided = voided.text ();
     }
 
     bool moves_result (const PlannedVoucher& voucher)
@@ -1402,7 +1402,8 @@ effect_of (std::string_view code)
         {"sie.account-unknown", BALANCES}, {"sie.account-is-heading", BALANCES},
         {"sie.account-in-other-currency", BALANCES},
         {"sie.reporting-code-not-read", NONE}, {"sie.dimension-not-read", NONE},
-        {"sie.voucher-not-balanced", BALANCES}, {"sie.voucher-without-rows", NUMBERING},
+        {"sie.voucher-not-balanced", BALANCES}, {"sie.voucher-without-rows", NONE},
+        {"sie.voucher-voided", NUMBERING},
         {"sie.date-in-posted-period", BALANCES}, {"sie.date-outside-year", BALANCES},
         {"sie.nothing-to-import", NONE}, {"sie.year-missing", NONE},
         {"sie.year-too-long", NONE}, {"sie.year-differs", NONE},

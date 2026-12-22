@@ -290,7 +290,8 @@ TEST (Http, StatusForEachCode)
          {"account.number-taken", "account.in-use", "account.has-children",
           "chart.not-empty",
           "account.in-template", "template.name-taken", "template.too-many",
-          "series.exists", "voucher.posted", "voucher.not-posted",
+          "series.exists", "voucher.posted", "voucher.voided",
+          "voucher.not-posted",
           "voucher.already-corrected", "voucher.date-locked", "voucher.refused",
           "lock.refused", "correction.refused", "fiscal-year.refused",
           "result.nothing-to-enter"})

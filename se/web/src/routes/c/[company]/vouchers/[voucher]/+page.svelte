@@ -247,9 +247,13 @@ they can be added to a posted voucher too, but not taken from it.
 	<div class="flex flex-wrap items-center gap-3">
 		<h1 class="text-xl font-semibold">{title}</h1>
 		{#if voucher}
-			<Badge variant={voucher.posted ? 'default' : 'secondary'}>
-				{voucher.posted ? v.posted : v.draft}
-			</Badge>
+			{#if voucher.voided}
+				<Badge variant="outline">{v.voided(voucher.origin?.program)}</Badge>
+			{:else}
+				<Badge variant={voucher.posted ? 'default' : 'secondary'}>
+					{voucher.posted ? v.posted : v.draft}
+				</Badge>
+			{/if}
 		{/if}
 	</div>
 
@@ -272,48 +276,54 @@ they can be added to a posted voucher too, but not taken from it.
 				<div class="flex min-w-0 flex-col gap-4">
 					{@render whole(voucher, books)}
 				</div>
-				<DocumentsPanel
-					companyId={params.company}
-					documents={voucher.documents ?? []}
-					uploads={mayWrite ? uploads : undefined}
-					{same}
-					bind:selected
-				>
-					{#snippet actions(document: Listed)}
-						{#if voucher?.posted && mayCorrect && !document.struck}
-							<Button
-								type="button"
-								variant="ghost"
-								size="icon-sm"
-								title={t.documents.strike}
-								aria-label={t.documents.strikeOne(document.name)}
-								onclick={() => strikeDialog?.openWith(document)}
-							>
-								<BanIcon aria-hidden="true" />
-							</Button>
-						{:else if voucher && !voucher.posted && mayWrite}
-							<Button
-								type="button"
-								variant="ghost"
-								size="icon-sm"
-								title={t.documents.unlink}
-								aria-label={t.documents.unlinkOne(document.name)}
-								onclick={() => unlink(document)}
-							>
-								<UnlinkIcon aria-hidden="true" />
-							</Button>
-						{/if}
-					{/snippet}
-				</DocumentsPanel>
+				{#if !voucher.voided}{@render papers(voucher)}{/if}
 			</div>
 		</div>
 	{/if}
 </div>
 
+{#snippet papers(voucher: Voucher)}
+	<DocumentsPanel
+		companyId={params.company}
+		documents={voucher.documents ?? []}
+		uploads={mayWrite ? uploads : undefined}
+		{same}
+		bind:selected
+	>
+		{#snippet actions(document: Listed)}
+			{#if voucher.posted && mayCorrect && !document.struck}
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon-sm"
+					title={t.documents.strike}
+					aria-label={t.documents.strikeOne(document.name)}
+					onclick={() => strikeDialog?.openWith(document)}
+				>
+					<BanIcon aria-hidden="true" />
+				</Button>
+			{:else if !voucher.posted && mayWrite}
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon-sm"
+					title={t.documents.unlink}
+					aria-label={t.documents.unlinkOne(document.name)}
+					onclick={() => unlink(document)}
+				>
+					<UnlinkIcon aria-hidden="true" />
+				</Button>
+			{/if}
+		{/snippet}
+	</DocumentsPanel>
+{/snippet}
+
 {#snippet whole(voucher: Voucher, books: Books)}
 	{#if voucher.posted || !mayWrite}
 		{#if voucher.posted}
-			<p class="text-sm text-muted-foreground">{v.postedNote}</p>
+			<p class="text-sm text-muted-foreground">
+				{voucher.voided ? v.voidedNote : v.postedNote}
+			</p>
 		{/if}
 		<dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-sm">
 			<dt class="text-muted-foreground">{v.date}</dt>
@@ -328,42 +338,9 @@ they can be added to a posted voucher too, but not taken from it.
 			<dd class="font-mono">{localMoment(voucher.entered_at)}</dd>
 			{@render pointing()}
 		</dl>
-		<div class="overflow-x-auto rounded-lg border">
-			<Table.Root>
-				<Table.Caption class="sr-only">{v.linesCaption}</Table.Caption>
-				<Table.Header>
-					<Table.Row>
-						<Table.Head scope="col" class="w-24">{v.account}</Table.Head>
-						<Table.Head scope="col">{v.accountName}</Table.Head>
-						<Table.Head scope="col" class="amount w-36">{t.common.debit}</Table.Head>
-						<Table.Head scope="col" class="amount w-36">{t.common.credit}</Table.Head>
-						<Table.Head scope="col">{v.lineText}</Table.Head>
-						{#if anyObjects}<Table.Head scope="col">{t.sie.objects}</Table.Head>{/if}
-					</Table.Row>
-				</Table.Header>
-				<Table.Body>
-					{#each voucher.lines as line, index (index)}
-						{@const amount = fromApi(line.amount)}
-						<Table.Row>
-							<Table.Cell class="font-mono">{line.account_number}</Table.Cell>
-							<Table.Cell>{line.account_name}</Table.Cell>
-							<Table.Cell class="amount">{amount > zero ? show(amount) : ''}</Table.Cell>
-							<Table.Cell class="amount">{amount < zero ? show(-amount) : ''}</Table.Cell>
-							<Table.Cell>{line.text ?? ''}</Table.Cell>
-							{#if anyObjects}
-								<Table.Cell>
-									{#each line.objects ?? [] as object, index (index)}
-										<div>{objectText(object)}</div>
-									{/each}
-								</Table.Cell>
-							{/if}
-						</Table.Row>
-					{/each}
-				</Table.Body>
-			</Table.Root>
-		</div>
+		{#if !voucher.voided}{@render lines(voucher)}{/if}
 		<div class="flex flex-wrap items-center gap-4">
-			{#if voucher.posted && mayCorrect && !voucher.corrected_by}
+			{#if voucher.posted && !voucher.voided && mayCorrect && !voucher.corrected_by}
 				<Button type="button" variant="outline" onclick={() => (correctOpen = true)}>
 					<UndoIcon aria-hidden="true" />
 					{t.posting.correct}
@@ -401,6 +378,43 @@ they can be added to a posted voucher too, but not taken from it.
 			{/snippet}
 		</VoucherEditor>
 	{/if}
+{/snippet}
+
+{#snippet lines(voucher: Voucher)}
+	<div class="overflow-x-auto rounded-lg border">
+		<Table.Root>
+			<Table.Caption class="sr-only">{v.linesCaption}</Table.Caption>
+			<Table.Header>
+				<Table.Row>
+					<Table.Head scope="col" class="w-24">{v.account}</Table.Head>
+					<Table.Head scope="col">{v.accountName}</Table.Head>
+					<Table.Head scope="col" class="amount w-36">{t.common.debit}</Table.Head>
+					<Table.Head scope="col" class="amount w-36">{t.common.credit}</Table.Head>
+					<Table.Head scope="col">{v.lineText}</Table.Head>
+					{#if anyObjects}<Table.Head scope="col">{t.sie.objects}</Table.Head>{/if}
+				</Table.Row>
+			</Table.Header>
+			<Table.Body>
+				{#each voucher.lines as line, index (index)}
+					{@const amount = fromApi(line.amount)}
+					<Table.Row>
+						<Table.Cell class="font-mono">{line.account_number}</Table.Cell>
+						<Table.Cell>{line.account_name}</Table.Cell>
+						<Table.Cell class="amount">{amount > zero ? show(amount) : ''}</Table.Cell>
+						<Table.Cell class="amount">{amount < zero ? show(-amount) : ''}</Table.Cell>
+						<Table.Cell>{line.text ?? ''}</Table.Cell>
+						{#if anyObjects}
+							<Table.Cell>
+								{#each line.objects ?? [] as object, index (index)}
+									<div>{objectText(object)}</div>
+								{/each}
+							</Table.Cell>
+						{/if}
+					</Table.Row>
+				{/each}
+			</Table.Body>
+		</Table.Root>
+	</div>
 {/snippet}
 
 {#snippet pointing()}
@@ -441,6 +455,7 @@ they can be added to a posted voucher too, but not taken from it.
 				>
 					{t.sie.origin.importNumber(voucher.origin.import)}
 				</a>
+				{voucher.origin.program ? `(${voucher.origin.program})` : ''}
 			</dd>
 			{#if voucher.origin.voucher}
 				<dt class="text-muted-foreground">{t.sie.origin.voucher}</dt>
@@ -470,7 +485,7 @@ they can be added to a posted voucher too, but not taken from it.
 	{/if}
 {/snippet}
 
-{#if voucher?.posted}
+{#if voucher?.posted && !voucher.voided}
 	<StrikeDialog
 		bind:this={strikeDialog}
 		companyId={params.company}

@@ -1943,6 +1943,8 @@ export interface components {
         VoucherOrigin: {
             /** @description The number of the import. */
             import: number;
+            /** @description The program that wrote the file, with its version. */
+            program?: string;
             /** @description Series and number in the file, e.g. `A 12`; or `#IB` and the like for what was made from balances. */
             voucher?: string;
             /** @description The day that it was entered there. */
@@ -1966,6 +1968,8 @@ export interface components {
             series: components["schemas"]["SeriesCode"];
             /** @description Numbered and fixed; cannot be changed. */
             posted: boolean;
+            /** @description It was voided in the program that the books were moved here from. It is posted, and has a number, a date and a text but no lines; nothing can be done with it (409 `voucher.voided`). */
+            voided: boolean;
             /** @description The period of the series, once posted; e.g. `2026`. */
             period?: string;
             /** @description The number in the series, once posted. */
@@ -2239,8 +2243,8 @@ export interface components {
             last?: number;
             /** @description Numbers that the file does not have: `5–7, 12`. */
             gaps?: string;
-            /** @description Numbers of vouchers that have no rows in the file, which are kept as known gaps: `19, 143–152`. */
-            empty?: string;
+            /** @description Numbers of vouchers that have no rows in the file, which are kept as voided: `19, 143–152`. */
+            voided?: string;
             /** @description The numbers of the file cannot be kept. */
             renumbered: boolean;
         };
@@ -4024,7 +4028,7 @@ export interface operations {
                 voucher?: string;
                 /** @description Only vouchers with a line of this amount, debit or credit. */
                 amount?: components["schemas"]["Amount"];
-                /** @description Only vouchers that have a supporting document that is not struck out, or only those that have none. */
+                /** @description Only vouchers that have a supporting document that is not struck out, or only those that have none. Voided ones are in neither. */
                 documents?: boolean;
                 /** @description The most items wanted; the server may give fewer. */
                 limit?: components["parameters"]["limit"];

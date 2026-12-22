@@ -301,6 +301,7 @@ to_json (const gcse::Voucher& voucher)
                          {"text", voucher.text},
                          {"series", voucher.series},
                          {"posted", voucher.posted},
+                         {"voided", voucher.voided},
                          {"entered_at", rfc3339 (voucher.entered)},
                          {"sequence", voucher.sequence},
                          {"lines", std::move (lines)},
@@ -323,6 +324,7 @@ to_json (const gcse::Voucher& voucher)
     {
         json::object origin;
         origin["import"] = voucher.origin->import;
+        put (origin, "program", voucher.origin->program);
         put (origin, "voucher", voucher.origin->voucher);
         put (origin, "entered", voucher.origin->entered);
         put (origin, "signature", voucher.origin->signature);
@@ -465,7 +467,7 @@ to_json (const gcse::SieCheck& check)
             object["last"] = one.last;
         }
         put (object, "gaps", one.gaps);
-        put (object, "empty", one.empty);
+        put (object, "voided", one.voided);
         series.push_back (std::move (object));
     }
     json::array entries;

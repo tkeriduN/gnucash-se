@@ -227,6 +227,12 @@ const char* const vouchers = R"json({"items":[
   {"account":"d","account_number":"5010","account_name":"Lokalhyra","amount":"12000.00"},
   {"account":"c","account_number":"1930","account_name":"Företagskonto","amount":"-12000.00"}]}]})json";
 
+/* One that was voided in the program that the books were moved from. */
+const char* const voided_voucher = R"json({"items":[
+{"id":"v3","date":"2025-04-26","text":"Dubblett","series":"A","posted":true,"voided":true,"voucher":"A 143",
+ "number":143,"entered_at":"2026-03-05T08:00:00Z","sequence":9,"lines":[],
+ "origin":{"import":1,"program":"iOrdning 8.0.22","voucher":"A 143"}}]})json";
+
 /* A VAT report of a quarter that has been reported once. */
 const char* const vat_report = R"json({"period":{"key":"2026-Q3","start":"2026-07-01","end":"2026-09-30","ended":true,
  "state":"reported","to_pay":"12345","due":"2026-11-12",
@@ -726,6 +732,20 @@ TEST (Typst, sets_the_journal_in_the_order_of_entry)
                  "Account", "Debit", "Credit", "Entered 2026-03-02 10:11",
                  "Corrects A 3 · Corrected by another voucher: Fel konto (anna)",
                  "Not posted 2026-03-05", "12,000.00");
+}
+
+TEST (Typst, says_that_a_voucher_was_voided)
+{
+    NEEDS_TYPST (program);
+    Scratch scratch;
+    auto renderer {Renderer::make (settings_for (scratch, program))};
+    ASSERT_TRUE (renderer) << renderer.error ();
+    SET_AND_READ (text, *renderer, scratch,
+                  {"journal", framed ("sv", voided_voucher), 1797615600});
+    EXPECT_SAID (text, "A 143 2025-04-26 Dubblett", "Makulerad i iOrdning 8.0.22");
+    SET_AND_READ (english, *renderer, scratch,
+                  {"journal", framed ("en", voided_voucher), 1797615600});
+    EXPECT_SAID (english, "Voided in iOrdning 8.0.22");
 }
 
 TEST (Typst, sets_the_list_of_vouchers_by_date)

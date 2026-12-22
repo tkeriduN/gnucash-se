@@ -77,6 +77,16 @@
   (table.cell(colspan: 5, text(size: 7.5pt, fill: quiet, line)),)
 }
 
+// One that was voided before it came here has no lines: it says so instead.
+#let voided(voucher) = {
+  if not voucher.at("voided", default: false) {
+    return ()
+  }
+  let program = voucher.at("origin", default: (:)).at("program", default: "")
+  let line = if program == "" { t.voided } else { t.voided-in + " " + program }
+  (table.cell(colspan: 5, text(size: 7.5pt, fill: quiet, line)),)
+}
+
 #if vouchers.len() == 0 {
   text(fill: quiet, t.no-vouchers)
 } else {
@@ -101,6 +111,7 @@
             #t.entered #day(entered(voucher))
           ]),
           ..relations(voucher),
+          ..voided(voucher),
           ..voucher
             .lines
             .map(line => {

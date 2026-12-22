@@ -265,6 +265,42 @@ def charts(host, client, storage):
         "operating-result", "after-financial", "result"]
     assert result["rows"][-1]["label"] == ("Beräknat resultat" if swedish else "Calculated result")
     assert result["rows"][-1]["amounts"] == ["-12000.00", "-12000.00"]
+    voided(client)
+
+
+SIE_YEAR_BEFORE = """#FLAGGA 0
+#PROGRAM "Gamla programmet" 2
+#FORMAT PC8
+#SIETYP 4
+#RAR 0 20250101 20251231
+#VER A 1 20250425 Hyra
+{
+#TRANS 5010 {} 50
+#TRANS 1930 {} -50
+}
+#VER A 2 20250426 Dubblett 20250427 eva
+{
+}
+""".encode("cp437")
+
+
+def voided(client):
+    """A voucher that was voided in the program that the books come from."""
+    get, post = client.get, client.post
+    sends = {"Content-Type": "application/octet-stream"}
+    checked = post("/sie/check?kind=books", SIE_YEAR_BEFORE, headers=sends, expect=200).json
+    assert not checked["stopped"] and checked["series"][0]["voided"] == "2", checked
+    post(f"/sie/imports?name=bok.se&kind=books&confirmed=true&plan_etag={checked['etag']}", SIE_YEAR_BEFORE, headers=sends)
+    listed = get("/vouchers?to=2025-12-31").json["items"]
+    assert [(one["voucher"], one["voided"]) for one in listed] == [("A 1", False), ("A 2", True)], listed
+    one = listed[1]
+    assert (one["posted"], one["text"], one["lines"]) == (True, "Dubblett", []), one
+    assert one["origin"] == {"import": 1, "program": "Gamla programmet 2", "voucher": "A 2", "entered": "2025-04-27",
+                             "signature": "eva"}, one
+    assert get(f"/vouchers/{one['id']}").json == one
+    refused = client.call("DELETE", f"/vouchers/{one['id']}", headers={"If-Match": one["etag"]}, expect=409).json
+    assert refused["code"] == "voucher.voided", refused
+    assert client.call("POST", "/verify", expect=200).json == {"issues": []}
 
 
 def scenario(host, client):
@@ -772,7 +808,7 @@ def sie(client):
     against = told["reconciliation"]
     assert (against["closing"], against["differing"], against["opening"]) == ("differs", 1, "differs"), told
     assert against["differences"] == [{"account": "1930", "in_file": "40.00", "here": "50.00"}], told
-    assert told["has_vouchers"] and told["kind_reason"] == "chosen" and told["series"][0]["empty"] == "2", told
+    assert told["has_vouchers"] and told["kind_reason"] == "chosen" and told["series"][0]["voided"] == "2", told
     assert told["changed_rows"] == {"added": 0, "removed": 1}, told
     assert {"what": "budget", "count": 1} in told["not_read"], told
     assert {"what": "record", "record": "#ADRESS", "count": 1} in told["not_read"], told
@@ -799,7 +835,8 @@ def sie(client):
     post(wanted(again).replace("l%C3%B6n.si", ""), SIE_VOUCHERS, headers=sends, expect=422)
 
     voucher = next(one for one in get("/vouchers?limit=1000").json["items"] if "origin" in one)
-    assert voucher["origin"] == {"import": 1, "voucher": "L 7", "entered": "2026-04-26", "signature": "bo"}, voucher
+    assert voucher["origin"] == {"import": 1, "program": "Löneprogrammet 2.1", "voucher": "L 7",
+                                 "entered": "2026-04-26", "signature": "bo"}, voucher
     pay = next(line for line in voucher["lines"] if "objects" in line)
     assert pay["objects"] == [{"dimension": "6", "code": "P1", "name": "Projekt ett", "dimension_name": "Projekt"}]
     # They are written as they were read.

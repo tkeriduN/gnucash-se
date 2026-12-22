@@ -145,6 +145,7 @@ status_for (const gcse::Error& error)
         {"account.has-children", 409},
         {"series.exists", 409},
         {"voucher.posted", 409},
+        {"voucher.voided", 409},
         {"voucher.not-posted", 409},
         {"voucher.already-corrected", 409},
         {"voucher.date-locked", 409},
