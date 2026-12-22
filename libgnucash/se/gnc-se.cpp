@@ -3812,10 +3812,25 @@ verify_voided (QofBook* book, std::vector<GncSeIssue>& issues)
     for (const auto& event : gnc_se_book_get_history (book))
         if (event.type == VOIDED && event.text.size () >= SHA256_LENGTH)
             ++expected[event.text.substr (event.text.size () - SHA256_LENGTH)];
+    /* The slots of a period come one after another, and there can be many. */
+    std::optional<PeriodKey> period;
+    std::vector<Range> known;
+    auto is_gap = [&known] (int64_t number)
+    {
+        auto after {std::upper_bound (known.begin (), known.end (), number,
+                                      [] (int64_t value, const Range& gap)
+                                      { return value < gap.first; })};
+        return after != known.begin () && number <= std::prev (after)->second;
+    };
     each_voided_slot (book, [&] (const PeriodKey& key, const std::string& stored)
     {
         auto voided {read_voided (key, stored)};
-        auto known {read_gaps (book, key)};
+        if (period != key)
+        {
+            period = key;
+            known = read_gaps (book, key);
+            std::sort (known.begin (), known.end ());
+        }
         if (--expected[voided_sum (key, stored)] < 0)
             issues.push_back ({GncSeIssueType::IMPORT_CHANGED, key.first,
                                key.second,
@@ -3823,10 +3838,7 @@ verify_voided (QofBook* book, std::vector<GncSeIssue>& issues)
                                *guid_null ()});
         else
             for (const auto& one : voided)
-                if (std::none_of (known.begin (), known.end (),
-                                  [&] (const Range& gap)
-                                  { return gap.first <= one.number &&
-                                        one.number <= gap.second; }))
+                if (!is_gap (one.number))
                     issues.push_back ({GncSeIssueType::IMPORT_CHANGED, key.first,
                                        key.second, one.origin.import, 0,
                                        *guid_null ()});
@@ -3956,13 +3968,19 @@ GncSeImporter::post_voided (GncSeVoided voided, int place)
         return false;
     voided.period = key->second;
     voided.seq = m->first_seq + place;
-    while (voided_text (voided).size () > SLOT_MOST_BYTES)
+    for (auto size {voided_text (voided).size ()}; size > SLOT_MOST_BYTES;
+         size = voided_text (voided).size ())
     {
         if (voided.text.empty ())
             return false;
+        /* A byte is stored as three at the most, so this is never too much,
+         * and a text of any length is short enough after a few turns. */
+        auto cut {std::clamp<size_t> ((size - SLOT_MOST_BYTES) / 3, 1,
+                                      voided.text.size ())};
         auto start {voided.text.c_str ()};
-        voided.text.resize (static_cast<size_t> (
-            g_utf8_find_prev_char (start, start + voided.text.size ()) - start));
+        auto end {g_utf8_find_prev_char (
+            start, start + (voided.text.size () - cut) + 1)};
+        voided.text.resize (end ? static_cast<size_t> (end - start) : 0);
     }
     State::leave_out (*numbered, voided.number + 1);
     numbered->voided.push_back (std::move (voided));

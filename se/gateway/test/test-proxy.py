@@ -158,7 +158,7 @@ class WhoTheCallerIs(Served):
     def test_a_key_says_who_and_what_they_may_do_outside_the_companies(self):
         anna = self.call("GET", "/session").json
         self.assertEqual(anna, {"user": "anna", "display_name": "Anna Berg", "login": "token",
-                                "permissions": ["users.manage", "companies.create", "companies.remove", "audit.read", "mail.manage"]})
+                                "permissions": ["users.manage", "companies.create", "audit.read", "mail.manage"]})
         bob = self.call("GET", "/session", key="bob").json
         self.assertEqual((bob["user"], bob["display_name"], bob["permissions"]), ("bob", "bob", []))
         # Nothing happens to a caller with a key that "signs out".

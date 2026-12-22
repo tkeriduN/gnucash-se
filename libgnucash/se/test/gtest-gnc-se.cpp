@@ -2318,7 +2318,7 @@ TEST_F (SeImportTest, voided_vouchers_keep_their_date_and_text)
 TEST_F (SeImportTest, there_is_room_for_many_voided_vouchers)
 {
     std::string text;
-    while (text.size () < 6000)
+    while (text.size () < 600000)
         text += "å;";
     {
         GncSeImporter importer {m_book, 401};

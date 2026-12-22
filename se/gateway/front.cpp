@@ -153,10 +153,12 @@ server_permissions (const Caller& caller)
 {
     json::array permissions;
     if (administrator (caller))
-        for (const char* name :
+        for (const std::string_view name :
              {"users.manage", "companies.create", "companies.remove", "audit.read",
               "mail.manage"})
-            permissions.emplace_back (name);
+            /* A key does not take a company away. */
+            if (!caller.key || name != "companies.remove")
+                permissions.emplace_back (name);
     return permissions;
 }
 

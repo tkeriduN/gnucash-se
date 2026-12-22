@@ -54,7 +54,7 @@ was only a try is taken away from here.
 	async function remove(event: SubmitEvent) {
 		event.preventDefault();
 		if (removing) return;
-		if (typed.trim() !== name) {
+		if (typed !== name && typed.trim() !== name) {
 			failure = i18n.error('company.name-differs');
 			document.getElementById('remove-name')?.focus();
 			return;

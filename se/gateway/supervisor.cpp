@@ -266,7 +266,10 @@ struct Supervisor::Impl : std::enable_shared_from_this<Supervisor::Impl>
         host->timer.async_wait (
             [self = shared_from_this (), host] (error_code failure)
             {
-                if (failure || self->stopping)
+                /* The company may have been taken out while this was on its
+                 * way: the lock is given back then. */
+                if (failure || self->stopping || host->lock < 0 ||
+                    host->status.state != HostState::Waiting)
                     return;
                 if (::flock (host->lock, LOCK_EX | LOCK_NB) != 0)
                     return self->evict (host);

@@ -2825,7 +2825,8 @@ components:
           description: >
             What the caller may do that belongs to no company: `mail.manage`, `users.manage`,
             `companies.create`, `companies.remove`, `audit.read`. Nothing, on a book host that is
-            run on its own. For a client to show the right things; the server
+            run on its own. `companies.remove` is only for one who has signed in with a browser.
+            For a client to show the right things; the server
             decides for itself with every request.
           items: { type: string }
         csrf_token:

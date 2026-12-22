@@ -339,3 +339,10 @@ What an import does cannot be undone. A company that was only a try can therefor
 
 `util/se/example-sie` makes files like the one that was read through: `--empty-vouchers`, `--changed-rows`,
 `--sru-pairs`, `--full-chart` and `--years`.
+
+### 10.5 The security review
+
+Nothing that breaks a boundary was found. What was put right afterwards: the check of the books goes through the
+gaps of a period once, not once for each slot of voided vouchers; a very long text of a voided voucher is
+shortened in a few steps; the budget and the like are told of also when the file has more than fifty unknown
+kinds of records. What concerned the gateway is in [design 11](11-gateway.md), section 14.
