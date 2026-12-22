@@ -126,6 +126,8 @@ struct CompanyRecord
     int64_t last_load_ms = 0; ///< How long it took to get ready; 0 if not known.
     int64_t created_at = 0;
     std::string created_by;
+    int64_t removed_at = 0;   ///< When it was removed; 0 for one that is not.
+    std::string removed_by;
 };
 
 /** A user's role in a company. */
@@ -341,11 +343,21 @@ public:
 
     /** Enter a company whose books have been made. With @a key, a later
      *  try to make a company with the same key finds this one. With
-     *  @a administrator, that user becomes its administrator. */
+     *  @a administrator, that user becomes its administrator. A company
+     *  that was removed comes back, without the members it had. */
     Result<CompanyRecord> add_company (const CompanyRecord& company,
                                        const std::string& key,
                                        const std::string& administrator,
                                        const Actor& actor);
+    /** Take the company out of what anyone reaches: its members are no
+     *  longer that, its keys are revoked, its mail account is forgotten.
+     *  Its place in the register and the log stay. The company as it was
+     *  is returned, with when it was removed. */
+    Result<CompanyRecord> remove_company (const std::string& id, const Actor& actor);
+    /** Those that were removed, the first one first. */
+    std::vector<CompanyRecord> removed_companies () const;
+    /** The companies there are. One that was removed is not among them,
+     *  and is not found by its id or key. */
     std::vector<CompanyRecord> companies () const;
     std::optional<CompanyRecord> company (const std::string& id) const;
     std::optional<CompanyRecord> company_by_key (const std::string& key) const;

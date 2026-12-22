@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 /** @file companies.hpp
- *  @brief Making a company and taking one in that exists: where its
- *  books are put, the program that makes them, and the entry in the
- *  register. Design: docs/design/11-gateway.md, sections 2.3 and 6.5.
+ *  @brief Making a company, taking one in that exists and removing one:
+ *  where its books are put, the program that makes them, and the entry in
+ *  the register. Design: docs/design/11-gateway.md, sections 2.3 and 6.5.
  *
  *  The gateway never opens a company's books. It runs gcse-server to make
  *  them, and is told what was made.
@@ -19,7 +19,9 @@
 #include "config.hpp"
 #include "store.hpp"
 
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace gcse::gateway
 {
@@ -86,6 +88,27 @@ Result<CompanyRecord> create_company (const Config& config, Store& store,
 Result<AdoptedCompany> adopt_company (const Config& config, Store& store,
                                       const ExistingCompany& existing,
                                       const Actor& actor);
+
+/** Remove a company: nobody reaches it any more, and what there is of it on
+ *  the disk is moved to the trash, DATA/trash/ID-TIME. Nothing is deleted.
+ *  @a name is the company's own, typed by whoever removes it. Its book
+ *  host must not be running: the company's lock is taken first, and if
+ *  something else has it, nothing is done ("company.lock-held").
+ *
+ *  The company is out of the register before its books are moved. Should
+ *  that fail, it is still removed; the move is made by finish_removals().
+ *  Then @a problem, if it is given, says why. */
+Result<CompanyRecord> remove_company (const Config& config, Store& store,
+                                      const std::string& id, const std::string& name,
+                                      const Actor& actor,
+                                      std::optional<Failure>* problem = nullptr);
+
+/** Put what is left of removed companies in the trash: of those that could
+ *  not be moved when they were removed. What fails is returned. */
+std::vector<Failure> finish_removals (const Config& config, const Store& store);
+
+/** Where the books of a removed company are. */
+std::string trash_directory (const Config& config, const CompanyRecord& company);
 
 /** What comes with gcse-server as data, as it tells it ("catalog
  *  --json"): the charts of accounts and the report layouts, and whether

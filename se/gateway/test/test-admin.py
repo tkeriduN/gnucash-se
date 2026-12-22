@@ -294,7 +294,7 @@ class Users(unittest.TestCase):
         self.assertEqual(with_key("GET", "/users", "narrow").status, 403)
         self.assertEqual(with_key("GET", "/session", "narrow").json["permissions"], [])
         self.assertEqual(with_key("GET", "/session", "anna").json["permissions"],
-                         ["users.manage", "companies.create", "audit.read", "mail.manage"])
+                         ["users.manage", "companies.create", "companies.remove", "audit.read", "mail.manage"])
         self.assertEqual(with_key("GET", "/users", "anna").status, 200)
         self.assertIsNone(GATEWAY.json("user", "list")["items"][-1].get("mallory"))
         self.assertNotIn("mallory", [user["username"] for user in GATEWAY.json("user", "list")["items"]])
@@ -552,6 +552,103 @@ class NewCompanies(unittest.TestCase):
         self.assertEqual(with_key("POST", "/companies", "narrow", {"name": "Delta AB"}).status, 403)
         self.assertEqual(sorted(os.listdir(os.path.join(GATEWAY.data, "companies"))), before)
         self.assertNotIn("Delta AB", [one["name"] for one in GATEWAY.json("company", "list")["items"]])
+
+
+class RemovedCompanies(unittest.TestCase):
+    def test_a_company_is_removed_by_name_and_its_books_are_in_the_trash(self):
+        anna = signed_in("anna")
+        made = anna.call("POST", "/companies", {"name": "Provet AB", "language": LANGUAGE},
+                         headers={"Idempotency-Key": "provet-ab-nr-1"})
+        self.assertEqual(made.status, 201, made)
+        company = made.json
+        path = f"/companies/{company['id']}"
+        GATEWAY.wait_state(company["id"], "ready", timeout=120)
+        self.assertEqual(anna.call("PUT", f"{path}/members/bob", {"role": "administrator"}).status, 200)
+        bob = signed_in("bob")
+        bound = bob.call("POST", "/account/api-keys", {"name": "Provet", "company": company["id"]}).json
+        SECRETS.add(bound["token"])
+        directory = next(one["directory"] for one in GATEWAY.json("company", "list")["items"]
+                         if one["id"] == company["id"])
+        books = os.path.join(GATEWAY.data, "companies", directory)
+        self.assertTrue(os.path.exists(os.path.join(books, "book.gnucash")))
+
+        # By an administrator of the organisation, not the company's; at a
+        # browser, not with a key; from the server's own page.
+        name = {"name": "Provet AB"}
+        for refused in (bob.call("POST", f"{path}/removal", name), with_key("POST", f"{path}/removal", "anna", name),
+                        with_key("POST", f"{path}/removal", "narrow", name),
+                        anna.call("POST", f"{path}/removal", name, csrf=False),
+                        anna.call("POST", f"{path}/removal", name, origin="https://annan.example")):
+            self.assertEqual(refused.status, 403, refused)
+        self.assertEqual(browser().call("POST", f"{path}/removal", name).status, 401)
+        # The name is typed as it is.
+        for wrong in ("provet ab", "Provet", "Alfa AB", " Provet AB"):
+            refused = anna.call("POST", f"{path}/removal", {"name": wrong})
+            self.assertEqual((refused.status, refused.code, refused.json.get("field")),
+                             (409, "company.name-differs", "name"), wrong)
+        for body in ({}, {"name": ""}, {"name": 7}, {**name, "delete": True}, []):
+            self.assertEqual(anna.call("POST", f"{path}/removal", body).status, 400, body)
+        self.assertEqual(anna.call("GET", f"{path}/removal").status, 405)
+        self.assertEqual(anna.call("DELETE", path).status, 405)
+        refused = anna.call("POST", f"/companies/{'0' * 32}/removal", name)
+        self.assertEqual((refused.status, refused.code), (404, "company.not-found"))
+        # The command does not take books that the gateway has open.
+        code, _, error = GATEWAY.run("company", "remove", company["id"], "--confirm", "Provet AB")
+        self.assertEqual(code, 1)
+        self.assertIn("company.lock-held", error)
+        # Nothing of this stopped its book host.
+        self.assertEqual(GATEWAY.states(company["id"])[-1], "ready")
+        self.assertEqual(anna.call("GET", path).status, 200)
+
+        stream = bob.events(company)
+        self.addCleanup(stream.close)
+        self.assertIn("id", stream.next())
+        removed = anna.call("POST", f"{path}/removal", name)
+        self.assertEqual((removed.status, removed.body), (204, b""), removed)
+        self.assertTrue(ended(stream, within=5))
+        self.assertEqual(GATEWAY.states(company["id"])[-2:], ["stopping", "stopped"])
+        # It is no longer there, for anyone.
+        for who in (anna, bob):
+            self.assertEqual((who.call("GET", path).status, who.call("GET", path).code), (404, "company.not-found"))
+            self.assertNotIn(company["id"], [one["id"] for one in who.call("GET", "/companies").json["items"]])
+        self.assertNotIn(company["id"], [one["id"] for one in anna.call("GET", "/companies?all=true").json["items"]])
+        self.assertEqual(anna.call("GET", f"{path}/members").status, 404)
+        self.assertEqual(anna.call("PUT", f"{path}/members/bob", {"role": "reader"}).status, 404)
+        self.assertEqual(anna.call("POST", f"{path}/removal", name).status, 404)
+        self.assertEqual(with_key("GET", "/session", bound["token"]).status, 401)
+        # The other companies are as they were.
+        self.assertEqual(bob.call("GET", f"/companies/{A['id']}").status, 200)
+
+        # Its books are whole, in the trash, for the server's owner alone.
+        self.assertFalse(os.path.exists(books))
+        trash = os.path.join(GATEWAY.data, "trash")
+        kept = [one for one in os.listdir(trash) if one.startswith(company["id"])]
+        self.assertEqual(len(kept), 1)
+        self.assertRegex(kept[0], r"^[0-9a-f]{32}-20\d{6}T\d{6}Z$")
+        self.assertEqual(os.stat(trash).st_mode & 0o777, 0o700)
+        kept = os.path.join(trash, kept[0])
+        with open(os.path.join(kept, "company.json")) as file:
+            label = json.load(file)
+        self.assertEqual((label["id"], label["name"], label["file"], label["removed_by"]),
+                         (company["id"], "Provet AB", "book.gnucash", "anna"))
+        rows = audit_rows(GATEWAY, "company.removed")
+        self.assertEqual([(row[1], row[2], row[4]) for row in rows], [("anna", company["id"], "browser")])
+        self.assertEqual(json.loads(rows[0][3])["members"], {"anna": "administrator", "bob": "administrator"})
+
+        # Whoever runs the server takes them in again.
+        back = GATEWAY.json("company", "adopt", "--file", os.path.join(kept, "book.gnucash"),
+                            "--documents", os.path.join(kept, "documents"),
+                            "--administrator", "anna", "--language", LANGUAGE) \
+            if os.path.isdir(os.path.join(kept, "documents")) else \
+            GATEWAY.json("company", "adopt", "--file", os.path.join(kept, "book.gnucash"),
+                         "--administrator", "anna", "--language", LANGUAGE)
+        self.assertEqual((back["id"], back["name"]), (company["id"], "Provet AB"))
+        # The gateway does not run it yet, so the command can take it away.
+        code, _, error = GATEWAY.run("company", "remove", company["id"], "--confirm", "Provet")
+        self.assertEqual(code, 1)
+        self.assertIn("company.name-differs", error)
+        gone = GATEWAY.json("company", "remove", company["id"], "--confirm", "Provet AB")
+        self.assertTrue(os.path.isfile(os.path.join(gone["trash"], "book.gnucash")))
 
 
 class TheLog(unittest.TestCase):

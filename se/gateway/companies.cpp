@@ -6,20 +6,26 @@
 #include "process.hpp"
 #include "secrets.hpp"
 
+#include <http-message.hpp>
+
 #include <boost/json.hpp>
 
 #include <libpq-fe.h>
 
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <thread>
 
 namespace json = boost::json;
 
@@ -118,6 +124,21 @@ public:
         return ok;
     }
 
+    /* Whether there is a database of this name; nothing if the server did
+     * not say. */
+    std::optional<bool> has_database (const std::string& name)
+    {
+        const char* values[] {name.c_str ()};
+        auto result {PQexecParams (m_connection,
+                                   "SELECT 1 FROM pg_database WHERE datname = $1", 1,
+                                   nullptr, values, nullptr, nullptr, 0)};
+        std::optional<bool> there;
+        if (result && PQresultStatus (result) == PGRES_TUPLES_OK)
+            there = PQntuples (result) > 0;
+        PQclear (result);
+        return there;
+    }
+
     /* The name as an identifier of SQL, quoted by the server's own rules. */
     std::string identifier (const std::string& name) const
     {
@@ -168,6 +189,142 @@ drop_database (const Config& config, const std::string& name)
     if (server.connected ())
         server.execute ("DROP DATABASE IF EXISTS " + server.identifier (name));
 }
+
+/* When a company was removed, in the name of what is left of it. */
+std::string
+stamp (int64_t seconds)
+{
+    auto when {static_cast<std::time_t> (seconds)};
+    std::tm parts {};
+    ::gmtime_r (&when, &parts);
+    char text[32];
+    std::strftime (text, sizeof text, "%Y%m%dT%H%M%SZ", &parts);
+    return text;
+}
+
+/* The name of the database of a company that was removed: 59 characters,
+ * of the 63 that there is room for. */
+std::string
+trash_database (const CompanyRecord& company)
+{
+    auto when {stamp (company.removed_at)};
+    std::transform (when.begin (), when.end (), when.begin (), [] (char c)
+                    { return c >= 'A' && c <= 'Z' ? static_cast<char> (c - 'A' + 'a') : c; });
+    return "gcse_trash_" + company.id + "_" + when;
+}
+
+/* Give the database its name in the trash. One that has no database of
+ * the old name any more was given it before. */
+Result<void>
+rename_database (const Config& config, const CompanyRecord& company)
+{
+    if (!config.postgres)
+        return std::unexpected (Failure {
+            "storage.unreachable", "The settings name no database server ([postgres]).",
+            ""});
+    Maintenance server {*config.postgres};
+    if (!server.connected ())
+        return std::unexpected (Failure {
+            "storage.unreachable",
+            "The database server cannot be reached: " + server.why (), ""});
+    /* The book host has just let go of it, and the server may need a
+     * moment to notice. */
+    constexpr int tries = 10;
+    for (int one = 1;; ++one)
+    {
+        auto there {server.has_database (company.storage_name)};
+        if (there && !*there)
+            return {};
+        if (there && server.execute ("ALTER DATABASE " +
+                                     server.identifier (company.storage_name) +
+                                     " RENAME TO " +
+                                     server.identifier (trash_database (company))))
+            return {};
+        if (one == tries)
+            return std::unexpected (Failure {
+                "storage.failed",
+                "The database could not be put in the trash: " + server.why (), ""});
+        std::this_thread::sleep_for (std::chrono::milliseconds {300});
+    }
+}
+
+/* What the company was, beside its books, for whoever looks in the trash. */
+void
+write_label (const CompanyRecord& company, const std::string& directory)
+{
+    json::object label {{"id", company.id},
+                        {"name", company.name},
+                        {"organisation_number", company.organisation_number},
+                        {"language", company.language},
+                        {"timezone", company.timezone},
+                        {"removed_at", gcse::http::rfc3339 (company.removed_at)},
+                        {"removed_by", company.removed_by}};
+    if (company.storage_kind == "postgres")
+        label["database"] = trash_database (company);
+    else
+        label["file"] = company.storage_name;
+    auto descriptor {::open ((directory + "/company.json").c_str (),
+                             O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600)};
+    if (descriptor < 0)
+        return;
+    auto text {json::serialize (label) + "\n"};
+    [[maybe_unused]] auto written {::write (descriptor, text.data (), text.size ())};
+    ::close (descriptor);
+}
+
+/* Move what there is of a removed company to the trash. Its directory
+ * goes last: as long as that is where it was, this is not finished. */
+Result<void>
+put_in_trash (const Config& config, const CompanyRecord& company)
+{
+    auto directory {company_directory (config, company.slug)};
+    struct stat there {};
+    if (::lstat (directory.c_str (), &there) != 0 && errno == ENOENT)
+        return {};
+    if (company.storage_kind == "postgres")
+        if (auto renamed {rename_database (config, company)}; !renamed)
+            return renamed;
+    auto trash {config.data_dir + "/trash"};
+    if (::mkdir (trash.c_str (), 0700) != 0 && errno != EEXIST)
+        return std::unexpected (Failure {
+            "data-dir.failed", trash + " cannot be made: " + std::strerror (errno), ""});
+    write_label (company, directory);
+    auto target {trash_directory (config, company)};
+    if (::rename (directory.c_str (), target.c_str ()) != 0)
+        return std::unexpected (Failure {
+            "data-dir.failed",
+            directory + " cannot be moved to the trash: " + std::strerror (errno), ""});
+    return {};
+}
+
+/* The company's lock, held for as long as this lives: the one that the
+ * gateway and the company's book host hold while either has its books. */
+class CompanyLock
+{
+public:
+    explicit CompanyLock (const std::string& directory)
+        : m_descriptor {::open ((directory + "/lock").c_str (),
+                                O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600)},
+          m_missing {m_descriptor < 0 && errno == ENOENT}
+    {
+        m_held = m_descriptor >= 0 && ::flock (m_descriptor, LOCK_EX | LOCK_NB) == 0;
+    }
+    ~CompanyLock ()
+    {
+        if (m_descriptor >= 0)
+            ::close (m_descriptor);
+    }
+    CompanyLock (const CompanyLock&) = delete;
+    CompanyLock& operator= (const CompanyLock&) = delete;
+
+    /* A company without a directory has no books that anyone can hold. */
+    bool ours () const { return m_held || m_missing; }
+
+private:
+    int m_descriptor;
+    bool m_missing;
+    bool m_held = false;
+};
 
 Result<void>
 private_directory (const std::string& path)
@@ -551,6 +708,65 @@ adopt_company (const Config& config, Store& store, const ExistingCompany& existi
         adopted.changed = number ("changed");
     }
     return adopted;
+}
+
+std::string
+trash_directory (const Config& config, const CompanyRecord& company)
+{
+    return config.data_dir + "/trash/" + company.id + "-" + stamp (company.removed_at);
+}
+
+Result<CompanyRecord>
+remove_company (const Config& config, Store& store, const std::string& id,
+                const std::string& name, const Actor& actor,
+                std::optional<Failure>* problem)
+{
+    auto company {store.company (id)};
+    if (!company)
+        return std::unexpected (
+            Failure {"company.not-found", "There is no such company.", ""});
+    if (name != company->name)
+        return std::unexpected (Failure {
+            "company.name-differs", "The name is not that of the company.", "name"});
+    CompanyLock lock {company_directory (config, company->slug)};
+    if (!lock.ours ())
+        return std::unexpected (Failure {
+            "company.lock-held",
+            "The company's books are open: a gateway or a book host has them.", ""});
+    /* One that was taken back from the trash and is removed again in the
+     * same second would get the name of what is there already. */
+    for (auto next {*company};; std::this_thread::sleep_for (std::chrono::milliseconds {100}))
+    {
+        next.removed_at = std::time (nullptr);
+        struct stat there {};
+        if (::lstat (trash_directory (config, next).c_str (), &there) != 0)
+            break;
+    }
+    auto removed {store.remove_company (id, actor)};
+    if (!removed)
+        return removed;
+    if (auto moved {put_in_trash (config, *removed)}; !moved && problem)
+        *problem = moved.error ();
+    return removed;
+}
+
+std::vector<Failure>
+finish_removals (const Config& config, const Store& store)
+{
+    std::vector<Failure> failed;
+    for (const auto& company : store.removed_companies ())
+    {
+        CompanyLock lock {company_directory (config, company.slug)};
+        if (!lock.ours ())
+            continue;
+        if (auto moved {put_in_trash (config, company)}; !moved)
+        {
+            auto failure {moved.error ()};
+            failure.detail = company.id + ": " + failure.detail;
+            failed.push_back (std::move (failure));
+        }
+    }
+    return failed;
 }
 
 Result<std::string>

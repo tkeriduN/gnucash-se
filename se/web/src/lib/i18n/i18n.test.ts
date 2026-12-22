@@ -104,6 +104,7 @@ function serverCodes(): string[] {
 		'password.chosen',
 		'link.created',
 		'company.created',
+		'company.removed',
 		'member.set',
 		'member.removed',
 		'key.created',

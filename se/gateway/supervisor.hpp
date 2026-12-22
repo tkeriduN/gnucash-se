@@ -122,6 +122,13 @@ public:
     /** Try again with a company that failed or was locked. */
     void retry (const std::string& id);
 
+    /** Stop the company's book host and run none for it from now on. The
+     *  company's lock is released, and @a done is called with what it was
+     *  run with, so that it can be added again; with nothing for a company
+     *  that was not here. */
+    void remove (const std::string& id,
+                 std::function<void (std::optional<HostSpec>)> done);
+
     /** Stop every book host, in good order where that can be had within
      *  the time to stop. @a done is called when none is left. */
     void stop (std::function<void ()> done);

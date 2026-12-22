@@ -415,6 +415,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/companies/{company}/removal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take a company away
+         * @description For an administrator of the organisation who has signed in; an API key does not do it. The company's name is sent along, as it is in the list of companies, to confirm which one is meant. Its book host is stopped, nobody has a role in it any more, API keys that were for it alone are revoked, and its mail account is forgotten. Nothing is deleted: the books and the supporting documents are moved to the server's trash, where whoever runs the server finds them. If another program has the books open, nothing is done (`company.lock-held`).
+         */
+        post: operations["removeCompany"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/companies/{company}/members": {
         parameters: {
             query?: never;
@@ -1666,6 +1688,10 @@ export interface components {
             /** @enum {unknown} */
             role: "administrator" | "accountant" | "clerk" | "reader";
         };
+        CompanyRemoval: {
+            /** @description The name of the company that is removed, exactly. */
+            name: string;
+        };
         NewCompany: {
             name: string;
             organisation_number?: string;
@@ -1718,7 +1744,7 @@ export interface components {
              * @enum {unknown}
              */
             login: "gateway" | "token" | "browser";
-            /** @description What the caller may do that belongs to no company: `mail.manage`, `users.manage`, `companies.create`, `audit.read`. Nothing, on a book host that is run on its own. For a client to show the right things; the server decides for itself with every request. */
+            /** @description What the caller may do that belongs to no company: `mail.manage`, `users.manage`, `companies.create`, `companies.remove`, `audit.read`. Nothing, on a book host that is run on its own. For a client to show the right things; the server decides for itself with every request. */
             permissions: string[];
             /** @description Only with a browser session: the value to send in `X-GCSE-CSRF` with every request that changes something. */
             csrf_token?: string;
@@ -3448,6 +3474,34 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CompanyAccess"];
                 };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    removeCompany: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompanyRemoval"];
+            };
+        };
+        responses: {
+            /** @description The company is removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Problem"];
         };

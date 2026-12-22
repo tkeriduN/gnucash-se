@@ -201,6 +201,12 @@ command_serve (int argc, char** argv)
     listener.start ([&front] (std::shared_ptr<gcse::http::Exchange> exchange)
                     { front.handle (std::move (exchange)); });
 
+    /* What could not be put in the trash when a company was removed. */
+    for (const auto& failure : finish_removals (*config, store))
+        log_event ({{"event", "error"},
+                    {"code", failure.code},
+                    {"detail", failure.detail}});
+
     size_t started = 0;
     for (const auto& company : store.companies ())
     {

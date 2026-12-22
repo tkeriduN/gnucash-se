@@ -1285,6 +1285,7 @@ export const en: Messages = {
 			'member.set': 'Gave a role in a company',
 			'member.removed': 'Took a role in a company away',
 			'company.created': 'Made a company',
+			'company.removed': 'Removed a company',
 			'mail.account-set': 'Set a mail account',
 			'mail.account-removed': 'Took a mail account away'
 		}
@@ -1544,6 +1545,8 @@ export const en: Messages = {
 			'The server was interrupted in the middle of the change. Whether it was made cannot be said: load the page again before you try again.',
 		'company.not-found': 'The company is not here.',
 		'company.name-missing': 'The company needs a name.',
+		'company.name-differs': "The name is not the company's.",
+		'company.lock-held': "Another program has the company's books open.",
 		'company.currency-missing': 'The company needs a currency.',
 		'company.deferral-unknown': 'There is no such deferral rule.',
 		'company.vat-period-unknown':

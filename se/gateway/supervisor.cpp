@@ -95,6 +95,8 @@ struct Host
     std::deque<Clock::time_point> reloads;
     std::string fatal;         ///< Why this run is the last, if it is.
     int evictions = 0;         ///< Tries to get the lock from a host left behind.
+    /** Told when the host has stopped, if the company is being removed. */
+    std::vector<std::function<void (std::optional<HostSpec>)>> removed;
 };
 
 /* The process at the other end of a Unix socket, if it is this user's:
@@ -533,6 +535,7 @@ struct Supervisor::Impl : std::enable_shared_from_this<Supervisor::Impl>
             change (*host, HostState::Stopped);
             loaded_or_gone (*host);
             unlock (*host);
+            taken_out (host);
             return all_stopped ();
         }
 
@@ -622,6 +625,52 @@ struct Supervisor::Impl : std::enable_shared_from_this<Supervisor::Impl>
         }
     }
 
+    /* The host of a company that is being removed has stopped. */
+    void taken_out (const std::shared_ptr<Host>& host)
+    {
+        if (host->removed.empty ())
+            return;
+        hosts.erase (host->spec.id);
+        auto told {std::move (host->removed)};
+        for (const auto& done : told)
+            done (host->spec);
+    }
+
+    /* Ask the host to stop; one that does not is stopped. That was then
+     * not in good order, and is remembered as such. */
+    void ask_to_stop (const std::shared_ptr<Host>& host)
+    {
+        change (*host, HostState::Stopping);
+        signal_child (host->child.pidfd, SIGTERM);
+        host->timer.expires_after (settings.stop_timeout);
+        host->timer.async_wait (
+            [host] (error_code failure)
+            {
+                if (!failure && host->child.pid > 0)
+                    signal_child (host->child.pidfd, SIGKILL);
+            });
+    }
+
+    void remove (const std::string& id,
+                 std::function<void (std::optional<HostSpec>)> done)
+    {
+        auto found {hosts.find (id)};
+        if (found == hosts.end ())
+            return done (std::nullopt);
+        auto host {found->second};
+        host->removed.push_back (std::move (done));
+        if (host->status.state == HostState::Stopping)
+            return;
+        host->timer.cancel ();
+        host->steady.cancel ();
+        if (host->child.pid > 0)
+            return ask_to_stop (host);
+        change (*host, HostState::Stopped);
+        loaded_or_gone (*host);
+        unlock (*host);
+        taken_out (host);
+    }
+
     void all_stopped ()
     {
         if (!stopping)
@@ -653,17 +702,7 @@ struct Supervisor::Impl : std::enable_shared_from_this<Supervisor::Impl>
                 unlock (*host);
                 continue;
             }
-            change (*host, HostState::Stopping);
-            signal_child (host->child.pidfd, SIGTERM);
-            /* One that does not stop when asked is stopped; that was
-             * then not in good order, and is remembered as such. */
-            host->timer.expires_after (settings.stop_timeout);
-            host->timer.async_wait (
-                [host] (error_code failure)
-                {
-                    if (!failure && host->child.pid > 0)
-                        signal_child (host->child.pidfd, SIGKILL);
-                });
+            ask_to_stop (host);
         }
         all_stopped ();
     }
@@ -727,6 +766,13 @@ Supervisor::retry (const std::string& id)
     host->failures = host->never_ready = host->evictions = 0;
     host->reloads.clear ();
     m_impl->enqueue (host);
+}
+
+void
+Supervisor::remove (const std::string& id,
+                    std::function<void (std::optional<HostSpec>)> done)
+{
+    m_impl->remove (id, std::move (done));
 }
 
 void
