@@ -620,14 +620,103 @@ export const en: Messages = {
 		title: 'SIE import',
 		intro:
 			'Read in books from another program, or vouchers from a payroll program for example. SIE types 1–4 of format 4C can be read. The file is checked first, and nothing changes until you choose to import it.',
-		choose: 'Choose a SIE file',
-		chooseOther: 'Choose another file',
-		dropHelp: 'Or drop the file anywhere on the page. A SIE file usually ends with .se or .si.',
-		dropNow: 'Drop the file here',
+		choose: 'Choose SIE files',
+		chooseOther: 'Choose other files',
+		dropHelp:
+			'Or drop the files anywhere on the page. A SIE file usually ends with .se or .si. If there are several fiscal years, choose all of the files at once.',
+		dropNow: 'Drop the files here',
 		tooLarge: (size: string) => `The file is too large. At most ${size}.`,
-		oneAtATime: 'Choose one file at a time.',
 		checking: 'Checking the file …',
 		reviewTitle: (name: string) => `Check of ${name}`,
+		into: (company: string, hasVouchers: boolean) =>
+			hasVouchers
+				? `The import goes into ${company}, which has vouchers already.`
+				: `The import goes into ${company}, which has no vouchers yet.`,
+		useNumber: (number: string) => `Use the organisation number ${number}`,
+		numberMissing:
+			'The company here has no organisation number. You can take the one in the file, and the next file is then checked against it.',
+		numberSet: 'The organisation number is saved.',
+		moreYears: (start: string, end: string) =>
+			`The file is for the fiscal year ${start} – ${end}. Later years are read in with more files. Each file is checked against the year before.`,
+		queue: {
+			title: 'Files to import',
+			help: 'The files are checked and imported one at a time, the oldest year first. Your choices follow along to the next file.',
+			file: 'File',
+			year: 'Fiscal year',
+			state: 'State',
+			noYear: 'Not said',
+			states: { waiting: 'Waiting', current: 'Being checked', done: 'Imported' },
+			doneAs: (number: number) => `Imported as import ${number}`,
+			reasons: {
+				'other-company': 'Left out: the file has another organisation number.',
+				'same-year': 'Left out: there is another file for the same fiscal year.',
+				'year-missing': 'Left out: the fiscal year before is not among the files.',
+				'too-large': 'Left out: the file is too large.',
+				unreadable: 'Left out: the file cannot be read.'
+			},
+			none: 'None of the files can be imported. The list says why.',
+			next: (name: string) => `Imported. Now ${name} is checked.`,
+			allDone: (count: number) => `${count} files are imported`
+		},
+		verdict: {
+			title: 'Balances',
+			agrees: 'The balances agree with the file',
+			agreesBody: (count: number) =>
+				count === 1
+					? 'The one account with a balance in the file gets the same balance here.'
+					: `All ${count} accounts with a balance in the file get the same balance here: both closing balances and the result of the year.`,
+			differs: (count: number) =>
+				count === 1 ? '1 account differs from the file' : `${count} accounts differ from the file`,
+			differsBody: (compared: number) =>
+				`Of ${compared} accounts that were compared. The vouchers of the file come to other balances than the file says, and the books here get what the vouchers come to. Look at the accounts in the old program before you import.`,
+			fromBalances: 'The balances are taken from the file',
+			fromBalancesBody:
+				'The file has no vouchers for the year, so the balances are read in as the file has them.',
+			notInFile: 'The balances cannot be checked',
+			notInFileBody:
+				'The file has no closing balances. Compare the trial balance with the old program after the import.',
+			differences: 'Accounts that differ',
+			difference: 'Difference',
+			moreDifferences: (count: number) => `${count} more accounts are not shown.`,
+			opening: {
+				agrees: 'The opening balances agree with what stands here.',
+				differs: (count: number) =>
+					count === 1
+						? 'The opening balances differ from what stands here on 1 account.'
+						: `The opening balances differ from what stands here on ${count} accounts.`,
+				fromFile:
+					'The opening balances are taken from the file. There is nothing here to compare them with.',
+				notInFile: 'The file has no opening balances.'
+			}
+		},
+		left: {
+			title: 'What does not come along',
+			all: 'Everything in the file is read in.',
+			allElse: 'Everything else in the file is read in.',
+			changed: (added: number, removed: number, program: string) =>
+				`${added === 1 ? '1 row was added' : `${added} rows were added`} and ${removed === 1 ? '1 was removed' : `${removed} were removed`} in vouchers in ${program || 'the other program'} after they were entered. The books here get the vouchers as they became. The changes are still in the file, which is kept as a supporting document.`,
+			what: {
+				budget: (count: number) => `A budget (${count} amounts).`,
+				'object-balances': (count: number) =>
+					`Balances of objects, such as cost centres (${count} amounts).`,
+				'object-periods': (count: number) => `Balances per period of objects (${count} amounts).`,
+				quantities: (count: number) => `Quantities on the rows of vouchers (${count} rows).`
+			},
+			record: (record: string, count: number) =>
+				count === 1
+					? `The record ${record}, which is not in SIE types 1–4.`
+					: `The record ${record}, which is not in SIE types 1–4 (${count} times).`
+		},
+		effects: {
+			balances: 'affects balances',
+			numbering: 'is about the numbering',
+			none: 'does not affect the books'
+		},
+		findingCount: (count: number) => `(${count})`,
+		getFindings: 'Download the remarks (CSV)',
+		findingsFile: 'remarks',
+		findingsHead: ['Weight', 'Effect', 'Remark', 'About', 'Line in the file', 'Code'],
+		weights: { stops: 'Stops the import', confirm: 'To be confirmed', remark: 'Good to know' },
 		file: {
 			title: 'The file',
 			program: 'Written by',
@@ -643,8 +732,27 @@ export const en: Messages = {
 			balanceVouchers: 'Vouchers for balances',
 			balanceVouchersHelp:
 				'Opening balances, and years that the file only has balances for, become vouchers in a series of their own.',
+			balanceEntries: 'Vouchers for balances',
+			balanceEntry: (rows: number, amount: string) =>
+				rows === 1 ? `1 row, ${amount}` : `${rows} rows, ${amount}`,
+			origins: {
+				opening: 'Opening balances',
+				year: 'Balances of the year',
+				month: 'Balances of the month',
+				result: 'The result of the year moved'
+			},
 			accounts: 'Accounts in the file',
 			newAccounts: 'New accounts here',
+			hiddenAccounts: (count: number) =>
+				count === 1
+					? 'of which 1 is not used in the file and is made hidden'
+					: `of which ${count} are not used in the file and are made hidden`,
+			shownAccounts: (count: number) =>
+				count === 1
+					? '1 hidden account is used in the file and is shown again.'
+					: `${count} hidden accounts are used in the file and are shown again.`,
+			hiddenHelp:
+				'A hidden account is not offered when you choose an account. You show it again in the chart of accounts.',
 			otherNames: (count: number) =>
 				count === 1
 					? '1 account has another name here and keeps it'
@@ -656,6 +764,10 @@ export const en: Messages = {
 		choices: {
 			title: 'Choices',
 			kind: 'What is the file?',
+			reasons: {
+				balances: 'Chosen because the file has balances, as only the books of a company have.',
+				'no-balances': 'Chosen because the file has no balances, only vouchers.'
+			},
 			books: 'The books of the company',
 			booksHelp:
 				'For a move from another program. The vouchers are posted with the numbers they had.',
@@ -663,6 +775,7 @@ export const en: Messages = {
 			vouchersHelp:
 				'From a payroll program for example. The vouchers are preliminary and get numbers when they are posted.',
 			encoding: 'Character set',
+			encodingKnown: (encoding: string) => `Character set: ${encoding}. This is certain.`,
 			encodings: {
 				cp437: 'PC8 (CP437), as in SIE',
 				'utf-8': 'UTF-8',
@@ -684,9 +797,9 @@ export const en: Messages = {
 				`Account for the ${amount} that the opening balances lack`,
 			differenceHelp:
 				'Opening balances should come to zero. What they lack is usually the result of the year before, which has not been moved. It belongs to equity, account 2099 in a limited company.',
-			lockDate: 'Posted through',
+			lockDate: 'Lock the books through',
 			lockDateHelp:
-				'After the import nothing can be added on that day or earlier. Choose an earlier day if the year is not closed and you will go on with it here.',
+				'Nothing can be added or changed through that day. The lock cannot be lifted, since the Swedish Accounting Act requires that posted vouchers cannot be changed. Choose an earlier day if the year is not closed and you will go on with it here.',
 			redate: (count: number, day: string) =>
 				count === 1
 					? `Date 1 voucher in a posted period ${day}`
@@ -701,12 +814,15 @@ export const en: Messages = {
 		remarksTitle: 'Good to know',
 		onLine: (line: number) => `line ${line}`,
 		more: (count: number) =>
-			count === 1 ? '1 more remark is not shown.' : `${count} more remarks are not shown.`,
+			count === 1 ? '1 more is not shown.' : `${count} more are not shown.`,
 		import: 'Import',
+		noUndo: 'The import cannot be undone.',
+		noUndoTry:
+			'If it was only a try, an administrator of the organisation can remove the whole company afterwards, under All companies.',
 		changedFirst: 'You have changed the choices. Check the file again before you import it.',
 		dialogTitle: 'Import the books?',
 		dialogBody: (vouchers: number, date: string) =>
-			`${vouchers === 1 ? '1 voucher is posted' : `${vouchers} vouchers are posted`}${date ? `, and the books are posted through ${date}` : ''}. This cannot be undone. If you are not sure, try it in a company of its own first.`,
+			`${vouchers === 1 ? '1 voucher is posted' : `${vouchers} vouchers are posted`}${date ? `, and the books are locked through ${date}` : ''}. This cannot be undone. If you are not sure, try it in a company of its own first.`,
 		importing: 'Importing …',
 		importingHelp:
 			'It can take some minutes for a large company. Nobody else gets an answer from the company in the meantime. Keep the page open.',
@@ -725,7 +841,8 @@ export const en: Messages = {
 			trialBalance: 'Compare the trial balance with the old program',
 			check: 'Check the books',
 			vatBoxes: 'Review the VAT boxes of the accounts',
-			nextYear: 'Are there more years? Import one at a time, the oldest first.'
+			nextYear:
+				'Are there more fiscal years? Choose their files above. Each file is checked against the year before.'
 		},
 		importsTitle: 'Imports that were made',
 		importsCaption: 'SIE imports, the latest first',
@@ -801,7 +918,8 @@ export const en: Messages = {
 				'A kind of object has a number that is not valid, and is not read in.',
 			'sie.voucher-not-balanced': 'The voucher does not balance.',
 			'sie.voucher-without-rows': 'The voucher has no lines and is not read in.',
-			'sie.voucher-voided': 'The voucher has no lines and is read in as voided.',
+			'sie.voucher-voided':
+				'Vouchers without rows are read in as voided. The numbering is unbroken, and no balance changes.',
 			'sie.date-in-posted-period': 'The voucher has a date in a posted period.',
 			'sie.date-outside-year': 'The voucher has a date outside the fiscal year.',
 			'sie.nothing-to-import': 'There is nothing to read in.',
@@ -1245,6 +1363,16 @@ export const en: Messages = {
 		open: 'Open',
 		openCompany: (name: string) => `Open ${name}`,
 		members: 'Members',
+		removeTitle: 'Remove the company',
+		removeHelp:
+			'The company is gone for all of its members. The books and the supporting documents are not deleted: they are moved to the trash of the server, where whoever runs it finds them. By law, real books are kept for seven years after the fiscal year.',
+		remove: 'Remove the company …',
+		removeDialogTitle: (name: string) => `Remove ${name}?`,
+		removeDialogBody:
+			'Nobody reaches the company any more, and its own API keys stop working. It cannot be undone here in the web client.',
+		removeName: 'Write the name of the company to confirm',
+		removeConfirm: 'Remove',
+		removed: (name: string) => `${name} is removed.`,
 		membersOf: (name: string) => `Members of ${name}`,
 		membersTitle: 'Members',
 		membersHelp:

@@ -9,9 +9,14 @@ focus stays in the field, and the list is pointed into from there.
 Keys, while the list is open: arrow down and up move in it, Enter and Tab
 take the pointed-at account, Escape closes it. While it is closed the
 keys are the form's to use (the next field, the row above or below).
+
+A hidden account is not offered until something is typed that matches it;
+it then comes after the others, and is marked.
 -->
 <script lang="ts">
 	import { tick } from 'svelte';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { i18n } from '#lib/i18n/index.svelte.js';
 	import type { DraftAccount } from '#lib/vouchers/draft.js';
 	import { cn } from '#lib/utils.js';
 
@@ -65,10 +70,11 @@ keys are the form's to use (the next field, the row above or below).
 		text = shownText(account);
 	});
 
-	/* A number matches from its start, a name anywhere in it; numbers first. */
+	/* A number matches from its start, a name anywhere in it; numbers first,
+	 * and accounts that are hidden last. */
 	const matches = $derived.by(() => {
 		const wanted = text.trim().toLocaleLowerCase('sv');
-		if (wanted === '') return accounts.slice(0, most);
+		if (wanted === '') return accounts.filter((account) => !account.hidden).slice(0, most);
 		const byNumber = accounts.filter((account) =>
 			account.number.toLocaleLowerCase('sv').startsWith(wanted)
 		);
@@ -77,7 +83,11 @@ keys are the form's to use (the next field, the row above or below).
 				!account.number.toLocaleLowerCase('sv').startsWith(wanted) &&
 				account.name.toLocaleLowerCase('sv').includes(wanted)
 		);
-		return [...byNumber, ...byName].slice(0, most);
+		const found = [...byNumber, ...byName];
+		return [
+			...found.filter((account) => !account.hidden),
+			...found.filter((account) => account.hidden)
+		].slice(0, most);
 	});
 
 	function choose(account: DraftAccount | undefined) {
@@ -216,6 +226,9 @@ keys are the form's to use (the next field, the row above or below).
 		>
 			<span class="w-14 shrink-0 font-mono">{account.number}</span>
 			<span class="truncate">{account.name}</span>
+			{#if account.hidden}
+				<Badge variant="outline">{i18n.t.accounts.hiddenBadge}</Badge>
+			{/if}
 			{#if account.currency}
 				<span class="ml-auto pl-3 text-xs text-muted-foreground">{account.currency}</span>
 			{/if}

@@ -612,15 +612,102 @@ export const sv = {
 		title: 'SIE-import',
 		intro:
 			'Här läser du in bokföring från ett annat program, eller verifikationer från till exempel ett löneprogram. SIE typ 1–4 enligt format 4C kan läsas. Filen granskas först, och inget ändras förrän du väljer att importera.',
-		choose: 'Välj SIE-fil',
-		chooseOther: 'Välj en annan fil',
+		choose: 'Välj SIE-filer',
+		chooseOther: 'Välj andra filer',
 		dropHelp:
-			'Eller släpp filen var som helst på sidan. En SIE-fil slutar oftast på .se eller .si.',
-		dropNow: 'Släpp filen här',
+			'Eller släpp filerna var som helst på sidan. En SIE-fil slutar oftast på .se eller .si. Har du flera räkenskapsår väljer du alla filerna på en gång.',
+		dropNow: 'Släpp filerna här',
 		tooLarge: (size: string) => `Filen är för stor. Högst ${size}.`,
-		oneAtATime: 'Välj en fil i taget.',
 		checking: 'Filen granskas …',
 		reviewTitle: (name: string) => `Granskning av ${name}`,
+		into: (company: string, hasVouchers: boolean) =>
+			hasVouchers
+				? `Importen går till ${company}, som redan har verifikationer.`
+				: `Importen går till ${company}, som inte har några verifikationer än.`,
+		useNumber: (number: string) => `Använd organisationsnumret ${number}`,
+		numberMissing:
+			'Företaget här saknar organisationsnummer. Du kan ta det som står i filen, så kontrolleras nästa fil mot det.',
+		numberSet: 'Organisationsnumret är sparat.',
+		moreYears: (start: string, end: string) =>
+			`Filen gäller räkenskapsåret ${start} – ${end}. Senare år läser du in med fler filer. Varje fil kontrolleras mot året före.`,
+		queue: {
+			title: 'Filer att importera',
+			help: 'Filerna granskas och importeras en i taget, det äldsta året först. Dina val följer med till nästa fil.',
+			file: 'Fil',
+			year: 'Räkenskapsår',
+			state: 'Läge',
+			noYear: 'Anges inte',
+			states: { waiting: 'Väntar', current: 'Granskas', done: 'Importerad' },
+			doneAs: (number: number) => `Importerad som import ${number}`,
+			reasons: {
+				'other-company': 'Utelämnad: filen har ett annat organisationsnummer.',
+				'same-year': 'Utelämnad: det finns en annan fil för samma räkenskapsår.',
+				'year-missing': 'Utelämnad: räkenskapsåret före saknas bland filerna.',
+				'too-large': 'Utelämnad: filen är för stor.',
+				unreadable: 'Utelämnad: filen går inte att läsa.'
+			},
+			none: 'Ingen av filerna kan importeras. Se varför i listan.',
+			next: (name: string) => `Import klar. Nu granskas ${name}.`,
+			allDone: (count: number) => `${count} filer är importerade`
+		},
+		verdict: {
+			title: 'Saldon',
+			agrees: 'Saldona stämmer med filen',
+			agreesBody: (count: number) =>
+				count === 1
+					? 'Det enda kontot med saldo i filen får samma saldo här.'
+					: `Alla ${count} konton med saldo i filen får samma saldo här. Det gäller både utgående balanser och årets resultat.`,
+			differs: (count: number) =>
+				count === 1 ? '1 konto avviker från filen' : `${count} konton avviker från filen`,
+			differsBody: (compared: number) =>
+				`Av ${compared} konton som har jämförts. Verifikationerna i filen ger andra saldon än dem som filen anger, och bokföringen här får det som verifikationerna ger. Kontrollera kontona i det gamla programmet innan du importerar.`,
+			fromBalances: 'Saldona tas från filen',
+			fromBalancesBody:
+				'Filen har inga verifikationer för året, så saldona läses in som de står i filen.',
+			notInFile: 'Det går inte att kontrollera saldona',
+			notInFileBody:
+				'Filen har inga utgående saldon. Jämför saldobalansen med det gamla programmet efter importen.',
+			differences: 'Konton som avviker',
+			difference: 'Skillnad',
+			moreDifferences: (count: number) => `Ytterligare ${count} konton visas inte.`,
+			opening: {
+				agrees: 'Ingående balans stämmer med det som står här.',
+				differs: (count: number) =>
+					count === 1
+						? 'Ingående balans avviker från det som står här på 1 konto.'
+						: `Ingående balans avviker från det som står här på ${count} konton.`,
+				fromFile: 'Ingående balans tas från filen. Det finns inget här att jämföra den med.',
+				notInFile: 'Filen har ingen ingående balans.'
+			}
+		},
+		left: {
+			title: 'Det som inte följer med',
+			all: 'Allt i filen läses in.',
+			allElse: 'Allt annat i filen läses in.',
+			changed: (added: number, removed: number, program: string) =>
+				`${added === 1 ? '1 rad lades till' : `${added} rader lades till`} och ${removed === 1 ? '1 togs bort' : `${removed} togs bort`} i verifikationer i ${program || 'det andra programmet'} efter att de registrerades. Bokföringen här får verifikationerna som de blev. Ändringarna finns kvar i filen, som sparas som underlag.`,
+			what: {
+				budget: (count: number) => `Budget (${count} belopp).`,
+				'object-balances': (count: number) =>
+					`Balanser per objekt, till exempel kostnadsställe (${count} belopp).`,
+				'object-periods': (count: number) => `Periodsaldon per objekt (${count} belopp).`,
+				quantities: (count: number) => `Kvantiteter på verifikationsrader (${count} rader).`
+			},
+			record: (record: string, count: number) =>
+				count === 1
+					? `Posten ${record}, som inte finns i SIE typ 1–4.`
+					: `Posten ${record}, som inte finns i SIE typ 1–4 (${count} gånger).`
+		},
+		effects: {
+			balances: 'påverkar saldon',
+			numbering: 'gäller numreringen',
+			none: 'påverkar inte bokföringen'
+		},
+		findingCount: (count: number) => `(${count} st)`,
+		getFindings: 'Ladda ned anmärkningarna (CSV)',
+		findingsFile: 'anmärkningar',
+		findingsHead: ['Vikt', 'Verkan', 'Anmärkning', 'Gäller', 'Rad i filen', 'Kod'],
+		weights: { stops: 'Stoppar importen', confirm: 'Ska bekräftas', remark: 'Bra att veta' },
 		file: {
 			title: 'Filen',
 			program: 'Skriven av',
@@ -636,8 +723,27 @@ export const sv = {
 			balanceVouchers: 'Verifikationer för balanser',
 			balanceVouchersHelp:
 				'Ingående balanser, och år som filen bara har saldon för, blir verifikationer i en egen serie.',
+			balanceEntries: 'Balansverifikationer',
+			balanceEntry: (rows: number, amount: string) =>
+				rows === 1 ? `1 rad, ${amount}` : `${rows} rader, ${amount}`,
+			origins: {
+				opening: 'Ingående balans',
+				year: 'Årets saldon',
+				month: 'Månadens saldon',
+				result: 'Omföring av årets resultat'
+			},
 			accounts: 'Konton i filen',
 			newAccounts: 'Nya konton här',
+			hiddenAccounts: (count: number) =>
+				count === 1
+					? 'varav 1 som inte används i filen och blir dolt'
+					: `varav ${count} som inte används i filen och blir dolda`,
+			shownAccounts: (count: number) =>
+				count === 1
+					? '1 dolt konto används i filen och visas igen.'
+					: `${count} dolda konton används i filen och visas igen.`,
+			hiddenHelp:
+				'Ett dolt konto föreslås inte när du väljer konto. Du visar det igen i kontoplanen.',
 			otherNames: (count: number) =>
 				count === 1
 					? '1 konto heter något annat här och behåller sitt namn'
@@ -649,6 +755,10 @@ export const sv = {
 		choices: {
 			title: 'Val',
 			kind: 'Vad är det för fil?',
+			reasons: {
+				balances: 'Förvalt: filen har saldon, som bara finns i en fil med ett företags bokföring.',
+				'no-balances': 'Förvalt: filen har inga saldon, bara verifikationer.'
+			},
 			books: 'Företagets bokföring',
 			booksHelp:
 				'För en flytt hit från ett annat program. Verifikationerna blir bokförda med sina gamla nummer.',
@@ -656,6 +766,7 @@ export const sv = {
 			vouchersHelp:
 				'Till exempel från ett löneprogram. Verifikationerna blir preliminära och får nummer när de bokförs.',
 			encoding: 'Teckenkod',
+			encodingKnown: (encoding: string) => `Teckenkod: ${encoding}. Den är säker.`,
 			encodings: {
 				cp437: 'PC8 (CP437), enligt SIE',
 				'utf-8': 'UTF-8',
@@ -676,9 +787,9 @@ export const sv = {
 			differenceAccount: (amount: string) => `Konto för skillnaden ${amount} i ingående balans`,
 			differenceHelp:
 				'Ingående balanser ska ta ut varandra. Oftast är skillnaden förra årets resultat, som inte är omfört. Det hör till eget kapital, konto 2099 i ett aktiebolag.',
-			lockDate: 'Bokfört till och med',
+			lockDate: 'Lås bokföringen till och med',
 			lockDateHelp:
-				'Efter importen kan inget läggas till på den dagen eller tidigare. Välj en tidigare dag om året inte är avslutat och du ska fortsätta i det här.',
+				'Inget kan läggas till eller ändras till och med den dagen. Låset kan inte hävas, eftersom bokföringslagen kräver att bokförda verifikationer inte går att ändra. Välj en tidigare dag om året inte är avslutat och du ska fortsätta i det här.',
 			redate: (count: number, day: string) =>
 				count === 1
 					? `Datera 1 verifikation i en bokförd period till ${day}`
@@ -693,14 +804,15 @@ export const sv = {
 		remarksTitle: 'Bra att veta',
 		onLine: (line: number) => `rad ${line}`,
 		more: (count: number) =>
-			count === 1
-				? 'Ytterligare 1 anmärkning visas inte.'
-				: `Ytterligare ${count} anmärkningar visas inte.`,
+			count === 1 ? 'Ytterligare 1 visas inte.' : `Ytterligare ${count} visas inte.`,
 		import: 'Importera',
+		noUndo: 'Importen kan inte ångras.',
+		noUndoTry:
+			'Var det bara ett prov kan organisationens administratör ta bort hela företaget efteråt, under Alla företag.',
 		changedFirst: 'Du har ändrat valen. Granska filen igen innan du importerar.',
 		dialogTitle: 'Importera bokföringen?',
 		dialogBody: (vouchers: number, date: string) =>
-			`${vouchers === 1 ? '1 verifikation blir bokförd' : `${vouchers} verifikationer blir bokförda`}${date ? `, och bokföringen blir bokförd till och med ${date}` : ''}. Det kan inte ångras. Är du osäker kan du prova i ett eget företag först.`,
+			`${vouchers === 1 ? '1 verifikation blir bokförd' : `${vouchers} verifikationer blir bokförda`}${date ? `, och bokföringen låses till och med ${date}` : ''}. Det kan inte ångras. Är du osäker kan du prova i ett eget företag först.`,
 		importing: 'Importen pågår …',
 		importingHelp:
 			'Det kan ta några minuter för ett stort företag. Under tiden får ingen annan svar från företaget. Låt sidan vara öppen.',
@@ -719,7 +831,8 @@ export const sv = {
 			trialBalance: 'Jämför saldobalansen med det gamla programmet',
 			check: 'Kontrollera bokföringen',
 			vatBoxes: 'Granska momsrutorna för kontona',
-			nextYear: 'Har du fler år? Importera ett i taget, det äldsta först.'
+			nextYear:
+				'Har du fler räkenskapsår? Välj deras filer ovan. Varje fil kontrolleras mot året före.'
 		},
 		importsTitle: 'Gjorda importer',
 		importsCaption: 'SIE-importer, senaste först',
@@ -792,7 +905,8 @@ export const sv = {
 			'sie.dimension-not-read': 'En sorts objekt har ett ogiltigt nummer och läses inte in.',
 			'sie.voucher-not-balanced': 'Verifikationen går inte jämnt upp.',
 			'sie.voucher-without-rows': 'Verifikationen saknar rader och läses inte in.',
-			'sie.voucher-voided': 'Verifikationen saknar rader och läses in som makulerad.',
+			'sie.voucher-voided':
+				'Verifikationer utan rader läses in som makulerade. Numreringen blir obruten och saldona påverkas inte.',
 			'sie.date-in-posted-period': 'Verifikationen har ett datum i en bokförd period.',
 			'sie.date-outside-year': 'Verifikationen har ett datum utanför räkenskapsåret.',
 			'sie.nothing-to-import': 'Det finns inget att läsa in.',
@@ -1233,6 +1347,16 @@ export const sv = {
 		open: 'Öppna',
 		openCompany: (name: string) => `Öppna ${name}`,
 		members: 'Medlemmar',
+		removeTitle: 'Ta bort företaget',
+		removeHelp:
+			'Företaget försvinner för alla medlemmar. Bokföringen och underlagen raderas inte: de flyttas till serverns papperskorg, där den som sköter servern hittar dem. Riktig bokföring ska enligt lag finnas kvar i sju år efter räkenskapsåret.',
+		remove: 'Ta bort företaget …',
+		removeDialogTitle: (name: string) => `Ta bort ${name}?`,
+		removeDialogBody:
+			'Ingen kommer åt företaget längre, och dess egna API-nycklar slutar gälla. Det kan inte ångras här i webbklienten.',
+		removeName: 'Skriv företagets namn för att bekräfta',
+		removeConfirm: 'Ta bort',
+		removed: (name: string) => `${name} är borttaget.`,
 		membersOf: (name: string) => `Medlemmar i ${name}`,
 		membersTitle: 'Medlemmar',
 		membersHelp:

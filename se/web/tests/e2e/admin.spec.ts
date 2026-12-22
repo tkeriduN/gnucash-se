@@ -276,6 +276,28 @@ test('an administrator makes a company and sees to the members of every one', as
 	await expect(log.getByRole('row').nth(1)).toContainText('anna');
 });
 
+test('an administrator takes a company away, when its name is written', async ({ page, stage }) => {
+	const { gateway } = stage;
+	const made = await gateway.api<{ id: string }>('POST', '/companies', { name: 'Prov och fel AB' });
+	await signIn(page, gateway, 'anna');
+	await page.goto(`/admin/companies/${made.id}`);
+	await page.getByRole('button', { name: 'Ta bort företaget …' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Ta bort Prov och fel AB?' });
+	const name = dialog.getByLabel('Skriv företagets namn för att bekräfta');
+	await name.fill('Prov AB');
+	await dialog.getByRole('button', { name: 'Ta bort' }).click();
+	await expect(dialog.getByRole('alert')).toHaveText('Namnet är inte företagets.');
+	await expect(name).toBeFocused();
+	await expectAccessible(page);
+	await picture(page, 'gateway-remove-company-sv-light');
+	await name.fill('Prov och fel AB');
+	await name.press('Enter');
+	await expect(page.getByText('Prov och fel AB är borttaget.')).toBeVisible({ timeout: 30_000 });
+	const companies = page.getByRole('table', { name: 'Alla företag' });
+	await expect(companies.getByRole('row', { name: /^Alfa AB/ })).toBeVisible();
+	await expect(companies.getByRole('row', { name: /^Prov och fel AB/ })).toHaveCount(0);
+});
+
 test('the administrator of a company sees to its members, and of no other', async ({
 	page,
 	stage
