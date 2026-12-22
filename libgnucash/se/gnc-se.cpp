@@ -1134,14 +1134,23 @@ gnc_se_account_set_reporting_code (Account* account, const std::string& code)
     g_return_val_if_fail (account, false);
     if (code.size () > GNC_SE_REPORTING_CODE_MOST_BYTES)
         return false;
-    bool in_group = false;
+    /* Codes with one space between; a code may be two with "/" between,
+     * for a balance above and below zero. */
+    bool in_group = false, paired = false;
+    char last = ' ';
     for (auto c : code)
     {
-        if (!g_ascii_isalnum (c) && (c != ' ' || !in_group))
+        if (g_ascii_isalnum (c))
+            in_group = true;
+        else if (c == '/' && in_group && last != '/' && !paired)
+            paired = true;
+        else if (c == ' ' && in_group && last != '/')
+            in_group = paired = false;
+        else
             return false;
-        in_group = c != ' ';
+        last = c;
     }
-    if (!code.empty () && !in_group)
+    if (!code.empty () && (!in_group || last == '/'))
         return false;
     set_account_text (account, "reporting-code", code);
     return true;

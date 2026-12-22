@@ -1477,18 +1477,26 @@ TEST_F (SeHistoryTest, the_codes_of_an_account_are_recorded)
     /* Nothing else is taken, and nothing is changed by it. */
     for (const char* box : {"5", "005", "ab", "5 "})
         EXPECT_FALSE (gnc_se_account_set_vat_box (m_sales, box)) << box;
-    for (const char* code : {" 7410", "7410 ", "74  10", "74;10", "å"})
+    for (const char* code : {" 7410", "7410 ", "74  10", "74;10", "å", "/7510",
+                             "7411/", "7411//7510", "7411/7510/7512",
+                             "7411 /7510", "7411/ 7510"})
         EXPECT_FALSE (gnc_se_account_set_reporting_code (m_sales, code)) << code;
     EXPECT_FALSE (gnc_se_account_set_reporting_code (
                       m_sales, std::string (61, '1')));
     EXPECT_EQ (gnc_se_account_get_vat_box (m_sales), "05");
     EXPECT_EQ (recorded ().size (), 2u);
 
+    /* A pair: one code for a balance above zero and one for below. */
+    EXPECT_TRUE (gnc_se_account_set_reporting_code (m_sales, "7411/7510 R1"));
+    EXPECT_EQ (gnc_se_account_get_reporting_code (m_sales), "7411/7510 R1");
+    EXPECT_TRUE (gnc_se_account_set_reporting_code (m_sales, "7410 R1"));
+    EXPECT_EQ (recorded ().size (), 4u);
+
     EXPECT_TRUE (gnc_se_account_set_vat_box (m_sales, ""));
     EXPECT_TRUE (gnc_se_account_set_reporting_code (m_sales, ""));
-    EXPECT_EQ (recorded ().size (), 4u);
+    EXPECT_EQ (recorded ().size (), 6u);
     gnc_se_history_sync (m_book);
-    EXPECT_EQ (recorded ().size (), 4u);
+    EXPECT_EQ (recorded ().size (), 6u);
     EXPECT_TRUE (gnc_se_verify (m_book).empty ());
 }
 
