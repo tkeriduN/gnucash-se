@@ -221,6 +221,8 @@ Invoicing::Impl::refresh () const
             take (articles, *record);
         else if (record->kind == kinds::invoice)
             invoices.take (*record);
+        else if (record->kind == kinds::invoice_file)
+            invoices.take_file (*record);
     }
     /* As for the registers of the books (gcse-core.cpp): in the tests what
      * is remembered is held against what is stored, every time. */
@@ -229,6 +231,8 @@ Invoicing::Impl::refresh () const
         Held_invoices fresh;
         for (auto record : records ().of_kind (kinds::invoice))
             fresh.take (*record);
+        for (auto record : records ().of_kind (kinds::invoice_file))
+            fresh.take_file (*record);
         if (!(fresh == invoices))
             g_error ("The invoices that are remembered are not those that are "
                      "stored.");
@@ -591,6 +595,9 @@ Invoicing::files () const
             seller && !seller->logo.empty ())
             all[seller->logo] = {seller->logo, seller->logo_size,
                                  seller->logo_kind};
+    for (auto record : m->records ().of_kind (kinds::invoice_file))
+        if (auto file {from_kept<KeptInvoiceFile> (record->body)})
+            all[file->sha256] = {file->sha256, file->size, "application/pdf"};
     std::vector<StoredFile> result;
     for (auto& [sha256, file] : all)
         result.push_back (std::move (file));

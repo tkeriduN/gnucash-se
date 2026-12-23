@@ -73,6 +73,10 @@ struct Job
     std::string data;
     /** The time that the PDF says it was made, in seconds since 1970. */
     std::int64_t made = 0;
+    /** A picture that the template can show, "png" or "jpg": its bytes, or
+     *  empty. The template finds it as sys.inputs.picture. */
+    std::string picture;
+    std::string picture_kind;
 };
 
 enum class Trouble

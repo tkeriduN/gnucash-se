@@ -103,6 +103,7 @@ inline constexpr const char* supplier {"supplier"};
 inline constexpr const char* article {"article"};
 inline constexpr const char* invoice {"invoice"};
 inline constexpr const char* seller {"seller"};
+inline constexpr const char* invoice_file {"invoice-file"};
 } // namespace kinds
 
 /** The body of an invoice that has been issued. */
@@ -131,6 +132,22 @@ template <> struct Fields<KeptInvoice>
         field ("buyer", &T::buyer), field ("seller", &T::seller),
         field ("round_total", &T::round_total), field ("amounts", &T::amounts),
         field ("open", &T::open), field ("open_value", &T::open_value));
+};
+
+/** The PDF of an invoice; the record belongs to that of the invoice. */
+struct KeptInvoiceFile
+{
+    std::string document;
+    std::string sha256;
+    int64_t size = 0;
+};
+
+template <> struct Fields<KeptInvoiceFile>
+{
+    using T = KeptInvoiceFile;
+    static constexpr auto list = std::make_tuple (
+        field ("document", &T::document), field ("sha256", &T::sha256),
+        field ("size", &T::size));
 };
 
 struct Invoicing::Impl
@@ -164,9 +181,12 @@ struct Invoicing::Impl
         std::set<Place> order;
         std::map<std::string, std::set<std::string>> credited_by;
         std::set<std::string> drafts;
+        /* The invoice whose PDF a document is. For good, like the records. */
+        std::map<std::string, std::string> of_document;
         bool operator== (const Held_invoices&) const = default;
         void forget (const std::string& id);
         void take (const GncSeRecord& record);
+        void take_file (const GncSeRecord& record);
     };
     mutable Held_invoices invoices;
 

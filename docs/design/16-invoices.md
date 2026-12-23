@@ -232,7 +232,34 @@ As built in `feat/customer-invoices`.
 - **Remarks**, which stop nothing: VAT that is unusual for the customer, an address in an unusual country, no
   address on a simplified invoice (up to 4 000 kronor), and that the company has not said where it is paid.
 
-## 10. Sections to come
+## 10. The PDF
 
-Payment references and the QR code, supplier invoices, sending and reminders, ROT and RUT, and the cash method
+As built in `feat/invoice-pdf`.
+
+- **It is made once.** Issuing makes the PDF before it answers, on the thread for PDFs, and enters it with a command
+  of its own: the file among the documents, the document on the voucher, and a sealed record (`invoice-file`) that
+  ties it to the invoice. The invoice is issued before that, and stays issued if the PDF fails or there is no
+  room for it now: then it is made when it is first asked for. It is dated when the invoice was issued, so that
+  the same invoice gives the same file. If two are made at once the first is kept.
+- **It is kept with the invoice.** Its document cannot be deleted, taken off the voucher or struck out
+  (`document.of-invoice`). An invoice without a voucher has the file and no document, so that it does not turn up
+  in the inbox. A company without a directory for documents gets the PDF made every time.
+- **A draft** is shown as it would be, with the word across the page and no number, and nothing of it is kept.
+- **A page of its own**, in the language of the invoice: who it is from and what it is at the top, the facts to the
+  left and the address to the right, the lines, what it comes to by VAT rate, what has to be said about the
+  VAT, and how to pay. At the foot of each page are the address, how to reach the company, its numbers, its
+  seat, and that it is approved for F-tax. The number of a private person is left out. Abroad the IBAN is given
+  and not the bankgiro number.
+- **The logotype** goes to Typst as a file beside the data. If it is one that Typst cannot read the name of the
+  company stands in its place, and the log says so.
+- **The QR code** follows UsingQR (`uqr` 1): the payee, the reference, the days, the
+  amount, and the bankgiro number, or else plusgiro, or else IBAN. It is beside the amount and has error
+  correction M or better. It is made by a library that is copied into the tree, and tested by reading the
+  picture back. That a bank reads it has to be tried with the app of a bank.
+- **Response::then** in the book host is what makes this possible: after the work on a thread for files or PDFs, a
+  last step on the engine thread, before the answer is given.
+
+## 11. Sections to come
+
+Supplier invoices, sending and reminders, ROT and RUT, and the cash method
 are described here as they are built.

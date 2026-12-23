@@ -24,6 +24,11 @@
 #include <utility>
 #include <vector>
 
+namespace gcse
+{
+class Company;
+}
+
 namespace gcse::http
 {
 
@@ -63,6 +68,14 @@ struct Response
     /** What @a later does takes seconds and much memory (a PDF is made):
      *  it is for a thread of its own kind, with few at a time. */
     bool heavy = false;
+    /** The answer is one as it is: if there is no room for something heavy
+     *  now, @a later and @a then are left out, and it can be done when it is
+     *  asked for. */
+    bool whole = false;
+    /** What is to be entered in the books of what @a later made, on the
+     *  engine thread, before the answer is given. @a later takes this away
+     *  if nothing came of it. */
+    std::function<void (Response&, gcse::Company&)> then;
 };
 
 /** Whether the request is to bring a file, whose body may be larger than

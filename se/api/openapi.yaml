@@ -2714,7 +2714,9 @@ paths:
         changed again. The version is that of what was looked at, with the
         amounts and the names; if any of it is another now nothing is done
         (412). What is wrong is answered with the code and the field of its
-        first hindrance.
+        first hindrance. Its PDF is made and kept before the answer is given,
+        which takes a second or so; if that cannot be done now `file` is
+        absent, and it is made when it is asked for.
       parameters:
         - $ref: "#/components/parameters/ifMatch"
       responses:
@@ -2725,6 +2727,33 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Invoice" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/invoices/{invoice}/pdf:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/invoice"
+    get:
+      tags: [invoices]
+      operationId: getInvoicePdf
+      summary: The invoice as the customer gets it
+      description: >
+        In the language of the invoice. That of an issued one is made once and
+        kept: it is the same file ever after, and among the documents of its
+        voucher. A draft is shown as it would be, and marked as one. Not for
+        an invoice that another program issued.
+      parameters:
+        - name: download
+          in: query
+          description: To be saved, and not shown.
+          schema: { type: boolean }
+        - $ref: "#/components/parameters/ifNoneMatch"
+      responses:
+        "200":
+          description: The PDF. That of an issued invoice has a version.
+          content:
+            application/pdf: { schema: { type: string, format: binary } }
+        "304": { description: The client has the file already. }
         default: { $ref: "#/components/responses/Problem" }
 
   /companies/{company}/invoices/{invoice}/credit-note:
@@ -3920,6 +3949,9 @@ components:
         added_at: { $ref: "#/components/schemas/Time" }
         added_by: { type: string }
         import: { type: integer, minimum: 1, description: The SIE import that moved the books here with this file. It cannot be deleted. }
+        invoice:
+          $ref: "#/components/schemas/Id"
+          description: The invoice that this is the PDF of. It is kept with it, on its voucher.
         vouchers:
           type: array
           description: The vouchers that it is on. Empty in the inbox.
@@ -5520,7 +5552,21 @@ components:
           type: array
           description: Those that credit it.
           items: { $ref: "#/components/schemas/InvoiceRow" }
+        file: { $ref: "#/components/schemas/InvoiceFile" }
         etag: { $ref: "#/components/schemas/ETagValue" }
+
+    InvoiceFile:
+      type: object
+      description: The PDF of an issued invoice, once it has been made.
+      required: [sha256, size, made_at]
+      additionalProperties: false
+      properties:
+        document:
+          $ref: "#/components/schemas/Id"
+          description: Which of the documents it is, if the invoice has a voucher.
+        sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+        size: { type: integer, minimum: 1, description: In bytes. }
+        made_at: { $ref: "#/components/schemas/Time" }
 
     NewExistingInvoice:
       type: object

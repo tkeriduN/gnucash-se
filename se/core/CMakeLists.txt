@@ -6,21 +6,24 @@
 # Design: docs/design/07-command-layer.md.
 
 # The invoicing (docs/design/16-invoices.md) is in files of its own, which
-# reach the books through books.hpp; invoice-math, number-format and
-# payment-reference know nothing of the engine. document-files keeps the files of the supporting documents, sie reads SIE
-# files and sie-import plans what they become here, and vat has the rules of
-# the VAT return; none of them knows anything of the engine.
+# reach the books through books.hpp; invoice-math, number-format,
+# payment-qr and payment-reference know nothing of the engine. document-files
+# keeps the files of the supporting documents, sie reads SIE files and
+# sie-import plans what they become here, and vat has the rules of the VAT
+# return; none of them knows anything of the engine.
 add_library (gcse-core STATIC gcse-core.cpp gcse-core.hpp books.hpp
   invoicing.cpp invoicing.hpp invoicing-impl.hpp invoice-fields.hpp
   invoice-types.hpp invoice-math.cpp invoice-math.hpp invoices.cpp
   json-fields.hpp number-format.cpp number-format.hpp
-  payment-reference.cpp payment-reference.hpp
+  payment-reference.cpp payment-reference.hpp payment-qr.cpp payment-qr.hpp
+  ${CMAKE_SOURCE_DIR}/se/third-party/qrcodegen/qrcodegen.cpp
   document-files.cpp document-files.hpp sie.cpp sie.hpp
   sie-import.cpp sie-import.hpp vat.cpp vat.hpp)
 set_target_properties (gcse-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories (gcse-core
   PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
   PRIVATE
+    ${CMAKE_SOURCE_DIR}/se/third-party
     ${CMAKE_SOURCE_DIR}/libgnucash/se
     ${CMAKE_SOURCE_DIR}/libgnucash/engine
     ${CMAKE_SOURCE_DIR}/libgnucash/core-utils

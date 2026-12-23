@@ -149,6 +149,11 @@ class TheRegisters(Cli):
         self.assertEqual(issued["number"], "F001")
         self.assertIn("2500.00 SEK", self.ok("invoice", "show", "F001"))
         self.assertIn("invoice F001", self.ok("voucher", "show", issued["voucher"]))
+        if self.host.get("/api/v1/server").json["pdf"]:
+            file = os.path.join(self.host.directory, "F001.pdf")
+            self.ok("invoice", "pdf", "F001", "--output", file)
+            with open(file, "rb") as written:
+                self.assertTrue(written.read(5), b"%PDF-")
         note = self.json("Invoice", "invoice", "credit", "F001")
         self.ok("invoice", "set", note["id"], "date=2026-03-03", "line", "credits=1", "quantity=1")
         self.assertIn("F002", self.ok("invoice", "issue", note["id"], "--yes"))

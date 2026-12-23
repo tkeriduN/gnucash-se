@@ -9,6 +9,7 @@
 #include <invoice-math.hpp>
 #include <json-fields.hpp>
 #include <number-format.hpp>
+#include <payment-qr.hpp>
 #include <payment-reference.hpp>
 
 #include <gtest/gtest.h>
@@ -20,6 +21,7 @@ using gcse::numbering::About;
 using gcse::numbering::Format;
 using gcse::numbering::Use;
 namespace reference = gcse::reference;
+namespace payment_qr = gcse::payment_qr;
 
 /* --- Numbers ---------------------------------------------------------- */
 
@@ -413,4 +415,138 @@ TEST (Reckoning, credited_in_parts_is_credited_whole)
         for (const auto& [key, sale] : whole.sales)
             EXPECT_EQ (all.sales[key].value, sale.value);
     }
+}
+
+/* --- The QR code to pay with ------------------------------------------ */
+
+static payment_qr::Payment
+a_payment ()
+{
+    return {"Bolaget \"Å\" AB", "556000-0175", {"Gatan 1", "222 22", "Lund", ""},
+            {"5555-5551", "12 34 56-7", "SE4550000000058398257466", "ESSESESS"},
+            "0018", "2026-03-02", "2026-04-01", "1250.50", "250.00", "SEK", true};
+}
+
+TEST (PaymentQr, says_what_is_to_be_paid)
+{
+    auto payment {a_payment ()};
+    EXPECT_EQ (payment_qr::text_of (payment),
+               R"({"uqr":1,"tp":1,"nme":"Bolaget \"Å\" AB","cid":"556000-0175",)"
+               R"("iref":"0018","idt":"20260302","ddt":"20260401","due":1250.5,)"
+               R"("vat":250,"pt":"BG","acc":"5555-5551"})");
+    payment.pay_to.bankgiro = "";
+    payment.amount = "100";
+    EXPECT_NE (payment_qr::text_of (payment).find (
+                   R"("due":100,"vat":250,"pt":"PG","acc":"123456-7"})"),
+               std::string::npos);
+    payment.domestic = false;
+    payment.currency = "EUR";
+    EXPECT_NE (payment_qr::text_of (payment).find (
+                   R"("cur":"EUR","pt":"IBAN","acc":"SE4550000000058398257466",)"
+                   R"("bc":"ESSESESS","adr":"222 22 Lund"})"), std::string::npos);
+    EXPECT_NE (payment_qr::text_of (payment).find (R"("cc":"SE")"), std::string::npos);
+    /* Without the BIC there is no way for it to be paid from abroad. */
+    payment.pay_to.bic = "";
+    EXPECT_EQ (payment_qr::text_of (payment), "");
+    payment = a_payment ();
+    payment.reference = "";
+    EXPECT_EQ (payment_qr::text_of (payment), "");
+}
+
+/* The modules of the picture, with its quiet zone. */
+static std::vector<std::vector<bool>>
+modules_of (const std::string& svg, size_t& side)
+{
+    side = static_cast<size_t> (std::stoi (svg.substr (svg.find ("0 0 ") + 4)));
+    std::vector<std::vector<bool>> dark (side, std::vector<bool> (side));
+    auto path {svg.substr (svg.rfind (" d=\"") + 4)};
+    size_t x, y, length;
+    for (auto at {path.find ('M')}; at != std::string::npos; at = path.find ('M', at + 1))
+        if (std::sscanf (path.c_str () + at, "M%zu %zuh%zu", &x, &y, &length) == 3)
+            for (size_t i {0}; i < length; ++i)
+                dark.at (y).at (x + i) = true;
+    return dark;
+}
+
+/* Read as a reader would, without mending anything: there is nothing to
+ * mend. Only for codes with one block, that is up to version 3. */
+static std::string
+read_code (const std::vector<std::vector<bool>>& picture)
+{
+    size_t size {picture.size () - 8};
+    auto dark {[&] (size_t x, size_t y) { return bool {picture[y + 4][x + 4]}; }};
+    int format {0};
+    for (auto [x, y] : {std::pair<size_t, size_t> {0, 8}, {1, 8}, {2, 8}, {3, 8}, {4, 8}})
+        format = format << 1 | dark (x, y);
+    int mask {(format ^ 0b10101) & 7};
+    auto masked {[mask] (size_t x, size_t y)
+                 {
+                     switch (mask)
+                     {
+                     case 0: return (x + y) % 2 == 0;
+                     case 1: return y % 2 == 0;
+                     case 2: return x % 3 == 0;
+                     case 3: return (x + y) % 3 == 0;
+                     case 4: return (x / 3 + y / 2) % 2 == 0;
+                     case 5: return x * y % 2 + x * y % 3 == 0;
+                     case 6: return (x * y % 2 + x * y % 3) % 2 == 0;
+                     default: return ((x + y) % 2 + x * y % 3) % 2 == 0;
+                     }
+                 }};
+    auto fixed {[size] (size_t x, size_t y)
+                {
+                    if ((x < 9 && y < 9) || (x >= size - 8 && y < 9) ||
+                        (x < 9 && y >= size - 8) || x == 6 || y == 6)
+                        return true;
+                    auto middle {size - 7};
+                    return size > 21 && x + 2 >= middle && x <= middle + 2 &&
+                        y + 2 >= middle && y <= middle + 2;
+                }};
+    std::vector<bool> bits;
+    bool up {true};
+    for (int right = static_cast<int> (size) - 1; right > 0; right -= 2, up = !up)
+    {
+        if (right == 6)
+            --right;
+        for (size_t step {0}; step < size; ++step)
+            for (int side : {0, 1})
+            {
+                auto x {static_cast<size_t> (right - side)};
+                auto y {up ? size - 1 - step : step};
+                if (!fixed (x, y))
+                    bits.push_back (dark (x, y) != masked (x, y));
+            }
+    }
+    size_t at {0};
+    auto take {[&] (int count)
+               {
+                   int value {0};
+                   while (count--)
+                       value = value << 1 | bits.at (at++);
+                   return value;
+               }};
+    std::string text;
+    if (take (4) != 7 || take (8) != 26 || take (4) != 4)
+        return "not UTF-8 in bytes";
+    for (int left {take (8)}; left > 0; --left)
+        text += static_cast<char> (take (8));
+    return text;
+}
+
+TEST (PaymentQr, can_be_read)
+{
+    size_t side;
+    for (std::string text : {"a", "Å 1250.50", "{\"uqr\":1,\"tp\":1,\"iref\":\"0018\",\"due\":100}"})
+        EXPECT_EQ (read_code (modules_of (payment_qr::svg_of (text), side)), text);
+
+    auto svg {payment_qr::svg_of (payment_qr::text_of (a_payment ()))};
+    auto dark {modules_of (svg, side)};
+    ASSERT_GT (side, 29u);
+    for (size_t i {0}; i < side; ++i)
+        for (size_t edge {0}; edge < 4; ++edge)
+            EXPECT_FALSE (dark[i][edge] || dark[edge][i] || dark[i][side - 1 - edge] ||
+                          dark[side - 1 - edge][i]);
+    EXPECT_TRUE (dark[4][4]);
+    EXPECT_EQ (payment_qr::svg_of (""), "");
+    EXPECT_EQ (payment_qr::svg_of (std::string (4000, 'x')), "");
 }

@@ -32805,3 +32805,8 @@ msgstr "Faktura %s till %s, från ett annat program, lades in med %s %s kvar att
 #, c-format
 msgid "Invoice %s to %s, from another program, was taken away."
 msgstr "Faktura %s till %s, från ett annat program, togs bort."
+
+#. Translators: the number of an invoice.
+#, c-format
+msgid "The PDF of invoice %s was made."
+msgstr "PDF-filen till faktura %s skapades."

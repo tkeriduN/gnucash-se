@@ -132,6 +132,11 @@ struct PdfOf
     std::string to;
 };
 
+/* Why there is no PDF: for the log, and for the one who asked. */
+Response pdf_problem (const gcse::pdf::Failure& failure, const std::string& report);
+/* An answer that is a PDF, but for its body. */
+Response pdf_head (const std::string& name, bool download);
+
 /* The answer that becomes a PDF. */
 Response pdf_answer (gcse::Company& company, const AsPdf& wanted, const PdfOf& of,
                      boost::json::object report, boost::json::object options);

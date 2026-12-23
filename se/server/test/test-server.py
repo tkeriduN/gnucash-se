@@ -709,11 +709,36 @@ class ThePdfs(unittest.TestCase):
         self.assertEqual(host.post("/vouchers", voucher(accounts, "2026-02-15", "12000.00")).status, 201)
         return accounts
 
-    def test_every_report_in_both_languages(self):
+    def needs_typst(self):
         if not (TYPST and PDFTOTEXT):
             if os.environ.get("GCSE_REQUIRE_PDF"):
                 self.fail("Typst and pdftotext are required here (GCSE_REQUIRE_PDF)")
             self.skipTest("no Typst or no pdftotext")
+
+    def an_invoice(self):
+        """The draft of one, and what it takes to issue it: where it is."""
+        host = self.host
+        for number, name, kind in (("1510", "Kundfordringar", "receivable"), ("3001", "Försäljning", "income"),
+                                   ("2611", "Utgående moms", "liability")):
+            made = host.post("/accounts", {"number": number, "name": name, "type": kind})
+            self.assertEqual(made.status, 201, made)
+        now = host.get("/invoice-settings")
+        wanted = {name: value for name, value in now.json.items()
+                  if name not in ("etag", "logo", "remarks", "numbers_begun")}
+        kept = host.request("PUT", "/invoice-settings", headers={"If-Match": now.headers["etag"]}, body=wanted | {
+            "address": {"street": "Storgatan 1", "postal_code": "111 22", "city": "Stockholm"}, "seat": "Stockholm",
+            "vat_number": "SE556000017501", "f_tax": True, "pay_to": {"bankgiro": "5555-5551"}, "language": "sv",
+            "invoice_numbers": {"format": "F-{nr:3}", "first": 1}})
+        self.assertEqual(kept.status, 200, kept)
+        customer = host.post("/customers", {"name": "Köparen AB", "address": {
+            "street": "Gatan 1", "postal_code": "222 22", "city": "Lund"}})
+        draft = host.post("/invoices", {"customer": customer.json["id"], "date": "2026-05-04", "lines": [
+            {"text": "Rådgivning\ntvå dagar", "quantity": "2", "unit": "dag", "price": "500", "vat": "25"}]})
+        self.assertEqual(draft.status, 201, draft)
+        return f"/invoices/{draft.json['id']}"
+
+    def test_every_report_in_both_languages(self):
+        self.needs_typst()
         host = self.host
         host.start()
         self.assertTrue(host.get("/api/v1/server").json["pdf"])
@@ -800,6 +825,74 @@ class ThePdfs(unittest.TestCase):
         self.assertIn('"pdf_us"', log)
         self.assertIn('"event":"pdf"', log.replace(" ", ""))
         self.assertNotIn("frakt", log)
+
+    def test_the_pdf_of_an_invoice(self):
+        self.needs_typst()
+        host = self.host
+        host.start()
+        path = self.an_invoice()
+        draft = host.get(path)
+        shown = host.get(f"{path}/pdf")
+        self.assertEqual(shown.status, 200, shown.body[:300])
+        text = text_of(shown.body)
+        for part in ("Utkast: faktura", "Köparen AB", "222 22 Lund", "Rådgivning", "1 250,00"):
+            self.assertIn(part, text)
+        self.assertNotIn("QR", text)
+        # Nothing is kept of a draft.
+        self.assertNotIn("file", host.get(path).json)
+        self.assertEqual(host.get("/documents").json["items"], [])
+
+        issued = host.post(f"{path}/issue", None, headers={"If-Match": draft.headers["etag"]})
+        self.assertEqual(issued.status, 200, issued.body[:300])
+        kept = issued.json["file"]
+        self.assertEqual(host.get(path).headers["etag"], issued.headers["etag"])
+        pdf = host.get(f"{path}/pdf?download=true")
+        self.assertEqual(hashlib.sha256(pdf.body).hexdigest(), kept["sha256"])
+        self.assertEqual(len(pdf.body), kept["size"])
+        self.assertEqual(file_name(pdf), ("attachment", "Faktura F-001.pdf"))
+        self.assertEqual(pdf.headers["etag"], f'"{kept["sha256"]}"')
+        self.assertEqual(host.get(f"{path}/pdf", headers={"If-None-Match": pdf.headers["etag"]}).status, 304)
+        self.assertIn(b"<pdfaid:part>2</pdfaid:part>", pdf.body)
+        self.assertIn(b"<pdfuaid:part>1</pdfuaid:part>", pdf.body)
+        text = text_of(pdf.body)
+        for part in ("Faktura F-001", "Köparen AB", "222 22 Lund", "Rådgivning", "två dagar", "1 000,00",
+                     "Moms 25 % på 1 000,00", "250,00", "Att betala SEK", "1 250,00", "5555-5551",
+                     issued.json["reference"], "Org.nr 556000-0000", "Momsreg.nr SE556000017501",
+                     "Styrelsens säte: Stockholm", "Godkänd för F-skatt", "Sida 1 av 1"):
+            self.assertIn(part, text)
+        # It is on the voucher, and stays there.
+        voucher = host.get(f"/vouchers/{issued.json['voucher']}").json
+        self.assertEqual([one["name"] for one in voucher["documents"]], ["Faktura F-001.pdf"])
+        document = host.get(f"/documents/{kept['document']}")
+        self.assertEqual(document.json["invoice"], issued.json["id"])
+        refused = host.request("DELETE", f"/vouchers/{voucher['id']}/documents/{kept['document']}")
+        self.assertEqual((refused.status, refused.json["code"]), (409, "document.of-invoice"))
+        self.assertEqual(host.request("DELETE", f"/documents/{kept['document']}",
+                                      headers={"If-Match": document.headers["etag"]}).json["code"],
+                         "document.of-invoice")
+        events = [one for one in host.get("/history?order=desc&limit=5").json["items"] if "F-001" in one["text"]]
+        self.assertEqual({one["signature"] for one in events}, {"local"})
+        self.assertEqual(host.request("POST", "/verify", body={}).json, {"issues": []})
+        self.assertEqual(host.stop(), 0)
+
+    def test_an_invoice_is_issued_without_its_pdf(self):
+        self.needs_typst()
+        host = self.host
+        host.start("--typst", self.a_typst("echo no >&2; exit 1"))
+        path = self.an_invoice()
+        issued = host.post(f"{path}/issue", None, headers={"If-Match": host.get(path).headers["etag"]})
+        self.assertEqual((issued.status, issued.json["number"]), (200, "F-001"))
+        self.assertNotIn("file", issued.json)
+        self.assertEqual(host.get(f"{path}/pdf").json["code"], "pdf.failed")
+        self.assertEqual(host.stop(), 0)
+        # The next time there is a program that can make it.
+        host.start()
+        first = host.get(f"{path}/pdf")
+        self.assertEqual(first.status, 200)
+        kept = host.get(path).json["file"]
+        self.assertEqual(hashlib.sha256(first.body).hexdigest(), kept["sha256"])
+        self.assertEqual(host.get(f"{path}/pdf").body, first.body)
+        self.assertEqual(host.stop(), 0)
 
     def test_a_report_with_too_many_lines(self):
         host = self.host
@@ -1138,7 +1231,7 @@ class HowItStartsAndEnds(unittest.TestCase):
         code, out, _ = self.host.run("routes", "--json")
         self.assertEqual(code, 0)
         routes = json.loads(out)
-        self.assertEqual(len(routes), 97)
+        self.assertEqual(len(routes), 98)
         self.assertIn(
             {
                 "method": "POST",

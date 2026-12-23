@@ -89,8 +89,21 @@ public:
     Result<Invoice> credit_invoice (const std::string& id);
     Result<Invoice> enter_existing (const ExistingInvoice& what);
 
+    /** What to put on paper; not for one from another program
+     *  ("invoice.existing"). */
+    Result<InvoicePrint> print_invoice (const std::string& id) const;
+    /** The PDF of an issued invoice has been made and is in the directory of
+     *  the documents: it goes with the invoice for good, and among the
+     *  documents of its voucher. If it has one already, that one is kept. */
+    Result<Invoice> keep_invoice_file (const std::string& id,
+                                       const StoredFile& file,
+                                       const std::string& name);
+
     /** What a voucher with the mark of a record was made for. */
     std::optional<VoucherOf> voucher_of (const std::string& record) const;
+
+    /** The invoice whose PDF a document is, or empty. */
+    std::string invoice_of_document (const std::string& document) const;
 
     /** Whether the settings, a register or a draft names the account. */
     bool uses_account (const std::string& id) const;

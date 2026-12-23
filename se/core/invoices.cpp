@@ -8,9 +8,11 @@
  */
 
 #include "invoicing-impl.hpp"
+#include "payment-qr.hpp"
 #include "payment-reference.hpp"
 
 #include <gnc-se.hpp>
+#include <gnc-se-documents.hpp>
 
 #include <algorithm>
 #include <array>
@@ -176,6 +178,14 @@ Invoicing::Impl::Held_invoices::take (const GncSeRecord& record)
     order.insert (place);
     places[record.id] = std::move (place);
     all[record.id] = std::move (held);
+}
+
+void
+Invoicing::Impl::Held_invoices::take_file (const GncSeRecord& record)
+{
+    if (auto kept {from_kept<KeptInvoiceFile> (record.body)};
+        kept && !kept->document.empty ())
+        of_document[kept->document] = record.owner;
 }
 
 std::optional<KeptInvoice>
@@ -774,6 +784,11 @@ Invoicing::Impl::told (const GncSeRecord& record) const
             for (const auto& place : places)
                 result.credit_notes.push_back (row_of (std::get<3> (place)));
         }
+        for (auto belongs : records ().of_owner (record.id))
+            if (belongs->kind == kinds::invoice_file)
+                if (auto file {from_kept<KeptInvoiceFile> (belongs->body)})
+                    result.file = {file->document, file->sha256, file->size,
+                                   {belongs->made}};
     }
     else
     {
@@ -877,6 +892,65 @@ Invoicing::voucher_of (const std::string& record) const
     if (auto held {m->invoices.all.find (record)}; held != m->invoices.all.end ())
         return VoucherOf {"invoice", record, held->second.row.number};
     return VoucherOf {found->kind, record, ""};
+}
+
+std::string
+Invoicing::invoice_of_document (const std::string& document) const
+{
+    m->refresh ();
+    auto found {m->invoices.of_document.find (document)};
+    return found == m->invoices.of_document.end () ? std::string {} : found->second;
+}
+
+Result<InvoicePrint>
+Invoicing::print_invoice (const std::string& id) const
+{
+    auto found {invoice (id)};
+    if (!found)
+        return std::unexpected (found.error ());
+    if (found->existing)
+        return refused ("invoice.existing", "The invoice was issued by another "
+                                            "program, and its PDF is there.");
+    InvoicePrint print;
+    print.invoice = std::move (*found);
+    auto& invoice {print.invoice};
+    if (invoice.state == "draft")
+    {
+        auto worked {m->work_out (invoice)};
+        static_cast<InvoiceContent&> (invoice) = worked.filled;
+        InvoiceBuyer buyer;
+        if (worked.customer)
+            buyer = {worked.customer->number, worked.customer->name,
+                     worked.customer->person, worked.customer->organisation_number,
+                     worked.customer->vat_number, worked.customer->address,
+                     worked.customer->email};
+        invoice.buyer = std::move (buyer);
+        invoice.seller = m->seller_now (m->settings ());
+    }
+    if (!invoice.seller)
+        invoice.seller.emplace ();
+    print.company_currency = gnc_se_book_get_setting (m->books.engine_book (),
+                                                      "currency");
+    if (auto of {m->kept_invoice (invoice.credits)})
+    {
+        print.credits = of->number;
+        print.credits_date = of->content.date;
+    }
+    else
+        print.credits = invoice.credits_text;
+    if (invoice.state == "issued" && !invoice.credit)
+    {
+        const auto& seller {*invoice.seller};
+        const auto& country {invoice.buyer->address.country};
+        print.qr = payment_qr::svg_of (payment_qr::text_of (
+            {seller.name, seller.organisation_number, seller.address, seller.pay_to,
+             invoice.reference, invoice.date, invoice.due,
+             invoice.worked_out.amounts.total, invoice.worked_out.amounts.vat_total,
+             invoice.currency,
+             invoice.currency == print.company_currency &&
+                 (country.empty () || country == "SE")}));
+    }
+    return print;
 }
 
 /* --- Done -------------------------------------------------------------- */
@@ -1196,6 +1270,64 @@ Invoicing::enter_existing (const ExistingInvoice& what)
     if (!done)
         return std::unexpected (done.error ());
     return invoice (made.id);
+}
+
+Result<Invoice>
+Invoicing::keep_invoice_file (const std::string& id, const StoredFile& file,
+                              const std::string& name)
+{
+    auto before {invoice (id)};
+    if (!before)
+        return before;
+    if (before->state != "issued")
+        return refused ("invoice.not-issued", "A draft has no PDF to be kept.");
+    if (before->existing)
+        return refused ("invoice.existing", "The invoice was issued by another "
+                                            "program, and its PDF is there.");
+    /* Two may have asked for it at the same time. */
+    if (before->file)
+        return before;
+    auto files {m->books.document_directory ()};
+    if (!files)
+        return refused ("documents.unavailable",
+                        "The company has no directory for documents.");
+    if (file.size <= 0 || files->size (file.sha256) != file.size)
+        return refused ("document.file-missing",
+                        "The file of the document is not in place.");
+    auto book {m->books.engine_book ()};
+    auto trans {before->voucher.empty ()
+                    ? nullptr : m->books.transaction_with_id (before->voucher)};
+    auto done {m->books.command ([&] () -> Result<void> {
+        KeptInvoiceFile kept {"", file.sha256, file.size};
+        /* Without a voucher it is in no place where documents are looked
+         * for: the invoice has it. */
+        if (trans)
+        {
+            GncSeDocument made;
+            made.name = clean_file_name (name);
+            made.kind = "application/pdf";
+            made.size = file.size;
+            made.sha256 = file.sha256;
+            auto added {gnc_se_document_add (book, made)};
+            if (!added || gnc_se_document_link (added->id, trans) !=
+                              GncSeDocumentFault::NONE)
+                return refused ("invoicing.failed", "The PDF was not kept.");
+            kept.document = added->id;
+        }
+        GncSeRecord record;
+        record.kind = kinds::invoice_file;
+        record.owner = id;
+        record.body = to_kept (kept);
+        /* Translators: the number of an invoice. */
+        if (gnc_se_record_seal (book, record, nullptr,
+                                said (_("The PDF of invoice %s was made."),
+                                      before->number)).empty ())
+            return refused ("invoicing.failed", "The PDF was not kept.");
+        return {};
+    })};
+    if (!done)
+        return std::unexpected (done.error ());
+    return invoice (id);
 }
 
 } // namespace gcse

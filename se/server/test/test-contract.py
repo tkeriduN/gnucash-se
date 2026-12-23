@@ -766,6 +766,14 @@ def invoices(client, accounts):
     assert voucher.json["of"] == {"kind": "invoice", "id": issued.json["id"], "number": "F-001"}, voucher.json
     call("DELETE", f"/vouchers/{issued.json['voucher']}", headers=match(voucher), expect=409)
 
+    made = get("/api/v1/server", login=False).json["pdf"]
+    assert ("file" in issued.json) == made, issued.json
+    pdf = get(f"{path}/pdf?download=true", expect=200 if made else 501)
+    if made:
+        get(f"{path}/pdf", expect=304, headers={"If-None-Match": pdf.headers["etag"]})
+        assert get(f"/documents/{issued.json['file']['document']}").json["invoice"] == issued.json["id"]
+    get(f"{path}/pdf?download=perhaps", expect=400)
+
     note = post(f"{path}/credit-note", None, headers={"Idempotency-Key": "credit-0001"})
     noted = f"/invoices/{note.json['id']}"
     given = {"customer": customer, "credit": True, "credits": issued.json["id"], "date": "2026-05-05",
@@ -782,6 +790,7 @@ def invoices(client, accounts):
     assert [one["number"] for one in get("/invoices?state=issued&limit=2").json["items"]] == ["F-002", "F-001"]
     page = get("/invoices?limit=1")
     assert get(f"/invoices?limit=5&after={page.json['next']}").json["items"], page.json
+    get(f"/invoices/{old.json['id']}/pdf", expect=409)
     found = get(f"/invoices?text=f-&customer={customer}&from=2026-05-01&to=2026-05-04").json["items"]
     assert [one["number"] for one in found] == ["F-001"], found
     call("DELETE", f"/invoices/{old.json['id']}", headers=match(old), expect=204)

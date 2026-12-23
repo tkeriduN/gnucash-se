@@ -460,6 +460,8 @@ struct Document
     /** The import that the document is the file of, if the books were moved
      *  here with it: it is kept, and is not in the inbox. 0 for others. */
     int import;
+    /** The invoice that the document is the PDF of: kept with it. */
+    std::string invoice;
     std::string etag;
 };
 

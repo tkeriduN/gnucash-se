@@ -8,8 +8,11 @@
 #include "routes.hpp"
 
 #include "catalog.hpp"
+#include "pdf.hpp"
 
+#include <invoice-fields.hpp>
 #include <invoicing.hpp>
+#include <log.hpp>
 
 #include <charconv>
 
@@ -46,6 +49,212 @@ made_at (const gcse::Result<T>& made, const std::string& base,
         response.changed = {list, list + "/" + made->id, "history"};
     }
     return response;
+}
+
+/* What one that is posted changes, besides itself. */
+std::vector<std::string>
+issued_changes (const gcse::Invoice& invoice)
+{
+    std::vector<std::string> changed {"invoices", "invoices/" + invoice.id,
+                                      "customers/" + invoice.customer, "vouchers",
+                                      "vouchers/" + invoice.voucher, "history"};
+    if (!invoice.credits.empty ())
+        changed.push_back ("invoices/" + invoice.credits);
+    return changed;
+}
+
+/* --- The PDF of an invoice --------------------------------------------- */
+
+using Renderer = std::shared_ptr<const gcse::pdf::Renderer>;
+using Files = std::shared_ptr<const gcse::DocumentFiles>;
+
+std::string
+invoice_file_name (const gcse::Invoice& invoice)
+{
+    bool swedish {invoice.language == "sv"};
+    std::string name;
+    if (invoice.state == "draft")
+        name = swedish ? "Utkast" : "Draft";
+    else
+        name = invoice.credit ? (swedish ? "Kreditfaktura" : "Credit note")
+                              : (swedish ? "Faktura" : "Invoice");
+    if (auto part {name_part (invoice.state == "draft" ? invoice.buyer->name
+                                                       : invoice.number)};
+        !part.empty ())
+        name += " " + part;
+    return name + ".pdf";
+}
+
+/* On the thread for PDFs. */
+std::expected<std::string, gcse::pdf::Failure>
+render_invoice (const gcse::pdf::Renderer& renderer, const gcse::DocumentFiles* files,
+                const gcse::InvoicePrint& print)
+{
+    const auto& invoice {print.invoice};
+    json::object data {{"language", invoice.language},
+                       {"program", std::string {"GnuCash SE "} + GCSE_VERSION},
+                       {"company_currency", print.company_currency},
+                       {"credits", print.credits},
+                       {"credits_date", print.credits_date},
+                       {"qr", print.qr},
+                       {"invoice", gcse::to_told (invoice)}};
+    /* As of the day that it was issued: the same invoice is the same file. */
+    gcse::pdf::Job job {"invoice", json::serialize (data),
+                        invoice.issued_at.seconds
+                            ? invoice.issued_at.seconds
+                            : static_cast<int64_t> (std::time (nullptr)),
+                        "", ""};
+    if (files && !invoice.seller->logo.empty ())
+        if (auto bytes {files->read (invoice.seller->logo)})
+        {
+            job.picture = std::move (*bytes);
+            job.picture_kind =
+                invoice.seller->logo_kind == "image/png" ? "png" : "jpg";
+        }
+    auto made {renderer.render (job)};
+    if (made || job.picture.empty () ||
+        made.error ().trouble == gcse::pdf::Trouble::TooLong)
+        return made;
+    /* A picture that a browser shows may still be one that Typst cannot
+     * read. The invoice has the name of the company in its place. */
+    log_event ({{"event", "warning"},
+                {"code", "invoice.logo-unreadable"},
+                {"detail", made.error ().detail}});
+    job.picture.clear ();
+    job.picture_kind.clear ();
+    return renderer.render (job);
+}
+
+/* The PDF of an issued invoice, put among the documents. The later part of
+ * an answer: the file is where @a then finds it. */
+std::function<void (Response&, gcse::Company&)>
+keep_file (const gcse::InvoicePrint& print, std::shared_ptr<gcse::StoredFile> file,
+           bool tell)
+{
+    return [id = print.invoice.id, by = print.invoice.issued_by,
+            name = invoice_file_name (print.invoice), file,
+            tell] (Response& response, gcse::Company& company)
+    {
+        /* It is part of issuing, whoever asked for it first. */
+        company.set_actor (by);
+        auto kept {company.invoicing ().keep_invoice_file (id, *file, name)};
+        if (!kept)
+        {
+            log_event ({{"event", "error"},
+                        {"code", kept.error ().code},
+                        {"detail", kept.error ().message}});
+            return;
+        }
+        response.changed = {"invoices", "invoices/" + id, "documents", "vouchers",
+                            "history"};
+        if (!kept->voucher.empty ())
+            response.changed.push_back ("vouchers/" + kept->voucher);
+        if (!tell)
+            return;
+        auto again {answer_with_etag (kept)};
+        response.body = std::move (again.body);
+        std::erase_if (response.headers, [] (const auto& header)
+                       { return header.first == "ETag"; });
+        set_etag (response, kept->etag);
+    };
+}
+
+/* What is done with the bytes, once there are any. */
+std::shared_ptr<gcse::StoredFile>
+store_pdf (const Files& files, const std::string& bytes)
+{
+    if (!files)
+        return nullptr;
+    auto stored {files->store (bytes)};
+    if (stored)
+        return std::make_shared<gcse::StoredFile> (std::move (*stored));
+    log_event ({{"event", "error"},
+                {"code", "document.file-unwritable"},
+                {"detail", "The PDF of an invoice could not be written."}});
+    return nullptr;
+}
+
+Made
+invoice_pdf (const Context& context)
+{
+    auto download {yes_or_no (context, "download")};
+    if (!download)
+        return bad_query ("download", "true or false is expected.");
+    return [id = context.params[1], download = download->value_or (false),
+            renderer = context.config.pdf,
+            files = context.config.documents] (gcse::Company& company)
+    {
+        auto print {company.invoicing ().print_invoice (id)};
+        if (!print)
+            return problem (print.error ());
+        auto name {invoice_file_name (print->invoice)};
+        if (const auto& kept {print->invoice.file}; kept && files)
+            return file_answer ({kept->sha256, kept->size, "application/pdf", false},
+                                name, download, files);
+        if (!renderer)
+            return problem (501, "pdf.unavailable",
+                            "This server makes no PDFs: Typst is not installed "
+                            "with it.");
+        auto response {pdf_head (name, download)};
+        bool keep {print->invoice.state == "issued" && files};
+        auto file {std::make_shared<gcse::StoredFile> ()};
+        if (keep)
+            response.then = keep_file (*print, file, false);
+        response.later = [print = std::move (*print), renderer, files, keep,
+                          file] (Response& whole)
+        {
+            auto made {render_invoice (*renderer, files.get (), print)};
+            if (!made)
+            {
+                whole = pdf_problem (made.error (), "invoice");
+                return;
+            }
+            if (auto stored {keep ? store_pdf (files, *made) : nullptr})
+                *file = *stored;
+            else
+                whole.then = nullptr;
+            whole.body = std::move (*made);
+        };
+        return response;
+    };
+}
+
+/* The invoice is issued, and its PDF made before the answer is given. If
+ * that fails the invoice is issued all the same: the PDF is made when it is
+ * asked for. */
+Made
+issue_invoice (const Context& context)
+{
+    return [id = context.params[1], etag = context.etag,
+            renderer = context.config.pdf,
+            files = context.config.documents] (gcse::Company& company)
+    {
+        auto issued {company.invoicing ().issue_invoice (id, etag)};
+        auto response {answer_with_etag (issued)};
+        if (!issued)
+            return response;
+        response.changed = issued_changes (*issued);
+        auto print {company.invoicing ().print_invoice (id)};
+        if (!renderer || !files || !print)
+            return response;
+        response.heavy = true;
+        response.whole = true;
+        auto file {std::make_shared<gcse::StoredFile> ()};
+        response.then = keep_file (*print, file, true);
+        response.later = [print = std::move (*print), renderer, files,
+                          file] (Response& whole)
+        {
+            auto made {render_invoice (*renderer, files.get (), print)};
+            if (!made)
+                pdf_problem (made.error (), "invoice");
+            auto stored {made ? store_pdf (files, *made) : nullptr};
+            if (stored)
+                *file = *stored;
+            else
+                whole.then = nullptr;
+        };
+        return response;
+    };
 }
 
 /* Another logotype, or none. The file of the one before is dropped, unless
@@ -188,18 +397,6 @@ delete_in (const Context& context)
 }
 
 /* --- Customer invoices ------------------------------------------------ */
-
-/* What one that is posted changes, besides itself. */
-std::vector<std::string>
-issued_changes (const gcse::Invoice& invoice)
-{
-    std::vector<std::string> changed {"invoices", "invoices/" + invoice.id,
-                                      "customers/" + invoice.customer, "vouchers",
-                                      "vouchers/" + invoice.voucher, "history"};
-    if (!invoice.credits.empty ())
-        changed.push_back ("invoices/" + invoice.credits);
-    return changed;
-}
 
 Made
 list_invoices (const Context& context)
@@ -419,18 +616,9 @@ const Route table[] {
          { return answer (company.invoicing ().work_out (wanted)); };
      }},
     {"POST", "/companies/{company}/invoices/{invoice}/issue", "issueInvoice",
-     Permission::InvoicesIssue, true, false, false,
-     [] (const Context& context) -> Made
-     {
-         return [id = context.params[1], etag = context.etag] (gcse::Company& company)
-         {
-             auto issued {company.invoicing ().issue_invoice (id, etag)};
-             auto response {answer_with_etag (issued)};
-             if (issued)
-                 response.changed = issued_changes (*issued);
-             return response;
-         };
-     }},
+     Permission::InvoicesIssue, true, false, false, issue_invoice},
+    {"GET", "/companies/{company}/invoices/{invoice}/pdf", "getInvoicePdf",
+     Permission::InvoicesRead, false, false, false, invoice_pdf},
     {"POST", "/companies/{company}/invoices/{invoice}/credit-note",
      "createCreditNote", Permission::InvoicesWrite, false, true, false,
      [] (const Context& context) -> Made

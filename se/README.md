@@ -59,7 +59,9 @@ Everything in this directory is free software under the **GNU Affero General Pub
 later** (`AGPL-3.0-or-later`). The licence text is in
 [`LICENSES/AGPL-3.0-or-later.txt`](LICENSES/AGPL-3.0-or-later.txt).
 Exception: the components that are copied in from shadcn-svelte (`web/src/lib/components/ui/`) keep MIT.
-The licence texts for what the web client is built from are also in `LICENSES/`.
+The licence texts for what the web client is built from are also in `LICENSES/`, and so is that of the names of
+the countries (`data/pdf/countries.json`, from the Unicode CLDR). Source code of others that is copied in is in
+[`third-party/`](third-party/README.md).
 Every file carries an SPDX header:
 
 ```
