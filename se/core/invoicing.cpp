@@ -239,6 +239,7 @@ Invoicing::Impl::refresh () const
         invoices.forget_payment (id);
         invoices.forget_happened (id);
         invoices.forget_claim (id);
+        invoices.forget_closing (id);
         auto record {records ().record (id)};
         if (!record)
             continue;
@@ -260,6 +261,8 @@ Invoicing::Impl::refresh () const
             invoices.take_happened (*record);
         else if (record->kind == kinds::claim)
             invoices.take_claim (*record);
+        else if (record->kind == kinds::cash_closing)
+            invoices.take_closing (*record);
     }
     /* As for the registers of the books (gcse-core.cpp): in the tests what
      * is remembered is held against what is stored, every time. */
@@ -279,6 +282,8 @@ Invoicing::Impl::refresh () const
                 fresh.take_happened (*record);
         for (auto record : records ().of_kind (kinds::claim))
             fresh.take_claim (*record);
+        for (auto record : records ().of_kind (kinds::cash_closing))
+            fresh.take_closing (*record);
         if (!(fresh == invoices))
             g_error ("The invoices that are remembered are not those that are "
                      "stored.");
@@ -608,6 +613,9 @@ Invoicing::update_settings (const InvoiceSettingsContent& content,
         if (auto wrong {m->wrong_account (id, "accounts." + key)})
             return std::unexpected (*wrong);
     }
+    m->refresh ();
+    if (auto wrong {m->wrong_methods (wanted.methods, before.methods)})
+        return std::unexpected (*wrong);
 
     auto done {m->books.command ([&] () -> Result<void> {
         if (!gnc_se_record_begin_numbers (book, kinds::invoice,
@@ -1209,6 +1217,15 @@ Invoicing::uses_account (const std::string& id) const
                 m->records ().record (draft)->body)})
             for (const auto& line : content->lines)
                 if (line.account == id)
+                    return true;
+    /* What an invoice will be posted as, once it is paid. */
+    for (const auto& [invoice, held] : m->invoices.all)
+        if (held.cash)
+            if (auto left {m->not_in_books (invoice)}; left.value || left.state)
+                if (std::ranges::any_of (m->lines_left (invoice),
+                                         [&] (const KeptLine& line)
+                                         { return line.account == id; }) ||
+                    held.receivable == id || held.state_account == id)
                     return true;
     return names (m->customers) || names (m->suppliers) || names (m->articles) ||
         std::any_of (settings.accounts.begin (), settings.accounts.end (),

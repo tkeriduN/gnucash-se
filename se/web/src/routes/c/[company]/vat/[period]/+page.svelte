@@ -428,6 +428,14 @@ Nothing is sent to Skatteverket: the file is uploaded and signed there.
 		{#each items as remark (remark.code)}
 			<li data-remark={remark.code}>
 				{remark.text}
+				{#if remark.code === 'cash-closing-due'}
+					<a
+						class="underline underline-offset-4"
+						href={resolve('/c/[company]/fiscal-years', { company: params.company })}
+					>
+						{t.cashMethod.dueLink}
+					</a>
+				{/if}
 				{#if remark.count}{v.remarkCount(remark.count)}{/if}
 				{#if remark.accounts.length > 0}
 					<ul class="ml-6 list-none">

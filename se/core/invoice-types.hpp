@@ -113,6 +113,9 @@ struct InvoicingRules
         TextIn note;
         /** The VAT number of the buyer has to be on the invoice. */
         bool buyer_vat = false;
+        /** The VAT return has it by the date of the invoice with the cash
+         *  method too: such an invoice is entered at once. */
+        bool by_invoice = false;
     };
 
     /** How a line of a supplier's invoice is taxed. */
@@ -128,6 +131,7 @@ struct InvoicingRules
         /** and of one whose sum goes in the right box of the VAT return. */
         std::string bought;
         std::string taxed;  ///< The suppliers that it is for.
+        bool by_invoice = false; ///< As of a sale.
     };
 
     std::string id;
@@ -210,6 +214,15 @@ struct PaymentMeans
     bool operator== (const PaymentMeans&) const = default;
 };
 
+/** From when the company enters invoices in its books in another way:
+ *  "invoice", when they are issued or come, or "cash", when they are paid. */
+struct MethodChange
+{
+    std::string from; ///< The first day of a fiscal year.
+    std::string method;
+    bool operator== (const MethodChange&) const = default;
+};
+
 struct InvoiceSettingsContent
 {
     Address address;
@@ -241,6 +254,7 @@ struct InvoiceSettingsContent
     NumberSeries article_numbers {"{nr}", 1};
     /** Other accounts than those of the rules, by key: their ids. */
     std::map<std::string, std::string> accounts;
+    std::vector<MethodChange> methods; ///< Before the first: "invoice".
     bool operator== (const InvoiceSettingsContent&) const = default;
 };
 
@@ -458,6 +472,7 @@ struct InvoiceWorkedOut
     std::string due;
     std::string language;
     std::string currency;
+    bool cash = false; ///< It is entered in the books when it is paid.
     InvoiceAmounts amounts;
     std::vector<Hindrance> hindrances; ///< It cannot be issued for these.
     std::vector<std::string> remarks;  ///< Codes; may still be right.
@@ -565,8 +580,10 @@ struct Invoice : InvoiceContent
     InvoiceWorkedOut worked_out;
     std::optional<InvoiceBuyer> buyer;   ///< Once it is issued.
     std::optional<InvoiceSeller> seller; ///< Likewise.
-    std::string voucher;       ///< The id of its voucher, if it has one,
-    std::string voucher_label; ///< and "A 12" once that is posted.
+    /** The id of its voucher, if it has one: with the cash method that of the
+     *  end of the year, if it was not paid then. */
+    std::string voucher;
+    std::string voucher_label; ///< "A 12" once that is posted.
     Moment issued_at;
     std::string issued_by;
     std::vector<InvoiceRow> credit_notes; ///< Those that credit it.

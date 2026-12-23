@@ -145,7 +145,12 @@ describe('an invoice that is typed', () => {
 			credit: false,
 			prices_with_vat: false,
 			lines: [{ text: 'Stolar', quantity: '2', price: '1200.50', vat: '25' }, { text: 'Tack' }],
-			worked_out: { amounts: { lines: [], vat: [], total: '0.00' }, hindrances: [], remarks: [] },
+			worked_out: {
+				cash: false,
+				amounts: { lines: [], vat: [], total: '0.00' },
+				hindrances: [],
+				remarks: []
+			},
 			credit_notes: [],
 			settled: [],
 			deliveries: [],

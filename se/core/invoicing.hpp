@@ -11,6 +11,7 @@
 #ifndef GCSE_INVOICING_HPP
 #define GCSE_INVOICING_HPP
 
+#include "cash-types.hpp"
 #include "claim-types.hpp"
 #include "gcse-core.hpp"
 #include "invoice-types.hpp"
@@ -172,6 +173,22 @@ public:
                                                const std::string& etag);
     Result<Bill> enter_existing (const ExistingBill& what);
 
+    /* The cash method, in cash-method.cpp. Which one the company has is in
+     * the settings. */
+    /** What has not been paid at the end of the fiscal year that @a date is
+     *  in, and is entered then; empty: the first year that has something
+     *  left, or the one that is now. */
+    Result<CashClosingPlan> cash_closing (const std::string& date) const;
+    /** Enter it: a voucher for the customers and one for the suppliers. */
+    Result<CashClosings> create_cash_closing (const NewCashClosing& wanted);
+    /** While its voucher is preliminary and nothing has been done since with
+     *  what it entered. */
+    Result<void> delete_cash_closing (const std::string& id,
+                                      const std::string& etag);
+    /** The last days of the years up to @a date that have something left to
+     *  enter: once they are posted it is too late. */
+    std::vector<std::string> cash_closings_due (const std::string& date) const;
+
     /** What a voucher with the mark of a record was made for. */
     std::optional<VoucherOf> voucher_of (const std::string& record) const;
     /** The payment that a voucher was linked to, or empty. */
@@ -179,6 +196,8 @@ public:
 
     /** The invoice whose PDF a document is, or empty. */
     std::string invoice_of_document (const std::string& document) const;
+    /** Whether an invoice from a supplier that has no voucher yet has it. */
+    bool is_of_bill (const std::string& document) const;
 
     /** Whether the settings, a register or a draft names the account. */
     bool uses_account (const std::string& id) const;

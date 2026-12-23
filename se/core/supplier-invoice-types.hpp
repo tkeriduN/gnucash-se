@@ -83,6 +83,7 @@ struct BillWorkedOut
     std::string booked;
     std::string due;
     std::string currency;
+    bool cash = false; ///< It is entered in the books when it is paid.
     BillAmounts amounts;
     std::vector<PaymentLine> posting;
     std::vector<Hindrance> hindrances;
@@ -119,7 +120,9 @@ struct Bill : BillContent
     std::string name;      ///< Of the supplier, as it was then.
     PaymentMeans pay_to;
     BillWorkedOut worked_out;
-    std::string voucher;
+    /** Its papers, with the cash method; otherwise they are on its voucher. */
+    std::vector<std::string> documents;
+    std::string voucher; ///< As in Invoice.
     std::string voucher_label;
     Moment made_at;
     std::string made_by;

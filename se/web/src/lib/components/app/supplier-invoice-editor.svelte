@@ -655,7 +655,9 @@ it is written (calculateSupplierInvoice).
 		{#if worked && worked.posting.length > 0}
 			<table class="w-full">
 				<caption class="pb-1 text-left text-xs font-medium text-muted-foreground">
-					{t.payments.posted}{worked.booked ? ` ${worked.booked}` : ''}
+					{worked.cash
+						? t.cashMethod.whenPaid
+						: `${t.payments.posted}${worked.booked ? ` ${worked.booked}` : ''}`}
 				</caption>
 				<tbody>
 					{#each worked.posting as line, index (index)}

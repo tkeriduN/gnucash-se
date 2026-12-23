@@ -1990,6 +1990,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/companies/{company}/cash-closing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The invoices that were not paid at the end of a year
+         * @description A company with the cash method enters an invoice when it is paid. What is still owed at the end of the fiscal year is entered on its last day, with its VAT. This is what would be entered.
+         */
+        get: operations["getCashClosing"];
+        put?: never;
+        /**
+         * Enter the invoices that were not paid at the end of a year
+         * @description A voucher for those to customers and one for those from suppliers. It may be done again for what has come since. From then on they are paid as with the invoice method.
+         */
+        post: operations["createCashClosing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/cash-closing/{closing}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                closing: components["parameters"]["closing"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Take back what was entered at the end of a year
+         * @description While its voucher is preliminary and none of the invoices has been paid or credited since.
+         */
+        delete: operations["deleteCashClosing"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/companies/{company}/existing-invoices": {
         parameters: {
             query?: never;
@@ -3086,7 +3135,66 @@ export interface components {
             /** @description The vouchers that would be posted. */
             total: number;
             groups: components["schemas"]["LockGroup"][];
+            /** @description The last days of fiscal years with the cash method whose unpaid invoices are not entered yet. After the lock it is too late. */
+            cash_closings: components["schemas"]["Date"][];
             etag: components["schemas"]["ETagValue"];
+        };
+        CashClosingItem: {
+            invoice: components["schemas"]["Id"];
+            number: string;
+            name: string;
+            credit: boolean;
+            date: components["schemas"]["Date"];
+            currency: string;
+            /** @description In the currency of the invoice, that day. */
+            open: string;
+            /** @description What will be owed in the books, negative for a credit note. */
+            value: components["schemas"]["Amount"];
+        };
+        CashClosingSide: {
+            invoices: components["schemas"]["CashClosingItem"][];
+            total: components["schemas"]["Amount"];
+            /** @description Those of the voucher. */
+            lines: components["schemas"]["PaymentLine"][];
+        };
+        CashClosing: {
+            id: components["schemas"]["Id"];
+            /** @enum {unknown} */
+            of: "customers" | "suppliers";
+            date: components["schemas"]["Date"];
+            /** @description How many there were. */
+            invoices: number;
+            total: components["schemas"]["Amount"];
+            /** @description Absent if the invoices came to nothing on every account. */
+            voucher?: components["schemas"]["Id"];
+            /** @description `A 12`, once that is posted. */
+            voucher_label?: string;
+            made_at: components["schemas"]["Time"];
+            made_by?: string;
+            etag: components["schemas"]["ETagValue"];
+        };
+        CashClosingPlan: {
+            /** @description The last day of the year. */
+            date: components["schemas"]["Date"];
+            /** @description The company has the cash method that year. */
+            cash: boolean;
+            /** @description The day is posted, and nothing can be entered on it. */
+            posted: boolean;
+            customers: components["schemas"]["CashClosingSide"];
+            suppliers: components["schemas"]["CashClosingSide"];
+            /** @description What has been entered already, the first one first. */
+            made: components["schemas"]["CashClosing"][];
+            /** @description The last days of the years that have ended and have something left to enter. */
+            due: components["schemas"]["Date"][];
+            etag: string;
+        };
+        NewCashClosing: {
+            date: components["schemas"]["Date"];
+            /** @description That of the plan that was looked at. */
+            etag: string;
+        };
+        CashClosings: {
+            closings: components["schemas"]["CashClosing"][];
         };
         LockRequest: {
             date: components["schemas"]["Date"];
@@ -3515,7 +3623,7 @@ export interface components {
             accounts: components["schemas"]["VatAccount"][];
         };
         VatRemark: {
-            /** @description The id of one of Skatteverket's checks, e.g. `FK001`, or `tax-without-box`, `sales-without-box`, `preliminary` or `earlier-not-reported`. */
+            /** @description The id of one of Skatteverket's checks, e.g. `FK001`, or `tax-without-box`, `sales-without-box`, `preliminary`, `earlier-not-reported` or `cash-closing-due`: invoices that were not paid at the end of a year with the cash method are not entered yet. */
             code: string;
             /** @description The period cannot be reported as it is. */
             stops: boolean;
@@ -3701,6 +3809,17 @@ export interface components {
             accounts?: {
                 [key: string]: components["schemas"]["Id"];
             };
+            /** @description When invoices are entered in the books, from the first day of a fiscal year on: `invoice`, when they are issued or come, or `cash`, when they are paid. Before the first it is `invoice`. It is not changed for a time that has invoices already. */
+            methods?: components["schemas"]["MethodChange"][];
+        };
+        MethodChange: {
+            /**
+             * Format: date
+             * @description The first day of a fiscal year.
+             */
+            from: string;
+            /** @enum {unknown} */
+            method: "invoice" | "cash";
         };
         InvoiceSettings: {
             address: components["schemas"]["Address"];
@@ -3748,6 +3867,8 @@ export interface components {
             accounts: {
                 [key: string]: components["schemas"]["Id"];
             };
+            /** @description When invoices are entered in the books, from the first day of a fiscal year on: `invoice`, when they are issued or come, or `cash`, when they are paid. Before the first it is `invoice`. It is not changed for a time that has invoices already. */
+            methods: components["schemas"]["MethodChange"][];
             /** @description The SHA-256 of the file. */
             logo?: string;
             /** @description An invoice has a number, and the first one can no longer be chosen. */
@@ -4291,6 +4412,8 @@ export interface components {
             due?: string;
             language?: string;
             currency?: string;
+            /** @description The company has the cash method: it is not entered in the books until it is paid, or the year ends. */
+            cash: boolean;
             amounts: components["schemas"]["InvoiceAmounts"];
             /** @description What keeps it from being issued, the first thing first. */
             hindrances: components["schemas"]["Hindrance"][];
@@ -4496,10 +4619,10 @@ export interface components {
             /** @description What that is in the books, if it is in another currency. */
             value?: string;
         };
-        /** @description What a voucher was made for, or the payment that it was linked to. It is not changed, deleted or corrected by itself (409 `voucher.of-invoice`, `voucher.of-supplier-invoice`, `voucher.of-payment` or `voucher.linked`). */
+        /** @description What a voucher was made for, or the payment that it was linked to. It is not changed, deleted or corrected by itself (409 `voucher.of-invoice`, `voucher.of-supplier-invoice`, `voucher.of-payment`, `voucher.of-cash-closing` or `voucher.linked`). */
         VoucherOf: {
             /** @enum {unknown} */
-            kind: "invoice" | "supplier-invoice" | "payment";
+            kind: "invoice" | "supplier-invoice" | "payment" | "cash-closing";
             id: components["schemas"]["Id"];
             /** @description As it is written: `F-0007`. */
             number?: string;
@@ -4665,11 +4788,13 @@ export interface components {
             parties: components["schemas"]["OpenParty"][];
             ages: components["schemas"]["Ages"];
             total: components["schemas"]["Amount"];
+            /** @description What of it is not in the books, with the cash method. Absent if there is none. */
+            not_in_books?: components["schemas"]["Amount"];
             /** @description The accounts that the invoices are posted on; none when one party was asked for. */
             accounts: components["schemas"]["LedgerAccount"][];
             /** @description What the accounts come to, preliminary vouchers counted. */
             ledger?: components["schemas"]["Amount"];
-            /** @description Between the accounts and the invoices. It is nothing when all that is on the accounts is of invoices. */
+            /** @description Between the accounts and the invoices that are in the books. It is nothing when all that is on the accounts is of invoices. */
             difference?: components["schemas"]["Amount"];
         };
         EuSale: {
@@ -4786,6 +4911,8 @@ export interface components {
              */
             due?: string;
             currency?: string;
+            /** @description The company has the cash method: it is not entered in the books until it is paid, or the year ends. */
+            cash: boolean;
             amounts: components["schemas"]["SupplierInvoiceAmounts"];
             /** @description The lines of the voucher; none once it has been entered. */
             posting: components["schemas"]["PaymentLine"][];
@@ -4866,7 +4993,9 @@ export interface components {
             /** @description Of the supplier, as it is now. */
             pay_to: components["schemas"]["PaymentMeans"];
             worked_out: components["schemas"]["SupplierInvoiceWorkedOut"];
-            /** @description The voucher that it is posted on. */
+            /** @description Its documents, if it is entered when it is paid. Otherwise they are on its voucher. */
+            documents: components["schemas"]["Id"][];
+            /** @description The voucher that it is posted on. With the cash method that of the end of the year, if it was not paid then. */
             voucher?: components["schemas"]["Id"];
             /** @description `A 12`, once that is posted. */
             voucher_label?: string;
@@ -5098,6 +5227,7 @@ export interface components {
         invoice: components["schemas"]["Id"];
         payment: components["schemas"]["Id"];
         claim: components["schemas"]["Id"];
+        closing: components["schemas"]["Id"];
         reminder: components["schemas"]["Id"];
     };
     requestBodies: never;
@@ -9082,6 +9212,87 @@ export interface operations {
                 content: {
                     "application/xml": string;
                 };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getCashClosing: {
+        parameters: {
+            query?: {
+                /** @description A day in the year. Without it: the first year that has something left, or the one that is now. */
+                date?: components["schemas"]["Date"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What is left to enter and what has been entered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CashClosingPlan"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createCashClosing: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCashClosing"];
+            };
+        };
+        responses: {
+            /** @description What was entered. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CashClosings"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteCashClosing: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` of the resource as the client last read it. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                closing: components["parameters"]["closing"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Problem"];
         };

@@ -398,7 +398,11 @@ remark_text (std::string_view id, std::string_view language)
          "There are vouchers in the period that are not posted."},
         {"earlier-not-reported",
          "Det finns tidigare perioder som inte är redovisade.",
-         "There are earlier periods that have not been reported."}};
+         "There are earlier periods that have not been reported."},
+        {"cash-closing-due",
+         "Årets obetalda fakturor är inte bokförda.",
+         "The invoices that were not paid at the end of the year have not been "
+         "entered."}};
     for (const auto& text : texts)
         if (text.id == id)
             return language == "en" ? text.en : text.sv;

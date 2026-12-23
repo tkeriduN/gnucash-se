@@ -155,6 +155,12 @@ and what the accounts in the books say.
 				<th scope="row" class="py-0.5 text-left font-normal">{o.openInvoices}</th>
 				<td class="amount py-0.5">{show(report.total)}</td>
 			</tr>
+			{#if report.not_in_books !== undefined}
+				<tr>
+					<th scope="row" class="py-0.5 pr-4 text-left font-normal">{o.notInBooks}</th>
+					<td class="amount py-0.5" data-testid="open-not-in-books">{show(report.not_in_books)}</td>
+				</tr>
+			{/if}
 			<tr class="border-t font-medium">
 				<th scope="row" class="py-0.5 text-left font-medium">{t.common.difference}</th>
 				<td class="amount py-0.5" data-testid="open-difference">

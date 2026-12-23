@@ -46,6 +46,14 @@ sign_of (const auto& held)
     return held.supplier == held.row.credit ? 1 : -1;
 }
 
+std::vector<KeptLine>
+the_other_way (std::vector<KeptLine> lines)
+{
+    for (auto& line : lines)
+        line.amount = money (-from_money (line.amount));
+    return lines;
+}
+
 std::string
 unless_nothing (int64_t amount)
 {
@@ -72,11 +80,12 @@ Invoicing::Impl::Held_invoices::take_payment (const GncSeRecord& record)
     for (const auto& part : kept->parts)
     {
         Settled one {kept->date, record.id, from_money (part.amount),
-                     from_money (part.value)};
+                     from_money (part.value), from_money (part.cash)};
         if (!part.state.empty ())
         {
             SettledByState by {kept->date, record.id, from_money (part.received),
-                               from_money (part.state)};
+                               from_money (part.state),
+                               from_money (part.state_cash)};
             auto& of {by_state[part.invoice]};
             of.insert (std::upper_bound (of.begin (), of.end (), by), by);
         }
@@ -215,6 +224,10 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
         int64_t amount {0};
         int64_t value {0};
         bool foreign {false};
+        /* With the cash method: what was not in the books, and as what it is
+         * posted now. */
+        int64_t cash {0};
+        std::vector<KeptLine> lines {};
     };
     std::vector<Part> parts;
     bool foreign {false};
@@ -311,17 +324,62 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
                                           part.held->total);
     }
 
+    /* With the cash method: first what has been entered at the end of a year,
+     * then what is not in the books yet. Too much goes where it is owed. */
+    auto not_there {[&] (Part& part)
+    {
+        if (!part.held->cash)
+            return;
+        const auto& id {part.held->row.id};
+        auto there {in_books (id).value}, left {not_in_books (id).value};
+        auto nearest {[] (int64_t value, int64_t most)
+                      {
+                          return are_opposite (value, most) ? 0
+                              : value < 0 ? std::max (value, most)
+                                          : std::min (value, most);
+                      }};
+        part.cash = part.amount == part.open.amount && part.value == part.open.value
+            ? left : nearest (part.value - nearest (part.value, there), left);
+        part.lines = lines_for (id, part.cash);
+    }};
+    for (auto& part : parts)
+        not_there (part);
+    /* A credit note takes the lines that it credits, and not a share of all;
+     * the last of the invoice is what is left of it. */
+    if (offset && parts.size () == 2)
+        for (auto [invoice, note] : {std::pair {&parts[0], &parts[1]},
+                                     std::pair {&parts[1], &parts[0]}})
+            if (note->held->row.credits == invoice->held->row.id &&
+                note->cash && note->cash == invoice->cash &&
+                not_in_books (invoice->held->row.id).both () != invoice->cash)
+                invoice->lines = the_other_way (note->lines);
+
     int64_t owed {0};        /* What the customer owes less, in the books. */
+    int64_t owed_there {0};  /* And of that, what was there already. */
     std::map<std::string, int64_t> receivables;
+    std::vector<std::pair<std::string, int64_t>> as_sold;
     auto add_up {[&]
                  {
-                     owed = 0;
+                     owed = owed_there = 0;
                      receivables.clear ();
+                     as_sold.clear ();
                      for (const auto& part : parts)
                      {
                          auto value {sign_of (*part.held) * part.value};
+                         auto there {sign_of (*part.held) * (part.value - part.cash)};
                          owed += value;
-                         receivables[part.held->receivable] += value;
+                         owed_there += there;
+                         if (there || !part.cash)
+                             receivables[part.held->receivable] += there;
+                         for (const auto& line : part.lines)
+                         {
+                             auto one {std::ranges::find (
+                                 as_sold, line.account,
+                                 &std::pair<std::string, int64_t>::first)};
+                             if (one == as_sold.end ())
+                                 one = as_sold.insert (as_sold.end (), {line.account, 0});
+                             one->second += from_money (line.amount);
+                         }
                      }
                  }};
     add_up ();
@@ -440,12 +498,17 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
                     continue;
                 auto share {reckon::part_of (
                     from_money (one.vat_value.empty () ? one.vat : one.vat_value),
-                    part.amount, part.held->total + part.held->deduction)};
+                    part.value == part.cash
+                        ? 0 : reckon::part_of (part.amount, part.value - part.cash,
+                                               part.value),
+                    part.held->total + part.held->deduction)};
                 vat[sale->vat] += share;
                 back += share;
             }
         }
-        if (auto wrong {differs ("loss", owed - back)})
+        /* What was never entered as sold is not lost in the books. */
+        as_sold.clear ();
+        if (auto wrong {differs ("loss", owed_there - back)})
             return std::unexpected (*wrong);
         for (const auto& [key, value] : vat)
             if (auto wrong {differs (key.c_str (), value)})
@@ -461,11 +524,17 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
             return refused ("payment.voucher-of-invoice",
                             "The voucher goes with an invoice already.", "voucher");
         kept.date = date_of (trans);
+        std::set<std::string> theirs;
+        for (const auto& [account, value] : receivables)
+            theirs.insert (account);
+        for (const auto& [account, value] : as_sold)
+            theirs.insert (account);
+        as_sold.clear ();
         int64_t credited {0};
         for (auto node {xaccTransGetSplitList (trans)}; node; node = node->next)
         {
             auto split {static_cast<Split*> (node->data)};
-            if (receivables.contains (
+            if (theirs.contains (
                     id_text (xaccAccountGetGUID (xaccSplitGetAccount (split)))))
                 credited -= minor_value (split);
         }
@@ -482,7 +551,9 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
         {
             /* How the rate had changed is in the voucher. */
             parts[0].value = sign_of (*parts[0].held) * credited;
+            not_there (parts[0]);
             add_up ();
+            as_sold.clear ();
         }
         if (owed == 0 || are_opposite (owed, credited) ||
             std::abs (owed) > std::abs (credited))
@@ -493,7 +564,15 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
         worked.linked = trans;
     }
 
+    for (const auto& part : parts)
+        if (auto end {year_to_close (part.held->row.id, kept.date)}; !end.empty ())
+            return refused ("payment.year-not-closed",
+                            "What was not paid of " + part.held->row.number + " on " +
+                                end + " has to be entered in the books first.", "date");
+
     /* Posted: nothing when nothing changes in the books. */
+    std::erase_if (as_sold, [] (const auto& one) { return one.second == 0; });
+    posted.insert (posted.end (), as_sold.begin (), as_sold.end ());
     if (!posted.empty ())
         for (const auto& [account, value] : receivables)
             if (value)
@@ -518,6 +597,11 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
         const auto& part {parts[i]};
         const auto& row {part.held->row};
         kept.parts.push_back ({row.id, money (part.amount), money (part.value)});
+        if (part.cash)
+        {
+            kept.parts.back ().cash = money (part.cash);
+            kept.parts.back ().lines = part.lines;
+        }
         worked.told.parts.push_back ({row.id, row.number, row.credit, row.currency,
                                       money (part.amount), money (part.value),
                                       money (part.open.amount - part.amount)});
@@ -539,12 +623,12 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
 std::optional<Invoicing::Impl::WorkedPayment>
 Invoicing::Impl::settled_by_credit (const CreditNote& note) const
 {
-    const auto& [credits, date, total, total_value, id, number] {note};
+    const auto& [credits, date, total, total_value, id, number, cash, lines] {note};
     if (credits.empty ())
         return std::nullopt;
     auto open {open_of (credits)};
     auto amount {std::min (open.amount, total)};
-    if (amount <= 0)
+    if (amount <= 0 || (!cash && not_in_books (credits).value))
         return std::nullopt;
     auto value {reckon::part_of (total_value, amount, total)};
     /* What is left in the books when all is settled takes a voucher. */
@@ -557,6 +641,24 @@ Invoicing::Impl::settled_by_credit (const CreditNote& note) const
     worked.kept.date = date;
     worked.kept.parts = {{credits, money (amount), money (value)},
                          {id, money (amount), money (value)}};
+    if (cash)
+    {
+        auto& of_invoice {worked.kept.parts[0]};
+        auto& of_note {worked.kept.parts[1]};
+        of_invoice.cash = of_note.cash = money (value);
+        of_note.lines = part_of_lines (lines, value, total_value);
+        of_invoice.lines = not_in_books (credits).both () == value
+            ? lines_left (credits) : the_other_way (of_note.lines);
+        /* What had been paid was a share of all the lines: when the credit note
+         * settles the rest, they may not take each other out. */
+        std::map<std::string, int64_t> together;
+        for (const auto& part : worked.kept.parts)
+            for (const auto& line : part.lines)
+                together[line.account] += from_money (line.amount);
+        for (const auto& [account, left] : together)
+            if (left)
+                worked.lines.push_back ({account, money (left), "", "", "", ""});
+    }
     worked.told.parts = {{credits, of.number, false, of.currency, money (amount),
                           money (value), ""},
                          {id, number, true, of.currency, money (amount),
@@ -752,6 +854,11 @@ Invoicing::Impl::enter_payment (const WorkedPayment& payment,
         trans = books.enter (*voucher);
         if (!trans)
             return {};
+        /* What an invoice is posted with has its papers. */
+        for (const auto& part : payment.kept.parts)
+            if (!part.lines.empty () && invoices.all.contains (part.invoice) &&
+                !link_papers (part.invoice, trans))
+                return {};
     }
     return gnc_se_record_seal (book, record, trans, event, payment.linked);
 }
@@ -829,11 +936,13 @@ Invoicing::undo_payment (const std::string& id, const UndoPayment& how,
                     ? nullptr : m->books.transaction_with_id (before->voucher)};
     if (!trans || !gnc_se_trans_is_locked (trans))
     {
+        auto papers {m->papers_of (trans)};
         auto done {m->books.command ([&] () -> Result<void> {
             /* Translators: the numbers of the invoices. */
             if (!gnc_se_record_withdraw (
                     book, id, said (_("A payment was taken away: %s."), numbers)))
                 return refused ("invoicing.failed", "It was not taken away.");
+            m->forget_papers (papers);
             return {};
         })};
         if (!done)
@@ -876,7 +985,9 @@ Invoicing::undo_payment (const std::string& id, const UndoPayment& how,
     for (const auto& part : kept->parts)
         back.parts.push_back ({part.invoice, other_way (part.amount),
                                other_way (part.value), other_way (part.received),
-                               other_way (part.state)});
+                               other_way (part.state), other_way (part.cash),
+                               other_way (part.state_cash),
+                               the_other_way (part.lines)});
     GncSeRecord record;
     record.kind = kinds::settlement;
     record.owner = before->party;
@@ -962,6 +1073,7 @@ Invoicing::Impl::open_items (PartyKind kind, const std::string& date,
     if (auto now {account_for (of_customers ? "receivable" : "payable", settings ())}; !now.empty ())
         accounts.insert (now);
     Sums sums;
+    int64_t outside {0}; /* What is not in the books. */
     for (const auto& place : of_customers ? invoices.order : invoices.bills)
     {
         const auto& held {invoices.all.at (std::get<3> (place))};
@@ -969,7 +1081,17 @@ Invoicing::Impl::open_items (PartyKind kind, const std::string& date,
         if (row.state != "issued")
             continue;
         auto open {open_of (row.id, report.date)};
-        if (held.booked > report.date)
+        if (held.cash)
+        {
+            auto there {in_books (row.id, report.date).value};
+            if (row.date > report.date)
+                open = {0, there};
+            else if (!open.amount)
+                open.value = there;
+            if (party_id.empty () || row.customer == party_id)
+                outside += (row.credit ? -1 : 1) * (open.value - there);
+        }
+        else if (held.booked > report.date)
         {
             /* Of one that comes later there is what was paid in advance. */
             open.amount -= held.total;
@@ -1011,6 +1133,8 @@ Invoicing::Impl::open_items (PartyKind kind, const std::string& date,
                 continue;
             accounts.insert (held.state_account);
             auto open {of_state (id, report.date).open ()};
+            if (held.cash)
+                outside += open - in_books (id, report.date).state;
             if (!open)
                 continue;
             agency.items.push_back ({id, held.row.number, false, held.row.date, "", 0,
@@ -1050,6 +1174,7 @@ Invoicing::Impl::open_items (PartyKind kind, const std::string& date,
                });
     report.ages = sums.told ();
     report.total = money (sums.value);
+    report.not_in_books = unless_nothing (outside);
     /* Of one of them there is nothing in the books to hold it against. */
     if (!party_id.empty ())
         return report;
@@ -1068,7 +1193,7 @@ Invoicing::Impl::open_items (PartyKind kind, const std::string& date,
                [] (const LedgerAccount& a, const LedgerAccount& b)
                { return a.number < b.number; });
     report.ledger = money (ledger);
-    report.difference = money (ledger - sums.value);
+    report.difference = money (ledger - (sums.value - outside));
     return report;
 }
 

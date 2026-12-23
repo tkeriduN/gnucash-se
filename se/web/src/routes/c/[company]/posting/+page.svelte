@@ -9,6 +9,7 @@ with the plan that was shown; it cannot be undone.
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { resolve } from '$app/paths';
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
@@ -230,6 +231,22 @@ with the plan that was shown; it cannot be undone.
 								</tbody>
 							</table>
 						</div>
+					{/if}
+					{#if plan.cash_closings.length > 0}
+						<Alert.Root role="alert">
+							<Alert.Title>{t.cashMethod.stillDue(plan.cash_closings.join(', '))}</Alert.Title>
+							<Alert.Description>
+								<p>
+									{t.cashMethod.dueBody}
+									<a
+										class="underline underline-offset-4"
+										href={resolve('/c/[company]/fiscal-years', { company: params.company })}
+									>
+										{t.cashMethod.dueLink}
+									</a>
+								</p>
+							</Alert.Description>
+						</Alert.Root>
 					{/if}
 					<div>
 						<Button type="button" onclick={() => (confirmOpen = true)}>

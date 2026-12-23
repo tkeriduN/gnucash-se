@@ -448,6 +448,51 @@ see. The file is for those who may issue invoices. They are in no log and not in
 
 **Not built:** the deduction for green technology, and asking Skatteverket for its decisions.
 
-## 16. Sections to come
+## 16. The cash method
 
-The cash method is described here as it is built.
+As built in `feat/cash-method`. A company with a turnover of normally at most three million kronor may enter an invoice in the books when
+it is paid, and account for the VAT then. What is not paid at the end of the year is entered then. Sources, read on
+2026-12-23: bokföringslagen (1999:1078) ch. 5 § 2, mervärdesskattelagen (2023:200) ch. 7 §§ 16, 17, 26, 29 and 33.
+
+**The setting**
+
+- `methods` in the settings for invoices says which method holds from which day. The one from before the first day is the invoice
+  method, so nothing changes for a company that says nothing.
+- **It changes on the first day of a fiscal year**, and not for a time that has invoices already. Skatteverket has to be told of, or asked
+  for, the change; the program only says so.
+- An invoice goes by the method of its own date, and a credit note by that of the invoice that it credits.
+
+**An invoice that is not in the books**
+
+- It gets its number, its PDF and its seal in the history as any other. It has no voucher, and says so. **The papers are put on
+  the voucher of the payment**, since that is what they are the evidence of; until then they cannot be deleted, and are not
+  in the inbox.
+- It may be dated in a period that is posted: nothing is entered there.
+- **A payment enters its share of every line** of the invoice, income or cost and VAT alike, and the last payment takes what is left,
+  so that the shares are together exactly the invoice. Fees, interest and differences are as with the other method.
+- What is lost of an unpaid invoice gives no voucher, for it was never income. A credit note that is set off against its own invoice
+  takes the same lines from both.
+- The list of open invoices is compared with the account after what is not in the books has been taken off, and says how
+  much that is (`not_in_books`).
+- **Goods to and from other EU countries are entered at once** also by this method, since their VAT falls due by the invoice (ch. 7
+  §§ 26 and 29). Which kinds of VAT that holds for is data (`by_invoice`), and the invoice remarks on it.
+
+**The end of the year**
+
+- `createCashClosing` enters what was unpaid on the last day of the fiscal year, on that day: one voucher for customers and one for suppliers, with the
+  VAT, and a record of what was entered of each invoice (`cash-closing`). From then on those invoices are treated as by the
+  invoice method: a payment settles 1510 or 2440 and touches neither income nor VAT.
+- It can be made again when an invoice of the year turns up later; only what is missing is entered. It can be taken back as long as the
+  voucher is not posted and nothing has been paid or credited of its invoices since.
+- **A payment in the new year waits for it.** Without the closing nobody could tell what the payment is of, the debt or the income, so it is refused
+  (`payment.year-not-closed`), unless the end of the year is posted already.
+- Those who are about to miss it are told: the plan for posting and the page of fiscal years name the year, and **the VAT return of
+  the last period stops** until it is made, since that VAT belongs there (ch. 7 § 16).
+
+**Known limits**
+
+- Invoices from another program that are entered as already issued are taken to be in the books. A company that moves here with the cash
+  method and unpaid invoices has them entered at the end of its last year there.
+- **How the VAT on the part that Skatteverket pays for ROT or RUT is accounted for by this method was not found** in the
+  law or in Skatteverket's guidance. It is entered when each part is paid, in proportion.
+- The program does not check the turnover.

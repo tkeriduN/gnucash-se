@@ -667,6 +667,7 @@ def books(host, client):
     pdfs(client, accounts)
     invoicing(client, accounts)
     sie(client)
+    cash_method(client, accounts["1930"])
 
 
 PNG = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x40\x00\x00\x00\x20\x08\x02\x00\x00\x00" + b"\x00" * 40)
@@ -1010,6 +1011,70 @@ def supplier_invoices(client, bank):
     gone = call("POST", f"/supplier-invoices/{old.json['id']}/withdrawal", {"reason": "Betald"}, headers=match(old),
                 expect=200)
     assert gone.json == {}, gone.json
+
+
+def cash_method(client, bank):
+    """Two short fiscal years, the first of them with the cash method."""
+    get, post, call = client.get, client.post, client.call
+
+    def match(answer):
+        return {"If-Match": answer.headers["etag"]}
+
+    def methods(wanted, expect=200):
+        settings = get("/invoice-settings")
+        content = {name: value for name, value in settings.json.items()
+                   if name not in ("etag", "logo", "remarks", "numbers_begun")}
+        return call("PUT", "/invoice-settings", content | {"methods": wanted}, headers=match(settings), expect=expect)
+
+    post("/fiscal-years", {"start": "2026-01-01", "end": "2026-08-31"})
+    post("/fiscal-years", {"start": "2026-09-01", "end": "2026-10-31"})
+    methods([{"from": "2026-09-15", "method": "cash"}], expect=422)
+    chosen = methods([{"from": "2026-09-01", "method": "cash"}, {"from": "2026-11-01", "method": "invoice"}]).json
+    assert chosen["methods"][0] == {"from": "2026-09-01", "method": "cash"}, chosen
+    customer = post("/customers", {"name": "Betalar sent AB", "address": {"city": "Lund"}}).json["id"]
+    line = {"text": "Arbete", "quantity": "1", "price": "1000", "vat": "25"}
+    draft = post("/invoices", {"customer": customer, "date": "2026-09-10", "lines": [line]})
+    issued = call("POST", f"/invoices/{draft.json['id']}/issue", headers=match(draft), expect=200).json
+    assert issued["worked_out"]["cash"] and "voucher" not in issued, issued
+    methods([], expect=409)
+    paper = post("/documents?name=B-1.pdf", b"%PDF-1.7 B-1",
+                 headers={"Content-Type": "application/octet-stream"}).json["id"]
+    supplier = post("/suppliers", {"name": "Hyresvärden"}).json["id"]
+    cost = next(one["id"] for one in get("/accounts").json["items"] if one.get("number") == "4011")
+    owed = post("/supplier-invoices", {"supplier": supplier, "number": "B-1", "date": "2026-10-20", "total": "125",
+                                       "lines": [{"account": cost, "vat": "25"}], "documents": [paper]}).json
+    assert owed["worked_out"]["cash"] and owed["documents"] == [paper] and "voucher" not in owed, owed
+    assert call("DELETE", f"/documents/{paper}", headers=match(get(f"/documents/{paper}")),
+                expect=409).json["code"] == "document.of-supplier-invoice"
+    assert get(f"/reports/payables?date=2026-10-31").json["not_in_books"] == "125.00"
+    late = {"date": "2026-11-20", "account": bank, "parts": [{"invoice": issued["id"]}]}
+    assert post("/payments", late, expect=409).json["code"] == "payment.year-not-closed"
+    part = {"date": "2026-10-01", "account": bank, "amount": "250", "parts": [{"invoice": issued["id"]}]}
+    paid = post("/payments", part).json
+    assert [one["amount"] for one in get(f"/vouchers/{paid['voucher']}").json["lines"]] == [
+        "250.00", "-200.00", "-50.00"], paid
+
+    assert get("/lock/plan?date=2026-10-31").json["cash_closings"] == ["2026-10-31"]
+    get("/cash-closing?date=2026-02-30", expect=422)
+    plan = get("/cash-closing").json
+    assert (plan["date"], plan["cash"], plan["posted"], plan["due"]) == ("2026-10-31", True, False, ["2026-10-31"]), plan
+    assert (plan["customers"]["total"], plan["suppliers"]["total"]) == ("1000.00", "125.00"), plan
+    post("/cash-closing", {"date": "2026-10-31", "etag": "old"}, expect=412)
+    made = post("/cash-closing", {"date": "2026-10-31", "etag": plan["etag"]},
+                headers={"Idempotency-Key": "cash-closing-0001"}).json["closings"]
+    assert [one["of"] for one in made] == ["customers", "suppliers"], made
+    voucher = get(f"/vouchers/{made[0]['voucher']}")
+    assert voucher.json["of"] == {"kind": "cash-closing", "id": made[0]["id"]}, voucher.json
+    assert call("DELETE", f"/vouchers/{voucher.json['id']}", headers=match(voucher),
+                expect=409).json["code"] == "voucher.of-cash-closing"
+    post("/cash-closing", {"date": "2026-10-31", "etag": get("/cash-closing?date=2026-10-31").json["etag"]}, expect=409)
+    paid = post("/payments", late).json
+    assert paid["amount"] == "1000.00", paid
+    call("DELETE", f"/cash-closing/{made[0]['id']}", headers={"If-Match": f'"{made[0]["etag"]}"'}, expect=409)
+    call("DELETE", f"/cash-closing/{made[1]['id']}", headers={"If-Match": '"old"'}, expect=412)
+    call("DELETE", f"/cash-closing/{made[1]['id']}", headers={"If-Match": f'"{made[1]["etag"]}"'}, expect=204)
+    call("DELETE", f"/cash-closing/{made[1]['id']}", headers={"If-Match": f'"{made[1]["etag"]}"'}, expect=404)
+    assert call("POST", "/verify", expect=200).json == {"issues": []}
 
 
 def pdfs(client, accounts):

@@ -241,14 +241,21 @@ export const en: Messages = {
 		posted: 'Posted',
 		draft: 'Draft',
 		postedNote: 'A posted voucher cannot be changed, only corrected.',
-		of: { invoice: 'Invoice', 'supplier-invoice': 'Invoice from a supplier', payment: 'Payment' },
+		of: {
+			invoice: 'Invoice',
+			'supplier-invoice': 'Invoice from a supplier',
+			payment: 'Payment',
+			'cash-closing': 'Unpaid invoices of the year'
+		},
 		ofNote: {
 			invoice:
 				'The voucher belongs to an invoice and is not changed by itself. An issued invoice is corrected with a credit note.',
 			'supplier-invoice':
 				'The voucher belongs to an invoice from a supplier and is not changed by itself. Change or remove the invoice instead.',
 			payment:
-				'The voucher belongs to a payment and is not changed by itself. Undo the payment instead.'
+				'The voucher belongs to a payment and is not changed by itself. Undo the payment instead.',
+			'cash-closing':
+				'The voucher has the invoices that were not paid at the end of the year and is not changed by itself. Take it back under Fiscal years instead.'
 		},
 		voided: (program?: string) => (program ? `Voided in ${program}` : 'Voided'),
 		voidedNote:
@@ -1610,7 +1617,9 @@ export const en: Messages = {
 			'invoice.no-payment-means':
 				'The invoice does not say how to pay it. Bankgiro, plusgiro or IBAN is entered in the invoice settings.',
 			'invoice.customer-address-missing':
-				"The customer's address is missing. That will do for a simplified invoice of 4,000 kr at most."
+				"The customer's address is missing. That will do for a simplified invoice of 4,000 kr at most.",
+			'invoice.entered-at-once':
+				'Goods to another EU country are reported by the date of the invoice, so it is entered in the books at once with the cash method too.'
 		},
 		saveDraft: 'Save draft',
 		savedDraft: 'The draft is saved',
@@ -1626,7 +1635,12 @@ export const en: Messages = {
 		issueCreditTitle: 'Issue the credit note?',
 		issueCreditBody:
 			'The credit note gets a number, is entered in the books and is set off against the invoice. After that it cannot be changed.',
+		issueCashBody:
+			'The invoice gets a number. It is entered in the books when it is paid. After that it cannot be changed, only credited.',
+		issueCreditCashBody:
+			'The credit note gets a number and is set off against the invoice. After that it cannot be changed.',
 		issued: (number: string) => `${number} is issued and entered in the books`,
+		issuedCash: (number: string) => `${number} is issued`,
 		leaveTitle: 'Leave without saving?',
 		leaveBody: 'What has changed since the draft was saved will be lost.',
 		leave: 'Leave',
@@ -1793,7 +1807,9 @@ export const en: Messages = {
 			'supplier-invoice.no-payment-means': 'The supplier has no bankgiro, plusgiro or IBAN here.',
 			'supplier-invoice.vat-unusual': 'The VAT of a line is unusual for this supplier.',
 			'supplier-invoice.no-vat-box':
-				'The account of a line with reverse charge is not in the right box of the VAT return. Choose an account for such purchases, or set the contra accounts in the invoice settings.'
+				'The account of a line with reverse charge is not in the right box of the VAT return. Choose an account for such purchases, or set the contra accounts in the invoice settings.',
+			'invoice.entered-at-once':
+				'Goods from another EU country are reported by the date of the invoice, so it is entered in the books at once with the cash method too.'
 		},
 		toPay: 'To pay',
 		overview: 'Overdue supplier invoices',
@@ -2031,10 +2047,44 @@ export const en: Messages = {
 		overdue: 'Days late',
 		compared: 'Compared with the books',
 		openInvoices: 'Open invoices',
+		notInBooks: 'Of that not in the books, since it is not paid',
 		nothing: 'Nothing was open that day.',
 		differsTitle: (amount: string) => `It differs ${amount} from the books`,
 		differs:
 			'Something is entered directly on the account without belonging to an invoice, or an older invoice is not entered here.'
+	},
+	cashMethod: {
+		whenPaid: 'Entered when it is paid',
+		title: 'Unpaid invoices of the year',
+		intro:
+			'With the cash method an invoice is entered in the books when it is paid. What is not paid on the last day of the fiscal year is entered on that day, with its VAT. Do it before the result of the year is worked out.',
+		year: 'Fiscal year',
+		stillDue: (date: string) => `What was not paid on ${date} is not in the books`,
+		dueBody:
+			'Once the period is posted it is too late: the invoices are then entered when they are paid, in the wrong year.',
+		dueLink: 'Enter the unpaid invoices of the year',
+		customers: 'Invoices to customers',
+		suppliers: 'Invoices from suppliers',
+		open: 'Open',
+		value: 'To enter',
+		nothing: (date: string) => `All that was not paid on ${date} is in the books.`,
+		notCash: 'The company has the invoice method that year.',
+		notEnded: (date: string) =>
+			`The year ends on ${date}. This is what is not paid so far; it is entered when the year has ended.`,
+		posted: (date: string) =>
+			`${date} is posted, so nothing more can be entered on it. The invoices are entered when they are paid.`,
+		enter: 'Enter what is not paid',
+		enterHelp:
+			'There will be a voucher for the invoices to customers and one for those from suppliers. They are not posted until the period is.',
+		entered: 'The unpaid invoices are entered',
+		made: 'Vouchers made',
+		count: 'Invoices',
+		takeBack: 'Take back',
+		takeBackOne: (of: string, total: string) => `Take back ${of}, ${total}`,
+		takeBackTitle: 'Take the voucher back?',
+		takeBackBody:
+			'The voucher is removed, and the invoices are no longer in the books. They can be entered again.',
+		takenBack: 'The voucher is taken back'
 	},
 	euSales: {
 		title: 'Sales to the EU',
@@ -2080,6 +2130,18 @@ export const en: Messages = {
 		rate: 'Percent',
 		rateAdd: 'Add a reference rate',
 		rateRemove: (from: string) => `Remove the reference rate ${from}`.trim(),
+		methodTitle: 'Accounting method',
+		methodHelp:
+			'With the invoice method an invoice is entered in the books when it is issued or comes. With the cash method it is entered when it is paid, and what is not paid at the end of the fiscal year is entered then. The cash method is for those with a normal turnover of at most 3 million kronor a year.',
+		methodChange:
+			'The method is changed when a fiscal year begins. One who reports VAT already applies to the tax agency for the change.',
+		methodBefore: (from: string) => `Before ${from} it is the invoice method.`,
+		methodOnly: 'It is the invoice method.',
+		methodFrom: 'From the fiscal year that begins',
+		method: 'Method',
+		methods: { invoice: 'The invoice method', cash: 'The cash method' },
+		methodAdd: 'Change the method',
+		methodRemove: (from: string) => `Remove the change ${from}`.trim(),
 		numbersTitle: 'Numbers',
 		numbersHelp:
 			'Write what the number is to look like. The running number has to be there and never starts over. These are the variables; those after the running number are only for invoices.',
@@ -2609,6 +2671,26 @@ export const en: Messages = {
 		'payment.loss-of-supplier': 'Only a claim on a customer can be written off.',
 		'voucher.of-supplier-invoice':
 			'The voucher goes with an invoice from a supplier. Change or remove the invoice instead.',
+		'voucher.of-cash-closing':
+			'The voucher has the unpaid invoices of the year. Take it back under Fiscal years instead.',
+		'cash-closing.not-found': 'There is no such voucher of unpaid invoices.',
+		'cash-closing.nothing': 'Nothing is left to enter at the end of that year.',
+		'cash-closing.posted': 'The voucher is posted and cannot be taken back.',
+		'cash-closing.too-early': 'The fiscal year has not ended.',
+		'cash-closing.used':
+			'One of the invoices has been paid or credited since. Take that back first.',
+		'cash-closing.included':
+			'The invoice was entered at the end of the year. Take that back under Fiscal years first, or enter a credit note.',
+		'invoice.year-not-closed':
+			'The invoice was not paid at the end of the year and is not in the books. Enter the unpaid invoices of the year under Fiscal years first.',
+		'payment.year-not-closed':
+			'The invoice was not paid at the end of the year and is not in the books. Enter the unpaid invoices of the year under Fiscal years first.',
+		'invoice-settings.method-used':
+			'There are invoices from that time already, entered by the other method.',
+		'invoice-settings.method-within-year':
+			'The method is changed on the day that a fiscal year begins.',
+		'document.of-supplier-invoice':
+			'The document belongs to an invoice from a supplier. Change or remove the invoice instead.',
 		'voucher.of-payment': 'The voucher goes with a payment. Take the payment back instead.',
 		'invoicing.failed': 'It could not be saved. Nothing is changed.',
 		'language.invalid': 'The language is Swedish or English.',

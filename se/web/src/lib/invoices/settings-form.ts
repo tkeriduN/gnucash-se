@@ -42,6 +42,8 @@ export type SettingsForm = {
 	customer_numbers: Numbers;
 	supplier_numbers: Numbers;
 	article_numbers: Numbers;
+	/** From when invoices are entered in the books in another way. */
+	methods: { from: string; method: string }[];
 	/** By the key of the rule; "" for the account of the rule. */
 	accounts: Record<string, string>;
 };
@@ -93,6 +95,7 @@ export function settingsForm(
 		customer_numbers: typed(settings.customer_numbers),
 		supplier_numbers: typed(settings.supplier_numbers),
 		article_numbers: typed(settings.article_numbers),
+		methods: settings.methods.map(({ from, method }) => ({ from, method })),
 		accounts: Object.fromEntries(keys.map((key) => [key, settings.accounts?.[key] ?? '']))
 	};
 }
@@ -160,6 +163,12 @@ export function toNewSettings(
 		payment_series: word(form.payment_series),
 		supplier_invoice_series: word(form.supplier_invoice_series),
 		...numbers,
+		methods: form.methods
+			.filter((one) => one.from.trim())
+			.map((one) => ({
+				from: one.from.trim(),
+				method: one.method === 'cash' ? ('cash' as const) : ('invoice' as const)
+			})),
 		accounts: Object.fromEntries(
 			Object.entries(form.accounts).filter(([, account]) => account !== '')
 		)

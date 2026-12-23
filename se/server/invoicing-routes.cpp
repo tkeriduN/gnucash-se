@@ -10,6 +10,7 @@
 #include "catalog.hpp"
 #include "pdf.hpp"
 
+#include <cash-fields.hpp>
 #include <claim-fields.hpp>
 #include <house-work.hpp>
 #include <invoice-fields.hpp>
@@ -61,7 +62,9 @@ issued_changes (const gcse::Invoice& invoice)
 {
     std::vector<std::string> changed {"invoices", "invoices/" + invoice.id,
                                       "customers/" + invoice.customer, "vouchers",
-                                      "vouchers/" + invoice.voucher, "history"};
+                                      "history"};
+    if (!invoice.voucher.empty ())
+        changed.push_back ("vouchers/" + invoice.voucher);
     if (!invoice.credits.empty ())
         changed.push_back ("invoices/" + invoice.credits);
     return changed;
@@ -589,6 +592,37 @@ claim_file (const Context& context)
     };
 }
 
+/* --- The end of a year with the cash method --------------------------- */
+
+Made
+create_cash_closing (const Context& context)
+{
+    auto wanted {gcse::from_request<gcse::NewCashClosing> (context.request.body)};
+    if (!wanted)
+        return refuse (wanted.error ());
+    return [wanted = *wanted] (gcse::Company& company)
+    {
+        auto made {company.invoicing ().create_cash_closing (wanted)};
+        if (!made)
+            return problem (made.error ());
+        return changing (json_response (201, gcse::to_told (*made)),
+                         {"cash-closing", "invoices", "supplier-invoices", "vouchers",
+                          "documents", "history"});
+    };
+}
+
+Made
+delete_cash_closing (const Context& context)
+{
+    return [id = context.params[1], etag = context.etag] (gcse::Company& company)
+    {
+        return changing (
+            no_content (company.invoicing ().delete_cash_closing (id, etag)),
+            {"cash-closing", "invoices", "supplier-invoices", "vouchers", "documents",
+             "history"});
+    };
+}
+
 /* --- Payments --------------------------------------------------------- */
 
 std::vector<std::string>
@@ -596,7 +630,7 @@ payment_changes (const gcse::Payment& payment)
 {
     std::string list {payment.supplier ? "supplier-invoices" : "invoices"};
     std::vector<std::string> changed {"payments", "payments/" + payment.id, list,
-                                      "vouchers", "history"};
+                                      "vouchers", "documents", "history"};
     for (const auto& part : payment.parts)
         changed.push_back (list + "/" + part.invoice);
     if (!payment.supplier)
@@ -1070,6 +1104,17 @@ const Route table[] {
      delete_claim},
     {"GET", "/companies/{company}/house-work/claims/{claim}/file",
      "getHouseWorkFile", Permission::InvoicesIssue, false, false, false, claim_file},
+    {"GET", "/companies/{company}/cash-closing", "getCashClosing",
+     Permission::InvoicesRead, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         return [date = query (context, "date")] (gcse::Company& company)
+         { return answer (company.invoicing ().cash_closing (date)); };
+     }},
+    {"POST", "/companies/{company}/cash-closing", "createCashClosing",
+     Permission::InvoicesIssue, false, true, true, create_cash_closing},
+    {"DELETE", "/companies/{company}/cash-closing/{closing}", "deleteCashClosing",
+     Permission::InvoicesIssue, true, false, false, delete_cash_closing},
     /* What is open on one of these is what will be paid: not for everyone. */
     {"POST", "/companies/{company}/existing-invoices", "createExistingInvoice",
      Permission::InvoicesIssue, false, true, true,

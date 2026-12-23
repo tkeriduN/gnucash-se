@@ -3037,6 +3037,69 @@ paths:
             application/xml: { schema: { type: string, format: binary } }
         default: { $ref: "#/components/responses/Problem" }
 
+  /companies/{company}/cash-closing:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [invoices]
+      operationId: getCashClosing
+      summary: The invoices that were not paid at the end of a year
+      description: >
+        A company with the cash method enters an invoice when it is paid. What
+        is still owed at the end of the fiscal year is entered on its last day,
+        with its VAT. This is what would be entered.
+      parameters:
+        - name: date
+          in: query
+          description: "A day in the year. Without it: the first year that has something left, or the one that is now."
+          schema: { $ref: "#/components/schemas/Date" }
+      responses:
+        "200":
+          description: What is left to enter and what has been entered.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CashClosingPlan" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [invoices]
+      operationId: createCashClosing
+      summary: Enter the invoices that were not paid at the end of a year
+      description: >
+        A voucher for those to customers and one for those from suppliers. It
+        may be done again for what has come since. From then on they are paid
+        as with the invoice method.
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewCashClosing" }
+      responses:
+        "201":
+          description: What was entered.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CashClosings" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/cash-closing/{closing}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/closing"
+    delete:
+      tags: [invoices]
+      operationId: deleteCashClosing
+      summary: Take back what was entered at the end of a year
+      description: >
+        While its voucher is preliminary and none of the invoices has been paid
+        or credited since.
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      responses:
+        "204": { description: It is gone. }
+        default: { $ref: "#/components/responses/Problem" }
+
   /companies/{company}/existing-invoices:
     parameters:
       - $ref: "#/components/parameters/company"
@@ -3658,6 +3721,7 @@ components:
     payment: { name: payment, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
 
     claim: { name: claim, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+    closing: { name: closing, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
     reminder: { name: reminder, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
   headers:
     Content-Disposition:
@@ -4811,7 +4875,7 @@ components:
 
     LockPlan:
       type: object
-      required: [date, total, groups, etag]
+      required: [date, total, groups, cash_closings, etag]
       additionalProperties: false
       properties:
         date: { $ref: "#/components/schemas/Date" }
@@ -4819,7 +4883,94 @@ components:
         groups:
           type: array
           items: { $ref: "#/components/schemas/LockGroup" }
+        cash_closings:
+          type: array
+          description: >
+            The last days of fiscal years with the cash method whose unpaid
+            invoices are not entered yet. After the lock it is too late.
+          items: { $ref: "#/components/schemas/Date" }
         etag: { $ref: "#/components/schemas/ETagValue" }
+
+    CashClosingItem:
+      type: object
+      required: [invoice, number, name, credit, date, currency, open, value]
+      additionalProperties: false
+      properties:
+        invoice: { $ref: "#/components/schemas/Id" }
+        number: { type: string }
+        name: { type: string }
+        credit: { type: boolean }
+        date: { $ref: "#/components/schemas/Date" }
+        currency: { type: string }
+        open: { type: string, description: "In the currency of the invoice, that day." }
+        value: { $ref: "#/components/schemas/Amount", description: "What will be owed in the books, negative for a credit note." }
+
+    CashClosingSide:
+      type: object
+      required: [invoices, total, lines]
+      additionalProperties: false
+      properties:
+        invoices:
+          type: array
+          items: { $ref: "#/components/schemas/CashClosingItem" }
+        total: { $ref: "#/components/schemas/Amount" }
+        lines:
+          type: array
+          description: Those of the voucher.
+          items: { $ref: "#/components/schemas/PaymentLine" }
+
+    CashClosing:
+      type: object
+      required: [id, of, date, invoices, total, made_at, etag]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        of: { enum: [customers, suppliers] }
+        date: { $ref: "#/components/schemas/Date" }
+        invoices: { type: integer, minimum: 1, description: How many there were. }
+        total: { $ref: "#/components/schemas/Amount" }
+        voucher: { $ref: "#/components/schemas/Id", description: Absent if the invoices came to nothing on every account. }
+        voucher_label: { type: string, description: "`A 12`, once that is posted." }
+        made_at: { $ref: "#/components/schemas/Time" }
+        made_by: { type: string }
+        etag: { $ref: "#/components/schemas/ETagValue" }
+
+    CashClosingPlan:
+      type: object
+      required: [date, cash, posted, customers, suppliers, made, due, etag]
+      additionalProperties: false
+      properties:
+        date: { $ref: "#/components/schemas/Date", description: The last day of the year. }
+        cash: { type: boolean, description: The company has the cash method that year. }
+        posted: { type: boolean, description: "The day is posted, and nothing can be entered on it." }
+        customers: { $ref: "#/components/schemas/CashClosingSide" }
+        suppliers: { $ref: "#/components/schemas/CashClosingSide" }
+        made:
+          type: array
+          description: "What has been entered already, the first one first."
+          items: { $ref: "#/components/schemas/CashClosing" }
+        due:
+          type: array
+          description: The last days of the years that have ended and have something left to enter.
+          items: { $ref: "#/components/schemas/Date" }
+        etag: { type: string }
+
+    NewCashClosing:
+      type: object
+      required: [date, etag]
+      additionalProperties: false
+      properties:
+        date: { $ref: "#/components/schemas/Date" }
+        etag: { type: string, maxLength: 64, description: That of the plan that was looked at. }
+
+    CashClosings:
+      type: object
+      required: [closings]
+      additionalProperties: false
+      properties:
+        closings:
+          type: array
+          items: { $ref: "#/components/schemas/CashClosing" }
 
     LockRequest:
       type: object
@@ -5452,8 +5603,9 @@ components:
           type: string
           description: >
             The id of one of Skatteverket's checks, e.g. `FK001`, or
-            `tax-without-box`, `sales-without-box`, `preliminary` or
-            `earlier-not-reported`.
+            `tax-without-box`, `sales-without-box`, `preliminary`,
+            `earlier-not-reported` or `cash-closing-due`: invoices that were not
+            paid at the end of a year with the cash method are not entered yet.
         stops: { type: boolean, description: The period cannot be reported as it is. }
         text: { type: string }
         accounts:
@@ -5684,6 +5836,23 @@ components:
           type: object
           description: Other accounts than those of the rules, by `key`.
           additionalProperties: { $ref: "#/components/schemas/Id" }
+        methods:
+          type: array
+          description: >
+            When invoices are entered in the books, from the first day of
+            a fiscal year on: `invoice`, when they are issued or come, or `cash`,
+            when they are paid. Before the first it is `invoice`. It is not changed
+            for a time that has invoices already.
+          maxItems: 50
+          items: { $ref: "#/components/schemas/MethodChange" }
+
+    MethodChange:
+      type: object
+      required: [from, method]
+      additionalProperties: false
+      properties:
+        from: { type: string, format: date, description: The first day of a fiscal year. }
+        method: { enum: [invoice, cash] }
 
     InvoiceSettings:
       type: object
@@ -5702,6 +5871,7 @@ components:
         - supplier_numbers
         - article_numbers
         - accounts
+        - methods
         - numbers_begun
         - remarks
         - etag
@@ -5739,6 +5909,15 @@ components:
           type: object
           description: Other accounts than those of the rules, by `key`.
           additionalProperties: { $ref: "#/components/schemas/Id" }
+        methods:
+          type: array
+          description: >
+            When invoices are entered in the books, from the first day of
+            a fiscal year on: `invoice`, when they are issued or come, or `cash`,
+            when they are paid. Before the first it is `invoice`. It is not changed
+            for a time that has invoices already.
+          maxItems: 50
+          items: { $ref: "#/components/schemas/MethodChange" }
         logo: { type: string, pattern: "^[0-9a-f]{64}$", description: The SHA-256 of the file. }
         numbers_begun: { type: boolean, description: "An invoice has a number, and the first one can no longer be chosen." }
         remarks:
@@ -6355,13 +6534,14 @@ components:
       type: object
       description: >
         An invoice as it would be if it was issued now.
-      required: [amounts, hindrances, remarks]
+      required: [cash, amounts, hindrances, remarks]
       additionalProperties: false
       properties:
         date: { type: string, format: date }
         due: { type: string, format: date, description: Absent for a credit note. }
         language: { type: string }
         currency: { type: string }
+        cash: { type: boolean, description: "The company has the cash method: it is not entered in the books until it is paid, or the year ends." }
         amounts: { $ref: "#/components/schemas/InvoiceAmounts" }
         hindrances:
           type: array
@@ -6572,11 +6752,11 @@ components:
         What a voucher was made for, or the payment that it was linked to. It
         is not changed, deleted or corrected by itself (409
         `voucher.of-invoice`, `voucher.of-supplier-invoice`,
-        `voucher.of-payment` or `voucher.linked`).
+        `voucher.of-payment`, `voucher.of-cash-closing` or `voucher.linked`).
       required: [kind, id]
       additionalProperties: false
       properties:
-        kind: { enum: [invoice, supplier-invoice, payment] }
+        kind: { enum: [invoice, supplier-invoice, payment, cash-closing] }
         id: { $ref: "#/components/schemas/Id" }
         number: { type: string, description: "As it is written: `F-0007`." }
 
@@ -6792,12 +6972,13 @@ components:
           items: { $ref: "#/components/schemas/OpenParty" }
         ages: { $ref: "#/components/schemas/Ages" }
         total: { $ref: "#/components/schemas/Amount" }
+        not_in_books: { $ref: "#/components/schemas/Amount", description: "What of it is not in the books, with the cash method. Absent if there is none." }
         accounts:
           type: array
           description: The accounts that the invoices are posted on; none when one party was asked for.
           items: { $ref: "#/components/schemas/LedgerAccount" }
         ledger: { $ref: "#/components/schemas/Amount", description: "What the accounts come to, preliminary vouchers counted." }
-        difference: { $ref: "#/components/schemas/Amount", description: "Between the accounts and the invoices. It is nothing when all that is on the accounts is of invoices." }
+        difference: { $ref: "#/components/schemas/Amount", description: "Between the accounts and the invoices that are in the books. It is nothing when all that is on the accounts is of invoices." }
 
     EuSale:
       type: object
@@ -6902,13 +7083,14 @@ components:
 
     SupplierInvoiceWorkedOut:
       type: object
-      required: [amounts, posting, hindrances, remarks]
+      required: [cash, amounts, posting, hindrances, remarks]
       additionalProperties: false
       properties:
         date: { type: string, format: date }
         booked: { type: string, format: date }
         due: { type: string, format: date, description: Absent for a credit note. }
         currency: { type: string }
+        cash: { type: boolean, description: "The company has the cash method: it is not entered in the books until it is paid, or the year ends." }
         amounts: { $ref: "#/components/schemas/SupplierInvoiceAmounts" }
         posting:
           type: array
@@ -6980,6 +7162,7 @@ components:
         - voided
         - pay_to
         - worked_out
+        - documents
         - made_at
         - credit_notes
         - open
@@ -7010,7 +7193,11 @@ components:
         name: { type: string, description: What the supplier was called then. }
         pay_to: { $ref: "#/components/schemas/PaymentMeans", description: "Of the supplier, as it is now." }
         worked_out: { $ref: "#/components/schemas/SupplierInvoiceWorkedOut" }
-        voucher: { $ref: "#/components/schemas/Id", description: The voucher that it is posted on. }
+        documents:
+          type: array
+          description: "Its documents, if it is entered when it is paid. Otherwise they are on its voucher."
+          items: { $ref: "#/components/schemas/Id" }
+        voucher: { $ref: "#/components/schemas/Id", description: "The voucher that it is posted on. With the cash method that of the end of the year, if it was not paid then." }
         voucher_label: { type: string, description: "`A 12`, once that is posted." }
         made_at: { $ref: "#/components/schemas/Time" }
         made_by: { type: string }

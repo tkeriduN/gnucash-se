@@ -10,6 +10,7 @@
 #define GCSE_INVOICING_IMPL_HPP
 
 #include "books.hpp"
+#include "cash-fields.hpp"
 #include "claim-fields.hpp"
 #include "house-work.hpp"
 #include "invoice-fields.hpp"
@@ -132,7 +133,23 @@ inline constexpr const char* supplier_invoice {"supplier-invoice"};
 inline constexpr const char* delivery {"delivery"};
 inline constexpr const char* reminder {"reminder"};
 inline constexpr const char* claim {"claim"};
+inline constexpr const char* cash_closing {"cash-closing"};
 } // namespace kinds
+
+/** A part of what an invoice is posted as, but for what is owed: more than
+ *  nothing in debit. Of one with the cash method, which is posted when it is
+ *  paid. */
+struct KeptLine
+{
+    std::string account;
+    std::string amount;
+};
+
+template <> struct Fields<KeptLine>
+{
+    static constexpr auto list = std::make_tuple (
+        field ("account", &KeptLine::account), field ("amount", &KeptLine::amount));
+};
 
 /** The body of an invoice that has been issued. */
 struct KeptInvoice
@@ -151,6 +168,12 @@ struct KeptInvoice
     std::string open_value;
     std::string receivable; ///< The account that it is owed on.
     std::string house_work; ///< And that of what the tax agency owes of it.
+    /** With the cash method: it is not in the books until it is paid, and is
+     *  then posted as these. On a credit note with house work the part of the
+     *  tax agency is by itself: it goes against the invoice at once. */
+    bool cash = false;
+    std::vector<KeptLine> lines;
+    std::vector<KeptLine> state_lines;
 };
 
 template <> struct Fields<KeptInvoice>
@@ -163,7 +186,8 @@ template <> struct Fields<KeptInvoice>
         field ("round_total", &T::round_total), field ("amounts", &T::amounts),
         field ("open", &T::open), field ("open_value", &T::open_value),
         field ("receivable", &T::receivable),
-        field ("house_work", &T::house_work));
+        field ("house_work", &T::house_work), field ("cash", &T::cash),
+        field ("lines", &T::lines), field ("state_lines", &T::state_lines));
 };
 
 /** The PDF of an invoice; the record belongs to that of the invoice. */
@@ -193,6 +217,9 @@ struct KeptBill
     std::string open;    ///< Of one from another program, as in KeptInvoice.
     std::string open_value;
     std::string payable; ///< The account that it is owed on.
+    bool cash = false;   ///< As in KeptInvoice; its documents are then here
+    std::vector<KeptLine> lines; ///< until it has a voucher.
+    std::vector<std::string> documents;
 };
 
 template <> struct Fields<KeptBill>
@@ -202,7 +229,9 @@ template <> struct Fields<KeptBill>
         field ("content", &T::content), field ("serial", &T::serial),
         field ("existing", &T::existing), field ("name", &T::name),
         field ("amounts", &T::amounts), field ("open", &T::open),
-        field ("open_value", &T::open_value), field ("payable", &T::payable));
+        field ("open_value", &T::open_value), field ("payable", &T::payable),
+        field ("cash", &T::cash), field ("lines", &T::lines),
+        field ("documents", &T::documents));
 };
 
 /** The body of a delivery: what was said of it, and which one it is of those
@@ -257,6 +286,44 @@ template <> struct Fields<KeptClaim>
         field ("seller", &T::seller), field ("cases", &T::cases));
 };
 
+/** The body of what was entered at the end of a year: the invoices that had
+ *  not been paid, with the cash method. */
+struct KeptClosing
+{
+    struct Part
+    {
+        std::string invoice;
+        std::string amount;
+        std::string value;
+        std::string state; ///< What the tax agency owed of it.
+        std::vector<KeptLine> lines;
+    };
+    std::string date;
+    bool suppliers = false;
+    std::vector<Part> parts;
+};
+
+template <> struct Fields<KeptClosing::Part>
+{
+    using T = KeptClosing::Part;
+    static constexpr auto list = std::make_tuple (
+        field ("invoice", &T::invoice), field ("amount", &T::amount),
+        field ("value", &T::value), field ("state", &T::state),
+        field ("lines", &T::lines));
+};
+
+template <> struct Fields<KeptClosing>
+{
+    using T = KeptClosing;
+    static constexpr auto list = std::make_tuple (
+        field ("date", &T::date), field ("suppliers", &T::suppliers),
+        field ("parts", &T::parts));
+};
+
+/** So much of the lines as @a part is of @a whole. In cash-method.cpp. */
+std::vector<KeptLine> part_of_lines (const std::vector<KeptLine>& lines,
+                                     int64_t part, int64_t whole);
+
 /** The type of the settlement of one that was taken back when its voucher
  *  was posted. It is no payment. */
 inline constexpr const char* voided {"void"};
@@ -279,6 +346,12 @@ struct KeptPayment
         std::string value;
         std::string received; ///< From the tax agency, for house work;
         std::string state;    ///< and what it owes less.
+        /* With the cash method: how much of the value, and of what the tax
+         * agency owes less, was not in the books before; and what that was
+         * posted as. */
+        std::string cash {};
+        std::string state_cash {};
+        std::vector<KeptLine> lines {};
     };
     std::string type;
     std::string date;
@@ -301,7 +374,8 @@ template <> struct Fields<KeptPayment::Part>
     static constexpr auto list = std::make_tuple (
         field ("invoice", &T::invoice), field ("amount", &T::amount),
         field ("value", &T::value), field ("received", &T::received),
-        field ("state", &T::state));
+        field ("state", &T::state), field ("cash", &T::cash),
+        field ("state_cash", &T::state_cash), field ("lines", &T::lines));
 };
 
 template <> struct Fields<KeptPayment>
@@ -343,6 +417,7 @@ struct Invoicing::Impl
         std::string receivable; ///< The account that it is owed on.
         int64_t total {0};      ///< What there was to pay of it here,
         int64_t value {0};      ///< and what that was in the books.
+        bool cash {false};      ///< It is in them when it is paid.
         /* With house work: what the tax agency is to pay, on which account,
          * and how much of it is for whom. */
         int64_t deduction {0};
@@ -358,6 +433,7 @@ struct Invoicing::Impl
         std::string payment;
         int64_t amount {0};
         int64_t value {0};
+        int64_t cash {0}; ///< Of the value: what was not in the books before.
         auto operator<=> (const Settled&) const = default;
     };
     /* What the tax agency paid of an invoice, or refused to. */
@@ -367,6 +443,7 @@ struct Invoicing::Impl
         std::string payment;
         int64_t received {0};
         int64_t state {0};
+        int64_t cash {0}; ///< Of the state, as in Settled.
         auto operator<=> (const SettledByState&) const = default;
     };
     struct HeldClaim
@@ -378,6 +455,15 @@ struct Invoicing::Impl
         /* By invoice, and by who gets the reduction. */
         std::map<std::string, std::map<std::string, int64_t>> cases;
         bool operator== (const HeldClaim&) const = default;
+    };
+    /* Entered at the end of a year. */
+    struct Closed
+    {
+        std::string date;
+        std::string closing;
+        int64_t value {0};
+        int64_t state {0};
+        auto operator<=> (const Closed&) const = default;
     };
     struct HeldPayment
     {
@@ -437,6 +523,14 @@ struct Invoicing::Impl
         std::map<std::string, std::vector<SettledByState>> by_state;
         std::map<std::string, HeldClaim> claims;
         std::map<std::string, std::set<std::string>> claimed_by;
+        /* With the cash method: what was entered of each invoice at the end
+         * of a year, and which documents are of invoices from suppliers that
+         * have no voucher yet. */
+        std::map<std::string, std::vector<Closed>> closed;
+        std::map<std::string, std::vector<std::string>> closings;
+        std::set<std::pair<std::string, std::string>> of_bill;
+        void take_closing (const GncSeRecord& record);
+        void forget_closing (const std::string& id);
         void take_claim (const GncSeRecord& record);
         void forget_claim (const std::string& id);
         bool operator== (const Held_invoices&) const = default;
@@ -516,7 +610,9 @@ struct Invoicing::Impl
     Invoice told (const GncSeRecord& record) const;
     InvoiceRow row_of (const std::string& id) const;
     bool number_is_taken (const std::string& number) const;
-    std::vector<VoucherLine> posting_of (const Worked& worked) const;
+    /** @a owed: with what the customer and the tax agency owe. */
+    std::vector<VoucherLine> posting_of (const Worked& worked,
+                                         bool owed = true) const;
 
     /* --- Payments: payments.cpp --- */
 
@@ -550,10 +646,59 @@ struct Invoicing::Impl
         int64_t value;
         std::string id;
         std::string number;
+        bool cash {false};
+        std::vector<KeptLine> lines {};
     };
     std::optional<WorkedPayment> settled_by_credit (const CreditNote& note) const;
     Result<OpenItemsReport> open_items (PartyKind kind, const std::string& date,
                                         const std::string& party) const;
+
+    /* --- The cash method: cash-method.cpp --- */
+
+    /** Whether what is dated so is entered in the books when it is paid. A
+     *  credit note is as the invoice that it credits. */
+    bool by_cash (const std::string& date, const std::string& credits = "") const;
+    static std::string method_on (const std::vector<MethodChange>& methods,
+                                  const std::string& date);
+    /** The first of the settings that is not as it should be. */
+    std::optional<Error> wrong_methods (std::vector<MethodChange>& methods,
+                                        const std::vector<MethodChange>& before) const;
+    /** What is owed of an invoice on the accounts for that, and what is owed
+     *  and not in the books yet: by who the invoice is to, and by the tax
+     *  agency. */
+    struct Owed
+    {
+        int64_t value {0};
+        int64_t state {0};
+        int64_t both () const { return value + state; }
+    };
+    Owed in_books (const std::string& id, const std::string& date = "") const;
+    Owed not_in_books (const std::string& id, const std::string& date = "") const;
+    /** What it is still to be posted as. */
+    std::vector<KeptLine> lines_left (const std::string& id,
+                                      const std::string& date = "") const;
+    /** What so much of what is not in the books is posted as. */
+    std::vector<KeptLine> lines_for (const std::string& id, int64_t value) const;
+    /** The last day of a year that has ended before @a date with the invoice
+     *  not paid and not in the books, if it can still be entered. */
+    std::string year_to_close (const std::string& id, const std::string& date) const;
+    std::vector<std::string> years_due () const;
+    std::string closing_voucher (const std::string& invoice) const;
+    struct WorkedClosing
+    {
+        KeptClosing kept;
+        CashClosingSide told;
+        std::vector<VoucherLine> lines;
+    };
+    WorkedClosing work_out_closing (const std::string& date, bool suppliers) const;
+    CashClosing told_closing (const GncSeRecord& record) const;
+    CashClosingPlan closing_plan (const std::string& year_end) const;
+    /** Put the papers of invoices on the voucher that they are posted with. */
+    bool link_papers (const std::string& invoice, Transaction* trans);
+    /** The PDFs of invoices among those of a voucher: without it they are in
+     *  no place. */
+    std::vector<std::string> papers_of (const Transaction* trans) const;
+    void forget_papers (const std::vector<std::string>& papers);
 
     /* --- House work: claims.cpp --- */
 
@@ -615,6 +760,7 @@ struct Invoicing::Impl
         BillContent filled;
         const Party* supplier {nullptr};
         std::string payable;
+        bool cash {false};
         std::vector<VoucherLine> lines;
         int64_t total {0};
         int64_t value {0};

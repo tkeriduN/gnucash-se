@@ -295,6 +295,9 @@ what can be done with it. It cannot be changed, only credited.
 						{invoice.voucher_label ?? t.vouchers.draft}
 					</a>
 				</dd>
+			{:else if invoice.worked_out.cash}
+				<dt class="text-muted-foreground">{v.voucher}</dt>
+				<dd>{t.cashMethod.whenPaid}</dd>
 			{/if}
 			{#if invoice.issued_at}
 				<dt class="text-muted-foreground">{v.issuedBy}</dt>

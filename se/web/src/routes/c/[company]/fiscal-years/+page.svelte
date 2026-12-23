@@ -13,6 +13,7 @@ year's result, and the closing of a year.
 	import { api, idempotencyKey, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
 	import AccountCombobox from '#lib/components/app/account-combobox.svelte';
+	import UnpaidAtYearEnd from '#lib/components/app/unpaid-at-year-end.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -218,11 +219,24 @@ year's result, and the closing of a year.
 	let closeOpen = $state(false);
 	let closeYear = $state<Year | null>(null);
 	let closeFailure = $state('');
+	/** Years with the cash method whose unpaid invoices are not entered. */
+	let closeDue = $state<string[]>([]);
 
-	function openClose(year: Year) {
+	async function openClose(year: Year) {
 		closeYear = year;
 		closeFailure = '';
+		closeDue = [];
 		closeOpen = true;
+		try {
+			const plan = await unwrap(
+				api.GET('/companies/{company}/lock/plan', {
+					params: { path: { company: params.company }, query: { date: year.end } }
+				})
+			);
+			if (closeYear === year) closeDue = plan.cash_closings;
+		} catch {
+			// What stops the closing is told when it is tried.
+		}
 	}
 
 	async function close() {
@@ -382,6 +396,12 @@ year's result, and the closing of a year.
 			<p class="text-xs text-muted-foreground">{f.computedHelp}</p>
 		{/if}
 	{/if}
+	{#if loaded && company.can('invoices.read')}
+		<!-- Read again when a year has been laid up, changed or closed. -->
+		{#key years}
+			<UnpaidAtYearEnd companyId={params.company} ends={years.map((year) => year.end)} />
+		{/key}
+	{/if}
 </div>
 
 <Dialog.Root bind:open={yearOpen}>
@@ -520,6 +540,12 @@ year's result, and the closing of a year.
 			<Dialog.Title>{closeYear ? f.closeTitle(closeYear.key) : ''}</Dialog.Title>
 			<Dialog.Description>{closeYear ? f.closeBody(closeYear.end) : ''}</Dialog.Description>
 		</Dialog.Header>
+		{#if closeDue.length > 0}
+			<Alert.Root role="alert">
+				<Alert.Title>{t.cashMethod.stillDue(closeDue.join(', '))}</Alert.Title>
+				<Alert.Description>{t.cashMethod.dueBody}</Alert.Description>
+			</Alert.Root>
+		{/if}
 		{#if closeFailure}
 			<Alert.Root variant="destructive" role="alert">
 				<Alert.Description>{closeFailure}</Alert.Description>

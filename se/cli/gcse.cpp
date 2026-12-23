@@ -168,6 +168,9 @@ const char* usage_text {
     "  house-work show ID\n"
     "  house-work file ID --output FILE\n"
     "  house-work rm ID\n"
+    "  cash-closing show [DATE]\n"
+    "  cash-closing add [DATE]\n"
+    "  cash-closing rm DATE ID\n"
     "  supplier-invoice list [--text TEXT] [--supplier SUPPLIER] [--from DATE]\n"
     "                 [--to DATE] [--open] [--overdue] [--by-due] [--limit N]\n"
     "                 [--all]\n"
@@ -242,7 +245,8 @@ const char* usage_text {
     "named as in the API, with a dot for what is inside another:\n"
     "address.city=Lund, pay_to.bankgiro=991-2346, person=yes, account=3001.\n"
     "A VALUE that is empty takes away what was there. The reference rate of a\n"
-    "half year is reference_rates.2027-01-01=2.\n"
+    "half year is reference_rates.2027-01-01=2. The cash method, from the first\n"
+    "day of a fiscal year on, is methods.2027-01-01=cash (or =invoice).\n"
     "\n"
     "An INVOICE is a number, or the id that a draft has. Each \"line\" begins\n"
     "a line of the invoice: line article=7 quantity=3 line text=Frakt\n"
@@ -267,6 +271,12 @@ const char* usage_text {
     "\"house-work file\" writes the file for its e-service. What it decides is\n"
     "\"payment add type=claim claim=ID\", with INVOICE:AMOUNT for one that was\n"
     "not paid in full.\n"
+    "\n"
+    "With the cash method an invoice is in the books when it is paid. What is\n"
+    "not paid at the end of the fiscal year is entered then: \"cash-closing\n"
+    "show\" tells what it would be, for the year that DATE is in or the first\n"
+    "that has something left, \"add\" enters it, and \"rm\" takes it back while\n"
+    "its voucher is preliminary.\n"
     "\n"
     "A SERIAL is the number that an invoice from a supplier has here, or its\n"
     "id. The fields are number, date, total and what else there is; a line has\n"
@@ -820,6 +830,9 @@ public:
             {"house-work show", &Program::house_work_show},
             {"house-work file", &Program::house_work_file},
             {"house-work rm", &Program::house_work_rm},
+            {"cash-closing show", &Program::cash_closing_show},
+            {"cash-closing add", &Program::cash_closing_add},
+            {"cash-closing rm", &Program::cash_closing_rm},
             {"supplier-invoice list", &Program::bill_list},
             {"supplier-invoice show", &Program::bill_show},
             {"supplier-invoice add", &Program::bill_add},
@@ -2073,6 +2086,10 @@ private:
                              text (group, "count"), text (group, "first_number")});
         if (!rows.empty ())
             table ({"Series", "Period", "Vouchers>", "First number>"}, rows);
+        for (const auto& end : list (plan, "cash_closings"))
+            std::cout << "The invoices that were not paid on " << end.as_string ().c_str ()
+                      << " are not entered. After this it is too late: see "
+                         "\"cash-closing show\".\n";
     }
 
     int lock_plan ()
@@ -2859,18 +2876,24 @@ private:
 
     /* --- Customers, suppliers, articles and the settings of invoices --- */
 
-    /* The reference rate from a day on; without one it is taken away. */
-    static void set_rate (json::object& object, const std::string& from,
-                          const std::string& rate)
+    /* What holds from a day on, such as the reference rate; without a value it
+     * is taken away. The list is by the day. */
+    static void set_from (json::object& object, const std::string& of,
+                          const std::string& member, const std::string& from,
+                          const std::string& value)
     {
-        json::array rates;
-        if (auto had {object.if_contains ("reference_rates")}; had && had->is_array ())
+        std::map<std::string, json::value> all;
+        if (auto had {object.if_contains (of)}; had && had->is_array ())
             for (const auto& one : had->as_array ())
-                if (text (one, "from") != from)
-                    rates.push_back (one);
-        if (!rate.empty ())
-            rates.push_back (json::object {{"from", from}, {"rate", rate}});
-        object["reference_rates"] = std::move (rates);
+                all[text (one, "from")] = one;
+        if (value.empty ())
+            all.erase (from);
+        else
+            all[from] = json::object {{"from", from}, {member, value}};
+        json::array list;
+        for (auto& [day, one] : all)
+            list.push_back (std::move (one));
+        object[of] = std::move (list);
     }
 
     /* A field of the API from "NAME=VALUE", put into the object that is
@@ -2889,7 +2912,9 @@ private:
         {
             auto outer {name.substr (0, dot)};
             if (outer == "reference_rates")
-                return set_rate (*object, name.substr (dot + 1), value);
+                return set_from (*object, outer, "rate", name.substr (dot + 1), value);
+            if (outer == "methods")
+                return set_from (*object, outer, "method", name.substr (dot + 1), value);
             of_accounts = outer == "accounts";
             auto& inner = (*object)[outer];
             if (!inner.is_object ())
@@ -3225,9 +3250,7 @@ private:
                 {"Date", text (worked, "date")},
                 {"Due", text (worked, "due")},
                 {"Reference", text (invoice, "reference")},
-                {"Voucher", text (invoice, "voucher_label").empty ()
-                                ? text (invoice, "voucher")
-                                : text (invoice, "voucher_label")}});
+                {"Voucher", voucher_of (invoice)}});
         std::vector<std::vector<std::string>> rows;
         const auto& sums {list (amounts, "lines")};
         size_t number {0};
@@ -3339,6 +3362,17 @@ private:
         if (!after.empty ())
             std::cout << "(There are more; --all shows every one.)\n";
         return exit_ok;
+    }
+
+    /* The voucher of an invoice, or that there is none yet. */
+    static std::string voucher_of (const json::value& invoice)
+    {
+        if (auto label {text (invoice, "voucher_label")}; !label.empty ())
+            return label;
+        if (auto id {text (invoice, "voucher")}; !id.empty ())
+            return id;
+        const auto& worked {invoice.as_object ().at ("worked_out")};
+        return text (worked, "cash") == "yes" ? "none until it is paid" : "";
     }
 
     int told_invoice (const Reply& answer)
@@ -3652,6 +3686,93 @@ private:
         return exit_ok;
     }
 
+    /* --- The end of a year with the cash method --- */
+
+    std::string closing_path (size_t at)
+    {
+        auto path {base () + "/cash-closing"};
+        return arguments () > at ? path + "?date=" + encoded (argument (at, "")) : path;
+    }
+
+    void show_closing (const json::value& plan)
+    {
+        std::cout << "At the end of the year, " << text (plan, "date") << ".\n";
+        if (text (plan, "cash") != "yes")
+            std::cout << "The company does not have the cash method that year.\n";
+        if (text (plan, "posted") == "yes")
+            std::cout << "The day is posted, and nothing can be entered on it.\n";
+        for (auto side : {"customers", "suppliers"})
+        {
+            const auto& found {plan.as_object ().at (side)};
+            std::vector<std::vector<std::string>> rows;
+            for (const auto& one : list (found, "invoices"))
+                rows.push_back ({text (one, "number"), text (one, "name"),
+                                 text (one, "date"),
+                                 text (one, "open") + " " + text (one, "currency"),
+                                 text (one, "value")});
+            if (rows.empty ())
+                continue;
+            std::cout << (side == std::string {"customers"}
+                              ? "\nNot paid by customers, and not entered:\n\n"
+                              : "\nNot paid to suppliers, and not entered:\n\n");
+            rows.push_back ({"", "", "", "", text (found, "total")});
+            table ({"Number", "Name", "Date", "Open>", "Amount>"}, rows);
+        }
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& one : list (plan, "made"))
+            rows.push_back ({text (one, "of"), text (one, "invoices"),
+                             text (one, "total"),
+                             text (one, "voucher_label").empty ()
+                                 ? text (one, "voucher") : text (one, "voucher_label"),
+                             text (one, "id")});
+        if (!rows.empty ())
+        {
+            std::cout << "\nEntered:\n\n";
+            table ({"Of", "Invoices>", "Amount>", "Voucher", "Id"}, rows);
+        }
+    }
+
+    int cash_closing_show ()
+    {
+        no_more (1);
+        auto plan {call ("GET", closing_path (0))};
+        if (!raw (plan))
+            show_closing (plan.json);
+        return exit_ok;
+    }
+
+    int cash_closing_add ()
+    {
+        no_more (1);
+        auto plan {call ("GET", closing_path (0))};
+        auto date {text (plan.json, "date")};
+        auto made {call ("POST", base () + "/cash-closing",
+                         json::object {{"date", date},
+                                       {"etag", text (plan.json, "etag")}},
+                         {{"Idempotency-Key", random_key ()}})};
+        if (!raw (made))
+            show_closing (call ("GET", base () + "/cash-closing?date=" +
+                                           encoded (date)).json);
+        return exit_ok;
+    }
+
+    int cash_closing_rm ()
+    {
+        auto plan {call ("GET", closing_path (0))};
+        auto id {argument (1, "which one")};
+        no_more (2);
+        for (const auto& one : list (plan.json, "made"))
+            if (text (one, "id") == id)
+            {
+                call ("DELETE", base () + "/cash-closing/" + encoded (id), nullptr,
+                      {{"If-Match", "\"" + text (one, "etag") + "\""}});
+                if (!m_json)
+                    std::cout << "It is taken back.\n";
+                return exit_ok;
+            }
+        throw Failure {exit_refused, "There is no such one that year."};
+    }
+
     /* --- Invoices from suppliers --- */
 
     /* The one with this number here, or with this id. */
@@ -3769,9 +3890,7 @@ private:
                 {"Date", text (bill, "date")},
                 {"Due", text (bill, "due")},
                 {"Reference", text (bill, "reference")},
-                {"Voucher", text (bill, "voucher_label").empty ()
-                                ? text (bill, "voucher")
-                                : text (bill, "voucher_label")},
+                {"Voucher", voucher_of (bill)},
                 {"Taken back", text (bill, "voided") == "yes" ? "yes" : ""},
                 {"Open", text (bill, "open") + " " + currency}});
         std::cout << "\n";
@@ -3857,8 +3976,8 @@ private:
         auto current {call ("GET", path)};
         json::object wanted {current.json.as_object ()};
         for (auto name : {"id", "serial", "existing", "voided", "name", "pay_to",
-                          "worked_out", "voucher", "voucher_label", "made_at",
-                          "made_by", "credit_notes", "open", "open_value", "settled",
+                          "worked_out", "documents", "voucher", "voucher_label",
+                          "made_at", "made_by", "credit_notes", "open", "open_value", "settled",
                           "etag"})
             wanted.erase (name);
         set_bill (wanted, 1);
@@ -4085,8 +4204,12 @@ private:
         table ({owed ? "Customer" : "Supplier", "Name", "Not due>", "1-30>", "31-60>", "61-90>", "Over 90>",
                 "Total>"}, rows);
         if (auto difference {text (report.json, "difference")}; !difference.empty ())
+        {
+            if (auto apart {text (report.json, "not_in_books")}; !apart.empty ())
+                std::cout << "\nNot in the books until it is paid: " << apart << ".";
             std::cout << "\nThe accounts have " << text (report.json, "ledger")
                       << "; the difference is " << difference << ".\n";
+        }
         return exit_ok;
     }
 

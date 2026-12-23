@@ -115,7 +115,7 @@ std::vector<Finding> check (const Amounts& amounts);
 
 /** What a check says, in "sv" or "en". Also for the remarks of the report
  *  that are not Skatteverket's: "tax-without-box", "sales-without-box",
- *  "preliminary", "earlier-not-reported". Empty for an id that there is none of. */
+ *  "preliminary", "earlier-not-reported", "cash-closing-due". Empty for an id that there is none of. */
 std::string_view remark_text (std::string_view id, std::string_view language);
 
 /* --- The file --------------------------------------------------------- */
