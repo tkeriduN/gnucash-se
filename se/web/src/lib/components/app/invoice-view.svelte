@@ -1,0 +1,375 @@
+<!--
+SPDX-License-Identifier: AGPL-3.0-or-later
+SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+An invoice that has been issued: what it says, what has settled it, and
+what can be done with it. It cannot be changed, only credited.
+-->
+<script lang="ts">
+	import FileTextIcon from '@lucide/svelte/icons/file-text';
+	import Undo2Icon from '@lucide/svelte/icons/undo-2';
+	import { onDestroy } from 'svelte';
+	import { toast } from 'svelte-sonner';
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { api, idempotencyKey, unwrap, type Schemas } from '#lib/api/client.js';
+	import { describeFailure } from '#lib/api/errors.js';
+	import * as Alert from '#lib/components/ui/alert/index.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { company } from '#lib/company.svelte.js';
+	import { localMoment } from '#lib/dates.js';
+	import { i18n } from '#lib/i18n/index.svelte.js';
+	import type { Invoicing } from '#lib/invoices/books.js';
+	import type { Way } from '#lib/invoices/payment.js';
+	import { formatApi, fromApi } from '#lib/money.js';
+	import { PdfOpener } from '#lib/reports/opener.svelte.js';
+	import { pdfUrl } from '#lib/reports/pdf.js';
+	import ConfirmDialog from './confirm-dialog.svelte';
+	import InvoiceState from './invoice-state.svelte';
+	import InvoiceTotals from './invoice-totals.svelte';
+	import PaymentDialog from './payment-dialog.svelte';
+	import UndoPaymentDialog from './undo-payment-dialog.svelte';
+
+	type Invoice = Schemas['Invoice'];
+
+	let {
+		companyId,
+		invoicing,
+		series,
+		invoice,
+		onchanged
+	}: {
+		companyId: string;
+		invoicing: Invoicing;
+		series: readonly string[];
+		invoice: Invoice;
+		/** Something settled it, or was taken back: read it anew. */
+		onchanged: () => void | Promise<void>;
+	} = $props();
+
+	const t = $derived(i18n.t);
+	const v = $derived(t.invoices);
+	const mayIssue = $derived(company.can('invoices.issue'));
+	const mayWrite = $derived(company.can('invoices.write'));
+	const show = (text: string | undefined) =>
+		text ? formatApi(text, { language: i18n.language }) : '';
+	const currency = $derived(invoice.worked_out.currency ?? invoice.currency ?? invoicing.currency);
+	const open = $derived(fromApi(invoice.open ?? '0'));
+	const customer = $derived({ id: invoice.customer ?? '', name: invoice.buyer?.name ?? '' });
+	const href = (id: string) =>
+		resolve('/c/[company]/invoices/[invoice]', { company: companyId, invoice: id });
+	const vatTitle = (code: string | undefined) =>
+		invoicing.rules.sales.find((sale) => sale.code === code)?.title ?? code ?? '';
+	/** What is told of it as a list of names and values. */
+	const facts = $derived(
+		(
+			[
+				[v.date, invoice.date ?? invoice.worked_out.date],
+				[v.due, invoice.credit ? undefined : (invoice.due ?? invoice.worked_out.due)],
+				[v.reference, invoice.reference],
+				[v.deliveredFrom, invoice.delivered_from],
+				[v.delivered, invoice.delivered],
+				[v.order, invoice.order],
+				[v.yourReference, invoice.your_reference],
+				[v.ourReference, invoice.our_reference],
+				[
+					v.rate(currency, invoicing.currency),
+					currency === invoicing.currency ? undefined : show(invoice.rate)
+				]
+			] as [string, string | undefined][]
+		).filter(([, value]) => value)
+	);
+
+	const pdf = new PdfOpener();
+	onDestroy(() => pdf.dispose());
+
+	let failure = $state('');
+	let crediting = $state(false);
+	async function credit() {
+		if (crediting) return;
+		crediting = true;
+		failure = '';
+		try {
+			const note = await unwrap(
+				api.POST('/companies/{company}/invoices/{invoice}/credit-note', {
+					params: {
+						path: { company: companyId, invoice: invoice.id },
+						header: { 'Idempotency-Key': idempotencyKey() }
+					}
+				})
+			);
+			toast.success(v.creditMade);
+			await goto(href(note.id));
+		} catch (error) {
+			failure = describeFailure(error).message;
+		} finally {
+			crediting = false;
+		}
+	}
+
+	let paying = $state<{
+		openWith: (of: { id: string; name: string }, chosen: readonly string[], type?: Way) => void;
+	}>();
+	let undoing = $state<{ ask: (id: string) => void }>();
+	let removing = $state<{ ask: (invoice: Invoice) => void }>();
+	async function remove(one: Invoice) {
+		await unwrap(
+			api.DELETE('/companies/{company}/invoices/{invoice}', {
+				params: {
+					path: { company: companyId, invoice: one.id },
+					header: { 'If-Match': `"${one.etag}"` }
+				}
+			})
+		);
+		toast.success(v.removedExisting);
+		await goto(resolve('/c/[company]/invoices', { company: companyId }));
+	}
+</script>
+
+<div class="mx-auto flex max-w-5xl flex-col gap-5">
+	<div class="flex flex-wrap items-center gap-2">
+		<h1 class="text-xl font-semibold">
+			{invoice.credit
+				? v.creditNumber(invoice.number ?? '')
+				: v.invoiceNumber(invoice.number ?? '')}
+		</h1>
+		<span class="mr-auto">
+			<InvoiceState
+				row={{
+					state: invoice.state,
+					credit: invoice.credit,
+					open: invoice.open,
+					total: invoice.worked_out.amounts.total,
+					due: invoice.due ?? invoice.worked_out.due
+				}}
+			/>
+			{#if invoice.existing}<Badge variant="outline">{v.existing.badge}</Badge>{/if}
+		</span>
+		{#if !invoice.existing}
+			<Button
+				type="button"
+				variant="outline"
+				disabled={pdf.making || company.server?.pdf === false}
+				onclick={() => pdf.open(pdfUrl(companyId, `/invoices/${invoice.id}/pdf`))}
+			>
+				<FileTextIcon aria-hidden="true" />
+				{pdf.making ? t.mail.pdfMaking : t.mail.pdf}
+			</Button>
+		{/if}
+		{#if mayWrite && !invoice.credit && !invoice.existing}
+			<Button type="button" variant="outline" disabled={crediting} onclick={credit}>
+				{v.credit}
+			</Button>
+		{/if}
+		{#if mayIssue && invoice.existing && invoice.settled.length === 0}
+			<Button type="button" variant="outline" onclick={() => removing?.ask(invoice)}>
+				{t.common.remove}
+			</Button>
+		{/if}
+		{#if mayIssue && open !== 0n}
+			<Button
+				type="button"
+				onclick={() =>
+					paying?.openWith(customer, [invoice.id], invoice.credit ? 'offset' : 'payment')}
+			>
+				{invoice.credit ? v.settleCredit : v.pay}
+			</Button>
+		{/if}
+	</div>
+
+	{#if failure || pdf.failure}
+		<Alert.Root variant="destructive" role="alert">
+			<Alert.Description>{failure || pdf.failure}</Alert.Description>
+		</Alert.Root>
+	{/if}
+	{#if pdf.blocked}
+		<p class="text-sm" role="status">
+			{t.mail.pdfBlocked}
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- a file of the browser's own -->
+			<a href={pdf.blocked} target="_blank" rel="noopener" class="font-medium underline">
+				{t.mail.pdfOpen}
+			</a>
+		</p>
+	{/if}
+
+	<div class="grid items-start gap-6 rounded-lg border p-4 sm:grid-cols-2">
+		<div class="text-sm">
+			<h2 class="mb-1 text-xs font-medium text-muted-foreground">{v.customer}</h2>
+			{#if invoice.buyer}
+				<p class="font-medium">
+					<a
+						class="underline-offset-4 hover:underline"
+						href="{resolve('/c/[company]/invoices', {
+							company: companyId
+						})}?customer={invoice.customer}"
+					>
+						{invoice.buyer.name}
+					</a>
+				</p>
+				<p class="whitespace-pre-line">{invoice.buyer.address.street ?? ''}</p>
+				<p>{invoice.buyer.address.postal_code ?? ''} {invoice.buyer.address.city ?? ''}</p>
+				<p>{invoice.buyer.address.country ?? ''}</p>
+				{#if invoice.buyer.vat_number}<p class="font-mono">{invoice.buyer.vat_number}</p>{/if}
+			{/if}
+		</div>
+		<dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-sm">
+			{#each facts as [name, value] (name)}
+				<dt class="text-muted-foreground">{name}</dt>
+				<dd>{value}</dd>
+			{/each}
+			{#if invoice.credits}
+				<dt class="text-muted-foreground">{v.creditsInvoice}</dt>
+				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved in href -->
+				<dd><a class="underline" href={href(invoice.credits)}>{v.showInvoice}</a></dd>
+			{/if}
+			{#if invoice.voucher}
+				<dt class="text-muted-foreground">{v.voucher}</dt>
+				<dd>
+					<a
+						class="underline"
+						href={resolve('/c/[company]/vouchers/[voucher]', {
+							company: companyId,
+							voucher: invoice.voucher
+						})}
+					>
+						{invoice.voucher_label ?? t.vouchers.draft}
+					</a>
+				</dd>
+			{/if}
+			{#if invoice.issued_at}
+				<dt class="text-muted-foreground">{v.issuedBy}</dt>
+				<dd>{localMoment(invoice.issued_at)} {invoice.issued_by ?? ''}</dd>
+			{/if}
+		</dl>
+	</div>
+
+	{#if invoice.text}<p class="text-sm whitespace-pre-line">{invoice.text}</p>{/if}
+
+	{#if invoice.lines.length > 0}
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<div
+			class="overflow-x-auto rounded-lg border"
+			role="region"
+			aria-labelledby="invoice-lines-caption"
+			tabindex="0"
+		>
+			<table class="w-full min-w-[40rem] text-sm">
+				<caption id="invoice-lines-caption" class="sr-only">{v.lines}</caption>
+				<thead class="bg-muted/50 text-left text-xs text-muted-foreground">
+					<tr class="border-b">
+						<th scope="col" class="px-2 py-2 font-medium">{t.common.text}</th>
+						<th scope="col" class="amount w-24 px-2 py-2 font-medium">{v.quantity}</th>
+						<th scope="col" class="w-20 px-2 py-2 font-medium">{v.unit}</th>
+						<th scope="col" class="amount w-28 px-2 py-2 font-medium">{v.price}</th>
+						<th scope="col" class="amount w-20 px-2 py-2 font-medium">{v.discount}</th>
+						<th scope="col" class="w-32 px-2 py-2 font-medium">{v.vat}</th>
+						<th scope="col" class="amount w-32 px-2 py-2 font-medium">{v.sum}</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each invoice.lines as line, index (index)}
+						<tr class="border-b align-top last:border-b-0">
+							<td class="px-2 py-1.5 whitespace-pre-line">{line.text ?? ''}</td>
+							<td class="amount px-2 py-1.5">
+								{line.quantity
+									? formatApi(line.quantity, { language: i18n.language, decimals: 0 })
+									: ''}
+							</td>
+							<td class="px-2 py-1.5">{line.unit ?? ''}</td>
+							<td class="amount px-2 py-1.5">{show(line.price)}</td>
+							<td class="amount px-2 py-1.5">
+								{line.discount
+									? `${formatApi(line.discount, { language: i18n.language, decimals: 0 })} %`
+									: ''}
+							</td>
+							<td class="px-2 py-1.5">{vatTitle(line.vat)}</td>
+							<td class="amount px-2 py-1.5">{show(invoice.worked_out.amounts.lines[index])}</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	{/if}
+
+	<div class="grid items-start gap-6 sm:grid-cols-[3fr_2fr]">
+		<div class="flex flex-col gap-4 text-sm">
+			<section aria-labelledby="settled-title">
+				<h2 id="settled-title" class="mb-2 font-medium">{v.settledTitle}</h2>
+				{#if invoice.settled.length === 0}
+					<p class="text-muted-foreground">{v.notSettled}</p>
+				{:else}
+					<ul class="flex flex-col divide-y rounded-lg border">
+						{#each invoice.settled as one (one.id)}
+							<li class="flex flex-wrap items-center gap-3 px-3 py-1.5">
+								<span class="font-mono">{one.date}</span>
+								<span class="mr-auto">{t.payments.types[one.type]}</span>
+								<span class="amount">{show(one.amount)} {currency}</span>
+								{#if mayIssue && one.type !== 'undone'}
+									<Button
+										variant="ghost"
+										size="icon-sm"
+										aria-label={t.payments.undoOne(one.date, show(one.amount))}
+										onclick={() => undoing?.ask(one.id)}
+									>
+										<Undo2Icon aria-hidden="true" />
+									</Button>
+								{/if}
+							</li>
+						{/each}
+					</ul>
+				{/if}
+				{#if mayIssue && open > 0n && !invoice.credit}
+					<p class="mt-2">
+						<button
+							type="button"
+							class="underline underline-offset-2"
+							onclick={() => paying?.openWith(customer, [invoice.id], 'loss')}
+						>
+							{v.writeOff}
+						</button>
+					</p>
+				{/if}
+			</section>
+			{#if invoice.credit_notes.length > 0}
+				<section aria-labelledby="credits-title">
+					<h2 id="credits-title" class="mb-2 font-medium">{v.creditNotes}</h2>
+					<ul class="flex flex-col divide-y rounded-lg border">
+						{#each invoice.credit_notes as note (note.id)}
+							<li class="flex items-center gap-3 px-3 py-1.5">
+								<!-- eslint-disable svelte/no-navigation-without-resolve -- resolved in href -->
+								<a class="mr-auto underline" href={href(note.id)}>{note.number ?? v.creditDraft}</a>
+								<!-- eslint-enable svelte/no-navigation-without-resolve -->
+								<span class="amount">{show(note.total)} {currency}</span>
+							</li>
+						{/each}
+					</ul>
+				</section>
+			{/if}
+		</div>
+		<div class="flex flex-col gap-3 rounded-lg border bg-card p-4">
+			<InvoiceTotals
+				amounts={invoice.worked_out.amounts}
+				{currency}
+				own={invoicing.currency}
+				credit={invoice.credit}
+			/>
+			<dl class="flex justify-between border-t pt-2 text-sm font-medium">
+				<dt>{v.list.open}</dt>
+				<dd class="amount" data-testid="invoice-open">{show(invoice.open)} {currency}</dd>
+			</dl>
+		</div>
+	</div>
+</div>
+
+<PaymentDialog bind:this={paying} {companyId} {invoicing} {series} onsaved={() => onchanged()} />
+<UndoPaymentDialog bind:this={undoing} {companyId} onundone={onchanged} />
+<ConfirmDialog
+	bind:this={removing}
+	title={(one: Invoice) => t.parties.removeTitle(one.number ?? '')}
+	body={v.existing.removeBody}
+	action={t.common.remove}
+	destructive
+	confirmed={remove}
+	onconflict={onchanged}
+/>

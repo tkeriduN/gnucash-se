@@ -291,7 +291,26 @@ As built in `feat/invoice-payments`.
 - **A random run of invoices, credit notes, payments in several currencies, losses and undone payments** is compared
   with the balance of the receivables in the tests.
 
-## 12. Sections to come
+## 12. The web client
+
+As built in `feat/web-invoices`. The menu has a group "Sales": invoices, payments, customers, articles and accounts
+receivable. What the invoices say of the company is a page under the settings.
+
+- **The form shows what the server would do.** While an invoice or a payment is written, `calculateInvoice` or
+  `calculatePayment` is asked after a short pause. The sums, the VAT, the remarks and what is still missing come from
+  there, and nothing is reckoned in the browser.
+- **A draft can be saved however little it says.** "Issue" saves it first and shows what stands in the way at each
+  field. Leaving with something that is not saved asks first.
+- **The keyboard is enough.** Enter goes to the same field of the next line, and from the last line to a new one;
+  Ctrl+Enter saves. A customer who is not in the register is entered in a dialog without leaving the invoice.
+- **An issued invoice is shown as it was issued**, with what has been settled, its credit notes and its voucher. A
+  credit note starts with all that is left to credit, line by line.
+- **A voucher that belongs to an invoice or a payment** says so and leads there. It has no buttons for changing,
+  deleting or correcting.
+- **Accounts receivable** shows ages and open items, compared with the ledger. When they differ the page says by how
+  much and why that can be.
+
+## 13. Sections to come
 
 Supplier invoices, sending and reminders, ROT and RUT, and the cash method
 are described here as they are built.

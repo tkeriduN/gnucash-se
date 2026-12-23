@@ -58,7 +58,11 @@ they can be added to a posted voucher too, but not taken from it.
 
 	const show = (amount: bigint) => formatAmount(amount, { language: i18n.language });
 	const title = $derived(
-		voucher?.posted ? v.viewTitle(voucher.voucher ?? '') : mayWrite ? v.editTitle : v.viewTitle('')
+		voucher?.posted
+			? v.viewTitle(voucher.voucher ?? '')
+			: mayWrite && !voucher?.of
+				? v.editTitle
+				: v.viewTitle('')
 	);
 
 	const read = (id: string) =>
@@ -319,8 +323,10 @@ they can be added to a posted voucher too, but not taken from it.
 {/snippet}
 
 {#snippet whole(voucher: Voucher, books: Books)}
-	{#if voucher.posted || !mayWrite}
-		{#if voucher.posted}
+	{#if voucher.posted || voucher.of || !mayWrite}
+		{#if voucher.of}
+			<p class="text-sm text-muted-foreground">{v.ofNote[voucher.of.kind]}</p>
+		{:else if voucher.posted}
 			<p class="text-sm text-muted-foreground">
 				{voucher.voided ? v.voidedNote : v.postedNote}
 			</p>
@@ -340,7 +346,7 @@ they can be added to a posted voucher too, but not taken from it.
 		</dl>
 		{#if !voucher.voided}{@render lines(voucher)}{/if}
 		<div class="flex flex-wrap items-center gap-4">
-			{#if voucher.posted && !voucher.voided && mayCorrect && !voucher.corrected_by}
+			{#if voucher.posted && !voucher.voided && mayCorrect && !voucher.corrected_by && !voucher.of}
 				<Button type="button" variant="outline" onclick={() => (correctOpen = true)}>
 					<UndoIcon aria-hidden="true" />
 					{t.posting.correct}
@@ -419,6 +425,29 @@ they can be added to a posted voucher too, but not taken from it.
 
 {#snippet pointing()}
 	{#if voucher}
+		{#if voucher.of}
+			<dt class="text-muted-foreground">{v.of[voucher.of.kind]}</dt>
+			<dd>
+				{#if voucher.of.kind === 'invoice'}
+					<a
+						class="text-primary underline underline-offset-4"
+						href={resolve('/c/[company]/invoices/[invoice]', {
+							company: params.company,
+							invoice: voucher.of.id
+						})}
+					>
+						{voucher.of.number || t.invoices.showInvoice}
+					</a>
+				{:else}
+					<a
+						class="text-primary underline underline-offset-4"
+						href={resolve('/c/[company]/payments', { company: params.company })}
+					>
+						{t.payments.title}
+					</a>
+				{/if}
+			</dd>
+		{/if}
 		{#each pointers as { label, other } (label)}
 			<dt class="text-muted-foreground">{label}</dt>
 			<dd>
