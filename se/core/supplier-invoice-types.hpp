@@ -108,6 +108,7 @@ struct BillRow
     std::string credits;
     std::string reference;
     PaymentMeans pay_to;   ///< Of the supplier, as it is now.
+    bool pay_to_changed = false; ///< Since the invoice was entered.
     std::string open;
 };
 
@@ -119,6 +120,7 @@ struct Bill : BillContent
     bool voided = false;
     std::string name;      ///< Of the supplier, as it was then.
     PaymentMeans pay_to;
+    bool pay_to_changed = false; ///< As in the row.
     BillWorkedOut worked_out;
     /** Its papers, with the cash method; otherwise they are on its voucher. */
     std::vector<std::string> documents;

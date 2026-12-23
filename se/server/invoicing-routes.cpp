@@ -1006,10 +1006,16 @@ const Route table[] {
      Permission::InvoicesWrite, true, false, false,
      [] (const Context& context) -> Made
      {
-         return [id = context.params[1], etag = context.etag] (gcse::Company& company)
+         /* A draft is anybody's who writes them. One from another program is
+          * something that a customer owes. */
+         bool only_a_draft {
+             !role_has (context.identity.role, Permission::InvoicesIssue)};
+         return [id = context.params[1], etag = context.etag,
+                 only_a_draft] (gcse::Company& company)
          {
              return changing (
-                 no_content (company.invoicing ().delete_invoice (id, etag)),
+                 no_content (
+                     company.invoicing ().delete_invoice (id, etag, only_a_draft)),
                  {"invoices", "invoices/" + id, "history"});
          };
      }},

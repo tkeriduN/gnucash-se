@@ -287,6 +287,14 @@ in 5 min 23 s, `ninja -j4 check` 140 of 140 green in 3 min 22 s. With the fork's
 - The tests create empty directories under `~/.local/share/gnucash/` and `~/.config/gnucash/`.
 - `ninja distcheck` does not work without the GTK program (`common/cmake_modules/MakeDist.cmake`), and has
   therefore been replaced by `ninja check` in CI. No source tarball is made from the fork today.
+- **The tests on another day.** A test can depend on the day it is run without saying so: an invoice dated
+  the fifth of January is overdue in December and not on the second of January, and a year that has ended
+  waits for its closing. `util/se/later-day DAYS COMMAND` runs a command inside a container with the clock
+  moved forward for every process of it:
+  `../../util/se/future-env ../../util/se/later-day 10 ctest -R "test-gnc-se|test-gcse-"` and
+  `util/se/web-env ../../util/se/later-day 10 npm run test:e2e -- --trace off`. Run them before a new year,
+  for the second of January and for a day in July. (2026-12-23: two tests of the invoices fell on
+  2027-01-02, and were changed.)
 - An ASAN build is run in CI (the job "GnuCash SE under ASAN" in `se-ci.yml`, which fails on a finding; the
   inherited ASAN job does not). Locally it is a build directory of its own, about six minutes:
   `cd .build/asan && FUTURE_BUILD=asan ../../util/se/future-env sh -c 'ninja -j4 && ctest -R "test-gnc-se|test-gcse-"'`.

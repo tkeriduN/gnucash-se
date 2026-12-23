@@ -1639,8 +1639,10 @@ export const en: Messages = {
 			'The invoice gets a number. It is entered in the books when it is paid. After that it cannot be changed, only credited.',
 		issueCreditCashBody:
 			'The credit note gets a number and is set off against the invoice. After that it cannot be changed.',
-		issued: (number: string) => `${number} is issued and entered in the books`,
-		issuedCash: (number: string) => `${number} is issued`,
+		issued: (number: string, credit: boolean) =>
+			`${credit ? 'Credit note' : 'Invoice'} ${number} is issued and entered in the books`,
+		issuedCash: (number: string, credit: boolean) =>
+			`${credit ? 'Credit note' : 'Invoice'} ${number} is issued`,
 		leaveTitle: 'Leave without saving?',
 		leaveBody: 'What has changed since the draft was saved will be lost.',
 		leave: 'Leave',
@@ -1767,6 +1769,7 @@ export const en: Messages = {
 		serial: (serial: number) => `Its number here: ${serial}`,
 		changeSupplier: 'Change the supplier',
 		noPayTo: 'Bankgiro, plusgiro or IBAN is missing',
+		payToChanged: 'Changed since the invoice was entered. Compare it with the invoice.',
 		total: (currency: string) => `Amount of the invoice, ${currency}`,
 		totalHelp: 'With VAT, as it stands on the invoice.',
 		creditsNone: 'None that is here',
@@ -2408,6 +2411,8 @@ export const en: Messages = {
 			"The mail account's password cannot be read any more. Set it again.",
 		'user.email-missing': 'The user has no e-mail address to send the link to.',
 		'idempotency.in-progress': 'The same request is being carried out already.',
+		'server.failed':
+			'Something went wrong in the server, and it reads the books again now. See what there is in a moment, before you try again.',
 		'reload-required': 'The server has to read the books again.',
 		'server.busy': 'The server has too much to do right now. Try again shortly.',
 		'server.unavailable': 'The server cannot answer right now. Try again in a moment.',
@@ -2619,7 +2624,7 @@ export const en: Messages = {
 		'invoice.price-missing': 'The price is missing.',
 		'invoice.prices-with-vat': 'Prices with VAT are only for private persons.',
 		'invoice.quantity-missing': 'The quantity is missing.',
-		'invoice.rate-invalid': 'The rate has to be more than 0.',
+		'invoice.rate-invalid': 'The rate has to be more than 0 and at most 10,000.',
 		'invoice.rate-missing': 'Say what the currency is worth in kronor.',
 		'invoice.reminded': 'The customer has been reminded of the invoice.',
 		'invoice.seat-missing':

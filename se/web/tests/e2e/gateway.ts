@@ -259,12 +259,13 @@ export class Gateway {
 
 	/** A call to the API with the administrator's key: for laying out what
 	 *  a test starts from. */
-	async api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
+	async api<T = unknown>(method: string, path: string, body?: unknown, etag?: string): Promise<T> {
 		const response = await fetch(`${this.url}/api/v1${path}`, {
 			method,
 			headers: {
 				Authorization: `Bearer ${this.#key}`,
 				...(method === 'POST' ? { 'Idempotency-Key': crypto.randomUUID() } : {}),
+				...(etag ? { 'If-Match': etag } : {}),
 				...(body === undefined ? {} : { 'Content-Type': 'application/json' })
 			},
 			body: body === undefined ? undefined : JSON.stringify(body)

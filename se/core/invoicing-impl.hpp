@@ -55,8 +55,9 @@ std::optional<Error> wrong_days (int days);
 std::string checksum_of (const std::string& text, size_t digits = 64);
 std::string in_language (const TextIn& texts, const std::string& language);
 
-/** "12.5" with 4 decimals is 125000. Nothing if it is no number, or has
- *  more decimals than that. */
+/** "12.5" with 4 decimals is 125000. Nothing if it is no number, has more
+ *  decimals than that, or comes to 10^16 or more: what write_scaled() writes
+ *  can always be read again. */
 std::optional<int64_t> parse_scaled (const std::string& text, int decimals);
 /** And back, with no more zeros at the end than to @a least decimals. */
 std::string write_scaled (int64_t value, int decimals, int least);
@@ -65,6 +66,10 @@ std::string write_scaled (int64_t value, int decimals, int least);
  *  is 0: it is what we have written ourselves. */
 std::string money (int64_t amount);
 int64_t from_money (const std::string& text);
+/** Not more than an invoice can come to, either way. */
+bool is_sane (int64_t amount);
+/** A rate of exchange that can be: more than 0, and at most 10,000. */
+bool is_rate (const std::string& text);
 /** A number as it is kept, without zeros that say nothing; or a date. */
 std::optional<Error> tidy_number (std::string& text, int decimals, int least,
                                   const std::string& at);
@@ -213,6 +218,7 @@ struct KeptBill
     int64_t serial = 0;
     bool existing = false;
     std::string name;
+    std::optional<PaymentMeans> pay_to; ///< Of the supplier, when it was entered.
     BillAmounts amounts;
     std::string open;    ///< Of one from another program, as in KeptInvoice.
     std::string open_value;
@@ -228,6 +234,7 @@ template <> struct Fields<KeptBill>
     static constexpr auto list = std::make_tuple (
         field ("content", &T::content), field ("serial", &T::serial),
         field ("existing", &T::existing), field ("name", &T::name),
+        field ("pay_to", &T::pay_to),
         field ("amounts", &T::amounts), field ("open", &T::open),
         field ("open_value", &T::open_value), field ("payable", &T::payable),
         field ("cash", &T::cash), field ("lines", &T::lines),
@@ -414,6 +421,7 @@ struct Invoicing::Impl
         int64_t serial {0};    ///< Of one from a supplier.
         std::string booked;    ///< The date of its voucher.
         std::string reference;
+        std::optional<PaymentMeans> pay_to; ///< As in KeptBill.
         std::string receivable; ///< The account that it is owed on.
         int64_t total {0};      ///< What there was to pay of it here,
         int64_t value {0};      ///< and what that was in the books.

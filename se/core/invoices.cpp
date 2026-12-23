@@ -47,6 +47,20 @@ from_money (const std::string& text)
     return parse_scaled (text, money_decimals).value_or (0);
 }
 
+bool
+is_sane (int64_t amount)
+{
+    return amount <= reckon::ten_thousand_million &&
+        amount >= -reckon::ten_thousand_million;
+}
+
+bool
+is_rate (const std::string& text)
+{
+    auto rate {parse_scaled (text, reckon::rate_decimals)};
+    return rate && *rate > 0 && *rate <= 10'000 * int64_t {1'000'000};
+}
+
 std::optional<Error>
 tidy_number (std::string& text, int decimals, int least, const std::string& at)
 {
@@ -57,6 +71,8 @@ tidy_number (std::string& text, int decimals, int least, const std::string& at)
     if (!value)
         return Error {"amount.invalid", "It is not a number, or has too many "
                                         "decimals.", at};
+    if (decimals == money_decimals && !is_sane (*value))
+        return Error {"invoice.too-large", "The amount is too large.", at};
     text = write_scaled (*value, decimals, least);
     return std::nullopt;
 }
@@ -278,8 +294,9 @@ Invoicing::Impl::check (const InvoiceContent& content) const
         if (wrong)
             return std::unexpected (*wrong);
     if (!wanted.rate.empty () &&
-        *parse_scaled (wanted.rate, reckon::rate_decimals) <= 0)
-        return refused ("invoice.rate-invalid", "A rate is more than 0.", "rate");
+        !is_rate (wanted.rate))
+        return refused ("invoice.rate-invalid", "A rate is more than 0, and at "
+                                                "most 10,000.", "rate");
     if (!wanted.language.empty () && !is_language (wanted.language))
         return refused ("language.invalid", "sv or en is expected.", "language");
     if (!wanted.customer.empty () && !customers.contains (wanted.customer))
@@ -675,6 +692,8 @@ Invoicing::Impl::work_out (const InvoiceContent& content) const
         worked.sums = reckon::add_up (lines, way);
     }
     const auto& sums {worked.sums};
+    if (!is_sane (sums.total) || !is_sane (sums.total_value))
+        stops ("invoice.too-large", "The amount is too large.", "lines");
 
     /* What it comes to, per VAT code in the order of the rules. */
     auto& amounts {told.amounts};
@@ -1161,7 +1180,8 @@ Invoicing::update_invoice (const std::string& id, const InvoiceContent& content,
 }
 
 Result<void>
-Invoicing::delete_invoice (const std::string& id, const std::string& etag)
+Invoicing::delete_invoice (const std::string& id, const std::string& etag,
+                           bool only_a_draft)
 {
     auto before {invoice (id)};
     if (!before)
@@ -1170,6 +1190,9 @@ Invoicing::delete_invoice (const std::string& id, const std::string& etag)
         (!before->existing || !before->credit_notes.empty ()))
         return refused ("invoice.issued", "An invoice that has been issued is not "
                                           "deleted. It can be credited.");
+    if (only_a_draft && before->existing)
+        return refused ("auth.forbidden", "Only somebody who may issue invoices "
+                                          "removes one that is owed.");
     if (before->etag != etag)
         return refused ("conflict", "The invoice has been changed by someone "
                                     "else, or comes to something else now.");

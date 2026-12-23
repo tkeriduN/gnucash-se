@@ -48,7 +48,6 @@ posted, what has settled it, and what can be done with it.
 	const v = $derived(t.invoices);
 	const s = $derived(t.supplierInvoices);
 	const mayIssue = $derived(company.can('invoices.issue'));
-	const mayWrite = $derived(company.can('invoices.write'));
 	const show = (text: string | undefined) =>
 		text ? formatApi(text, { language: i18n.language }) : '';
 	const currency = $derived(bill.worked_out.currency ?? bill.currency ?? invoicing.currency);
@@ -97,10 +96,10 @@ posted, what has settled it, and what can be done with it.
 			/>
 			{#if bill.existing}<Badge variant="outline">{v.existing.badge}</Badge>{/if}
 		</span>
-		{#if mayWrite && isChangeable(bill)}
+		{#if mayIssue && isChangeable(bill)}
 			<Button type="button" variant="outline" onclick={oncorrect}>{s.correct}</Button>
 		{/if}
-		{#if mayWrite && !bill.voided && bill.settled.length === 0 && bill.credit_notes.length === 0}
+		{#if mayIssue && !bill.voided && bill.settled.length === 0 && bill.credit_notes.length === 0}
 			<Button type="button" variant="outline" onclick={() => withdrawing?.ask(bill)}>
 				{t.common.remove}
 			</Button>
@@ -133,7 +132,12 @@ posted, what has settled it, and what can be done with it.
 		<dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1">
 			{#each facts as [name, value] (name)}
 				<dt class="text-muted-foreground">{name}</dt>
-				<dd class="break-words">{value}</dd>
+				<dd class="break-words">
+					{value}
+					{#if name === t.parties.payTo && bill.pay_to_changed}
+						<span class="block text-xs text-warning">{s.payToChanged}</span>
+					{/if}
+				</dd>
 			{/each}
 			{#if bill.credits}
 				<dt class="text-muted-foreground">{v.creditsInvoice}</dt>

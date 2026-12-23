@@ -4943,6 +4943,8 @@ export interface components {
             reference?: string;
             /** @description Of the supplier, as it is now. */
             pay_to: components["schemas"]["PaymentMeans"];
+            /** @description That it is not what it was when the invoice was entered. */
+            pay_to_changed: boolean;
             /** @description What is left to pay; of a credit note to get back. */
             open: components["schemas"]["Amount"];
         };
@@ -4992,6 +4994,8 @@ export interface components {
             name?: string;
             /** @description Of the supplier, as it is now. */
             pay_to: components["schemas"]["PaymentMeans"];
+            /** @description That it is not what it was when the invoice was entered. */
+            pay_to_changed: boolean;
             worked_out: components["schemas"]["SupplierInvoiceWorkedOut"];
             /** @description Its documents, if it is entered when it is paid. Otherwise they are on its voucher. */
             documents: components["schemas"]["Id"][];

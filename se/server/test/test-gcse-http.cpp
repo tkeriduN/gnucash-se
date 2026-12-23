@@ -12,6 +12,7 @@
 
 #include <catalog.hpp>
 #include <gcse-http.hpp>
+#include <invoicing.hpp>
 #include <pdf.hpp>
 #include <static.hpp>
 
@@ -1758,6 +1759,25 @@ TEST_F (HttpTest, PreparedAwayFromTheEngine)
     EXPECT_EQ (m_app->run (work, *m_company).status, 200);
 }
 
+/* A fault in the program is answered for, and the company is loaded again. */
+TEST_F (HttpTest, SomethingThatShouldNotHappen)
+{
+    auto made {request ("GET", "/vouchers", "",
+                        {{"x-gcse-user", "anna"}, {"x-gcse-role", "reader"}})};
+    made.local_socket = true;
+    auto work {m_app->prepare (made)};
+    ASSERT_TRUE (static_cast<bool> (work.work));
+    work.work = [] (gcse::Company&) -> Response
+    {
+        throw std::runtime_error {"a secret of the program"};
+    };
+    auto answer {m_app->run (work, *m_company)};
+    EXPECT_EQ (answer.status, 500);
+    EXPECT_NE (answer.body.find ("server.failed"), std::string::npos);
+    EXPECT_EQ (answer.body.find ("secret"), std::string::npos);
+    EXPECT_TRUE (m_app->broken ());
+}
+
 /* --- The web client's files ------------------------------------------- */
 
 namespace
@@ -2902,4 +2922,35 @@ TEST_F (HttpTest, CustomersAndSettings)
                          role).status (), role == std::string {"accountant"}
                                               ? 403 : settings) << role;
     }
+}
+
+/* A clerk writes drafts and removes them. An invoice from another program is
+ * what a customer owes, and is not a clerk's to remove. */
+TEST_F (HttpTest, WhatAClerkRemoves)
+{
+    /* As the book host does when it opens a company. */
+    Config config;
+    config.catalog = *Catalog::load (gcse::data_directory () + "/se");
+    m_company->invoicing ().set_rules (*config.catalog->invoicing ());
+    ASSERT_EQ (post ("/accounts", json::object {{"number", "1510"},
+                                                {"name", "Kundfordringar"},
+                                                {"type", "receivable"}}).status (), 201);
+    auto customer {post ("/customers", json::object {{"name", "Kund AB"}},
+                         {{"idempotency-key", "customer-0002"}})};
+    ASSERT_EQ (customer.status (), 201) << customer.response.body;
+    auto old {post ("/existing-invoices", json::object {
+        {"customer", customer.text ("id")}, {"number", "4711"},
+        {"date", "2025-12-10"}, {"total", "1000"}},
+                    {{"idempotency-key", "existing-0002"}})};
+    ASSERT_EQ (old.status (), 201) << old.response.body;
+    const std::string path {"/invoices/" + old.text ("id")};
+    Headers match {{"if-match", old.text ("etag")}};
+    auto refused {call ("DELETE", path, "", match, "clerk")};
+    EXPECT_EQ (refused.status (), 403);
+    EXPECT_EQ (refused.code (), "auth.forbidden");
+    EXPECT_EQ (call ("DELETE", path, "", match, "accountant").status (), 204);
+    auto draft {call ("POST", "/invoices", "{}", {}, "clerk")};
+    ASSERT_EQ (draft.status (), 201) << draft.response.body;
+    EXPECT_EQ (call ("DELETE", "/invoices/" + draft.text ("id"), "",
+                     {{"if-match", draft.text ("etag")}}, "clerk").status (), 204);
 }

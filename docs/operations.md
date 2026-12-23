@@ -258,6 +258,16 @@ history.
       proxy_read_timeout 1800s;
   }
   ```
+- **Do not keep the queries in an access log.** What somebody searches for is in the address (`?text=`), and it can be
+  the personal identity number of a customer. Our own logs have the path only. nginx writes the whole address in its
+  usual format; one with `$uri` instead of `$request` does not:
+
+  ```nginx
+  log_format no_query '$remote_addr [$time_local] "$request_method $uri" $status $body_bytes_sent';
+  access_log /var/log/nginx/gcse.log no_query;
+  ```
+
+  Caddy keeps no access log unless it is told to (`log`).
 - No other way in: the gateway listens on `127.0.0.1`, and the firewall only needs to let in 443.
 
 ## 8. When something is wrong
@@ -350,6 +360,10 @@ wait; the books are not held up in the meantime.
 (`[pdf] lines`) is some ten to twenty seconds and one gigabyte. A report with more lines is refused with
 `report.too-large`, and a shorter period is to be chosen: the ledger of a whole year of 50,000 vouchers is
 refused, a quarter is not. The measurements are in [design 15](design/15-pdf-and-mail.md), section 13.
+
+**Invoices need Typst.** The PDF of an invoice is made when the invoice is issued, and kept with the company's
+supporting documents. Without Typst an invoice can be issued and posted, but not sent; its PDF is then made the first time that
+it is asked for with Typst in place, from what was sealed when it was issued.
 
 The PDFs are PDF/A-2a and PDF/UA-1. A proxy has nothing to do for them: the largest takes less than the 60
 seconds that nginx waits.

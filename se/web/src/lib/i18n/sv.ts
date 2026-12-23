@@ -1624,8 +1624,10 @@ export const sv = {
 			'Fakturan får ett nummer. Den bokförs när den betalas. Därefter kan den inte ändras, bara krediteras.',
 		issueCreditCashBody:
 			'Kreditfakturan får ett nummer och räknas av från fakturan. Därefter kan den inte ändras.',
-		issued: (number: string) => `${number} är utställd och bokförd`,
-		issuedCash: (number: string) => `${number} är utställd`,
+		issued: (number: string, credit: boolean) =>
+			`${credit ? 'Kreditfaktura' : 'Faktura'} ${number} är utställd och bokförd`,
+		issuedCash: (number: string, credit: boolean) =>
+			`${credit ? 'Kreditfaktura' : 'Faktura'} ${number} är utställd`,
 		leaveTitle: 'Lämna utan att spara?',
 		leaveBody: 'Det som har ändrats sedan utkastet sparades försvinner.',
 		leave: 'Lämna',
@@ -1752,6 +1754,7 @@ export const sv = {
 		serial: (serial: number) => `Löpnummer här: ${serial}`,
 		changeSupplier: 'Ändra leverantören',
 		noPayTo: 'Bankgiro, plusgiro eller IBAN saknas',
+		payToChanged: 'Ändrat sedan fakturan registrerades. Jämför med fakturan.',
 		total: (currency: string) => `Fakturans belopp, ${currency}`,
 		totalHelp: 'Med moms, som det står på fakturan.',
 		creditsNone: 'Ingen som finns här',
@@ -2395,6 +2398,8 @@ export const sv = {
 		'mail.password-unreadable': 'E-postkontots lösenord går inte längre att läsa. Ange det igen.',
 		'user.email-missing': 'Användaren har ingen e-postadress att skicka länken till.',
 		'idempotency.in-progress': 'Samma begäran håller redan på att utföras.',
+		'server.failed':
+			'Något gick fel i servern, och den läser in bokföringen på nytt. Se efter om en stund vad som är gjort innan du försöker igen.',
 		'reload-required': 'Servern måste läsa in bokföringen på nytt.',
 		'server.busy': 'Servern har för mycket att göra just nu. Försök igen strax.',
 		'server.unavailable': 'Servern kan inte svara just nu. Försök igen strax.',
@@ -2607,7 +2612,7 @@ export const sv = {
 		'invoice.price-missing': 'Priset saknas.',
 		'invoice.prices-with-vat': 'Priser med moms går bara att använda till privatpersoner.',
 		'invoice.quantity-missing': 'Antalet saknas.',
-		'invoice.rate-invalid': 'Kursen måste vara större än 0.',
+		'invoice.rate-invalid': 'Kursen måste vara större än 0 och högst 10 000.',
 		'invoice.rate-missing': 'Skriv vad valutan är värd i kronor.',
 		'invoice.reminded': 'Kunden är påmind om fakturan.',
 		'invoice.seat-missing':

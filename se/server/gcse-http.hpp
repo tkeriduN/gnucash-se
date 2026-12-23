@@ -225,6 +225,9 @@ public:
 
 private:
     Response carry_out (Prepared& prepared, gcse::Company& company);
+    /** Does it, and answers for an exception that nobody else caught. */
+    Response guarded (const std::string& request_id,
+                      const std::function<Response ()>& work);
 
     struct Remembered
     {

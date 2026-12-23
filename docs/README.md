@@ -16,8 +16,10 @@ locally on one computer. What Swedish law requires but does not fit into GnuCash
 - VAT per period, with a file (eSKD) for the e-service of Skatteverket, the Swedish Tax Agency,
 - SIE import: a company's books from another program, with the numbers that the vouchers had,
 - every report as an archivable PDF, sent by e-mail from the company's own account with a log of what was sent,
-- on the way: SIE export and invoices; later SRU, iXBRL and switching between
-  yearly editions of BAS (the standard Swedish chart of accounts).
+- invoices to customers and from suppliers with payments, reminders, ROT and RUT, by the invoice method or the
+  cash method (mervärdesskattelagen, the VAT Act, ch. 7 and 17),
+- on the way: SIE export; later SRU, iXBRL and switching between yearly editions of BAS (the standard Swedish
+  chart of accounts).
 
 What is built today is the engine (`libgnucash/se`), the book host with its API (`gcse-server`), the command
 `gcse`, the web client (`se/web`) and the gateway for several users and several companies (`gcse-gateway`).

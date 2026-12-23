@@ -2342,7 +2342,7 @@ App::carry_out (Prepared& prepared, gcse::Company& company)
     }
 
     company.set_actor (prepared.identity.user);
-    auto response {prepared.work (company)};
+    auto response {guarded (request_id, [&] { return prepared.work (company); })};
     company.set_actor ("");
     if (company.needs_reload ())
         set_broken ();
@@ -2388,6 +2388,33 @@ App::carry_out (Prepared& prepared, gcse::Company& company)
     return drop_body (std::move (response));
 }
 
+/* The last resort. An exception is a fault in the program: the one who asked is
+ * told so, the log says what it was, and since nobody knows what it left behind
+ * the company is loaded again. */
+Response
+App::guarded (const std::string& request_id, const std::function<Response ()>& work)
+{
+    std::string what;
+    try
+    {
+        return work ();
+    }
+    catch (const std::exception& error)
+    {
+        what = error.what ();
+    }
+    catch (...)
+    {
+        what = "something that is no exception";
+    }
+    set_broken ();
+    log_event ({{"event", "error"}, {"code", "server.failed"},
+                {"request_id", request_id}, {"detail", what}});
+    return problem (500, "server.failed",
+                    "Something went wrong in the server. See what there is before "
+                    "it is tried again.");
+}
+
 Response
 App::handle (const Request& request, gcse::Company& company)
 {
@@ -2412,7 +2439,10 @@ App::do_then (Response& response, gcse::Company& company)
     if (broken ())
         return;
     response.changed.clear ();
-    then (response, company);
+    response = guarded ("", [&] {
+        then (response, company);
+        return std::move (response);
+    });
     company.set_actor ("");
     if (company.needs_reload ())
         set_broken ();

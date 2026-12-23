@@ -471,6 +471,18 @@ TEST_P (InvoiceTest, what_it_lacks_is_said_and_stops_it)
     EXPECT_EQ (with ([] (C& c) { c.lines[0].quantity = "9999999999";
                                  c.lines[0].price = "9999999999"; }),
                List {"invoice.too-large@lines[0].price"});
+    /* Nor is what no invoice can come to: it would not be read back. */
+    for (const auto* rate : {"0", "-1", "10000.01", "99999999999999",
+                             "999999999999999999999999999999"})
+        EXPECT_EQ (with ([rate] (C& c) { c.currency = "EUR"; c.rate = rate; }).size (),
+                   1u) << rate;
+    EXPECT_EQ (with ([] (C& c) { c.currency = "EUR"; c.rate = "99999999999"; }),
+               List {"amount.invalid@rate"});
+    EXPECT_EQ (with ([] (C& c) { c.currency = "EUR"; c.rate = "10001"; }),
+               List {"invoice.rate-invalid@rate"});
+    EXPECT_EQ (with ([] (C& c) { c.currency = "EUR"; c.rate = "10000";
+                                 c.lines[0].quantity = "1000000"; }),
+               List {"invoice.too-large@lines"});
 
     /* The law asks for more of what the company says of itself. */
     auto now {*invoicing ().settings ()};
@@ -692,7 +704,13 @@ TEST_P (InvoiceTest, one_from_another_program)
     auto wrong {invoicing ().enter_existing (what)};
     ASSERT_TRUE (wrong.has_value ()) << where (wrong);
     EXPECT_EQ (wrong->due, "2026-01-09");
+    /* Not by somebody who only writes drafts: it is a debt. */
+    EXPECT_EQ (where (invoicing ().delete_invoice (wrong->id, wrong->etag, true)),
+               "auth.forbidden@");
     EXPECT_TRUE (invoicing ().delete_invoice (wrong->id, wrong->etag));
+    auto draft {invoicing ().create_invoice (content ())};
+    ASSERT_TRUE (draft.has_value ()) << where (draft);
+    EXPECT_TRUE (invoicing ().delete_invoice (draft->id, draft->etag, true));
 
     /* Its lines are not here, so a credit note has lines of its own. */
     auto note {invoicing ().credit_invoice (entered->id)};

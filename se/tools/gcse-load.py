@@ -5,7 +5,7 @@
 
     gcse-load.py --url http://127.0.0.1:8743 --company ID --keys FILE
                  [--users 20] [--seconds 120] [--think 2.0] [--heavy]
-                 [--uploads 0] [--upload-mb 25] [--json FILE]
+                 [--uploads 0] [--upload-mb 25] [--invoices] [--json FILE]
 
 Every simulated user is a process of its own, with a key of its own (one
 on each line of FILE), so that what is measured is the server and not this
@@ -15,6 +15,8 @@ no pause at all. With --heavy somebody else has the whole of the books
 verified and a month posted meanwhile. With --uploads that many more send
 supporting documents of --upload-mb megabytes meanwhile, one after another
 with the same pause between: each is sent, fetched again, and deleted.
+With --invoices half of what the users do is with invoices: the company has to
+have customers, and an account 1930 to be paid to.
 
 What is reported for each kind of request, and for all of them: how many,
 how many were refused, and the 50th, 95th and 99th percentile of
@@ -53,7 +55,24 @@ MIX = (
     ("report: ledger of an account", 4),
     ("plan: what posting would post", 2),
 )
-KINDS = [kind for kind, _ in MIX]
+
+# With --invoices: half of the reads and of the writes, and the list of what
+# the customers owe.
+INVOICE_MIX = (
+    ("read: voucher list", 15),
+    ("read: one voucher", 15),
+    ("read: accounts", 5),
+    ("read: invoice list", 15),
+    ("read: one invoice", 15),
+    ("read: customers", 5),
+    ("write: new voucher", 10),
+    ("write: an invoice, issued", 6),
+    ("write: a payment", 4),
+    ("report: trial balance", 3),
+    ("report: ledger of an account", 3),
+    ("report: what customers owe", 2),
+    ("plan: what posting would post", 2),
+)
 TIMING = re.compile(r"(\w+);dur=([\d.]+)")
 
 
@@ -138,12 +157,24 @@ def user(number, arguments, results):
         month, year = (1, year + 1) if month == 12 else (month + 1, year)
     seen = []
 
+    # What the invoicing needs.
+    customers, invoices = [], []
+    if arguments.invoices:
+        _, page = call(None, "GET", "/customers?limit=100")
+        customers = [customer["id"] for customer in (page or {}).get("items", [])]
+        paid_to = next((account["id"] for account in accounts["items"] if account.get("number") == "1930"), None)
+        if not customers or not paid_to:
+            results.put((number, measured, "the company has no customers, or no account 1930"))
+            return
+    mix = INVOICE_MIX if arguments.invoices else MIX
+    kinds, weights = [kind for kind, _ in mix], [weight for _, weight in mix]
+
     deadline = time.monotonic() + arguments.seconds
     # The users do not all begin at once.
     if arguments.think:
         time.sleep(chance.uniform(0, arguments.think))
     while time.monotonic() < deadline:
-        kind = chance.choices(KINDS, weights=[weight for _, weight in MIX])[0]
+        kind = chance.choices(kinds, weights=weights)[0]
         if kind == "read: voucher list":
             status, page = call(kind, "GET", "/vouchers?limit=50&order=desc")
             if status == 200:
@@ -168,6 +199,35 @@ def user(number, arguments, results):
         elif kind == "report: ledger of an account":
             account = bank if on_bank() else chance.choice(postable)
             call(kind, "GET", f"/reports/ledger?account={account}&from={year}-01-01&to={year}-12-31")
+        elif kind == "read: invoice list":
+            status, page = call(kind, "GET", "/invoices?limit=50" + chance.choice(["", "&open=true", "&overdue=true"]))
+            if status == 200:
+                invoices = page["items"] or invoices
+        elif kind == "read: one invoice":
+            if not invoices:
+                continue
+            call(kind, "GET", f"/invoices/{chance.choice(invoices)['id']}")
+        elif kind == "read: customers":
+            call(kind, "GET", "/customers?limit=50")
+        elif kind == "write: an invoice, issued":
+            status, draft = call("write: a draft of an invoice", "POST", "/invoices",
+                                 {"customer": chance.choice(customers), "date": f"{year}-{month:02}-28",
+                                  "lines": [{"text": f"Mätning {number}", "quantity": str(chance.randint(1, 20)),
+                                             "price": "850", "vat": "25"}]},
+                                 {"Idempotency-Key": uuid.uuid4().hex})
+            if status == 201:
+                call(kind, "POST", f"/invoices/{draft['id']}/issue", None,
+                     {"Idempotency-Key": uuid.uuid4().hex, "If-Match": draft["etag"]})
+        elif kind == "write: a payment":
+            # Two may pick the same one, as people do; the later is refused.
+            unpaid = [invoice["id"] for invoice in invoices if invoice.get("open", "0.00") != "0.00"]
+            if not unpaid:
+                continue
+            call(kind, "POST", "/payments",
+                 {"date": f"{year}-{month:02}-28", "account": paid_to, "parts": [{"invoice": chance.choice(unpaid)}]},
+                 {"Idempotency-Key": uuid.uuid4().hex})
+        elif kind == "report: what customers owe":
+            call(kind, "GET", f"/reports/receivables?date={year}-{month:02}-28")
         else:
             call(kind, "GET", f"/lock/plan?date={year}-{month:02}-28")
         if arguments.think:
@@ -268,6 +328,7 @@ def main():
     parser.add_argument("--heavy", action="store_true")
     parser.add_argument("--uploads", type=int, default=0, help="how many send supporting documents meanwhile")
     parser.add_argument("--upload-mb", type=float, default=25, help="how large each of them is")
+    parser.add_argument("--invoices", action="store_true", help="half of what the users do is with invoices")
     parser.add_argument("--bank-share", type=float, default=0,
                         help="per cent of the new vouchers, and of the ledgers asked for, that are on the bank account")
     parser.add_argument("--seed", type=int, default=20261209)
@@ -279,7 +340,8 @@ def main():
         parser.error("the file has no keys")
 
     result = {"users": arguments.users, "seconds": arguments.seconds, "think": arguments.think,
-              "heavy": arguments.heavy, "uploads": arguments.uploads, "calibration": calibrate(arguments)}
+              "heavy": arguments.heavy, "uploads": arguments.uploads,
+              "invoices": arguments.invoices, "calibration": calibrate(arguments)}
     results = multiprocessing.Queue()
     workers = [multiprocessing.Process(target=user, args=(number, arguments, results))
                for number in range(arguments.users)]

@@ -255,6 +255,11 @@ go. Each becomes a payment of its own, as each is a line on the account.
 							</Table.Cell>
 							<Table.Cell class="align-top font-mono">
 								{row.credit ? '' : payTo(row.pay_to)}
+								{#if row.pay_to_changed && !row.credit}
+									<span class="block font-sans text-xs text-warning">
+										{s.payToChanged}
+									</span>
+								{/if}
 							</Table.Cell>
 							<Table.Cell class="align-top font-mono">
 								{row.credit ? '' : (row.reference ?? row.number)}

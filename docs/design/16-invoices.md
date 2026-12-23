@@ -496,3 +496,82 @@ it is paid, and account for the VAT then. What is not paid at the end of the yea
 - **How the VAT on the part that Skatteverket pays for ROT or RUT is accounted for by this method was not found** in the
   law or in Skatteverket's guidance. It is entered when each part is paid, in proportion.
 - The program does not check the turnover.
+
+## 17. Measured
+
+`util/se/invoice-measure` on the build server, 2026-12-23, in the optimised build and through the gateway, as in design 05 section 7.
+The company has BAS 2026 and five fiscal years. Month by month it got 12 000 ordinary vouchers and 20 000 invoices, nine of ten to
+one of 500 customers and the others from suppliers; what was invoiced one month was paid the next, all but one in ten, and the month
+was posted. That is about 50 000 vouchers, with 34 000 lines on 1510, 30 000 on 1930 and 18 000 on the accounts for sales and VAT.
+The invoice method; SQLite. Log: `.build/release/invoice-measure.log`.
+
+| | Measured | Limit (design 05 section 7) |
+|---|---|---|
+| Loading the company | 14.5 s | 30 s: passes |
+| Memory of the book host after loading | 558 MB (592 MB at most) | 500 MB: **over** (536 MB without invoices, section 7.1 there) |
+| Issue an invoice, the engine | median 214 ms, 95th percentile 221 ms | 150 ms: **does not pass** |
+| A payment, the engine | median 163 ms, 95th percentile 200 ms | 150 ms: **does not pass** |
+| A draft, an invoice from a supplier, an ordinary voucher | 16, 45 and 15 ms | 150 ms: passes |
+| What customers owe, today and two years ago | 123 and 111 ms | 500 ms: passes |
+| Sales to the EU, a year | 192 ms | 500 ms: passes |
+| Queue wait with 20 users, 95th percentile | 135 ms | 100 ms: **does not pass** |
+
+One user alone, 50 calls of each; the engine's part and the whole call through the gateway, medians in ms:
+
+| | Engine | All of it |
+|---|---|---|
+| Invoices, the latest 50; those not paid; one invoice | 0.9; 1.2; 0.2 | 2.6; 3.2; 1.5 |
+| Invoices searched by the name of the customer | 52 | 54 |
+| Invoices from suppliers and payments, the latest 50 | 0.9; 2.8 | 2.4; 4.9 |
+| Customers, the first 50 | 9 | 11 |
+| What is owed to suppliers | 20 | 23 |
+| Work out an invoice | 0.2 | 1.4 |
+| Issue an invoice | 214 | 423 |
+| The check of the books, once | 3 500 | 3 500 |
+
+Twenty users for two minutes, each with two seconds between the calls, half of which have to do with invoices (`gcse-load.py
+--invoices`): 9.7 calls a second, the 95th percentile of the whole wait 357 ms and of the engine's part 173 ms. The check of the
+books found nothing.
+
+- **What is read is fast.** The lists and one invoice take a few milliseconds. The search by name and the three reports take a
+  twentieth to a fifth of a second, and are the ones to look at if the books grow further.
+- **Issuing and paying are slow because of the accounts they enter lines on, not because of the invoices.** A sample of the engine
+  thread while the company was filled showed five sixths of its time in `gnc_account_insert_split()`: before it puts a new line in
+  its place it looks through all the lines of the account to see that they are in order (design 05 section 7.3), and each comparison
+  reads the transactions' key-value data, about 2.5 microseconds for each line. An invoice enters lines on three accounts that have
+  tens of thousands of lines each, and a payment on two. The cost grows with the accounts: the first year was filled in 7 minutes and
+  the third in 15, 80 minutes in all. What is to be done about it is not decided here; it is in the engine, and this step adds no
+  hooks there.
+- **Half of what issuing an invoice takes is its PDF**, which is made after the invoice is in the books and outside the engine thread,
+  so that nobody else waits for it.
+- **The queue wait follows from the two commands:** a fifth of a second each on the one engine thread, with the others waiting.
+- **The memory** is about 20 MB more than a book of 50 000 vouchers without invoices took in SQLite.
+
+**Not measured:** PostgreSQL (the run was cut off by a restart of the server when four of the five years were filled; they were filled
+at about the pace of SQLite), the cash method, and the web client's own time.
+
+## 18. Security review
+
+A review of the whole round against `future` (2026-12-23), reading the code. The permissions of the routes, the addresses that a
+browser is sent to, the XML and the Typst data, the kept PDFs, the mailing of an invoice through the gateway, idempotency and the
+log held up. What was changed after it, in `chore/invoice-documentation`:
+
+- **A clerk could remove a debt.** Drafts are a clerk's to delete, and the same operation takes an invoice from another program
+  that nothing has been done with. That one is owed, so it takes `invoices.issue` now.
+- **A rate or an amount beyond reason** went through the calculation and could not be read back from what was kept. A rate is at
+  most 10,000 and an amount at most ten thousand million, wherever they are typed and in what they come to.
+- **A changed bank account of a supplier** was easy to miss, which is how invoice fraud works. An invoice keeps how its supplier was paid when it
+  was entered. *To pay* and the invoice say so when that has changed, and the processing history says from what to what (of an
+  IBAN only the last four characters).
+- **An exception nobody expected** ended the book host. Now the one who asked gets `500 server.failed`, the log says what it was,
+  and the books are loaded again.
+
+Not changed, on purpose or for later:
+
+- Everybody who may read invoices sees the personal identity numbers of private customers, since they are on the invoice.
+- What is searched for is in the address (`?text=`), so a proxy that logs whole addresses logs a personal identity number that somebody searches
+  for; see [operations](../operations.md). Our own logs have no query.
+- A credit note from a supplier that a clerk enters is set off against its invoice at once, although other settlements take
+  `invoices.issue`: it is what the paper says, and both can be taken back.
+- The first who asks for the PDF of an invoice has it made and kept, if the server was stopped before that; a reader too. What it
+  says is settled when the invoice is issued.

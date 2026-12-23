@@ -7119,6 +7119,7 @@ components:
         - currency
         - total
         - pay_to
+        - pay_to_changed
         - open
       additionalProperties: false
       properties:
@@ -7137,6 +7138,7 @@ components:
         credits: { $ref: "#/components/schemas/Id", description: The invoice that it credits. }
         reference: { type: string }
         pay_to: { $ref: "#/components/schemas/PaymentMeans", description: "Of the supplier, as it is now." }
+        pay_to_changed: { type: boolean, description: "That it is not what it was when the invoice was entered." }
         open: { $ref: "#/components/schemas/Amount", description: "What is left to pay; of a credit note to get back." }
 
     SupplierInvoicePage:
@@ -7161,6 +7163,7 @@ components:
         - existing
         - voided
         - pay_to
+        - pay_to_changed
         - worked_out
         - documents
         - made_at
@@ -7192,6 +7195,7 @@ components:
         voided: { type: boolean, description: It was taken back after its voucher was posted. }
         name: { type: string, description: What the supplier was called then. }
         pay_to: { $ref: "#/components/schemas/PaymentMeans", description: "Of the supplier, as it is now." }
+        pay_to_changed: { type: boolean, description: "That it is not what it was when the invoice was entered." }
         worked_out: { $ref: "#/components/schemas/SupplierInvoiceWorkedOut" }
         documents:
           type: array

@@ -76,6 +76,7 @@ Invoicing::Impl::Held_invoices::take_bill (const GncSeRecord& record)
     held.serial = kept->serial;
     held.booked = kept->content.booked;
     held.reference = kept->content.reference;
+    held.pay_to = kept->pay_to;
     held.receivable = kept->payable;
     const auto& in_books {kept->amounts.total_value};
     held.total = from_money (kept->existing ? kept->open : row.total);
@@ -119,8 +120,9 @@ Invoicing::Impl::check (const BillContent& content) const
         if (wrong)
             return std::unexpected (*wrong);
     if (!wanted.rate.empty () &&
-        *parse_scaled (wanted.rate, reckon::rate_decimals) <= 0)
-        return refused ("invoice.rate-invalid", "A rate is more than 0.", "rate");
+        !is_rate (wanted.rate))
+        return refused ("invoice.rate-invalid", "A rate is more than 0, and at "
+                                                "most 10,000.", "rate");
     if (!wanted.supplier.empty () && !suppliers.contains (wanted.supplier))
         return refused ("supplier.not-found", "There is no such supplier.",
                         "supplier");
@@ -376,6 +378,8 @@ Invoicing::Impl::work_out (const BillContent& content,
                                   : amount; }};
     worked.total = total;
     worked.value = valued (total);
+    if (!is_sane (worked.value))
+        stops ("invoice.too-large", "The amount is too large.", "total");
     auto rounding_value {valued (rounding)};
     auto left {worked.value - rounding_value};
     for (auto& one : lines)
@@ -512,6 +516,7 @@ Invoicing::Impl::bill_row (const std::string& id) const
     told.reference = held.reference;
     if (auto found {suppliers.find (row.customer)}; found != suppliers.end ())
         told.pay_to = found->second.pay_to;
+    told.pay_to_changed = held.pay_to && *held.pay_to != told.pay_to;
     told.open = money (open_of (id).amount);
     return told;
 }
@@ -530,6 +535,7 @@ Invoicing::Impl::told_bill (const GncSeRecord& record) const
     if (auto found {suppliers.find (kept.content.supplier)};
         found != suppliers.end ())
         bill.pay_to = found->second.pay_to;
+    bill.pay_to_changed = kept.pay_to && *kept.pay_to != bill.pay_to;
     bill.worked_out = {kept.content.date, kept.content.booked, kept.content.due,
                        kept.content.currency, kept.cash, kept.amounts, {}, {}, {}};
     bill.voucher = kept.cash ? closing_voucher (record.id) : record.trans;
@@ -698,6 +704,7 @@ Invoicing::Impl::enter_bill (const NewBill& bill, const std::string& instead_of)
     KeptBill kept;
     kept.content = worked.filled;
     kept.name = worked.supplier->name;
+    kept.pay_to = worked.supplier->pay_to;
     kept.amounts = worked.told.amounts;
     kept.payable = worked.payable;
     kept.serial = invoices.last_serial () + 1;
@@ -998,6 +1005,7 @@ Invoicing::enter_existing (const ExistingBill& what)
                         "choose one in the settings.", "payable");
     kept.serial = m->invoices.last_serial () + 1;
     kept.name = supplier.name;
+    kept.pay_to = supplier.pay_to;
     auto& content {kept.content};
     content.supplier = supplier.id;
     content.credit = wanted.credit;

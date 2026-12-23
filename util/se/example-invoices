@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+"""Give a company with example data customers, suppliers and invoices, for
+looking at.
+
+    GCSE_KEY=KEY util/se/example-invoices http://127.0.0.1:8743 COMPANY
+
+The key is one to the gateway's API (gcse-gateway key add), and COMPANY is the
+id of the company, which has a chart of accounts from BAS. A company
+that has customers already is left as it is. The dates are those of the last weeks, so the
+last weeks have to be open for new vouchers. For example companies only: an invoice that
+has been issued stays there. Only Python's standard library.
+"""
+
+import datetime
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+import uuid
+
+TODAY = datetime.date.today()
+
+
+def ago(days):
+    return (TODAY - datetime.timedelta(days=days)).isoformat()
+
+
+class Api:
+    def __init__(self, address, key, company):
+        self.address = f"{address.rstrip('/')}/api/v1/companies/{company}"
+        self.key = key
+
+    def call(self, method, path, body=None, etag=None):
+        request = urllib.request.Request(self.address + path, method=method,
+                                         data=None if body is None else json.dumps(body).encode())
+        request.add_header("Authorization", "Bearer " + self.key)
+        if body is not None:
+            request.add_header("Content-Type", "application/json")
+        if method == "POST":
+            request.add_header("Idempotency-Key", uuid.uuid4().hex)
+        if etag:
+            request.add_header("If-Match", etag)
+        try:
+            with urllib.request.urlopen(request, timeout=60) as answer:
+                return json.load(answer)
+        except urllib.error.HTTPError as error:
+            sys.exit(f"example-invoices: {method} {path}: {error.code} {error.read().decode()}")
+
+    def issue(self, **invoice):
+        draft = self.call("POST", "/invoices", invoice)
+        return self.call("POST", f"/invoices/{draft['id']}/issue", etag=draft["etag"])
+
+
+def fill(api):
+    if api.call("GET", "/customers?limit=1")["items"]:
+        print("example-invoices: there are customers already")
+        return
+    accounts = {account["number"]: account["id"] for account in api.call("GET", "/accounts")["items"]
+                if account.get("number")}
+    bank = accounts["1930"]
+    settings = api.call("GET", "/invoice-settings")
+    api.call("PUT", "/invoice-settings", {
+        "address": {"street": "Provgatan 7", "postal_code": "111 22", "city": "Stockholm"}, "seat": "Stockholm",
+        "vat_number": "SE556000000101", "f_tax": True, "email": "ekonomi@provbolaget.example", "phone": "08-000 00 00",
+        "pay_to": {"bankgiro": "991-2346"}, "payment_days": 30, "reminder_fee": "60",
+        "invoice_numbers": {"format": "F-{nr:3}"}, "customer_numbers": {"format": "K{nr:3}"}}, settings["etag"])
+
+    def customer(name, **more):
+        return api.call("POST", "/customers", {"name": name, **more})["id"]
+
+    def supplier(name, **more):
+        return api.call("POST", "/suppliers", {"name": name, **more})["id"]
+    trade = customer("Handelsbolaget Almen", contact="Karin Alm", email="karin@almen.example", organisation_number="556000-0175",
+                     address={"street": "Almvägen 3", "postal_code": "753 20", "city": "Uppsala"})
+    south = customer("Söderhamnens Rederi AB", email="faktura@rederi.example",
+                     address={"street": "Kajen 12", "postal_code": "826 50", "city": "Söderhamn"})
+    abroad = customer("Nordlys Design ApS", vat_number="DK12345674", vat="eu", currency="EUR", language="en",
+                      address={"street": "Havnegade 5", "postal_code": "1058", "city": "København", "country": "DK"})
+    person = customer("Eva Ek", person=True, organisation_number="811218-9876", email="eva@ek.example",
+                      address={"street": "Björkstigen 4", "postal_code": "222 33", "city": "Lund"})
+    advice = api.call("POST", "/articles", {"name": "Rådgivning", "kind": "service", "unit": "tim", "price": "1150",
+                                            "vat": "25"})["id"]
+    api.call("POST", "/articles", {"name": "Kursdag", "kind": "service", "unit": "dag", "price": "14500", "vat": "25"})
+
+    paid = api.issue(customer=trade, date=ago(45), your_reference="Karin Alm", our_reference="Anna Provsson",
+                     lines=[{"article": advice, "text": "Rådgivning, förstudie", "quantity": "24", "unit": "tim",
+                             "price": "1150", "vat": "25"}])
+    api.call("POST", "/payments", {"date": ago(20), "account": bank, "parts": [{"invoice": paid["id"]}]})
+    late = api.issue(customer=south, date=ago(42), payment_days=10,
+                     lines=[{"text": "Genomgång av bokslut", "quantity": "8", "unit": "tim", "price": "1150", "vat": "25"},
+                            {"text": "Kurslitteratur", "quantity": "3", "unit": "st", "price": "420", "vat": "6"}])
+    api.call("POST", f"/invoices/{late['id']}/reminders", {"date": ago(5), "fee": "60", "interest": True})
+    part = api.issue(customer=trade, date=ago(18),
+                     lines=[{"text": "Kursdag på plats", "quantity": "2", "unit": "dag", "price": "14500", "vat": "25",
+                             "discount": "10"}])
+    api.call("POST", "/payments", {"date": ago(4), "account": bank, "parts": [{"invoice": part["id"], "amount": "10000"}]})
+    api.issue(customer=abroad, date=ago(12), currency="EUR", rate="11.05",
+              lines=[{"text": "Review of accounts", "quantity": "10", "unit": "hours", "price": "110", "vat": "eu-services"}])
+    house = api.issue(customer=person, date=ago(9),
+                      house_work={"kind": "rot", "property": "Lund Björken 1:4"},
+                      lines=[{"text": "Målning av fönster", "quantity": "20", "unit": "tim", "price": "560", "vat": "25",
+                              "cost": "labour", "work": "MALNING_TAPETSERING"},
+                             {"text": "Färg", "quantity": "6", "unit": "l", "price": "240", "vat": "25", "cost": "material",
+                              "work": "MALNING_TAPETSERING"}])
+    api.call("POST", "/payments", {"date": ago(2), "account": bank, "parts": [{"invoice": house["id"]}]})
+    api.call("POST", "/invoices", {"customer": south, "date": TODAY.isoformat(),
+                                   "lines": [{"article": advice, "text": "Rådgivning", "quantity": "6", "unit": "tim",
+                                              "price": "1150", "vat": "25"}]})
+
+    landlord = supplier("Hyresvärden AB", pay_to={"bankgiro": "5555-5551"})
+    shop = supplier("Kontorsmaterial i Norr AB", pay_to={"bankgiro": "991-2346"})
+    rent = api.call("POST", "/supplier-invoices", {
+        "supplier": landlord, "number": "2026-118", "date": ago(35), "due": ago(5), "total": "12500",
+        "lines": [{"account": accounts["5010"], "text": "Hyra", "vat": "25"}]})
+    api.call("POST", "/payments", {"date": ago(5), "account": bank, "parts": [{"invoice": rent["id"]}]})
+    api.call("POST", "/supplier-invoices", {
+        "supplier": landlord, "number": "2026-131", "date": ago(6), "total": "12500",
+        "lines": [{"account": accounts["5010"], "text": "Hyra", "vat": "25"}]})
+    api.call("POST", "/supplier-invoices", {
+        "supplier": shop, "number": "88120", "date": ago(25), "due": ago(1), "total": "1873.75",
+        "lines": [{"account": accounts["6110"], "text": "Papper och pärmar", "vat": "25"}]})
+    print("example-invoices: four customers and two suppliers, with five invoices, a draft and three invoices "
+          "from suppliers")
+
+
+def main():
+    key = os.environ.get("GCSE_KEY")
+    if len(sys.argv) != 3 or not key:
+        sys.exit(__doc__)
+    fill(Api(sys.argv[1], key, sys.argv[2]))
+
+
+if __name__ == "__main__":
+    main()

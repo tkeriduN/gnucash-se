@@ -1,0 +1,42 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+#
+# Run a command as if it were so many days later. Meant to be run INSIDE the
+# build container or the web container, where it is root and the container is
+# thrown away afterwards: every process of the container gets the later day,
+# also the book hosts that a gateway starts with an environment of their own.
+#
+#   cd .build/future
+#   ../../util/se/future-env ../../util/se/later-day 10 ctest -R "test-gnc-se|test-gcse-"
+#   util/se/web-env ../../util/se/later-day 200 npm run test:e2e -- --trace off
+#
+# What it is for: a test that says "this invoice is overdue" or "no year waits
+# for its closing" may be right only on the days around the one it was written
+# on. Before a new year, run the tests on the second of January and in July.
+#
+# Without the rights to write /etc/ld.so.preload only the command itself and
+# what inherits its environment are moved.
+set -eu
+
+[ $# -ge 2 ] || { echo "usage: later-day DAYS COMMAND..." >&2; exit 2; }
+days=$1
+shift
+case $days in
+    ''|*[!0-9]*) echo "later-day: DAYS is a whole number of days" >&2; exit 2 ;;
+esac
+
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+seconds=$((days * 86400))
+if [ -w /etc ] && [ -w /usr/local/lib ]; then
+    library=/usr/local/lib/later-day.so
+    cc -shared -fPIC -O1 -o "$library" "$here/later-day.c" -ldl
+    echo "$seconds" > /etc/later-day-seconds
+    echo "$library" > /etc/ld.so.preload
+else
+    library=$(mktemp -d)/later-day.so
+    cc -shared -fPIC -O1 -o "$library" "$here/later-day.c" -ldl
+    export LATER_DAY_SECONDS="$seconds" LD_PRELOAD="$library"
+fi
+echo "later-day: it is now $(date '+%Y-%m-%d %H:%M')" >&2
+exec "$@"

@@ -250,14 +250,19 @@ TEST_P (ReminderTest, terms_that_cannot_be_are_refused)
                    invoice.id, NewReminder {.date = "2026-04-11", .due = "2026-04-10"})),
                "invoice.due-before-date@due");
 
-    /* A half year that nobody knows the rate of, and then somebody does. */
-    NewReminder late {.date = "2027-01-31"};
+    /* A half year that nobody knows the rate of, and then somebody does: the
+     * one after the last of the table, which grows by one twice a year. */
+    auto known {invoicing ().rules ().reference_rates.back ().from};
+    auto next {known.substr (5) == "01-01"
+                   ? known.substr (0, 4) + "-07-01"
+                   : std::to_string (std::stoi (known.substr (0, 4)) + 1) + "-01-01"};
+    NewReminder late {.date = next.substr (0, 8) + "31"};
     EXPECT_TRUE (has (invoicing ().work_out (invoice.id, late)->remarks,
                       "reference-rate.unknown"));
-    change_settings ([] (auto& chosen) { chosen.reference_rates = {{"2027-01-01", "3"}}; });
+    change_settings ([&] (auto& chosen) { chosen.reference_rates = {{next, "3"}}; });
     auto worked {*invoicing ().work_out (invoice.id, late)};
     EXPECT_FALSE (has (worked.remarks, "reference-rate.unknown"));
-    EXPECT_EQ (worked.periods.back ().from, "2027-01-01");
+    EXPECT_EQ (worked.periods.back ().from, next);
     EXPECT_EQ (worked.periods.back ().rate, "11");
 }
 
