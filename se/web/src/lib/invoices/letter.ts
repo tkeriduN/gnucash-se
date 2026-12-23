@@ -60,7 +60,7 @@ export function invoiceLetter(
 	const called = invoice.credit ? w.creditNote : w.invoice;
 	const number = invoice.number ?? '';
 	const amount = money(
-		invoice.worked_out.amounts.total ?? '0',
+		invoice.worked_out.amounts.house_work?.to_pay ?? invoice.worked_out.amounts.total ?? '0',
 		invoice.worked_out.currency ?? '',
 		language
 	);

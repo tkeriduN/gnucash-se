@@ -11,6 +11,7 @@
 #ifndef GCSE_INVOICING_HPP
 #define GCSE_INVOICING_HPP
 
+#include "claim-types.hpp"
 #include "gcse-core.hpp"
 #include "invoice-types.hpp"
 #include "payment-types.hpp"
@@ -138,6 +139,17 @@ public:
     /** By the dates of the invoices. */
     Result<EuSalesReport> eu_sales (const std::string& from,
                                     const std::string& to) const;
+
+    /* ROT and RUT, in claims.cpp. That the tax agency has paid, or refused
+     * to, is a payment. */
+    /** What the customers have paid their part of, and has not been asked
+     *  for. */
+    Result<ClaimableList> claimable () const;
+    Result<ClaimList> claims () const;
+    Result<HouseWorkClaim> claim (const std::string& id) const;
+    Result<HouseWorkClaim> create_claim (const NewHouseWorkClaim& claim);
+    /** One that has not been decided on, and was not sent in after all. */
+    Result<void> delete_claim (const std::string& id, const std::string& etag);
 
     /* Invoices from suppliers, in supplier-invoices.cpp. There are no drafts:
      * one is posted when it is entered, by a voucher that is preliminary

@@ -41,7 +41,7 @@ export function emptyPayment(type: Way, invoices: readonly string[]): PaymentFor
 /** The payment for the server; a field that is no number is in
  *  @a problems. Fields that do not go with the kind are left out. */
 export function toNewPayment(form: PaymentForm): {
-	payment: Schemas['NewPayment'];
+	payment: Schemas['NewPayment'] & Required<Pick<Schemas['NewPayment'], 'parts'>>;
 	/** Which part of the form each part that is sent is. */
 	parts: number[];
 	problems: string[];
@@ -50,7 +50,7 @@ export function toNewPayment(form: PaymentForm): {
 	const number = numbers((field) => problems.push(field));
 	const money = form.type === 'payment';
 	const parts = form.parts.flatMap((part, index) => (part.chosen ? [index] : []));
-	const payment: Schemas['NewPayment'] = {
+	const payment: ReturnType<typeof toNewPayment>['payment'] = {
 		type: form.type,
 		date: form.type === 'linked' ? undefined : word(form.date),
 		account: money ? word(form.account) : undefined,

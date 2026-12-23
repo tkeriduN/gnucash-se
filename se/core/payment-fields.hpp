@@ -30,7 +30,8 @@ template <> struct Fields<NewPayment>
         field ("account_amount", &T::account_amount, 24),
         field ("charge", &T::charge, 24), field ("interest", &T::interest, 24),
         field ("fee", &T::fee, 24),
-        field ("voucher", &T::voucher, 64), field ("note", &T::note, 500),
+        field ("voucher", &T::voucher, 64), field ("claim", &T::claim, 64),
+        field ("note", &T::note, 500),
         field ("parts", &T::parts, 200));
 };
 
@@ -49,7 +50,7 @@ template <> struct Fields<SettledPart>
         told ("invoice", &T::invoice), told ("number", &T::number),
         told ("credit", &T::credit), told ("currency", &T::currency),
         told ("amount", &T::amount), told ("value", &T::value),
-        told ("open", &T::open));
+        told ("open", &T::open), told ("state", &T::state));
 };
 
 template <> struct Fields<PaymentWorkedOut>
@@ -72,8 +73,8 @@ template <> struct Fields<Payment>
         told ("charge", &T::charge), told ("interest", &T::interest),
         told ("fee", &T::fee),
         told ("rounding", &T::rounding), told ("exchange", &T::exchange),
-        told ("note", &T::note), told ("parts", &T::parts),
-        told ("voucher", &T::voucher),
+        told ("note", &T::note), told ("claim", &T::claim),
+        told ("parts", &T::parts), told ("voucher", &T::voucher),
         told ("voucher_label", &T::voucher_label), told ("undoes", &T::undoes),
         told ("undone_by", &T::undone_by), told ("made_at", &T::made_at),
         told ("made_by", &T::made_by), told ("etag", &T::etag));

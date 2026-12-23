@@ -19,7 +19,7 @@ is a quantity or an amount to choose, and nothing else.
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import type { Invoicing } from '#lib/invoices/books.js';
-	import { emptyLine, usualVat, withArticle, type LineForm } from '#lib/invoices/form.js';
+	import { emptyLine, isHours, usualVat, withArticle, type LineForm } from '#lib/invoices/form.js';
 	import {
 		articleChoice,
 		listArticles,
@@ -40,6 +40,7 @@ is a quantity or an amount to choose, and nothing else.
 		selectable,
 		taxed,
 		credited,
+		houseWork = '',
 		comesTo,
 		wrong,
 		onchanged
@@ -53,6 +54,8 @@ is a quantity or an amount to choose, and nothing else.
 		/** The lines of the invoice that this credits; none if it is no
 		 *  credit note of one. */
 		credited?: readonly Schemas['InvoiceLine'][];
+		/** ROT or RUT: then each line says what it is for. */
+		houseWork?: '' | 'rot' | 'rut';
 		/** What each line comes to, by its key. */
 		comesTo: ReadonlyMap<number, string>;
 		/** The number of the first problem with a field, for its text. */
@@ -70,7 +73,10 @@ is a quantity or an amount to choose, and nothing else.
 			sales: invoicing.rules.sales.filter((sale) => sale.taxed === group)
 		}));
 	});
+	const h = $derived(t.houseWork);
+	const works = $derived(invoicing.rules.house_works.filter((work) => work.kind === houseWork));
 	let showAccounts = $state(lines.some((line) => line.account !== ''));
+	const columns = $derived(showAccounts ? 10 : 9);
 
 	/* The articles that were found, to fill a line in from. */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing is shown from it
@@ -96,11 +102,14 @@ is a quantity or an amount to choose, and nothing else.
 		const article = id ? found.get(id) : undefined;
 		if (!article) return;
 		lines[index] = withArticle(lines[index], article, invoicing.rules.sales, taxed, i18n.language);
+		if (houseWork) lines[index].cost = article.kind === 'goods' ? 'material' : 'labour';
 		onchanged();
 	}
 
 	async function add() {
 		const line = { ...emptyLine(), vat: usualVat(lines, invoicing.rules.sales, taxed) };
+		const before = lines.at(-1);
+		if (houseWork && before) Object.assign(line, { cost: before.cost, work: before.work });
 		lines.push(line);
 		onchanged();
 		await tick();
@@ -155,7 +164,7 @@ is a quantity or an amount to choose, and nothing else.
      the fields inside, which are what has the focus. -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="relative overflow-x-auto rounded-lg border" {onkeydown}>
-	<table class="w-full table-fixed text-sm {credited ? 'min-w-[44rem]' : 'min-w-[62rem]'}">
+	<table class="w-full table-fixed text-sm {credited ? 'min-w-[44rem]' : 'min-w-[60rem]'}">
 		<caption class="sr-only">{v.lines}</caption>
 		<thead class="bg-muted/50 text-left text-xs text-muted-foreground">
 			<tr class="border-b">
@@ -194,7 +203,7 @@ is a quantity or an amount to choose, and nothing else.
 			{#each lines as line, row (line.key)}
 				{@const at = `lines[${line.key}]`}
 				{@const original = of(line)}
-				<tr class="border-b align-top last:border-b-0">
+				<tr class="align-top {houseWork ? '' : 'border-b last:border-b-0'}">
 					<th
 						scope="row"
 						id="line-row-{line.key}"
@@ -297,6 +306,67 @@ is a quantity or an amount to choose, and nothing else.
 						</Button>
 					</td>
 				</tr>
+				{#if houseWork}
+					<tr class="border-b align-top last:border-b-0">
+						<td></td>
+						<td colspan={columns} class="px-1 pb-2">
+							<div
+								class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground"
+							>
+								<label class="flex items-center gap-2">
+									<span>{h.cost}<span class="sr-only">, {t.templates.row} {row + 1}</span></span>
+									<NativeSelect
+										id="line-cost-{line.key}"
+										class="w-28"
+										data-field="{at}.cost"
+										value={line.cost}
+										onchange={(event: Event & { currentTarget: HTMLSelectElement }) => {
+											line.cost = event.currentTarget.value as LineForm['cost'];
+										}}
+									>
+										<option value="labour">{h.costs.labour}</option>
+										<option value="material">{h.costs.material}</option>
+										<option value="">{h.costs.other}</option>
+									</NativeSelect>
+								</label>
+								{#if line.cost}
+									<label class="flex items-center gap-2">
+										<span>{h.work}<span class="sr-only">, {t.templates.row} {row + 1}</span></span>
+										<NativeSelect
+											id="line-work-{line.key}"
+											class="w-52"
+											aria-invalid={wrong(`${at}.work`) ? 'true' : undefined}
+											aria-describedby={wrong(`${at}.work`)}
+											data-field="{at}.work"
+											bind:value={line.work}
+										>
+											<option value="">–</option>
+											{#each works as work (work.code)}
+												<option value={work.code}>{work.title}</option>
+											{/each}
+										</NativeSelect>
+									</label>
+								{/if}
+								{#if line.cost === 'labour' && !works.find((work) => work.code === line.work)?.flat}
+									<label class="flex items-center gap-2">
+										<span>{h.hours}<span class="sr-only">, {t.templates.row} {row + 1}</span></span>
+										<Input
+											id="line-hours-{line.key}"
+											class="amount w-20"
+											inputmode="decimal"
+											autocomplete="off"
+											placeholder={isHours(line.unit) ? line.quantity : ''}
+											aria-invalid={wrong(`${at}.hours`) ? 'true' : undefined}
+											aria-describedby={wrong(`${at}.hours`)}
+											data-field="{at}.hours"
+											bind:value={line.hours}
+										/>
+									</label>
+								{/if}
+							</div>
+						</td>
+					</tr>
+				{/if}
 			{/each}
 		</tbody>
 	</table>

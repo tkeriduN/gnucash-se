@@ -25,6 +25,29 @@ template <> struct Fields<Address>
         field ("country", &Address::country, 2));
 };
 
+template <> struct Fields<HouseWorkRules::Rate>
+{
+    using T = HouseWorkRules::Rate;
+    static constexpr auto list = std::make_tuple (
+        field ("from", &T::from), field ("rot", &T::rot), field ("rut", &T::rut),
+        field ("limit", &T::limit), field ("rot_limit", &T::rot_limit));
+};
+
+template <> struct Fields<HouseWorkRules::Work>
+{
+    using T = HouseWorkRules::Work;
+    static constexpr auto list = std::make_tuple (
+        field ("code", &T::code), field ("kind", &T::kind),
+        field ("title", &T::title), field ("flat", &T::flat));
+};
+
+template <> struct Fields<HouseWorkRules>
+{
+    static constexpr auto list = std::make_tuple (
+        field ("//", &HouseWorkRules::about), field ("rates", &HouseWorkRules::rates),
+        field ("works", &HouseWorkRules::works));
+};
+
 template <> struct Fields<InvoicingRules::Account>
 {
     using T = InvoicingRules::Account;
@@ -91,13 +114,23 @@ template <> struct Fields<InvoicingRulesTold::Sale>
         told ("buyer_vat", &T::buyer_vat));
 };
 
+template <> struct Fields<InvoicingRulesTold::Work>
+{
+    using T = InvoicingRulesTold::Work;
+    static constexpr auto list = std::make_tuple (
+        told ("code", &T::code), told ("kind", &T::kind),
+        told ("title", &T::title), told ("flat", &T::flat));
+};
+
 template <> struct Fields<InvoicingRulesTold>
 {
     static constexpr auto list = std::make_tuple (
         told ("accounts", &InvoicingRulesTold::accounts),
         told ("sales", &InvoicingRulesTold::sales),
         told ("purchases", &InvoicingRulesTold::purchases),
-        told ("reference_rates", &InvoicingRulesTold::reference_rates));
+        told ("reference_rates", &InvoicingRulesTold::reference_rates),
+        told ("house_work_rates", &InvoicingRulesTold::house_work_rates),
+        told ("house_works", &InvoicingRulesTold::house_works));
 };
 
 template <> struct Fields<NumberSeries>
@@ -218,7 +251,28 @@ template <> struct Fields<InvoiceLine>
         field ("quantity", &T::quantity, 24), field ("unit", &T::unit, 20),
         field ("price", &T::price, 24), field ("discount", &T::discount, 10),
         field ("vat", &T::vat, 20), field ("account", &T::account, 64),
-        field ("credits", &T::credits), field ("amount", &T::amount, 24));
+        field ("credits", &T::credits), field ("amount", &T::amount, 24),
+        field ("cost", &T::cost, 10), field ("work", &T::work, 50),
+        field ("hours", &T::hours, 10));
+};
+
+template <> struct Fields<HouseWorkBuyer>
+{
+    using T = HouseWorkBuyer;
+    static constexpr auto list = std::make_tuple (
+        field ("name", &T::name, 200),
+        field ("personal_number", &T::personal_number, 20),
+        field ("amount", &T::amount, 24));
+};
+
+template <> struct Fields<HouseWork>
+{
+    using T = HouseWork;
+    static constexpr auto list = std::make_tuple (
+        field ("kind", &T::kind, 3), field ("buyers", &T::buyers, 10),
+        field ("property", &T::property, 80),
+        field ("association", &T::association, 20),
+        field ("apartment", &T::apartment, 25));
 };
 
 template <> struct Fields<InvoiceContent>
@@ -239,6 +293,7 @@ template <> struct Fields<InvoiceContent>
         field ("our_reference", &T::our_reference, 200),
         field ("order", &T::order, 200), field ("text", &T::text, 2000),
         field ("exempt_note", &T::exempt_note, 500),
+        field ("house_work", &T::house_work),
         field ("lines", &T::lines, 500));
 };
 
@@ -252,6 +307,25 @@ template <> struct Fields<InvoiceVat>
         told ("note", &T::note));
 };
 
+template <> struct Fields<HouseWorkAmounts::Work>
+{
+    using T = HouseWorkAmounts::Work;
+    static constexpr auto list = std::make_tuple (
+        told ("work", &T::work), told ("title", &T::title),
+        told ("hours", &T::hours), told ("labour", &T::labour),
+        told ("material", &T::material));
+};
+
+template <> struct Fields<HouseWorkAmounts>
+{
+    using T = HouseWorkAmounts;
+    static constexpr auto list = std::make_tuple (
+        told ("percent", &T::percent), told ("works", &T::works),
+        told ("labour", &T::labour), told ("material", &T::material),
+        told ("other", &T::other), told ("deduction", &T::deduction),
+        told ("to_pay", &T::to_pay), told ("shares", &T::shares));
+};
+
 template <> struct Fields<InvoiceAmounts>
 {
     using T = InvoiceAmounts;
@@ -259,7 +333,8 @@ template <> struct Fields<InvoiceAmounts>
         told ("lines", &T::lines), told ("vat", &T::vat), told ("net", &T::net),
         told ("vat_total", &T::vat_total), told ("rounding", &T::rounding),
         told ("total", &T::total), told ("vat_value", &T::vat_value),
-        told ("total_value", &T::total_value));
+        told ("total_value", &T::total_value),
+        told ("house_work", &T::house_work));
 };
 
 template <> struct Fields<Hindrance>
@@ -317,6 +392,7 @@ template <> struct Fields<InvoiceRow>
         told ("number", &T::number), told ("customer", &T::customer),
         told ("name", &T::name), told ("date", &T::date), told ("due", &T::due),
         told ("currency", &T::currency), told ("total", &T::total),
+        told ("to_pay", &T::to_pay),
         told ("credits", &T::credits), told ("open", &T::open),
         told ("sent", &T::sent), told ("reminders", &T::reminders),
         told ("reminded", &T::reminded));
@@ -336,6 +412,15 @@ template <> struct Fields<InvoiceFile>
     static constexpr auto list = std::make_tuple (
         told ("document", &T::document), told ("sha256", &T::sha256),
         told ("size", &T::size), told ("made_at", &T::made_at));
+};
+
+template <> struct Fields<HouseWorkStatus>
+{
+    using T = HouseWorkStatus;
+    static constexpr auto list = std::make_tuple (
+        told ("deduction", &T::deduction), told ("credited", &T::credited),
+        told ("claimed", &T::claimed), told ("received", &T::received),
+        told ("refused", &T::refused), told ("open", &T::open));
 };
 
 template <> struct Fields<Invoice>
@@ -360,6 +445,7 @@ template <> struct Fields<Invoice>
                          told ("deliveries", &T::deliveries),
                          told ("reminders", &T::reminders),
                          told ("claimed", &T::claimed),
+                         told ("house_work_status", &T::house_work_status),
                          told ("etag", &T::etag)));
 };
 

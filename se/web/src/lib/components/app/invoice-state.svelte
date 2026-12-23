@@ -11,8 +11,11 @@ How an invoice stands, in a word: a draft, to be paid, overdue, settled.
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import { standing } from '#lib/invoices/form.js';
 
-	let { row }: { row: Pick<Schemas['InvoiceRow'], 'state' | 'credit' | 'open' | 'total' | 'due'> } =
-		$props();
+	let {
+		row
+	}: {
+		row: Pick<Schemas['InvoiceRow'], 'state' | 'credit' | 'open' | 'total' | 'to_pay' | 'due'>;
+	} = $props();
 
 	const now = $derived(standing(row, today()));
 	const variant = $derived(

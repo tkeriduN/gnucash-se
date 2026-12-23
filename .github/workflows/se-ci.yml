@@ -93,7 +93,7 @@ jobs:
         run: |
           cd build
           ninja
-          ninja test-backend-dbi test-gnc-se test-gcse-common test-gcse-core test-gcse-invoicing test-gcse-vat test-gcse-sie test-gcse-sie-import test-gcse-invoice-rules test-gcse-http test-gcse-pdf test-gcse-gateway-store
+          ninja test-backend-dbi test-gnc-se test-gcse-common test-gcse-core test-gcse-invoicing test-gcse-vat test-gcse-sie test-gcse-sie-import test-gcse-invoice-rules test-gcse-house-work test-gcse-http test-gcse-pdf test-gcse-gateway-store
       - name: Test with PostgreSQL
         run: |
           cd build
@@ -136,7 +136,7 @@ jobs:
         run: |
           cd build
           ninja
-          ninja test-gnc-se test-gcse-common test-gcse-core test-gcse-invoicing test-gcse-vat test-gcse-sie test-gcse-sie-import test-gcse-invoice-rules test-gcse-http test-gcse-pdf test-gcse-gateway-store
+          ninja test-gnc-se test-gcse-common test-gcse-core test-gcse-invoicing test-gcse-vat test-gcse-sie test-gcse-sie-import test-gcse-invoice-rules test-gcse-house-work test-gcse-http test-gcse-pdf test-gcse-gateway-store
       - name: Test
         run: |
           cd build

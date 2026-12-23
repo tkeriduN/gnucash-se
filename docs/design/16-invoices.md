@@ -156,7 +156,7 @@ kronor as they stood in the books.
 
 | Kind | Voucher |
 |---|---|
-| `payment` | Bank against 1510 or 2440. Differences: öre 3740, exchange rates 3960 and 7960, bank charges 6570, interest 8313, fees 3540; too much paid is kept as an advance on the account |
+| `payment` | Bank against 1510 or 2440. Differences: öre 3740, exchange rates 3960 and 7960, bank charges 6570, interest 8313, fees 3990; too much paid is kept as an advance on the account |
 | `linked` | None of its own: the payment is in the books already |
 | `offset` | None: a credit note against an invoice of the same customer and currency |
 | `loss` | 6351 and the VAT against 1510 |
@@ -379,7 +379,7 @@ As built in `feat/send-invoices`.
 
 - A reminder is a record sealed like an invoice: what was open, the interest by period, the fee, the fees of earlier
   reminders that are not paid, and what it comes to. **Nothing is posted** until the customer pays: then interest goes
-  to 8313 and fees to 3540, neither with VAT.
+  to 8313 and fees to 3990, neither with VAT.
 - **The fee** is at most 60 kronor (lag 1981:739 §§ 2 and 4) and has to have been agreed on when the debt arose. It is
   therefore off to begin with, and stands on the invoice when it is on. It is suggested on the first reminder only;
   another one is possible and remarked on, since the law allows only what was reasonably called for.
@@ -392,6 +392,62 @@ As built in `feat/send-invoices`.
 **Not built:** the compensation of 450 kronor for late payment between traders (lag 1981:739 § 4 a), and
 interest that is still owed when the invoice itself has been paid: what comes in for it later is an ordinary voucher.
 
-## 15. Sections to come
+## 15. ROT and RUT
 
-ROT and RUT, and the cash method are described here as they are built.
+As built in `feat/house-work`. The customer pays a part of the invoice, and Skatteverket the rest once the company has
+asked for it. Sources: inkomstskattelagen (1999:1229) ch. 67, Skatteverket's instructions SKV 4551 and SKV 4552 and its schema
+for the request (`Begaran.xsd`, version 1.1), all read on 2026-12-23.
+
+**On the invoice**
+
+- `house_work` says which of the two it is, where the work is done (for ROT: the property, or the housing association and
+  the flat) and who gets the reduction. **With nobody named it is the customer.** Up to ten can share it, equally or
+  by an amount for each.
+- Each line says if it is labour, material or something else, and what kind of work it belongs to. Labour says how many hours,
+  unless its quantity is in hours already or the kind has a flat rate.
+- **The deduction** is 30 percent (ROT) or 50 percent (RUT) of what the labour costs with VAT, in whole kronor rounded
+  down. The rates, the yearly limits and the kinds of work are data with the day they hold from (`se/data/house-work.json`). An
+  invoice from before the first rate cannot be issued with a deduction.
+- More than the limit of a year on invoices issued here is **remarked on, not refused**: what a buyer has got through others is
+  not known, nor how much tax the buyer has to reduce.
+- The customer's part is what the invoice says is to be paid, what the reference and the QR code are for, and what
+  reminders, interest and the list of open invoices go by.
+- **A credit note** takes back as much of the deduction as the labour that is left no longer gives. Credit notes that
+  together credit all of the labour take back all of it, to the krona.
+
+**In the books**
+
+| When | Debit | Credit |
+|---|---|---|
+| The invoice is issued | 1510 the customer's part, 1513 the deduction | 3001 and 2611, all of it |
+| The customer pays | 1930 | 1510 |
+| Skatteverket pays | 1930 what came in, 1510 what was refused | 1513 what was asked for |
+| Something is paid back | 1513 as far as it had been credited, 1510 the rest | 1930 |
+
+VAT is on all of the invoice. What Skatteverket refuses is a debt of the customer again, and the invoice is open. **No
+source was found for when a customer can be charged for it**, so the invoice only says that the deduction is
+preliminary; a company that has agreed on more writes that itself in the text of the invoice.
+
+**The request**
+
+- Work has to be paid for before it can be asked for, and only as large a part of the deduction as was paid of
+  the rest. It is asked for **by the year of payment**, by 31 January of the year after, with ROT and RUT apart, and with at most 100
+  buyers in a file.
+- `getHouseWork` lists what can be asked for. A request is a record sealed in the history (`claim`), with what is said of
+  each buyer as it stands in the file, so that the file can be got again. It can be taken away until the decision is entered.
+- **The file is version 1.1 of the schema**, which holds from 2027-01-01 and has questions about subcontractors and hired staff. The program sends
+  nothing: somebody signed in at Skatteverket hands the file in. The tests write files that are checked against the schema by
+  hand (`GCSE_HOUSE_WORK_FILES`), since the schema is not ours to keep in the repository.
+- **With several buyers** the hours, the labour and the material are divided between them in proportion to what each gets.
+  Skatteverket does not say how they are to be divided; this is our own choice.
+- The decision is a payment of the type `claim`: what came in of each invoice, all of it if nothing is said. What was refused is moved
+  to the customer. A payment back is of the type `repaid`. Both can be undone like any other payment.
+
+**Personal identity numbers** are in the customer register, on the invoice and in the request, which all who may read invoices can
+see. The file is for those who may issue invoices. They are in no log and not in the text of the history.
+
+**Not built:** the deduction for green technology, and asking Skatteverket for its decisions.
+
+## 16. Sections to come
+
+The cash method is described here as it is built.

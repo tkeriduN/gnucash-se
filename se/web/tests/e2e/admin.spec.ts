@@ -241,7 +241,8 @@ test('an administrator makes a company and sees to the members of every one', as
 	await gamma.getByRole('link', { name: 'Öppna Gamma Handel AB' }).click();
 	await expect(page.getByRole('heading', { level: 1, name: 'Gamma Handel AB' })).toBeVisible();
 	await page.getByRole('link', { name: 'Kontoplan', exact: true }).click();
-	await expect(page.getByText('1280 av 1280')).toBeVisible();
+	// A chart of this size takes its time in a build without optimisation.
+	await expect(page.getByText('1280 av 1280')).toBeVisible({ timeout: 20_000 });
 	await expect(page.getByText('Kassa och bank')).toBeVisible();
 
 	// The members of a company, from the list of them all.

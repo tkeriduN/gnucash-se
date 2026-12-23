@@ -912,6 +912,29 @@ class ThePdfs(unittest.TestCase):
         self.assertEqual(host.get(f"/reminders/{first.json['id']}/pdf?download=perhaps").status, 400)
         self.assertEqual(host.stop(), 0)
 
+    def test_the_pdf_of_an_invoice_with_rot(self):
+        self.needs_typst()
+        host = self.host
+        host.start()
+        self.an_invoice()
+        host.post("/accounts", {"number": "1513", "name": "Delad faktura", "type": "receivable"})
+        anna = host.post("/customers", {"name": "Anna Berg", "person": True, "organisation_number": "811218-9876",
+                                        "address": {"street": "Villagatan 3", "city": "Lund"}}).json["id"]
+        draft = host.post("/invoices", {
+            "customer": anna, "date": "2026-05-04", "house_work": {"kind": "rot", "property": "NYBY 1:1"},
+            "lines": [{"text": "Golv", "quantity": "10", "unit": "tim", "price": "1000", "vat": "25",
+                       "cost": "labour", "work": "BYGG"},
+                      {"text": "Trall", "quantity": "1", "price": "2000", "vat": "25", "cost": "material",
+                       "work": "BYGG"}]})
+        path = f"/invoices/{draft.json['id']}"
+        issued = host.post(f"{path}/issue", None, headers={"If-Match": draft.headers["etag"]})
+        self.assertEqual(issued.status, 200, issued)
+        text = text_of(host.get(f"{path}/pdf").body)
+        for part in ("ROT-avdrag (30 % av arbetskostnaden)", "−3 750,00", "11 250,00 SEK", "NYBY 1:1", "811218-9876",
+                     "Bygg", "12 500,00", "Avdraget är preliminärt"):
+            self.assertIn(part, text)
+        self.assertEqual(host.stop(), 0)
+
     def test_an_invoice_is_issued_without_its_pdf(self):
         self.needs_typst()
         host = self.host
@@ -1302,7 +1325,7 @@ class HowItStartsAndEnds(unittest.TestCase):
         code, out, _ = self.host.run("routes", "--json")
         self.assertEqual(code, 0)
         routes = json.loads(out)
-        self.assertEqual(len(routes), 119)
+        self.assertEqual(len(routes), 125)
         self.assertIn(
             {
                 "method": "POST",

@@ -148,7 +148,21 @@
 #if get(sums, "rounding") != "" {
   total-rows += (t.rounding, money(sums.rounding))
 }
+// With ROT or RUT the customer pays a part of it, and the tax agency the rest.
+#let work = sums.at("house_work", default: none)
+#let house-work = i.at("house_work", default: none)
+#let rot = house-work != none and house-work.kind == "rot"
 #let total-label = if credit { t.credited } else { t.to-pay }
+#let to-pay = if work == none { sums.total } else { work.to_pay }
+#if work != none {
+  total-rows += (
+    table.hline(stroke: faint),
+    if with-vat { t.total } else { t.total-with-vat },
+    money(sums.total),
+    [#if rot { t.rot } else { t.rut } (#(work.percent) % #t.of-labour)],
+    money("-" + work.deduction),
+  )
+}
 #block(breakable: false, width: 100%, align(right, {
   table(
     columns: (auto, 34mm),
@@ -158,7 +172,7 @@
     ..total-rows,
     table.hline(stroke: rule),
     text(size: 11pt, weight: 650)[#total-label #currency],
-    text(size: 11pt, weight: 650, money(sums.total)),
+    text(size: 11pt, weight: 650, money(to-pay)),
     // The VAT in the currency of the company is asked for by the law.
     ..if foreign and get(sums, "vat_value") != "" {
       (
@@ -173,18 +187,73 @@
   if get(one, "note") != "" { block(above: 3mm, one.note) }
 }
 
+// What the tax agency asks for on such an invoice: the work and how long it
+// took, what it cost, where it was and who gets the reduction.
+#if work != none {
+  let works = work.at("works", default: ())
+  let buyers = house-work.at("buyers", default: ())
+  let shares = work.at("shares", default: ())
+  block(above: 7mm, breakable: false, width: 100%, {
+    text(weight: 600, if rot { t.about-rot } else { t.about-rut })
+    v(-1mm)
+    table(
+      columns: (1fr, auto, 28mm, 28mm),
+      align: (at, row) => if at == 0 { left } else { right },
+      stroke: none,
+      inset: (x: 4pt, y: 3pt),
+      table.header(
+        head(t.kind-of-work),
+        head(if credit { [] } else { t.hours }),
+        head(t.labour),
+        head(t.material),
+        table.hline(stroke: faint),
+      ),
+      ..works
+        .map(one => (
+          one.title,
+          if get(one, "hours") != "" { figures(amount(one.hours, data.language)) } else { [] },
+          money(one.labour),
+          money(one.material),
+        ))
+        .flatten(),
+      table.hline(stroke: faint),
+    )
+    let facts = ()
+    if work.other != "0.00" { facts += (t.other-cost, money(work.other)) }
+    if get(house-work, "property") != "" { facts += (t.property, house-work.property) }
+    if get(house-work, "association") != "" {
+      facts += (t.association, house-work.association, t.apartment, get(house-work, "apartment"))
+    }
+    for (at, one) in buyers.enumerate() {
+      facts += (
+        if at == 0 { t.reduction-for } else { [] },
+        [#one.name, #figures(one.personal_number)#if at < shares.len() [: #money(shares.at(at)) #currency]],
+      )
+    }
+    block(inset: (x: 4pt), grid(
+      columns: (auto, 1fr),
+      column-gutter: 6mm,
+      row-gutter: 5pt,
+      ..facts.enumerate().map(((at, one)) => if calc.even(at) { text(fill: quiet, one) } else { one }),
+    ))
+    if not credit { block(above: 3mm, inset: (x: 4pt), small(t.preliminary)) }
+  })
+}
+
 #if not credit {
-  how-to-pay(
-    language: data.language,
-    seller: seller,
-    // A bankgiro takes kronor from within Sweden.
-    abroad: foreign or not ("", "SE").contains(get(buyer.address, "country")),
-    amount: [#money(sums.total) #currency],
-    due: i.worked_out.due,
-    reference: get(i, "reference"),
-    qr: data.qr,
-  )
-  late-payment(seller, currency, data)
+  block(breakable: false, width: 100%, {
+    how-to-pay(
+      language: data.language,
+      seller: seller,
+      // A bankgiro takes kronor from within Sweden.
+      abroad: foreign or not ("", "SE").contains(get(buyer.address, "country")),
+      amount: [#money(to-pay) #currency],
+      due: i.worked_out.due,
+      reference: get(i, "reference"),
+      qr: data.qr,
+    )
+    late-payment(seller, currency, data)
+  })
 }
 
 #if get(seller, "text") != "" {

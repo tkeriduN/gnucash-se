@@ -171,6 +171,24 @@ InvoicingRules::purchase (const std::string& code) const
     return found == purchases.end () ? nullptr : &*found;
 }
 
+const HouseWorkRules::Work*
+HouseWorkRules::work (const std::string& code) const
+{
+    auto found {std::find_if (works.begin (), works.end (),
+                              [&] (const Work& one) { return one.code == code; })};
+    return found == works.end () ? nullptr : &*found;
+}
+
+const HouseWorkRules::Rate*
+HouseWorkRules::rate (const std::string& date) const
+{
+    const Rate* holds {nullptr};
+    for (const auto& one : rates)
+        if (one.from <= date)
+            holds = &one;
+    return holds;
+}
+
 /* --- What is remembered ----------------------------------------------- */
 
 Invoicing::Invoicing (Books& books) : m {std::make_unique<Impl> (books)} {}
@@ -220,6 +238,7 @@ Invoicing::Impl::refresh () const
         invoices.forget (id);
         invoices.forget_payment (id);
         invoices.forget_happened (id);
+        invoices.forget_claim (id);
         auto record {records ().record (id)};
         if (!record)
             continue;
@@ -239,6 +258,8 @@ Invoicing::Impl::refresh () const
             invoices.take_payment (*record);
         else if (record->kind == kinds::delivery || record->kind == kinds::reminder)
             invoices.take_happened (*record);
+        else if (record->kind == kinds::claim)
+            invoices.take_claim (*record);
     }
     /* As for the registers of the books (gcse-core.cpp): in the tests what
      * is remembered is held against what is stored, every time. */
@@ -256,6 +277,8 @@ Invoicing::Impl::refresh () const
         for (auto kind : {kinds::delivery, kinds::reminder})
             for (auto record : records ().of_kind (kind))
                 fresh.take_happened (*record);
+        for (auto record : records ().of_kind (kinds::claim))
+            fresh.take_claim (*record);
         if (!(fresh == invoices))
             g_error ("The invoices that are remembered are not those that are "
                      "stored.");
@@ -482,6 +505,10 @@ Invoicing::rules_told (const std::string& language) const
                                    bought ? xaccAccountGetCode (bought) : ""});
     }
     told.reference_rates = m->reference_rates (settings);
+    told.house_work_rates = m->rules.house_work.rates;
+    for (const auto& one : m->rules.house_work.works)
+        told.house_works.push_back ({one.code, one.kind,
+                                     in_language (one.title, language), one.flat});
     return told;
 }
 

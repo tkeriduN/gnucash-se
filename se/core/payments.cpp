@@ -68,13 +68,23 @@ Invoicing::Impl::Held_invoices::take_payment (const GncSeRecord& record)
     HeldPayment held {kept->type, record.owner, kept->date, record.made,
                       kept->type == "linked" ? record.trans : std::string {},
                       kept->undoes, {}, from_money (kept->interest),
-                      from_money (kept->fee)};
+                      from_money (kept->fee), kept->claim};
     for (const auto& part : kept->parts)
     {
         Settled one {kept->date, record.id, from_money (part.amount),
                      from_money (part.value)};
-        auto& all {settled[part.invoice]};
-        all.insert (std::upper_bound (all.begin (), all.end (), one), one);
+        if (!part.state.empty ())
+        {
+            SettledByState by {kept->date, record.id, from_money (part.received),
+                               from_money (part.state)};
+            auto& of {by_state[part.invoice]};
+            of.insert (std::upper_bound (of.begin (), of.end (), by), by);
+        }
+        if (one.amount || part.state.empty ())
+        {
+            auto& all {settled[part.invoice]};
+            all.insert (std::upper_bound (all.begin (), all.end (), one), one);
+        }
         held.invoices.push_back (part.invoice);
         if (held.type == voided)
             voids.insert (part.invoice);
@@ -105,6 +115,13 @@ Invoicing::Impl::Held_invoices::forget_payment (const std::string& id)
                            [&] (const Settled& one) { return one.payment == id; });
             if (of->second.empty ())
                 settled.erase (of);
+        }
+        if (auto of {by_state.find (invoice)}; of != by_state.end ())
+        {
+            std::erase_if (of->second, [&] (const SettledByState& one)
+                           { return one.payment == id; });
+            if (of->second.empty ())
+                by_state.erase (of);
         }
     }
     payment_order.erase ({held.date, held.made, id});
@@ -144,11 +161,16 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
     auto& kept {worked.kept};
     kept.type = trimmed (wanted.type);
     kept.date = wanted.date;
+    if (is_of_state (kept.type))
+        return work_out_of_state (wanted);
     bool payment {kept.type == "payment"}, linked {kept.type == "linked"},
         offset {kept.type == "offset"}, loss {kept.type == "loss"};
     if (!payment && !linked && !offset && !loss)
-        return refused ("request.invalid", "payment, linked, offset or loss is "
-                                           "expected.", "type");
+        return refused ("request.invalid", "payment, linked, offset, loss, claim or "
+                                           "repaid is expected.", "type");
+    if (!wanted.claim.empty ())
+        return refused ("request.invalid", "This goes with what the tax agency "
+                                           "paid.", "claim");
     if (auto wrong {tidy_date (kept.date, "date")})
         return std::unexpected (*wrong);
     if (kept.date.empty ())
@@ -418,7 +440,7 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
                     continue;
                 auto share {reckon::part_of (
                     from_money (one.vat_value.empty () ? one.vat : one.vat_value),
-                    part.amount, part.held->total)};
+                    part.amount, part.held->total + part.held->deduction)};
                 vat[sale->vat] += share;
                 back += share;
             }
@@ -560,6 +582,8 @@ Invoicing::Impl::told_payment (const GncSeRecord& record) const
         told.supplier = true;
         told.name = one->second.name;
     }
+    else if (record.owner.empty ())
+        told.name = tax_agency;
     told.account = kept.account;
     told.amount = kept.amount;
     told.charge = kept.charge;
@@ -568,12 +592,14 @@ Invoicing::Impl::told_payment (const GncSeRecord& record) const
     told.rounding = kept.rounding;
     told.exchange = kept.exchange;
     told.note = kept.note;
+    told.claim = kept.claim;
     for (const auto& part : kept.parts)
     {
         SettledPart one;
         one.invoice = part.invoice;
         one.amount = part.amount;
         one.value = part.value;
+        one.state = part.state;
         if (auto held {invoices.all.find (part.invoice)}; held != invoices.all.end ())
         {
             one.number = held->second.row.number;
@@ -624,7 +650,13 @@ Invoicing::payments (const PaymentQuery& query) const
         const auto& one {held.payments.at (id)};
         if ((!query.of.empty () &&
              (query.of == "suppliers") != m->suppliers.contains (one.party)) ||
-            (!query.party.empty () && one.party != query.party) ||
+            (!query.party.empty () && one.party != query.party &&
+             !(one.party.empty () &&
+               std::any_of (one.invoices.begin (), one.invoices.end (),
+                            [&] (const std::string& of)
+                            {
+                                return held.all.at (of).row.customer == query.party;
+                            }))) ||
             (!from.empty () && date < from) || (!to.empty () && date > to) ||
             (!query.invoice.empty () &&
              std::find (one.invoices.begin (), one.invoices.end (), query.invoice) ==
@@ -693,6 +725,8 @@ Invoicing::Impl::enter_payment (const WorkedPayment& payment,
         if (type != "offset" || amount > 0)
             sum += amount;
     }
+    if (is_of_state (type))
+        sum = from_money (payment.kept.amount);
     auto total {money (sum) + " " + payment.told.parts.front ().currency};
     /* Translators: the numbers of the invoices, and the amount with its
      * currency. */
@@ -702,6 +736,10 @@ Invoicing::Impl::enter_payment (const WorkedPayment& payment,
                           ? _("A voucher was linked to invoices: %s, %s.")
                       : type == "undone"
                           ? _("A payment was taken back: %s, %s.")
+                      : type == "claim"
+                          ? _("The tax agency paid for house work: %s, %s.")
+                      : type == "repaid"
+                          ? _("The tax agency was paid back for house work: %s, %s.")
                           : _("A payment was entered: %s, %s."),
                       numbers, total)};
     GncSeRecord record;
@@ -742,6 +780,8 @@ Invoicing::create_payment (const NewPayment& payment)
         else if (auto other {m->suppliers.find (worked->party)};
                  other != m->suppliers.end ())
             name = other->second.name;
+        else
+            name = tax_agency;
         /* Translators: the text of a voucher: the numbers of the invoices, and
          * the name of the customer or the supplier. */
         auto text {said (payment.type == "loss" ? _("Written off %s, %s")
@@ -835,7 +875,8 @@ Invoicing::undo_payment (const std::string& id, const UndoPayment& how,
     back.exchange = other_way (kept->exchange);
     for (const auto& part : kept->parts)
         back.parts.push_back ({part.invoice, other_way (part.amount),
-                               other_way (part.value)});
+                               other_way (part.value), other_way (part.received),
+                               other_way (part.state)});
     GncSeRecord record;
     record.kind = kinds::settlement;
     record.owner = before->party;
@@ -956,6 +997,37 @@ Invoicing::Impl::open_items (PartyKind kind, const std::string& date,
         party.items.push_back (std::move (item));
         own.add (sign * open.value, age);
         sums.add (sign * open.value, age);
+    }
+    /* What the tax agency owes of the same invoices. */
+    if (of_customers && party_id.empty ())
+    {
+        OpenParty agency;
+        agency.name = tax_agency;
+        Sums own;
+        for (const auto& id : invoices.house_work)
+        {
+            const auto& held {invoices.all.at (id)};
+            if (held.row.credit || held.row.date > report.date)
+                continue;
+            accounts.insert (held.state_account);
+            auto open {of_state (id, report.date).open ()};
+            if (!open)
+                continue;
+            agency.items.push_back ({id, held.row.number, false, held.row.date, "", 0,
+                                     held.row.currency, money (held.deduction),
+                                     money (open), money (open)});
+            own.add (open, 0);
+            sums.add (open, 0);
+        }
+        std::sort (agency.items.begin (), agency.items.end (),
+                   [] (const OpenItem& a, const OpenItem& b)
+                   { return std::tie (a.date, a.number) < std::tie (b.date, b.number); });
+        if (!agency.items.empty ())
+        {
+            agency.value = money (own.value);
+            agency.ages = own.told ();
+            report.parties.push_back (std::move (agency));
+        }
     }
     for (auto& [id, one] : parties)
     {

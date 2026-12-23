@@ -27,6 +27,7 @@ export const en: Messages = {
 		invoices: 'Invoices',
 		payments: 'Payments',
 		reminders: 'Reminders',
+		houseWork: 'ROT and RUT',
 		customers: 'Customers',
 		articles: 'Articles',
 		receivables: 'Accounts receivable',
@@ -1819,6 +1820,8 @@ export const en: Messages = {
 			linked: 'Linked voucher',
 			offset: 'Set-off',
 			loss: 'Bad debt',
+			claim: 'Decision of the tax agency',
+			repaid: 'Repaid to the tax agency',
 			undone: 'Undone'
 		},
 		party: 'Customer or supplier',
@@ -1919,8 +1922,103 @@ export const en: Messages = {
 		undoPosted: (voucher: string) =>
 			`Voucher ${voucher} is posted and is corrected with a new one. The invoice is unpaid again.`,
 		reason: 'Reason',
+		undoAgency: 'The invoices are as they were before. It can then be entered again.',
 		undone: 'The payment is undone',
 		undoneBadge: 'Undone'
+	},
+	houseWork: {
+		title: 'ROT and RUT',
+		/* On the invoice */
+		deduction: 'ROT or RUT deduction',
+		none: 'No deduction',
+		help: 'The customer pays the rest. The company asks the tax agency for the deduction once the customer has paid.',
+		property: 'Property designation',
+		propertyHelp: 'For a house, such as NYBY 1:1.',
+		association: 'Number of the housing association',
+		associationHelp: 'For a flat, instead of the property designation.',
+		apartment: 'Flat number',
+		buyers: 'Who gets the deduction',
+		onlyCustomer: 'The customer gets all of the deduction.',
+		addBuyer: 'Add a buyer',
+		removeBuyer: (row: number) => `Remove buyer ${row}`,
+		buyerName: (row: number) => `Buyer ${row}, name`,
+		buyerNumber: (row: number) => `Personal number ${row}`,
+		buyerAmount: (row: number) => `Deduction ${row}, SEK`,
+		equalShare: 'An equal share',
+		cost: 'For',
+		costs: { labour: 'Labour', material: 'Material', other: 'Other' },
+		work: 'Kind of work',
+		hours: 'Hours',
+		hoursOf: (hours: string) => `${hours} hours`,
+		deductionOf: (percent: number, labour: string) =>
+			`Tax reduction, ${percent}% of labour for ${labour}`,
+		remarks: {
+			'house-work.over-limit':
+				"One of the buyers gets more than the year's limit on the invoices issued here. What the buyer has got through other companies is not known.",
+			'house-work.credited-after-claim':
+				'The tax agency has been asked for the deduction already. What is credited may have to be paid back to it.'
+		},
+		/* Afterwards */
+		status: {
+			deduction: 'Deduction on the invoice',
+			credited: 'Credited',
+			claimed: 'Asked for',
+			received: 'Paid by the tax agency',
+			refused: 'Refused, paid by the customer',
+			open: 'Owed by the tax agency'
+		},
+		showClaims: 'Ask for payment',
+		payBack: 'Enter a repayment to the tax agency',
+		refusedRemark:
+			'What the tax agency does not pay the customer owes, and the invoice is open again.',
+		decision: {
+			title: (name: string) => `The tax agency's decision on ${name}`,
+			help: 'Write what the tax agency paid of each invoice.',
+			before: 'Asked for',
+			amount: 'Paid',
+			saved: 'The decision is entered'
+		},
+		repaid: {
+			title: (number: string) => `Repayment of invoice ${number}`,
+			help: 'What the company has paid back to the tax agency, or what was taken from another payment.',
+			before: 'Paid before',
+			amount: 'Paid back',
+			saved: 'The repayment is entered'
+		},
+		/* The requests */
+		pageHelp:
+			"When the customer has paid their part, the tax agency can be asked for the deduction. Make a request, get the file and hand it in with the tax agency's e-service for ROT and RUT.",
+		claimable: 'To ask for',
+		nothingClaimable: 'There is nothing to ask for. Invoices come here once the customer has paid.',
+		paidIn: (kind: string, year: number) => `${kind}, paid in ${year}.`,
+		noLater: (date: string) => `The tax agency has to have the request by ${date}.`,
+		tooLate: (date: string) => `The last day was ${date}.`,
+		paidOn: 'Paid on',
+		othersWorked: 'Others in the work',
+		subcontractor: 'Subcontractor',
+		staffing: 'Hired staff',
+		buyerCount: (count: number) => `(${count} buyers)`,
+		toAskFor: 'To ask for',
+		claimName: 'Name of the request',
+		makeClaim: (amount: string) => `Make a request for SEK ${amount}`,
+		made: (name: string) => `${name} is made. Get the file and hand it in at the tax agency.`,
+		claims: 'Requests',
+		noClaims: 'Nothing has been asked for yet.',
+		paidYear: 'Year paid',
+		buyersShort: 'Buyers',
+		buyer: 'Buyer',
+		place: 'Home',
+		paidOfIt: 'Paid of it',
+		claimed: 'Asked for',
+		received: 'Paid',
+		states: { made: 'Made', decided: 'Decided' },
+		file: 'Get the file',
+		enterDecision: 'Enter the decision',
+		undoDecision: 'Take back the decision',
+		removed: 'The request is removed',
+		removeBody:
+			'Do it only if the file has not been handed in. The invoices can then be asked for again.',
+		madeBy: (when: string, who: string) => `Made ${when}${who ? ` by ${who}` : ''}.`
 	},
 	openItems: {
 		receivables: 'Accounts receivable',
@@ -2404,6 +2502,35 @@ export const en: Messages = {
 		'customer.not-found': 'There is no such customer.',
 		'customer.number-taken': 'Another customer has that number.',
 		'email.invalid': 'That is not an e-mail address.',
+		'house-work.amount-invalid': 'The deduction is in whole kronor.',
+		'house-work.association-invalid': 'This is not the number of a housing association.',
+		'house-work.buyer-is-seller': 'Work for oneself gives no deduction.',
+		'house-work.buyer-name-missing': 'The name of the buyer is missing.',
+		'house-work.buyer-twice': 'The same person is there twice.',
+		'house-work.claim-decided': 'The decision of the tax agency has been entered already.',
+		'house-work.claim-not-found': 'There is no such request.',
+		'house-work.currency': 'With ROT or RUT the invoice is in kronor.',
+		'house-work.hours-missing': 'Write how many hours the work took.',
+		'house-work.seller-number-invalid':
+			'The organisation number of the company does not have the right check digit. It is changed in the settings.',
+		'house-work.name-too-long': 'The name of the request has at most 16 characters.',
+		'house-work.no-invoices': 'Choose at least one invoice.',
+		'house-work.no-labour': 'No line is for labour, and only labour gives a deduction.',
+		'house-work.no-rate': 'It is not known what the deduction was on that day.',
+		'house-work.not-claimable':
+			'There is nothing to ask for of one of the invoices. Read the page again.',
+		'house-work.not-person': 'Only a private person can get a ROT or RUT deduction.',
+		'house-work.personal-number-invalid': 'This is not a personal identity number.',
+		'house-work.personal-number-missing':
+			'The personal identity number of the one who gets the deduction is missing.',
+		'house-work.property-and-flat': 'Write either the property or the flat.',
+		'house-work.property-missing':
+			'Write the property designation, or the numbers of the association and the flat.',
+		'house-work.too-many': 'The invoices have more than 100 buyers. Make several requests.',
+		'house-work.too-much': 'The buyers get more than the labour gives in deduction.',
+		'house-work.work-missing': 'Choose the kind of work.',
+		'house-work.work-other-kind': 'The work does not go with the chosen deduction.',
+		'house-work.work-unknown': 'There is no such kind of work.',
 		'invoice.account-missing':
 			'The account for this line is not in the chart. Choose another in the invoice settings.',
 		'invoice.buyer-vat-missing': 'The VAT number of the buyer is needed for this VAT.',

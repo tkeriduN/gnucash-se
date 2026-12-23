@@ -1,0 +1,37 @@
+{
+  "//": [
+    "ROT and RUT: how much of the labour is taken off the invoice, in percent,",
+    "what a person can get in a year, and the kinds of work that the Swedish",
+    "Tax Agency asks for (inkomstskattelagen 1999:1229, chapter 67, and version",
+    "1.1 of the schema for the request). The rates hold from a day on; before",
+    "the first one there is none. At a flat rate no hours are told.",
+    "Source: skatteverket.se, read on 2026-12-23; the flat rates are in its",
+    "instructions SKV 4551.",
+    "SPDX-License-Identifier: AGPL-3.0-or-later"
+  ],
+  "rates": [
+    { "from": "2026-01-01", "rot": 30, "rut": 50, "limit": "75000", "rot_limit": "50000" }
+  ],
+  "works": [
+    { "code": "BYGG", "kind": "rot", "title": { "sv": "Bygg", "en": "Building" } },
+    { "code": "EL", "kind": "rot", "title": { "sv": "El", "en": "Electricity" } },
+    { "code": "GLASARBETE", "kind": "rot", "title": { "sv": "Glas- och plåtarbete", "en": "Glass and sheet metal" } },
+    { "code": "MARKARBETE", "kind": "rot", "title": { "sv": "Mark- och dräneringsarbete", "en": "Ground work and drainage" } },
+    { "code": "MALNING_TAPETSERING", "kind": "rot", "title": { "sv": "Målning och tapetsering", "en": "Painting and wallpapering" } },
+    { "code": "MURNING", "kind": "rot", "title": { "sv": "Murning", "en": "Masonry" } },
+    { "code": "VVS", "kind": "rot", "title": { "sv": "VVS", "en": "Plumbing, heating and ventilation" } },
+    { "code": "STADNING", "kind": "rut", "title": { "sv": "Städning", "en": "Cleaning" } },
+    { "code": "TRADGARDSARBETE", "kind": "rut", "title": { "sv": "Trädgårdsarbete", "en": "Gardening" } },
+    { "code": "SNOSKOTTNING", "kind": "rut", "title": { "sv": "Snöskottning", "en": "Snow clearance" } },
+    { "code": "FLYTTJANSTER", "kind": "rut", "title": { "sv": "Flyttjänster", "en": "Moving" } },
+    { "code": "IT_TJANSTER", "kind": "rut", "title": { "sv": "It-tjänster", "en": "IT services" } },
+    { "code": "REPARATION_VITVAROR", "kind": "rut", "title": { "sv": "Reparation av vitvaror", "en": "Repair of household appliances" } },
+    { "code": "MOBLERING", "kind": "rut", "title": { "sv": "Möblering", "en": "Furnishing" } },
+    { "code": "TILLSYN_AV_BOSTAD", "kind": "rut", "title": { "sv": "Tillsyn av bostad", "en": "Looking after a home" } },
+    { "code": "KLAD_TEXTILVARD", "kind": "rut", "title": { "sv": "Kläd- och textilvård", "en": "Care of clothes and textiles" } },
+    { "code": "BARNPASSNING", "kind": "rut", "title": { "sv": "Barnpassning", "en": "Childcare" } },
+    { "code": "PERSONLIG_OMSORG", "kind": "rut", "title": { "sv": "Personlig omsorg", "en": "Personal care" } },
+    { "code": "TVATT_VID_TVATTINRATTNING", "kind": "rut", "title": { "sv": "Tvätt vid tvättinrättning", "en": "Washing at a laundry" }, "flat": true },
+    { "code": "TRANSPORT_TILL_FORSALJNING", "kind": "rut", "title": { "sv": "Transport till försäljning", "en": "Transport to a second-hand sale" }, "flat": true }
+  ]
+}

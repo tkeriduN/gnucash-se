@@ -4,11 +4,13 @@
 import { describe, expect, it } from 'vitest';
 import type { Schemas } from '#lib/api/client.js';
 import {
+	emptyBuyer,
 	emptyInvoice,
 	emptyLine,
 	formField,
 	formOf,
 	isBlank,
+	isHours,
 	standing,
 	toNewInvoice,
 	typedNumber,
@@ -35,6 +37,62 @@ const article: Schemas['Article'] = {
 	hidden: false,
 	etag: 'e'
 };
+
+describe('an invoice with ROT or RUT', () => {
+	const typed = () => {
+		const form = emptyInvoice('c1');
+		form.house_work = 'rot';
+		form.property = ' NYBY 1:1 ';
+		Object.assign(form.lines[0], { text: 'Bygge', cost: 'labour', work: 'BYGG', hours: '10,5' });
+		form.lines.push({ ...emptyLine(), text: 'Virke', cost: 'material', work: 'BYGG', hours: '3' });
+		form.lines.push({ ...emptyLine(), text: 'Resa', work: 'EL' });
+		return form;
+	};
+	const sent = (form: ReturnType<typeof typed>) =>
+		JSON.parse(JSON.stringify(toNewInvoice(form).invoice)) as Schemas['NewInvoice'];
+
+	it('says what each line is for', () => {
+		const invoice = sent(typed());
+		expect(invoice.house_work).toEqual({ kind: 'rot', property: 'NYBY 1:1' });
+		expect(invoice.lines).toEqual([
+			{ text: 'Bygge', cost: 'labour', work: 'BYGG', hours: '10.50' },
+			{ text: 'Virke', cost: 'material', work: 'BYGG' },
+			{ text: 'Resa' }
+		]);
+	});
+
+	it('names the buyers when they are several', () => {
+		const form = typed();
+		form.house_work = 'rut';
+		form.buyers = [emptyBuyer('Eva', '811218-9876'), { ...emptyBuyer('Bo'), amount: 'x' }];
+		expect(sent(form).house_work).toEqual({
+			kind: 'rut',
+			buyers: [{ name: 'Eva', personal_number: '811218-9876' }, { name: 'Bo' }]
+		});
+		expect(toNewInvoice(form).problems).toEqual([
+			{ field: 'house_work.buyers[1].amount', code: 'number' }
+		]);
+	});
+
+	it('has none on a credit note, or when there is no deduction', () => {
+		for (const more of [{ credit: true }, { house_work: '' as const }]) {
+			const invoice = sent(Object.assign(typed(), more));
+			expect(invoice.house_work).toBeUndefined();
+			expect(invoice.lines?.[0]).toEqual({ text: 'Bygge' });
+		}
+	});
+
+	it('shows what is wrong with the only buyer at the customer', () => {
+		const field = 'house_work.buyers[0].personal_number';
+		expect(formField(field, [])).toBe('customer');
+		expect(formField(field, [], 2)).toBe(field);
+	});
+
+	it('knows a unit that is hours', () => {
+		expect(['h', 'tim', 'Tim.', ' timmar ', 'hours'].every(isHours)).toBe(true);
+		expect(['st', '', 'thimble'].some(isHours)).toBe(false);
+	});
+});
 
 describe('an invoice that is typed', () => {
 	it('is sent as the numbers that were meant', () => {

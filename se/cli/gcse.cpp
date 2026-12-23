@@ -161,6 +161,13 @@ const char* usage_text {
     "  reminder show ID\n"
     "  reminder pdf ID --output FILE\n"
     "  reminder rm ID\n"
+    "  house-work list\n"
+    "  house-work claims\n"
+    "  house-work claim rot|rut YEAR [INVOICE[:subcontractor,staffing] ...]\n"
+    "                 [--name NAME]\n"
+    "  house-work show ID\n"
+    "  house-work file ID --output FILE\n"
+    "  house-work rm ID\n"
     "  supplier-invoice list [--text TEXT] [--supplier SUPPLIER] [--from DATE]\n"
     "                 [--to DATE] [--open] [--overdue] [--by-due] [--limit N]\n"
     "                 [--all]\n"
@@ -249,6 +256,17 @@ const char* usage_text {
     "is not said is as the invoice and the settings have it. With --check it is\n"
     "only worked out. \"invoice show\" has the reminders, and \"invoice sent\"\n"
     "says that an invoice was sent, or with reminder=ID that a reminder was.\n"
+    "\n"
+    "An invoice with ROT or RUT has house_work.kind=rot, house_work.property\n"
+    "(or house_work.association and house_work.apartment), and lines with cost\n"
+    "(labour or material), work (a code of \"invoicing rules\") and hours. Each\n"
+    "\"buyer\" begins one who gets a tax reduction: buyer name=Bo\n"
+    "personal_number=640823-3234 amount=1000; without any it is the customer.\n"
+    "\"house-work claim\" asks the tax agency for what the customers have paid\n"
+    "their part of in a year, of all invoices or of those that are named, and\n"
+    "\"house-work file\" writes the file for its e-service. What it decides is\n"
+    "\"payment add type=claim claim=ID\", with INVOICE:AMOUNT for one that was\n"
+    "not paid in full.\n"
     "\n"
     "A SERIAL is the number that an invoice from a supplier has here, or its\n"
     "id. The fields are number, date, total and what else there is; a line has\n"
@@ -796,6 +814,12 @@ public:
             {"reminder show", &Program::reminder_show},
             {"reminder pdf", &Program::reminder_pdf},
             {"reminder rm", &Program::reminder_rm},
+            {"house-work list", &Program::house_work_list},
+            {"house-work claims", &Program::house_work_claims},
+            {"house-work claim", &Program::house_work_claim},
+            {"house-work show", &Program::house_work_show},
+            {"house-work file", &Program::house_work_file},
+            {"house-work rm", &Program::house_work_rm},
             {"supplier-invoice list", &Program::bill_list},
             {"supplier-invoice show", &Program::bill_show},
             {"supplier-invoice add", &Program::bill_add},
@@ -3111,13 +3135,24 @@ private:
     }
 
     /* What stands from this word on: fields of the invoice, and after each
-     * "line" the fields of one. */
+     * "line" the fields of one, and after each "buyer" those of one who gets a
+     * tax reduction. */
     void set_invoice (json::object& wanted, size_t from)
     {
-        json::array lines;
+        json::array lines, buyers;
         json::value customer;
+        auto begins {[&] (size_t i)
+                     { return argument (i, "") == "line" || argument (i, "") == "buyer"; }};
         for (size_t i = from; i < arguments ();)
         {
+            if (argument (i, "") == "buyer")
+            {
+                json::object buyer;
+                for (++i; i < arguments () && !begins (i); ++i)
+                    set_field (buyer, argument (i, ""));
+                buyers.push_back (std::move (buyer));
+                continue;
+            }
             if (argument (i, "") != "line")
             {
                 set_field (wanted, argument (i++, ""));
@@ -3125,7 +3160,7 @@ private:
             }
             json::object line;
             json::value article;
-            for (++i; i < arguments () && argument (i, "") != "line"; ++i)
+            for (++i; i < arguments () && !begins (i); ++i)
             {
                 auto spec {argument (i, "")};
                 if (spec.starts_with ("credits="))
@@ -3164,6 +3199,12 @@ private:
         }
         if (!lines.empty ())
             wanted["lines"] = std::move (lines);
+        if (buyers.empty ())
+            return;
+        auto& house_work = wanted["house_work"];
+        if (!house_work.is_object ())
+            house_work = json::object {};
+        house_work.as_object ()["buyers"] = std::move (buyers);
     }
 
     void show_invoice (const json::value& invoice)
@@ -3209,6 +3250,12 @@ private:
             all.emplace_back (text (one, "title"), text (one, "vat"));
         all.emplace_back ("Rounding", text (amounts, "rounding"));
         all.emplace_back ("Total", text (amounts, "total") + " " + currency);
+        if (auto work {amounts.as_object ().if_contains ("house_work")})
+        {
+            all.emplace_back ("ROT/RUT deduction",
+                              text (*work, "deduction") + " " + currency);
+            all.emplace_back ("To pay", text (*work, "to_pay") + " " + currency);
+        }
         if (auto open {text (invoice, "open")}; !open.empty ())
             all.emplace_back ("Open", open + " " + currency);
         pairs (all);
@@ -3327,7 +3374,7 @@ private:
                           "worked_out", "buyer", "seller", "voucher",
                           "voucher_label", "issued_at", "issued_by",
                           "credit_notes", "settled", "deliveries", "reminders",
-                          "etag"})
+                          "house_work_status", "etag"})
             wanted.erase (name);
         set_invoice (wanted, 1);
         return told_invoice (call ("PUT", path, wanted,
@@ -3481,6 +3528,127 @@ private:
         call ("DELETE", path, nullptr, {{"If-Match", current.header ("etag")}});
         if (!m_json)
             std::cout << "The reminder is taken away.\n";
+        return exit_ok;
+    }
+
+    /* --- ROT and RUT --- */
+
+    int house_work_list ()
+    {
+        no_more (0);
+        auto found {call ("GET", base () + "/house-work")};
+        if (raw (found))
+            return exit_ok;
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& one : list (found.json, "invoices"))
+            rows.push_back ({text (one, "kind"), text (one, "year"),
+                             text (one, "number"), text (one, "name"),
+                             text (one, "paid_on"), text (one, "buyers"),
+                             text (one, "amount")});
+        table ({"Kind", "Year", "Invoice", "Customer", "Paid", "Buyers>", "Amount>"},
+               rows);
+        return exit_ok;
+    }
+
+    int house_work_claims ()
+    {
+        no_more (0);
+        auto found {call ("GET", base () + "/house-work/claims")};
+        if (raw (found))
+            return exit_ok;
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& one : list (found.json, "claims"))
+            rows.push_back ({text (one, "name"), text (one, "kind"), text (one, "year"),
+                             text (one, "buyers"), text (one, "amount"),
+                             text (one, "received"), text (one, "id")});
+        table ({"Name", "Kind", "Year", "Buyers>", "Amount>", "Paid>", "Id"}, rows);
+        return exit_ok;
+    }
+
+    int told_claim (const Reply& answer)
+    {
+        if (raw (answer))
+            return exit_ok;
+        const auto& claim {answer.json};
+        pairs ({{"Request", text (claim, "name")},
+                {"Id", text (claim, "id")},
+                {"Kind", text (claim, "kind")},
+                {"Year", text (claim, "year")},
+                {"Amount", text (claim, "amount")},
+                {"Paid", text (claim, "received")},
+                {"Payment", text (claim, "payment")}});
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& one : list (claim, "cases"))
+            rows.push_back ({text (one, "number"), text (one, "name"),
+                             text (one, "personal_number"), text (one, "paid_on"),
+                             text (one, "labour"), text (one, "paid"),
+                             text (one, "amount")});
+        std::cout << "\n";
+        table ({"Invoice", "Buyer", "Number", "Paid on", "Labour>", "Paid>", "Amount>"},
+               rows);
+        return exit_ok;
+    }
+
+    int house_work_claim ()
+    {
+        auto kind {argument (0, "rot or rut")};
+        auto year {argument (1, "for which year")};
+        json::object wanted {{"kind", kind}, {"year", std::atoi (year.c_str ())}};
+        if (has ("name"))
+            wanted["name"] = option ("name");
+        json::array invoices;
+        for (size_t i = 2; i < arguments (); ++i)
+        {
+            auto word {argument (i, "")};
+            auto colon {word.rfind (':')};
+            json::object one {{"invoice", invoice_id (word.substr (0, colon))}};
+            for (auto more {colon == std::string::npos ? "" : word.substr (colon + 1)};
+                 !more.empty ();)
+            {
+                auto comma {more.find (',')};
+                auto who {more.substr (0, comma)};
+                if (who != "subcontractor" && who != "staffing")
+                    throw Failure {exit_usage, "After the invoice it is subcontractor, "
+                                               "staffing or both, and not " + who + "."};
+                one[who] = true;
+                more = comma == std::string::npos ? "" : more.substr (comma + 1);
+            }
+            invoices.push_back (std::move (one));
+        }
+        if (invoices.empty ())
+            for (const auto& one :
+                 list (call ("GET", base () + "/house-work").json, "invoices"))
+                if (text (one, "kind") == kind && text (one, "year") == year)
+                    invoices.push_back (json::object {{"invoice", text (one, "invoice")}});
+        wanted["invoices"] = std::move (invoices);
+        return told_claim (call ("POST", base () + "/house-work/claims", wanted,
+                                 {{"Idempotency-Key", random_key ()}}));
+    }
+
+    std::string claim_path ()
+    {
+        auto path {base () + "/house-work/claims/" +
+                   encoded (argument (0, "which request"))};
+        no_more (1);
+        return path;
+    }
+
+    int house_work_show () { return told_claim (call ("GET", claim_path ())); }
+
+    int house_work_file ()
+    {
+        auto path {claim_path ()};
+        auto where {need ("output")};
+        return write_out (call ("GET", path + "/file").body, where);
+    }
+
+    int house_work_rm ()
+    {
+        auto path {claim_path ()};
+        auto current {call ("GET", path)};
+        call ("DELETE", path, nullptr, {{"If-Match", current.header ("etag")}});
+        if (!m_json)
+            std::cout << "The request is taken away.\n";
         return exit_ok;
     }
 
@@ -4002,6 +4170,12 @@ private:
             rows.push_back ({text (one, "code"), text (one, "title"),
                              text (one, "rate") + " %", text (one, "taxed")});
         table ({"Code", "VAT of purchases", "Rate>", "From"}, rows);
+        std::cout << "\n";
+        rows.clear ();
+        for (const auto& one : list (rules.json, "house_works"))
+            rows.push_back ({text (one, "code"), text (one, "title"),
+                             text (one, "kind")});
+        table ({"Code", "Work at home", "Kind"}, rows);
         std::cout << "\n";
         rows.clear ();
         for (const auto& one : list (rules.json, "accounts"))

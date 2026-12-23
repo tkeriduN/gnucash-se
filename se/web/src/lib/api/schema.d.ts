@@ -1898,6 +1898,98 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/companies/{company}/house-work": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * What can be asked for of the tax agency for ROT and RUT
+         * @description The invoices that the customers have paid their part of, in whole or in part, by the year that it was paid. As large a part of the deduction can be asked for as was paid of the rest. The agency has to have the request by 31 January of the year after.
+         */
+        get: operations["getHouseWork"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/house-work/claims": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /** The requests to the tax agency, the latest first */
+        get: operations["listHouseWorkClaims"];
+        put?: never;
+        /**
+         * Ask the tax agency for what was taken off invoices
+         * @description Of one kind, for one year of payment and with at most 100 buyers. Nothing is sent: the file is got with `getHouseWorkFile` and handed in by somebody who is signed in at the agency. What the agency decides is entered as a payment of the type `claim`.
+         */
+        post: operations["createHouseWorkClaim"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/house-work/claims/{claim}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                claim: components["parameters"]["claim"];
+            };
+            cookie?: never;
+        };
+        /** One request */
+        get: operations["getHouseWorkClaim"];
+        put?: never;
+        post?: never;
+        /**
+         * Take a request away
+         * @description One that was not handed in after all. It cannot be done once the decision has been entered.
+         */
+        delete: operations["deleteHouseWorkClaim"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/house-work/claims/{claim}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                claim: components["parameters"]["claim"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The file for the e-service of the tax agency
+         * @description By version 1.1 of its schema. It has personal identity numbers in it, and is for those who may issue invoices.
+         */
+        get: operations["getHouseWorkFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/companies/{company}/existing-invoices": {
         parameters: {
             query?: never;
@@ -3700,6 +3792,26 @@ export interface components {
             }[];
             /** @description Those that hold here, with those of the settings; one for each half year. */
             reference_rates: components["schemas"]["ReferenceRate"][];
+            /** @description What is taken off for ROT and RUT, each from a day on. */
+            house_work_rates: {
+                from: components["schemas"]["Date"];
+                /** @description Percent of the labour with VAT. */
+                rot: number;
+                rut: number;
+                /** @description What a person can get in a year of both, in kronor, */
+                limit: string;
+                /** @description and of ROT. */
+                rot_limit: string;
+            }[];
+            /** @description The kinds of work that the tax agency knows. */
+            house_works: {
+                code: string;
+                /** @enum {unknown} */
+                kind: "rot" | "rut";
+                title: string;
+                /** @description At a flat rate: no hours are told. */
+                flat: boolean;
+            }[];
             /** @description The ways that a line of an invoice from a supplier can be taxed. */
             purchases: {
                 code: string;
@@ -3911,6 +4023,15 @@ export interface components {
             credits?: number;
             /** @description On a credit note: an amount of the line that it credits, instead of a quantity. */
             amount?: string;
+            /**
+             * @description With ROT or RUT: what the line is for. Absent: other.
+             * @enum {unknown}
+             */
+            cost?: "labour" | "material" | "other";
+            /** @description With ROT or RUT: the `code` of the kind of work. */
+            work?: string;
+            /** @description Of labour. Absent: the quantity, if that is hours. */
+            hours?: string;
         };
         NewInvoice: {
             customer?: components["schemas"]["Id"];
@@ -3962,7 +4083,166 @@ export interface components {
             text?: string;
             /** @description Why there is no VAT, if it is not for the reason in the rules. */
             exempt_note?: string;
+            /** @description ROT or RUT. The lines then say what is labour and what is material. */
+            house_work?: components["schemas"]["HouseWork"];
             lines?: components["schemas"]["InvoiceLine"][];
+        };
+        /** @description Someone who gets a tax reduction for the work. */
+        HouseWorkBuyer: {
+            name?: string;
+            personal_number?: string;
+            /** @description In whole kronor, for one who has not all of the year's left. Absent: a share as large as that of the others who say nothing. */
+            amount?: string;
+        };
+        /** @description ROT or RUT: the tax agency pays a part of the labour, and the customer the rest. */
+        HouseWork: {
+            /** @enum {unknown} */
+            kind: "rot" | "rut";
+            /** @description Absent: the customer, who gets all of it. */
+            buyers?: components["schemas"]["HouseWorkBuyer"][];
+            /** @description Of ROT: the designation of the property, `NYBY 1:1`; not for a flat. */
+            property?: string;
+            /** @description Of ROT in a flat: the number of the housing association. */
+            association?: string;
+            /** @description Of ROT in a flat: its number. */
+            apartment?: string;
+        };
+        /** @description All of it with VAT. On a credit note it is what is taken back. */
+        HouseWorkAmounts: {
+            /** @description Of the labour. */
+            percent: number;
+            works: {
+                /** @description The `code` in the rules. */
+                work: string;
+                title: string;
+                hours?: string;
+                labour: components["schemas"]["Amount"];
+                material: components["schemas"]["Amount"];
+            }[];
+            labour: components["schemas"]["Amount"];
+            material: components["schemas"]["Amount"];
+            other: components["schemas"]["Amount"];
+            /** @description What the tax agency is to pay, in whole kronor. */
+            deduction: components["schemas"]["Amount"];
+            /** @description What is left of the total for the customer. */
+            to_pay: components["schemas"]["Amount"];
+            /** @description Of the deduction, by buyer in the same order. */
+            shares: components["schemas"]["Amount"][];
+        };
+        /** @description What has become of the part of the tax agency. */
+        HouseWorkStatus: {
+            /** @description On the invoice. */
+            deduction: components["schemas"]["Amount"];
+            credited: components["schemas"]["Amount"];
+            claimed: components["schemas"]["Amount"];
+            received: components["schemas"]["Amount"];
+            /** @description The customer owes it instead. */
+            refused: components["schemas"]["Amount"];
+            /** @description What the agency owes. Less than nothing: it is to be paid back. */
+            open: components["schemas"]["Amount"];
+        };
+        HouseWorkClaimable: {
+            invoices: {
+                invoice: components["schemas"]["Id"];
+                number: string;
+                customer: components["schemas"]["Id"];
+                name: string;
+                date: components["schemas"]["Date"];
+                /** @enum {unknown} */
+                kind: "rot" | "rut";
+                /** @description That the customer paid. */
+                year: number;
+                paid_on: components["schemas"]["Date"];
+                amount: components["schemas"]["Amount"];
+                buyers: number;
+            }[];
+            total: components["schemas"]["Amount"];
+        };
+        NewHouseWorkClaim: {
+            /** @enum {unknown} */
+            kind: "rot" | "rut";
+            /** @description That the customers paid. */
+            year: number;
+            /** @description What the agency shows it as; at most 16 characters. Absent: `ROT 2026-12-23`. */
+            name?: string;
+            invoices: {
+                invoice: components["schemas"]["Id"];
+                /** @description Another company did some of the work. */
+                subcontractor?: boolean;
+                /** @description People hired from another company did some of it. */
+                staffing?: boolean;
+            }[];
+        };
+        HouseWorkClaimRow: {
+            id: components["schemas"]["Id"];
+            /** @enum {unknown} */
+            kind: "rot" | "rut";
+            year: number;
+            name: string;
+            buyers: number;
+            amount: components["schemas"]["Amount"];
+            /**
+             * @description `decided` once what the agency paid has been entered.
+             * @enum {unknown}
+             */
+            state: "made" | "decided";
+            /** @description The payment that says what was decided. */
+            payment?: components["schemas"]["Id"];
+            received?: components["schemas"]["Amount"];
+            made_at: components["schemas"]["Time"];
+            made_by?: string;
+        };
+        HouseWorkClaimList: {
+            claims: components["schemas"]["HouseWorkClaimRow"][];
+        };
+        HouseWorkClaim: {
+            id: components["schemas"]["Id"];
+            /** @enum {unknown} */
+            kind: "rot" | "rut";
+            year: number;
+            name: string;
+            buyers: number;
+            amount: components["schemas"]["Amount"];
+            /**
+             * @description `decided` once what the agency paid has been entered.
+             * @enum {unknown}
+             */
+            state: "made" | "decided";
+            /** @description The payment that says what was decided. */
+            payment?: components["schemas"]["Id"];
+            received?: components["schemas"]["Amount"];
+            made_at: components["schemas"]["Time"];
+            made_by?: string;
+            /** @description The number of the company. */
+            seller: string;
+            cases: components["schemas"]["HouseWorkCase"][];
+            etag: components["schemas"]["ETagValue"];
+        };
+        /** @description What is asked for on behalf of one buyer. Whole kronor, with VAT. */
+        HouseWorkCase: {
+            invoice: components["schemas"]["Id"];
+            number: string;
+            name: string;
+            personal_number: string;
+            property?: string;
+            association?: string;
+            apartment?: string;
+            works: {
+                work: string;
+                /** @description Whole ones, rounded up. Absent at a flat rate, like the material. */
+                hours?: number;
+                material?: components["schemas"]["Amount"];
+            }[];
+            /** @description Absent when all of it is at a flat rate. */
+            other?: components["schemas"]["Amount"];
+            paid_on: components["schemas"]["Date"];
+            labour: components["schemas"]["Amount"];
+            /** @description Of the labour, by the buyer. */
+            paid: components["schemas"]["Amount"];
+            /** @description What is asked for. */
+            amount: components["schemas"]["Amount"];
+            subcontractor: boolean;
+            staffing: boolean;
         };
         InvoiceVat: {
             code: string;
@@ -3991,6 +4271,7 @@ export interface components {
             vat_value?: components["schemas"]["Amount"];
             /** @description Likewise. */
             total_value?: components["schemas"]["Amount"];
+            house_work?: components["schemas"]["HouseWorkAmounts"];
         };
         Hindrance: {
             /** @description As in a problem. */
@@ -4062,6 +4343,8 @@ export interface components {
             due?: components["schemas"]["Date"];
             currency?: string;
             total?: components["schemas"]["Amount"];
+            /** @description With ROT or RUT: what the customer pays of it. */
+            to_pay?: components["schemas"]["Amount"];
             /** @description The invoice that it credits. */
             credits?: components["schemas"]["Id"];
             /** @description What is left to pay, once it is issued; of a credit note to pay back. Less than nothing: too much was paid. */
@@ -4134,6 +4417,8 @@ export interface components {
             text?: string;
             /** @description Why there is no VAT, if it is not for the reason in the rules. */
             exempt_note?: string;
+            /** @description ROT or RUT. The lines then say what is labour and what is material. */
+            house_work?: components["schemas"]["HouseWork"];
             lines: components["schemas"]["InvoiceLine"][];
             id: components["schemas"]["Id"];
             /** @enum {unknown} */
@@ -4171,6 +4456,7 @@ export interface components {
                 interest?: components["schemas"]["Amount"];
                 fee?: components["schemas"]["Amount"];
             };
+            house_work_status?: components["schemas"]["HouseWorkStatus"];
             etag: components["schemas"]["ETagValue"];
         };
         InvoiceSettled: {
@@ -4219,10 +4505,10 @@ export interface components {
             number?: string;
         };
         /**
-         * @description Money that was paid; a voucher that was there already; a credit note against an invoice; what will not be paid; or one that takes another one back.
+         * @description Money that was paid; a voucher that was there already; a credit note against an invoice; what will not be paid; what the tax agency paid of a request for ROT or RUT; what it got back; or one that takes another one back.
          * @enum {unknown}
          */
-        PaymentType: "payment" | "linked" | "offset" | "loss" | "undone";
+        PaymentType: "payment" | "linked" | "offset" | "loss" | "claim" | "repaid" | "undone";
         NewPaymentPart: {
             invoice: components["schemas"]["Id"];
             /** @description In the currency of the invoice, also of a credit note more than nothing. Less than nothing gives back what was paid too much. Absent: all that is open. */
@@ -4234,7 +4520,7 @@ export interface components {
              * @description Absent: payment.
              * @enum {unknown}
              */
-            type?: "payment" | "linked" | "offset" | "loss";
+            type?: "payment" | "linked" | "offset" | "loss" | "claim" | "repaid";
             /**
              * Format: date
              * @description Absent: today. Of a linked one it is that of the voucher.
@@ -4255,7 +4541,10 @@ export interface components {
             /** @description Of a linked one. */
             voucher?: components["schemas"]["Id"];
             note?: string;
-            parts: components["schemas"]["NewPaymentPart"][];
+            /** @description The request that the tax agency has decided on. */
+            claim?: components["schemas"]["Id"];
+            /** @description There has to be one, but for a `claim`: there a part is what was paid of an invoice, and what is not named was paid in full. What was refused the customer owes instead. */
+            parts?: components["schemas"]["NewPaymentPart"][];
         };
         SettledPart: {
             invoice: components["schemas"]["Id"];
@@ -4267,6 +4556,8 @@ export interface components {
             value: components["schemas"]["Amount"];
             /** @description What is open of the invoice afterwards; only when it is worked out. */
             open?: components["schemas"]["Amount"];
+            /** @description Of ROT and RUT: what the tax agency owes less of it. The amount is then what the customer owes less. */
+            state?: components["schemas"]["Amount"];
         };
         PaymentLine: {
             account: components["schemas"]["Id"];
@@ -4284,15 +4575,15 @@ export interface components {
             parts: components["schemas"]["SettledPart"][];
             /** @description Of the voucher; none if there is not to be one. */
             lines: components["schemas"]["PaymentLine"][];
-            /** @description Codes for what may be wrong but does not stop it: `payment.overpaid`, `payment.overpaid-supplier`, `payment.loss-without-vat`. */
+            /** @description Codes for what may be wrong but does not stop it: `payment.overpaid`, `payment.overpaid-supplier`, `payment.loss-without-vat`, `house-work.refused`. */
             remarks: string[];
         };
         Payment: {
             id: components["schemas"]["Id"];
             type: components["schemas"]["PaymentType"];
             date: components["schemas"]["Date"];
-            /** @description The customer or the supplier. */
-            party: components["schemas"]["Id"];
+            /** @description The customer or the supplier; absent of the tax agency. */
+            party?: components["schemas"]["Id"];
             /** @description It is with a supplier. */
             supplier: boolean;
             /** @description What it is called now. */
@@ -4309,6 +4600,8 @@ export interface components {
             voucher?: components["schemas"]["Id"];
             /** @description `A 12`, once the voucher is posted. */
             voucher_label?: string;
+            /** @description The request for ROT or RUT that it decides. */
+            claim?: components["schemas"]["Id"];
             /** @description The payment that this one takes back. */
             undoes?: components["schemas"]["Id"];
             /** @description The payment that takes this one back. */
@@ -4351,8 +4644,9 @@ export interface components {
         /** @description Amounts by how long they are overdue: not at all, up to 30, 60 and 90 days, and longer. */
         Ages: components["schemas"]["Amount"][];
         OpenParty: {
-            id: components["schemas"]["Id"];
-            number: string;
+            /** @description Absent of the tax agency, which owes a part of invoices with ROT and RUT. */
+            id?: components["schemas"]["Id"];
+            number?: string;
             name: string;
             value: components["schemas"]["Amount"];
             ages: components["schemas"]["Ages"];
@@ -4803,6 +5097,7 @@ export interface components {
         registerHidden: boolean;
         invoice: components["schemas"]["Id"];
         payment: components["schemas"]["Id"];
+        claim: components["schemas"]["Id"];
         reminder: components["schemas"]["Id"];
     };
     requestBodies: never;
@@ -8623,6 +8918,169 @@ export interface operations {
                 };
                 content: {
                     "application/pdf": string;
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getHouseWork: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Those that have not been asked for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HouseWorkClaimable"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listHouseWorkClaims: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description All of them. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HouseWorkClaimList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createHouseWorkClaim: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewHouseWorkClaim"];
+            };
+        };
+        responses: {
+            /** @description The request. */
+            201: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HouseWorkClaim"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getHouseWorkClaim: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-None-Match"?: components["parameters"]["ifNoneMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                claim: components["parameters"]["claim"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description With what is asked for on behalf of each buyer. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HouseWorkClaim"];
+                };
+            };
+            /** @description It is as the client has it. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteHouseWorkClaim: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` of the resource as the client last read it. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                claim: components["parameters"]["claim"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getHouseWorkFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                claim: components["parameters"]["claim"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file, in UTF-8. */
+            200: {
+                headers: {
+                    "Content-Disposition": components["headers"]["Content-Disposition"];
+                    "Content-Security-Policy": components["headers"]["Content-Security-Policy"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": string;
                 };
             };
             default: components["responses"]["Problem"];

@@ -18,7 +18,7 @@ if (WITH_SQL)
   # The invoicing has a program of its own: see core-fixture.hpp for what
   # the two share.
   gnc_add_test (test-gcse-invoicing
-    "test-gcse-invoicing.cpp;test-gcse-payments.cpp;test-gcse-reminders.cpp;test-gcse-supplier-invoices.cpp;core-fixture.hpp;invoicing-fixture.hpp"
+    "test-gcse-invoicing.cpp;test-gcse-payments.cpp;test-gcse-claims.cpp;test-gcse-reminders.cpp;test-gcse-supplier-invoices.cpp;core-fixture.hpp;invoicing-fixture.hpp"
     test_gcse_core_INCLUDES test_gcse_core_LIBS)
 endif()
 
@@ -33,6 +33,9 @@ gnc_add_test (test-gcse-sie-import test-gcse-sie-import.cpp
   test_gcse_core_INCLUDES test_gcse_rules_LIBS)
 # Numbers, references and amounts of invoices, without the engine.
 gnc_add_test (test-gcse-invoice-rules test-gcse-invoice-rules.cpp
+  test_gcse_core_INCLUDES test_gcse_rules_LIBS)
+# What ROT and RUT come to, and the file for the tax agency.
+gnc_add_test (test-gcse-house-work test-gcse-house-work.cpp
   test_gcse_core_INCLUDES test_gcse_rules_LIBS)
 # It reads the codes of findings in the sources.
 target_compile_definitions (test-gcse-sie-import PRIVATE

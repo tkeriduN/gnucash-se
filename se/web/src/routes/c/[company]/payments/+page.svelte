@@ -27,6 +27,7 @@ What has settled the invoices, the latest first. Each can be taken back.
 		type Choice,
 		type PartyKind
 	} from '#lib/invoices/registers.js';
+	import { agencyPaid } from '#lib/invoices/house-work.js';
 	import { formatApi } from '#lib/money.js';
 	import type { PageProps } from './$types';
 
@@ -225,7 +226,12 @@ What has settled the invoices, the latest first. Each can be taken back.
 											>
 												{part.number}
 											</a>
-											<span class="text-muted-foreground">{show(part.amount, part.currency)}</span>
+											<span class="text-muted-foreground">
+												{show(
+													part.state === undefined ? part.amount : agencyPaid(part),
+													part.currency
+												)}
+											</span>
 										</li>
 									{/each}
 								</ul>

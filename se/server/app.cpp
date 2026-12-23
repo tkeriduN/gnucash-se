@@ -160,6 +160,9 @@ status_for (const gcse::Error& error)
         {"reminder.nothing-open", 409},
         {"reminder.sent", 409},
         {"reminder.not-last", 409},
+        {"house-work.claim-not-found", 404},
+        {"house-work.claim-decided", 409},
+        {"house-work.not-claimable", 409},
         {"supplier-invoice.voided", 409},
         {"supplier-invoice.credited", 409},
         {"supplier-invoice.posted", 409},
@@ -282,6 +285,19 @@ ChangeJournal::on_append (std::function<void ()> listener)
 }
 
 /* --- The routes ------------------------------------------------------- */
+
+Response
+xml_file (const std::string& name, const std::string& content)
+{
+    Response response;
+    /* It says itself which character encoding it has. */
+    response.headers.emplace_back ("Content-Type", "application/xml");
+    response.headers.emplace_back ("Content-Disposition", disposition (name, false));
+    response.headers.emplace_back ("Content-Security-Policy",
+                                   "default-src 'none'; frame-ancestors 'none'");
+    response.body = content;
+    return response;
+}
 
 namespace
 {
@@ -453,22 +469,6 @@ with_document (const gcse::Result<gcse::Voucher>& voucher, const std::string& id
     auto response {answer_with_etag (voucher)};
     response.changed = {"documents", "documents/" + document, "vouchers",
                         "vouchers/" + id, "history"};
-    return response;
-}
-
-/* The file for Skatteverket's e-service. It is always to be saved: what is
- * in it is shown by the report. */
-Response
-vat_file_answer (const gcse::VatFile& file)
-{
-    Response response;
-    /* It says itself which character encoding it has. */
-    response.headers.emplace_back ("Content-Type", "application/xml");
-    response.headers.emplace_back ("Content-Disposition",
-                                   disposition (file.name, false));
-    response.headers.emplace_back ("Content-Security-Policy",
-                                   "default-src 'none'; frame-ancestors 'none'");
-    response.body = file.content;
     return response;
 }
 
@@ -1620,7 +1620,8 @@ const std::array<Route, 66> routes_table {{
          return [key = context.params[1], number] (gcse::Company& company)
          {
              auto file {company.vat_file (key, number)};
-             return file ? vat_file_answer (*file) : problem (file.error ());
+             return file ? xml_file (file->name, file->content)
+                         : problem (file.error ());
          };
      }},
 

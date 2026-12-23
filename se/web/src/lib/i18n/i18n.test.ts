@@ -46,6 +46,7 @@ describe('the languages', () => {
 function serverCodes(): string[] {
 	const sources = [
 		'../core/gcse-core.cpp',
+		'../core/claims.cpp',
 		'../core/invoicing.cpp',
 		'../core/invoices.cpp',
 		'../core/payments.cpp',
@@ -110,6 +111,7 @@ function serverCodes(): string[] {
 		'supplier',
 		'supplier-invoice',
 		'email',
+		'house-work',
 		'invoice',
 		'invoicing',
 		'payment',
@@ -159,6 +161,9 @@ function serverCodes(): string[] {
 		'supplier-invoice.vat-unusual',
 		'payment.loss-without-vat',
 		'reference-rate.unknown',
+		'house-work.over-limit',
+		'house-work.credited-after-claim',
+		'house-work.refused',
 		'reminder.fee-again',
 		'reminder.fee-not-agreed',
 		'reminder.invoice-not-sent'

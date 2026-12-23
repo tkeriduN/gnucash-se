@@ -10,6 +10,8 @@
 #include "catalog.hpp"
 #include "pdf.hpp"
 
+#include <claim-fields.hpp>
+#include <house-work.hpp>
 #include <invoice-fields.hpp>
 #include <invoicing.hpp>
 #include <payment-fields.hpp>
@@ -534,6 +536,59 @@ create_reminder (const Context& context)
     };
 }
 
+/* --- ROT and RUT -------------------------------------------------------- */
+
+std::vector<std::string>
+claim_changes (const gcse::HouseWorkClaim& claim)
+{
+    std::vector<std::string> changed {"house-work", "house-work/claims/" + claim.id,
+                                      "history"};
+    for (const auto& one : claim.cases)
+        changed.push_back ("invoices/" + one.invoice);
+    return changed;
+}
+
+Made
+create_claim (const Context& context)
+{
+    auto wanted {gcse::from_request<gcse::NewHouseWorkClaim> (context.request.body)};
+    if (!wanted)
+        return refuse (wanted.error ());
+    return [wanted = *wanted, base = context.company] (gcse::Company& company)
+    {
+        auto made {company.invoicing ().create_claim (wanted)};
+        auto response {made_at (made, base, "house-work/claims")};
+        if (made)
+            response.changed = claim_changes (*made);
+        return response;
+    };
+}
+
+Made
+delete_claim (const Context& context)
+{
+    return [id = context.params[1], etag = context.etag] (gcse::Company& company)
+    {
+        auto before {company.invoicing ().claim (id)};
+        return changing (no_content (company.invoicing ().delete_claim (id, etag)),
+                         before ? claim_changes (*before) : std::vector<std::string> {});
+    };
+}
+
+/* The file for the e-service of the tax agency. It has personal identity
+ * numbers in it, and is for those who may ask the agency for money. */
+Made
+claim_file (const Context& context)
+{
+    return [id = context.params[1]] (gcse::Company& company)
+    {
+        auto claim {company.invoicing ().claim (id)};
+        return claim ? xml_file (name_part (claim->name) + ".xml",
+                                 gcse::house_work::file_of (*claim))
+                     : problem (claim.error ());
+    };
+}
+
 /* --- Payments --------------------------------------------------------- */
 
 std::vector<std::string>
@@ -544,6 +599,8 @@ payment_changes (const gcse::Payment& payment)
                                       "vouchers", "history"};
     for (const auto& part : payment.parts)
         changed.push_back (list + "/" + part.invoice);
+    if (!payment.supplier)
+        changed.push_back ("house-work");
     if (!payment.voucher.empty ())
         changed.push_back ("vouchers/" + payment.voucher);
     return changed;
@@ -985,6 +1042,34 @@ const Route table[] {
      }},
     {"GET", "/companies/{company}/reminders/{reminder}/pdf", "getReminderPdf",
      Permission::InvoicesRead, false, false, false, reminder_pdf},
+    {"GET", "/companies/{company}/house-work", "getHouseWork",
+     Permission::InvoicesRead, false, false, false,
+     [] (const Context&) -> Made
+     {
+         return [] (gcse::Company& company)
+         { return answer (company.invoicing ().claimable ()); };
+     }},
+    {"GET", "/companies/{company}/house-work/claims", "listHouseWorkClaims",
+     Permission::InvoicesRead, false, false, false,
+     [] (const Context&) -> Made
+     {
+         return [] (gcse::Company& company)
+         { return answer (company.invoicing ().claims ()); };
+     }},
+    {"POST", "/companies/{company}/house-work/claims", "createHouseWorkClaim",
+     Permission::InvoicesIssue, false, true, true, create_claim},
+    {"GET", "/companies/{company}/house-work/claims/{claim}", "getHouseWorkClaim",
+     Permission::InvoicesRead, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         return [id = context.params[1]] (gcse::Company& company)
+         { return answer_with_etag (company.invoicing ().claim (id)); };
+     }},
+    {"DELETE", "/companies/{company}/house-work/claims/{claim}",
+     "deleteHouseWorkClaim", Permission::InvoicesIssue, true, false, false,
+     delete_claim},
+    {"GET", "/companies/{company}/house-work/claims/{claim}/file",
+     "getHouseWorkFile", Permission::InvoicesIssue, false, false, false, claim_file},
     /* What is open on one of these is what will be paid: not for everyone. */
     {"POST", "/companies/{company}/existing-invoices", "createExistingInvoice",
      Permission::InvoicesIssue, false, true, true,

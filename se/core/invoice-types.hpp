@@ -53,6 +53,35 @@ struct ReferenceRates
     std::vector<ReferenceRate> rates;
 };
 
+/** What the tax agency pays of work at home: ROT and RUT
+ *  (se/data/house-work.json). */
+struct HouseWorkRules
+{
+    /** From a day on. Amounts are in kronor. */
+    struct Rate
+    {
+        std::string from;
+        int rot = 0;           ///< Percent of the labour, with VAT.
+        int rut = 0;
+        std::string limit;     ///< What a person can get in a year, of both,
+        std::string rot_limit; ///< and of ROT.
+    };
+    struct Work
+    {
+        std::string code; ///< Of the tax agency: "BYGG".
+        std::string kind; ///< "rot" or "rut".
+        TextIn title;
+        bool flat = false; ///< At a flat rate: no hours are told.
+    };
+    std::vector<std::string> about; ///< What the file says of itself.
+    std::vector<Rate> rates; ///< In order.
+    std::vector<Work> works;
+
+    const Work* work (const std::string& code) const;
+    /** The one that holds on a day; null before the first. */
+    const Rate* rate (const std::string& date) const;
+};
+
 /** What belongs to a chart of accounts and not to the program: which
  *  accounts invoices are posted on, and the ways that VAT is charged
  *  (se/data/invoicing/). */
@@ -108,6 +137,7 @@ struct InvoicingRules
     std::vector<Purchase> purchases;
     /** Not of the chart, and in a file of their own; in order. */
     std::vector<ReferenceRate> reference_rates;
+    HouseWorkRules house_work; ///< Likewise.
 
     const Account* account (const std::string& key) const;
     const Sale* sale (const std::string& code) const;
@@ -145,10 +175,19 @@ struct InvoicingRulesTold
         std::string taxed;
         std::string bought; ///< The number of the account that goes with it.
     };
+    struct Work
+    {
+        std::string code;
+        std::string kind;
+        std::string title;
+        bool flat = false;
+    };
     std::vector<Account> accounts;
     std::vector<Sale> sales;
     std::vector<Purchase> purchases;
     std::vector<ReferenceRate> reference_rates; ///< With those of the settings.
+    std::vector<HouseWorkRules::Rate> house_work_rates;
+    std::vector<Work> house_works;
 };
 
 /* --- The settings ----------------------------------------------------- */
@@ -295,7 +334,36 @@ struct InvoiceLine
     std::optional<int> credits;
     /** On a credit note: an amount of the line, and no quantity. */
     std::string amount;
+    /** With house work: "labour", "material", or "other", which is empty; and
+     *  for the first two the kind of work, in the rules. */
+    std::string cost;
+    std::string work;
+    std::string hours; ///< Of labour. Empty: the quantity, if that is hours.
     bool operator== (const InvoiceLine&) const = default;
+};
+
+/** Someone who gets a tax reduction for the work. */
+struct HouseWorkBuyer
+{
+    std::string name;
+    std::string personal_number;
+    /** In whole kronor, for one who has not all of the year's left. Empty: a
+     *  share as large as that of the others who say nothing. */
+    std::string amount;
+    bool operator== (const HouseWorkBuyer&) const = default;
+};
+
+/** ROT or RUT: a part of the price is paid by the tax agency. */
+struct HouseWork
+{
+    std::string kind; ///< "rot" or "rut".
+    std::vector<HouseWorkBuyer> buyers; ///< Empty: the customer.
+    /** Of ROT: the property ("NYBY 1:1"); or for a flat, the number of the
+     *  housing association and that of the flat. */
+    std::string property;
+    std::string association;
+    std::string apartment;
+    bool operator== (const HouseWork&) const = default;
 };
 
 struct InvoiceContent
@@ -318,6 +386,7 @@ struct InvoiceContent
     std::string order;        ///< The customer's order number or mark.
     std::string text;         ///< Above the lines.
     std::string exempt_note;  ///< Why there is no VAT, if not as in the rules.
+    std::optional<HouseWork> house_work;
     std::vector<InvoiceLine> lines;
     bool operator== (const InvoiceContent&) const = default;
 };
@@ -336,6 +405,27 @@ struct InvoiceVat
     std::string note; ///< What the invoice has to say about it.
 };
 
+/** What the work came to, with VAT. On a credit note: what is taken back. */
+struct HouseWorkAmounts
+{
+    struct Work
+    {
+        std::string work; ///< The code,
+        std::string title;
+        std::string hours;
+        std::string labour;
+        std::string material;
+    };
+    int percent = 0;
+    std::vector<Work> works;
+    std::string labour;
+    std::string material;
+    std::string other;
+    std::string deduction;
+    std::string to_pay; ///< What is left of the total for the customer.
+    std::vector<std::string> shares; ///< Of the deduction, by buyer.
+};
+
 struct InvoiceAmounts
 {
     std::vector<std::string> lines; ///< Of each line; empty for a text.
@@ -346,6 +436,11 @@ struct InvoiceAmounts
     std::string total;
     std::string vat_value;   ///< In the company's currency, if another one.
     std::string total_value;
+    std::optional<HouseWorkAmounts> house_work;
+
+    /** What the customer is to pay, or gets back. */
+    const std::string& to_pay () const
+    { return house_work ? house_work->to_pay : total; }
 };
 
 /** What is wrong with something that is not refused for it yet. */
@@ -418,6 +513,7 @@ struct InvoiceRow
     std::string due;
     std::string currency;
     std::string total;
+    std::string to_pay;   ///< With house work: what the customer pays of it.
     std::string credits;  ///< The invoice that it credits, if it is here.
     /** What is left to pay; of a credit note what is left to give back. Less
      *  than nothing when too much has been paid. Empty for a draft. */
@@ -448,6 +544,17 @@ struct InvoiceSettled
     std::string amount;
 };
 
+/** What has become of what the tax agency pays of an invoice. */
+struct HouseWorkStatus
+{
+    std::string deduction; ///< On the invoice.
+    std::string credited;
+    std::string claimed;
+    std::string received; ///< Less than nothing: more has been paid back.
+    std::string refused;  ///< The customer owes it instead.
+    std::string open;     ///< Less than nothing: it is to be paid back.
+};
+
 struct Invoice : InvoiceContent
 {
     std::string id;
@@ -470,6 +577,7 @@ struct Invoice : InvoiceContent
     std::vector<Delivery> deliveries; ///< Of it and of its reminders.
     std::vector<Reminder> reminders;
     std::optional<Claimed> claimed;   ///< By the reminders.
+    std::optional<HouseWorkStatus> house_work_status;
     std::string etag;
 };
 
