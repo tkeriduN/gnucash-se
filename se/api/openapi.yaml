@@ -1072,7 +1072,7 @@ paths:
           in: query
           description: >
             Only vouchers that have a supporting document that is not struck
-            out, or only those that have none.
+            out, or only those that have none. Voided ones are in neither.
           schema: { type: boolean }
         - $ref: "#/components/parameters/limit"
         - $ref: "#/components/parameters/after"
@@ -3136,6 +3136,7 @@ components:
       additionalProperties: false
       properties:
         import: { type: integer, minimum: 1, description: The number of the import. }
+        program: { type: string, description: "The program that wrote the file, with its version." }
         voucher: { type: string, description: "Series and number in the file, e.g. `A 12`; or `#IB` and the like for what was made from balances." }
         entered: { $ref: "#/components/schemas/Date", description: The day that it was entered there. }
         signature: { type: string, description: Who entered it there. }
@@ -3163,7 +3164,7 @@ components:
 
     Voucher:
       type: object
-      required: [id, date, text, series, posted, entered_at, sequence, lines, etag]
+      required: [id, date, text, series, posted, voided, entered_at, sequence, lines, etag]
       additionalProperties: false
       properties:
         id: { $ref: "#/components/schemas/Id" }
@@ -3171,6 +3172,12 @@ components:
         text: { type: string }
         series: { $ref: "#/components/schemas/SeriesCode" }
         posted: { type: boolean, description: Numbered and fixed; cannot be changed. }
+        voided:
+          type: boolean
+          description: >
+            It was voided in the program that the books were moved here from.
+            It is posted, and has a number, a date and a text but no lines;
+            nothing can be done with it (409 `voucher.voided`).
         period: { type: string, description: "The period of the series, once posted; e.g. `2026`." }
         number: { type: integer, minimum: 1, description: "The number in the series, once posted." }
         voucher: { type: string, description: "Series and number as they are written, e.g. `A 12`, once posted." }
@@ -3566,7 +3573,7 @@ components:
         first: { type: integer, minimum: 1, description: The first number. Absent for vouchers that are not posted. }
         last: { type: integer, minimum: 1 }
         gaps: { type: string, description: "Numbers that the file does not have: `5–7, 12`." }
-        empty: { type: string, description: "Numbers of vouchers that have no rows in the file, which are kept as known gaps: `19, 143–152`." }
+        voided: { type: string, description: "Numbers of vouchers that have no rows in the file, which are kept as voided: `19, 143–152`." }
         renumbered: { type: boolean, description: The numbers of the file cannot be kept. }
 
     SieBalanceVoucher:

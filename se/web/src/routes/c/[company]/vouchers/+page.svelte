@@ -309,6 +309,9 @@ The vouchers, the latest first, a page at a time.
 								>
 									{voucher.text || '–'}
 								</a>
+								{#if voucher.voided}
+									<Badge variant="outline" class="ml-2">{v.voided(voucher.origin?.program)}</Badge>
+								{/if}
 							</Table.Cell>
 							<Table.Cell>
 								{@const count = documentsOn(voucher)}
@@ -324,7 +327,7 @@ The vouchers, the latest first, a page at a time.
 								{/if}
 							</Table.Cell>
 							<Table.Cell class="amount">
-								{formatAmount(amountOf(voucher), { language: i18n.language })}
+								{voucher.voided ? '' : formatAmount(amountOf(voucher), { language: i18n.language })}
 							</Table.Cell>
 						</Table.Row>
 					{/each}

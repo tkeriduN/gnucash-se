@@ -178,7 +178,14 @@ and its lines.
 							</td>
 							<td class="px-2 pt-2 font-mono">{voucher.date}</td>
 							<td></td>
-							<td class="px-2 pt-2" colspan="3">{voucher.text}</td>
+							<td class="px-2 pt-2" colspan="3">
+								{voucher.text}
+								{#if voucher.voided}
+									<Badge variant="outline" class="ml-2">
+										{t.vouchers.voided(voucher.origin?.program)}
+									</Badge>
+								{/if}
+							</td>
 						</tr>
 						{#each voucher.lines as line, index (index)}
 							{@const amount = fromApi(line.amount)}

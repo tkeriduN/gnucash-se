@@ -3893,9 +3893,9 @@ TEST_P (SieTest, accounts_that_the_file_does_not_use_are_hidden)
     EXPECT_EQ (entry.rows, 2);
     EXPECT_EQ (entry.debit, "500.00");
     ASSERT_EQ (checked->finding_counts.size (), 1u);
-    EXPECT_EQ (checked->finding_counts[0].code, "sie.voucher-without-rows");
+    EXPECT_EQ (checked->finding_counts[0].code, "sie.voucher-voided");
     EXPECT_EQ (checked->finding_counts[0].effect, "numbering");
-    EXPECT_EQ (checked->series.at (0).empty, "2");
+    EXPECT_EQ (checked->series.at (0).voided, "2");
 
     ASSERT_TRUE (import (first).has_value ());
     auto by_number {[this] (const std::string& number)
@@ -3925,6 +3925,133 @@ TEST_P (SieTest, accounts_that_the_file_does_not_use_are_hidden)
     ASSERT_TRUE (import (second, choices, true).has_value ()) << m_found.size ();
     EXPECT_FALSE (by_number ("5020").hidden);
     EXPECT_TRUE (by_number ("40").hidden);
+    EXPECT_TRUE (found ().empty ());
+}
+
+/* They stand in the list where they were entered, whichever way it is asked
+ * for and however large its pages are. */
+TEST_P (SieTest, voided_vouchers_are_in_the_list)
+{
+    auto file {head ("2025")};
+    auto ver {[&file] (int number, const char* date, const char* text, bool rows)
+              {
+                  file += "#VER A " + std::to_string (number) + " " + date + " \"" +
+                      text + "\" " + date + " BO\r\n{\r\n" +
+                      (rows ? "#TRANS 5010 {} 100\r\n#TRANS 1930 {} -100\r\n" : "") +
+                      "}\r\n";
+              }};
+    ver (1, "20250110", "Kostnad", true);
+    ver (2, "20250110", "Dubblett", false);
+    ver (3, "20250109", "Kostnad", true);
+    ver (4, "20250111", "Fel belopp", false);
+    ver (5, "20250112", "Kostnad", true);
+    ver (6, "20250112", "Dubblett", false);
+    SieChoices choices;
+    choices.kind = "books";
+    ASSERT_TRUE (import (file, choices, true).has_value ());
+
+    auto listed {[this] (VoucherQuery query, int limit)
+                 {
+                     std::vector<std::string> numbers;
+                     query.limit = limit;
+                     do
+                     {
+                         auto page {m_company->vouchers (query)};
+                         EXPECT_TRUE (page.has_value ()) << code (page);
+                         if (!page)
+                             break;
+                         EXPECT_LE (page->items.size (), static_cast<size_t> (limit));
+                         for (const auto& one : page->items)
+                             numbers.push_back (one.voucher);
+                         query.after = page->next;
+                     }
+                     while (!query.after.empty () && numbers.size () < 20);
+                     return numbers;
+                 }};
+    const std::vector<std::string> by_date {"A 3", "A 1", "A 2", "A 4", "A 5", "A 6"};
+    auto backwards {by_date};
+    std::reverse (backwards.begin (), backwards.end ());
+    for (int limit : {1, 2, 3, 5, 6, 100})
+    {
+        VoucherQuery query;
+        EXPECT_EQ (listed (query, limit), by_date) << limit;
+        query.descending = true;
+        EXPECT_EQ (listed (query, limit), backwards) << limit;
+        query.by_entry = true;
+        EXPECT_EQ (listed (query, limit), backwards) << limit;
+        query.descending = false;
+        EXPECT_EQ (listed (query, limit), by_date) << limit;
+    }
+    auto only {[&listed] (auto change)
+               {
+                   VoucherQuery query;
+                   change (query);
+                   return listed (query, 2);
+               }};
+    using Numbers = std::vector<std::string>;
+    EXPECT_EQ (only ([] (auto& q) { q.text = "dubb"; }), (Numbers {"A 2", "A 6"}));
+    EXPECT_EQ (only ([] (auto& q) { q.voucher = "a4"; }), Numbers {"A 4"});
+    EXPECT_EQ (only ([] (auto& q) { q.voucher = "4"; }), Numbers {"A 4"});
+    EXPECT_EQ (only ([] (auto& q) { q.from = "2025-01-11"; }),
+               (Numbers {"A 4", "A 5", "A 6"}));
+    EXPECT_EQ (only ([] (auto& q) { q.to = "2025-01-10"; }),
+               (Numbers {"A 3", "A 1", "A 2"}));
+    EXPECT_EQ (only ([] (auto& q) { q.posted = true; }), by_date);
+    EXPECT_EQ (only ([] (auto& q) { q.posted = false; }), Numbers {});
+    EXPECT_EQ (only ([] (auto& q) { q.series = "B"; }), Numbers {});
+    EXPECT_EQ (only ([] (auto& q) { q.amount = "100"; }),
+               (Numbers {"A 3", "A 1", "A 5"}));
+    EXPECT_EQ (only ([] (auto& q) { q.documents = false; }),
+               (Numbers {"A 3", "A 1", "A 5"}));
+    VoucherQuery whole;
+    whole.whole = 11; /* Three with two lines each, and three without any. */
+    EXPECT_EQ (code (m_company->vouchers (whole)), "report.too-large");
+    whole.whole = 12;
+    EXPECT_EQ (m_company->vouchers (whole)->items.size (), 6u);
+
+    auto look_at {[this]
+                  {
+                      VoucherQuery query;
+                      query.voucher = "A 2";
+                      return m_company->vouchers (query)->items.at (0);
+                  }};
+    auto one {look_at ()};
+    EXPECT_TRUE (one.voided);
+    EXPECT_TRUE (one.posted);
+    EXPECT_EQ (one.id.size (), 32u);
+    EXPECT_EQ (one.date, "2025-01-10");
+    EXPECT_EQ (one.text, "Dubblett");
+    EXPECT_EQ (one.period, "2025");
+    EXPECT_EQ (one.number, 2);
+    EXPECT_GT (one.entered, 0);
+    EXPECT_TRUE (one.lines.empty ());
+    ASSERT_TRUE (one.origin.has_value ());
+    EXPECT_EQ (one.origin->import, 1);
+    EXPECT_EQ (one.origin->voucher, "A 2");
+    EXPECT_EQ (one.origin->signature, "BO");
+    EXPECT_FALSE (one.origin->program.empty ());
+    EXPECT_EQ (m_company->voucher (one.id)->etag, one.etag);
+
+    /* Nothing can be done with it. */
+    EXPECT_EQ (code (m_company->update_voucher (one.id, {}, one.etag)),
+               "voucher.voided");
+    EXPECT_EQ (code (m_company->delete_voucher (one.id, one.etag)),
+               "voucher.voided");
+    EXPECT_EQ (code (m_company->correct (one.id, {})), "voucher.voided");
+    auto kept {m_company->documents ({})};
+    ASSERT_TRUE (kept.has_value ());
+    ASSERT_FALSE (kept->items.empty ());
+    EXPECT_EQ (code (m_company->link_document (kept->items[0].id, one.id)),
+               "voucher.voided");
+    EXPECT_EQ (code (m_company->voucher (std::string (32, 'a'))),
+               "voucher.not-found");
+    EXPECT_TRUE (found ().empty ());
+
+    ASSERT_NO_FATAL_FAILURE (open_with_documents ());
+    auto again {look_at ()};
+    EXPECT_EQ (again.id, one.id);
+    EXPECT_EQ (again.etag, one.etag);
+    EXPECT_EQ (again.sequence, one.sequence);
     EXPECT_TRUE (found ().empty ());
 }
 

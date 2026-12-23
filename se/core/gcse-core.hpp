@@ -305,6 +305,7 @@ struct LineObject
 struct VoucherOrigin
 {
     int import;              ///< The number of the import.
+    std::string program;     ///< What wrote the file, with its version.
     /** "A 12"; or the label that the balances had in the file: "#IB". */
     std::string voucher;
     std::string entered;     ///< The day that it was entered there, if known.
@@ -360,6 +361,9 @@ struct Voucher
     std::string text;
     std::string series;
     bool posted;             ///< Locked and numbered; cannot be changed.
+    /** It was voided in the program that the books were moved here from: it
+     *  is posted, and has a number, a date and a text but no lines. */
+    bool voided;
     std::string period;      ///< The period of the series, once posted.
     int64_t number;          ///< The number in the series; 0 until posted.
     std::string voucher;     ///< "A 12"; empty until posted.
@@ -403,7 +407,7 @@ struct VoucherQuery
     /** Only vouchers with a line of this amount, debit or credit. */
     std::string amount;
     /** Only vouchers that have a document that is not struck out, or only
-     *  those that have none. */
+     *  those that have none; voided ones are in neither. */
     std::optional<bool> documents;
     /** Not a page but all of it, for a report that is made in one piece:
      *  @a limit and @a after are not used, and the answer is refused with
@@ -975,8 +979,8 @@ struct SieSeries
     int64_t first;           ///< 0 for vouchers that are not posted.
     int64_t last;
     std::string gaps;        ///< Numbers that the file lacks: "5–7, 12".
-    /** Numbers of vouchers that have no rows in the file. */
-    std::string empty;
+    /** Numbers of vouchers that have no rows in the file: they were voided. */
+    std::string voided;
     bool renumbered;
 };
 

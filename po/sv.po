@@ -32694,11 +32694,17 @@ msgstr "Dess verifikationer fick nya nummer."
 msgid "These numbers are not in the file: %s."
 msgstr "De här numren finns inte i filen: %s."
 
-#. Translators: the numbers of vouchers that had no rows in
-#. * the file: "5-7, 12".
+#. Translators: the numbers of vouchers that had been voided:
+#. * "5-7, 12".
 #, c-format
-msgid "These numbers have no rows in the file: %s."
-msgstr "De här numren har inga rader i filen: %s."
+msgid "These numbers are of voided vouchers: %s."
+msgstr "De här numren är makulerade verifikationer: %s."
+
+#. Translators: the vouchers, each with its number, date and text; then
+#. * a checksum follows.
+#, c-format
+msgid "Voided before they were imported: %s."
+msgstr "Makulerade före importen: %s."
 
 #. Translators: how many vouchers, and the series they are in.
 #, c-format

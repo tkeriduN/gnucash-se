@@ -118,8 +118,7 @@ struct PlannedVoucher
     int64_t number = 0;           ///< 0 for one that is not posted.
     Date date;
     std::string text;
-    /** None: the number was used for a voucher that has none, and is to be
-     *  a known gap. */
+    /** None: the voucher was voided, and is kept as that. */
     std::vector<PlannedRow> rows;
     /** Series and number in the file; or for one that is made from balances
      *  their label, "#IB", and no other begins with "#". */
@@ -140,8 +139,8 @@ struct PlannedSeries
     int64_t last = 0;
     std::string gaps;             ///< Numbers the file lacks: "5–7, 12".
     /** Numbers of vouchers without rows in the file, which are kept as
-     *  known gaps: "19, 143–152". */
-    std::string empty;
+     *  voided: "19, 143–152". */
+    std::string voided;
     bool renumbered = false;
 };
 

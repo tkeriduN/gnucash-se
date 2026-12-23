@@ -1233,8 +1233,9 @@ private:
                                  text (voucher, "voucher").empty ()
                                      ? "-"
                                      : text (voucher, "voucher"),
-                                 voucher_sum (voucher), text (voucher, "text"),
-                                 text (voucher, "id")});
+                                 is_voided (voucher) ? "voided"
+                                                     : voucher_sum (voucher),
+                                 text (voucher, "text"), text (voucher, "id")});
             after = text (page.json, "next");
             if (after.empty () || !has ("all"))
                 break;
@@ -1267,6 +1268,8 @@ private:
         if (!origin)
             return "";
         auto line {text (*origin, "voucher") + ", import " + text (*origin, "import")};
+        if (!text (*origin, "program").empty ())
+            line += " from " + text (*origin, "program");
         if (!text (*origin, "entered").empty ())
             line += ", entered there " + text (*origin, "entered");
         if (!text (*origin, "signature").empty ())
@@ -1284,6 +1287,11 @@ private:
                     text (one, "code") +
                     (text (one, "name").empty () ? "" : " " + text (one, "name"));
         return all;
+    }
+
+    static bool is_voided (const json::value& voucher)
+    {
+        return voucher.at ("voided").as_bool ();
     }
 
     void show_voucher (const json::value& voucher)
@@ -1305,6 +1313,11 @@ private:
                 {"Imported", origin_of (voucher)},
                 {"Documents", documents_on (voucher)},
                 {"Id", text (voucher, "id")}});
+        if (is_voided (voucher))
+        {
+            std::cout << "\nThe voucher was voided before it was imported.\n";
+            return;
+        }
         std::vector<std::vector<std::string>> rows;
         bool any_objects {false};
         for (const auto& line : list (voucher, "lines"))
@@ -2298,8 +2311,9 @@ private:
                                  text (voucher, "voucher").empty ()
                                      ? "-"
                                      : text (voucher, "voucher"),
-                                 voucher_sum (voucher), text (voucher, "text"),
-                                 text (voucher, "id")});
+                                 is_voided (voucher) ? "voided"
+                                                     : voucher_sum (voucher),
+                                 text (voucher, "text"), text (voucher, "id")});
             after = text (page.json, "next");
             if (after.empty ())
                 break;
@@ -2567,12 +2581,12 @@ private:
             rows.push_back ({text (one, "in_file"), text (one, "code"),
                              text (one, "vouchers"), text (one, "first"),
                              text (one, "last"), text (one, "gaps"),
-                             text (one, "empty")});
+                             text (one, "voided")});
         if (!rows.empty ())
         {
             std::cout << "\n";
             table ({"Series", "Here", "Vouchers>", "First>", "Last>", "Not there",
-                    "Without rows"}, rows);
+                    "Voided"}, rows);
         }
         rows.clear ();
         for (const auto& one : list (check, "findings"))

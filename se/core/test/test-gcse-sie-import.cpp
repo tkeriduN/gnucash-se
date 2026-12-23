@@ -298,16 +298,16 @@ TEST_F (SieImportTest, a_series_of_the_file_that_is_called_what_ours_is)
     EXPECT_FALSE (m_plan.stopped ());
 }
 
-TEST_F (SieImportTest, a_voucher_without_rows_is_a_gap)
+TEST_F (SieImportTest, a_voucher_without_rows_is_voided)
 {
     m_choices.kind = Kind::BOOKS; /* These files have no balances. */
     plan (year + accounts + voucher ("A", "1", "20260110", 1) +
           "#VER A 2 20260111 Makulerad\n{\n}\n" +
           voucher ("A", "3", "20260112", 1) + "#VER A 4 20260111 x\n{\n}\n");
-    EXPECT_TRUE (found ("sie.voucher-without-rows", Weight::REMARK, "A 2"));
+    EXPECT_TRUE (found ("sie.voucher-voided", Weight::REMARK, "A 2"));
     /* It is there, and is not among the numbers that the file lacks. */
     EXPECT_EQ (m_plan.series[0].gaps, "");
-    EXPECT_EQ (m_plan.series[0].empty, "2, 4");
+    EXPECT_EQ (m_plan.series[0].voided, "2, 4");
     EXPECT_EQ (m_plan.posts, 2);
     EXPECT_EQ (m_plan.vouchers.size (), 4u);
     EXPECT_TRUE (m_plan.vouchers[1].rows.empty ());
@@ -315,7 +315,7 @@ TEST_F (SieImportTest, a_voucher_without_rows_is_a_gap)
           "#VER A 4 20260111 x\n{\n}\n#VER A 5 20260111 x\n{\n}\n" +
           voucher ("A", "7", "20260112", 1));
     EXPECT_EQ (m_plan.series[0].gaps, "2\u20133, 6");
-    EXPECT_EQ (m_plan.series[0].empty, "4\u20135");
+    EXPECT_EQ (m_plan.series[0].voided, "4\u20135");
     plan (year + accounts + "#VER B 1 20260111 Makulerad\n{\n}\n");
     EXPECT_TRUE (found ("sie.nothing-to-import", Weight::STOPS));
 }

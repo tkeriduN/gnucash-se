@@ -262,6 +262,7 @@ describe('to and from the API', () => {
 			text: 'Växling',
 			series: 'B',
 			posted: false,
+			voided: false,
 			entered_at: '2026-02-15T10:00:00Z',
 			sequence: 7,
 			vat_period: '202601',
@@ -319,6 +320,7 @@ describe('to and from the API', () => {
 			text: '',
 			series: 'A',
 			posted: false,
+			voided: false,
 			entered_at: '2026-02-15T10:00:00Z',
 			sequence: 7,
 			lines: [

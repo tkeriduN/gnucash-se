@@ -154,7 +154,7 @@ class TheSie(Cli):
             "#RAR 0 20250101 20251231", "#KONTO 1930 Bank", '#KONTO 2440 "Leverantörsskulder"', "#KONTO 5010 Hyra",
             "#IB 0 1930 100", "#DIM 1 Avdelning", "#OBJEKT 1 N Norr",
             "#VER V 1 20250115 Hyra 20250116 eva", "{", "#TRANS 5010 {1 N} 50", "#TRANS 1930 {} -50", "}",
-            "#VER V 3 20250215 Hyra", "{", "#TRANS 5010 {} 50", "#TRANS 1930 {} -50", "}")
+            "#VER V 2 20250201 Dubblett", "{", "}", "#VER V 3 20250215 Hyra", "{", "#TRANS 5010 {} 50", "#TRANS 1930 {} -50", "}")
         code, out, _ = self.gcse("sie", "check", books)
         self.assertEqual(code, 0, out)
         for part in ("Gamla programmet 3", "cp437", "books", "2025-01-01 to 2025-12-31", "sie.opening-not-balanced"):
@@ -184,8 +184,10 @@ class TheSie(Cli):
         self.assertIn("bok.se", self.ok("sie", "list"))
         vouchers = {one["voucher"]: one["id"] for one in self.json("VoucherPage", "voucher", "list")["items"]}
         shown = self.ok("voucher", "show", vouchers["A 1"])
-        self.assertIn("V 1, import 1, entered there 2025-01-16 by eva", shown)
+        self.assertIn("V 1, import 1 from Gamla programmet 3, entered there 2025-01-16 by eva", shown)
         self.assertIn("1 N Norr", shown)
+        self.assertRegex(self.ok("voucher", "list"), r"2025-02-01 +A 2 +voided +Dubblett")
+        self.assertIn("voided before it was imported", self.ok("voucher", "show", vouchers["A 2"]))
         self.assertIn("2025-01-31", self.ok("lock", "status"))
         self.assertIn("The books are in order.", self.ok("verify"))
 
