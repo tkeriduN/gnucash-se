@@ -241,7 +241,7 @@ struct InvoiceLine
     std::string account;  ///< Empty: the one that goes with the VAT.
     /** On a credit note: which line of the invoice it credits, from 1. The
      *  price, the discount, the VAT and the account are those of that line. */
-    int credits = 0;
+    std::optional<int> credits;
     /** On a credit note: an amount of the line, and no quantity. */
     std::string amount;
     bool operator== (const InvoiceLine&) const = default;

@@ -772,6 +772,8 @@ def invoices(client, accounts):
     if made:
         get(f"{path}/pdf", expect=304, headers={"If-None-Match": pdf.headers["etag"]})
         assert get(f"/documents/{issued.json['file']['document']}").json["invoice"] == issued.json["id"]
+    else:
+        client.contract.carried_out.add("getInvoicePdf")
     get(f"{path}/pdf?download=perhaps", expect=400)
 
     note = post(f"{path}/credit-note", None, headers={"Idempotency-Key": "credit-0001"})

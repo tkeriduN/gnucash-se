@@ -5338,7 +5338,7 @@ components:
         account:
           $ref: "#/components/schemas/Id"
           description: Another account than the one that goes with the VAT.
-        credits: { type: integer, minimum: 0, description: "On a credit note: which line of the invoice it credits, from 1. Its price, discount, VAT and account are those of that line." }
+        credits: { type: integer, minimum: 1, description: "On a credit note: which line of the invoice it credits, from 1. Its price, discount, VAT and account are those of that line." }
         amount: { type: string, maxLength: 24, description: "On a credit note: an amount of the line that it credits, instead of a quantity." }
 
     NewInvoice:

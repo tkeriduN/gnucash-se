@@ -28,6 +28,13 @@ constexpr int price_decimals {4};
 constexpr int discount_decimals {2};
 constexpr int money_decimals {2};
 
+/* Which line it credits, counted from 1; 0 for none. */
+size_t
+line_credited (const InvoiceLine& line)
+{
+    return static_cast<size_t> (std::max (line.credits.value_or (0), 0));
+}
+
 std::string
 money (int64_t amount)
 {
@@ -278,13 +285,13 @@ Invoicing::Impl::check (const InvoiceContent& content) const
         if (by_line)
         {
             const auto& lines {original->content.lines};
-            if (line.credits == 0 && line.quantity.empty () && line.amount.empty ())
+            if (!line.credits && line.quantity.empty () && line.amount.empty ())
             {
                 line = {.text = line.text};
                 continue;
             }
-            if (line.credits < 1 || static_cast<size_t> (line.credits) > lines.size () ||
-                lines[static_cast<size_t> (line.credits) - 1].quantity.empty ())
+            auto nth {line_credited (line)};
+            if (!nth || nth > lines.size () || lines[nth - 1].quantity.empty ())
                 return refused ("invoice.no-such-line",
                                 "The invoice has no such line to credit.",
                                 at_line (i, "credits"));
@@ -292,7 +299,7 @@ Invoicing::Impl::check (const InvoiceContent& content) const
                 return refused ("request.invalid",
                                 "A quantity or an amount is credited, not both.",
                                 at_line (i, "amount"));
-            const auto& of {lines[static_cast<size_t> (line.credits) - 1]};
+            const auto& of {lines[nth - 1]};
             line.article = of.article;
             line.unit = of.unit;
             line.price = of.price;
@@ -303,7 +310,7 @@ Invoicing::Impl::check (const InvoiceContent& content) const
                 line.text = of.text;
             continue;
         }
-        if (line.credits != 0 || !line.amount.empty ())
+        if (line.credits || !line.amount.empty ())
             return refused ("request.invalid", "There is no invoice whose lines "
                                                "are credited.",
                             at_line (i, line.credits ? "credits" : "amount"));
@@ -339,11 +346,11 @@ Invoicing::Impl::credited (const std::string& id, const KeptInvoice& invoice) co
             for (size_t i {0}; i < kept->content.lines.size (); ++i)
             {
                 const auto& line {kept->content.lines[i]};
-                if (line.credits < 1 ||
-                    static_cast<size_t> (line.credits) > result.size () ||
+                auto nth {line_credited (line)};
+                if (!nth || nth > result.size () ||
                     i >= kept->amounts.lines.size ())
                     continue;
-                auto& of {result[static_cast<size_t> (line.credits) - 1]};
+                auto& of {result[nth - 1]};
                 auto amount {from_money (kept->amounts.lines[i])};
                 of.amount += amount;
                 if (line.quantity.empty ())
@@ -511,7 +518,7 @@ Invoicing::Impl::work_out (const InvoiceContent& content) const
         int64_t amount {0};
         if (by_line)
         {
-            auto n {static_cast<size_t> (line.credits) - 1};
+            auto n {line_credited (line) - 1};
             const auto& of {original->content.lines[n]};
             auto& now {after[n]};
             auto was {now.amount};
