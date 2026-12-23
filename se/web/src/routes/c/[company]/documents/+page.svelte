@@ -364,7 +364,9 @@ one is shown. All documents can be looked up here too.
 								<p class="text-sm" role="status">{d.together(others.length)}</p>
 							{/if}
 							<Tabs.Root bind:value={way}>
-								<Tabs.List>
+								<Tabs.List
+									class="max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto"
+								>
 									<Tabs.Trigger value="register">{d.register}</Tabs.Trigger>
 									{#if mayInvoice}
 										<Tabs.Trigger value="supplier-invoice">
