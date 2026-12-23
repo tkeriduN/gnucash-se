@@ -27,6 +27,7 @@ what can be done with it. It cannot be changed, only credited.
 	import { formatApi, fromApi } from '#lib/money.js';
 	import { PdfOpener } from '#lib/reports/opener.svelte.js';
 	import { pdfUrl } from '#lib/reports/pdf.js';
+	import AgencyPaymentDialog from './agency-payment-dialog.svelte';
 	import ConfirmDialog from './confirm-dialog.svelte';
 	import InvoiceSendings from './invoice-sendings.svelte';
 	import InvoiceState from './invoice-state.svelte';
@@ -66,6 +67,28 @@ what can be done with it. It cannot be changed, only credited.
 	const customer = $derived({ id: invoice.customer ?? '', name: invoice.buyer?.name ?? '' });
 	const href = (id: string) =>
 		resolve('/c/[company]/invoices/[invoice]', { company: companyId, invoice: id });
+	const h = $derived(t.houseWork);
+	const house = $derived(invoice.house_work);
+	const status = $derived(invoice.house_work_status);
+	const workTitle = (code: string | undefined) =>
+		invoicing.rules.house_works.find((work) => work.code === code)?.title ?? code ?? '';
+	/** What a line is for, below its text. */
+	const costOf = (line: Schemas['InvoiceLine']) =>
+		house && line.cost && line.cost !== 'other'
+			? [
+					h.costs[line.cost],
+					workTitle(line.work),
+					line.hours && h.hoursOf(formatApi(line.hours, { language: i18n.language, decimals: 0 }))
+				]
+					.filter(Boolean)
+					.join(', ')
+			: '';
+	/** What a decision left as it was with the customer is told below. */
+	const settled = $derived(
+		invoice.settled.filter(
+			(one) => (one.type !== 'claim' && one.type !== 'repaid') || one.amount !== '0.00'
+		)
+	);
 	const vatTitle = (code: string | undefined) =>
 		invoicing.rules.sales.find((sale) => sale.code === code)?.title ?? code ?? '';
 	/** What is told of it as a list of names and values. */
@@ -78,6 +101,9 @@ what can be done with it. It cannot be changed, only credited.
 				[v.deliveredFrom, invoice.delivered_from],
 				[v.delivered, invoice.delivered],
 				[v.order, invoice.order],
+				[h.property, house?.property],
+				[h.association, house?.association],
+				[h.apartment, house?.apartment],
 				[v.yourReference, invoice.your_reference],
 				[v.ourReference, invoice.our_reference],
 				[
@@ -130,6 +156,7 @@ what can be done with it. It cannot be changed, only credited.
 		if (send) await sender?.send(invoice, reminder);
 	}
 
+	let repaying = $state<{ repay: (invoice: Invoice) => void }>();
 	let undoing = $state<{ ask: (id: string) => void }>();
 	let removing = $state<{ ask: (invoice: Invoice) => void }>();
 	async function remove(one: Invoice) {
@@ -160,6 +187,7 @@ what can be done with it. It cannot be changed, only credited.
 					credit: invoice.credit,
 					open: invoice.open,
 					total: invoice.worked_out.amounts.total,
+					to_pay: invoice.worked_out.amounts.house_work?.to_pay,
 					due: invoice.due ?? invoice.worked_out.due
 				}}
 			/>
@@ -301,7 +329,12 @@ what can be done with it. It cannot be changed, only credited.
 				<tbody>
 					{#each invoice.lines as line, index (index)}
 						<tr class="border-b align-top last:border-b-0">
-							<td class="px-2 py-1.5 whitespace-pre-line">{line.text ?? ''}</td>
+							<td class="px-2 py-1.5">
+								<span class="whitespace-pre-line">{line.text ?? ''}</span>
+								{#if costOf(line)}
+									<span class="block text-xs text-muted-foreground">{costOf(line)}</span>
+								{/if}
+							</td>
 							<td class="amount px-2 py-1.5">
 								{line.quantity
 									? formatApi(line.quantity, { language: i18n.language, decimals: 0 })
@@ -327,11 +360,11 @@ what can be done with it. It cannot be changed, only credited.
 		<div class="flex flex-col gap-4 text-sm">
 			<section aria-labelledby="settled-title">
 				<h2 id="settled-title" class="mb-2 font-medium">{v.settledTitle}</h2>
-				{#if invoice.settled.length === 0}
+				{#if settled.length === 0}
 					<p class="text-muted-foreground">{v.notSettled}</p>
 				{:else}
 					<ul class="flex flex-col divide-y rounded-lg border">
-						{#each invoice.settled as one (one.id)}
+						{#each settled as one (one.id)}
 							<li class="flex flex-wrap items-center gap-3 px-3 py-1.5">
 								<span class="font-mono">{one.date}</span>
 								<span class="mr-auto">{t.payments.types[one.type]}</span>
@@ -362,6 +395,54 @@ what can be done with it. It cannot be changed, only credited.
 					</p>
 				{/if}
 			</section>
+			{#if house}
+				<section aria-labelledby="house-work-title">
+					<h2 id="house-work-title" class="mb-2 font-medium">
+						{h.deduction} ({house.kind.toUpperCase()})
+					</h2>
+					{#if invoice.worked_out.amounts.house_work}
+						{@const shares = invoice.worked_out.amounts.house_work.shares}
+						<ul class="flex flex-col divide-y rounded-lg border">
+							{#each house.buyers ?? [] as buyer, index (index)}
+								<li class="flex flex-wrap items-center gap-3 px-3 py-1.5">
+									<span>{buyer.name ?? ''}</span>
+									<span class="mr-auto font-mono">{buyer.personal_number ?? ''}</span>
+									<span class="amount">{show(shares[index])} {currency}</span>
+								</li>
+							{/each}
+						</ul>
+					{/if}
+					{#if status}
+						<dl class="mt-2 grid max-w-sm grid-cols-[1fr_auto] gap-x-6 gap-y-1">
+							{#each ['deduction', 'credited', 'claimed', 'received', 'refused', 'open'] as const as name (name)}
+								{#if name === 'open' || name === 'deduction' || status[name] !== '0.00'}
+									<dt class="text-muted-foreground">{h.status[name]}</dt>
+									<dd class="amount" data-testid="house-work-{name}">{show(status[name])}</dd>
+								{/if}
+							{/each}
+						</dl>
+						{#if mayIssue}
+							<p class="mt-2 flex flex-wrap gap-4">
+								<a
+									class="underline underline-offset-2"
+									href={resolve('/c/[company]/house-work', { company: companyId })}
+								>
+									{h.showClaims}
+								</a>
+								{#if status.received !== '0.00'}
+									<button
+										type="button"
+										class="underline underline-offset-2"
+										onclick={() => repaying?.repay(invoice)}
+									>
+										{h.payBack}
+									</button>
+								{/if}
+							</p>
+						{/if}
+					{/if}
+				</section>
+			{/if}
 			<InvoiceSendings
 				{companyId}
 				{invoice}
@@ -417,6 +498,7 @@ what can be done with it. It cannot be changed, only credited.
 	<SentDialog bind:this={marking} {companyId} onmarked={onchanged} />
 	<ReminderDialog bind:this={reminding} {companyId} onmade={reminded} />
 {/if}
+<AgencyPaymentDialog bind:this={repaying} {companyId} {invoicing} onsaved={() => onchanged()} />
 <UndoPaymentDialog bind:this={undoing} {companyId} onundone={onchanged} />
 <ConfirmDialog
 	bind:this={removing}

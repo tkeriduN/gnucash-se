@@ -28,6 +28,7 @@ export const sv = {
 		invoices: 'Fakturor',
 		payments: 'Betalningar',
 		reminders: 'Påminnelser',
+		houseWork: 'ROT och RUT',
 		customers: 'Kunder',
 		articles: 'Artiklar',
 		receivables: 'Kundreskontra',
@@ -1806,6 +1807,8 @@ export const sv = {
 			linked: 'Kopplad verifikation',
 			offset: 'Kvittning',
 			loss: 'Kundförlust',
+			claim: 'Skatteverkets beslut',
+			repaid: 'Återbetalt till Skatteverket',
 			undone: 'Tillbakatagen'
 		},
 		party: 'Kund eller leverantör',
@@ -1903,11 +1906,105 @@ export const sv = {
 		undoOne: (date: string, what: string) => `Ta tillbaka ${date} ${what}`,
 		undoLinked: 'Kopplingen tas bort. Verifikationen är kvar som den är.',
 		undoPreliminary: 'Verifikationen är preliminär och tas bort. Fakturan blir obetald igen.',
+		undoAgency: 'Fakturorna blir som de var innan. Därefter kan det registreras på nytt.',
 		undoPosted: (voucher: string) =>
 			`Verifikation ${voucher} är bokförd och rättas med en ny. Fakturan blir obetald igen.`,
 		reason: 'Orsak',
 		undone: 'Betalningen är tillbakatagen',
 		undoneBadge: 'Tillbakatagen'
+	},
+	houseWork: {
+		title: 'ROT och RUT',
+		/* On the invoice */
+		deduction: 'ROT- eller RUT-avdrag',
+		none: 'Inget avdrag',
+		help: 'Kunden betalar resten. Avdraget begär företaget av Skatteverket när kunden har betalat.',
+		property: 'Fastighetsbeteckning',
+		propertyHelp: 'För ett hus, till exempel NYBY 1:1.',
+		association: 'Föreningens organisationsnummer',
+		associationHelp: 'För en bostadsrätt, i stället för fastighetsbeteckningen.',
+		apartment: 'Lägenhetsnummer',
+		buyers: 'Vem som får avdraget',
+		onlyCustomer: 'Kunden får hela avdraget.',
+		addBuyer: 'Lägg till en köpare',
+		removeBuyer: (row: number) => `Ta bort köpare ${row}`,
+		buyerName: (row: number) => `Köpare ${row}, namn`,
+		buyerNumber: (row: number) => `Personnummer ${row}`,
+		buyerAmount: (row: number) => `Avdrag ${row}, kr`,
+		equalShare: 'Lika stor del',
+		cost: 'Avser',
+		costs: { labour: 'Arbete', material: 'Material', other: 'Övrigt' },
+		work: 'Typ av arbete',
+		hours: 'Timmar',
+		hoursOf: (hours: string) => `${hours} timmar`,
+		deductionOf: (percent: number, labour: string) =>
+			`Skattereduktion, ${percent} % av arbete för ${labour}`,
+		remarks: {
+			'house-work.over-limit':
+				'Någon av köparna får mer än årets tak på de fakturor som är utställda här. Vad köparen har fått genom andra företag vet programmet inte.',
+			'house-work.credited-after-claim':
+				'Avdraget är redan begärt av Skatteverket. Det som krediteras kan behöva betalas tillbaka dit.'
+		},
+		/* Afterwards */
+		status: {
+			deduction: 'Avdrag på fakturan',
+			credited: 'Krediterat',
+			claimed: 'Begärt',
+			received: 'Utbetalt av Skatteverket',
+			refused: 'Nekat, betalas av kunden',
+			open: 'Kvar hos Skatteverket'
+		},
+		showClaims: 'Begär utbetalning',
+		payBack: 'Registrera återbetalning till Skatteverket',
+		refusedRemark:
+			'Det som Skatteverket inte betalar blir kundens skuld, och fakturan blir öppen igen.',
+		decision: {
+			title: (name: string) => `Skatteverkets beslut om ${name}`,
+			help: 'Skriv det som Skatteverket betalade ut för varje faktura.',
+			before: 'Begärt',
+			amount: 'Utbetalt',
+			saved: 'Beslutet är registrerat'
+		},
+		repaid: {
+			title: (number: string) => `Återbetalning för faktura ${number}`,
+			help: 'Det som företaget har betalat tillbaka till Skatteverket, eller som har dragits från en annan utbetalning.',
+			before: 'Utbetalt förut',
+			amount: 'Betalat tillbaka',
+			saved: 'Återbetalningen är registrerad'
+		},
+		/* The requests */
+		pageHelp:
+			'När kunden har betalat sin del kan avdraget begäras av Skatteverket. Skapa en begäran, hämta filen och lämna in den i Skatteverkets e-tjänst för rot och rut.',
+		claimable: 'Att begära',
+		nothingClaimable: 'Det finns inget att begära. Fakturor kommer hit när kunden har betalat.',
+		paidIn: (kind: string, year: number) => `${kind}, betalt ${year}.`,
+		noLater: (date: string) => `Skatteverket ska ha begäran senast ${date}.`,
+		tooLate: (date: string) => `Sista dagen var ${date}.`,
+		paidOn: 'Betald',
+		othersWorked: 'Andra i arbetet',
+		subcontractor: 'Underentreprenör',
+		staffing: 'Inhyrd personal',
+		buyerCount: (count: number) => `(${count} köpare)`,
+		toAskFor: 'Att begära',
+		claimName: 'Begärans namn',
+		makeClaim: (amount: string) => `Skapa begäran på ${amount} kr`,
+		made: (name: string) => `${name} är skapad. Hämta filen och lämna in den hos Skatteverket.`,
+		claims: 'Begäranden',
+		noClaims: 'Inget är begärt ännu.',
+		paidYear: 'Betalår',
+		buyersShort: 'Köpare',
+		buyer: 'Köpare',
+		place: 'Bostad',
+		paidOfIt: 'Betalt av det',
+		claimed: 'Begärt',
+		received: 'Utbetalt',
+		states: { made: 'Skapad', decided: 'Beslutad' },
+		file: 'Hämta filen',
+		enterDecision: 'Registrera beslut',
+		undoDecision: 'Ta tillbaka beslutet',
+		removed: 'Begäran är borttagen',
+		removeBody: 'Gör det bara om filen inte är inlämnad. Fakturorna kan sedan begäras på nytt.',
+		madeBy: (when: string, who: string) => `Skapad ${when}${who ? ` av ${who}` : ''}.`
 	},
 	openItems: {
 		receivables: 'Kundreskontra',
@@ -2392,6 +2489,35 @@ export const sv = {
 		'customer.not-found': 'Kunden finns inte.',
 		'customer.number-taken': 'En annan kund har det numret.',
 		'email.invalid': 'Det är ingen e-postadress.',
+		'house-work.amount-invalid': 'Avdraget skrivs i hela kronor.',
+		'house-work.association-invalid':
+			'Det är inget organisationsnummer för en bostadsrättsförening.',
+		'house-work.buyer-is-seller': 'Arbete åt sig själv ger inget avdrag.',
+		'house-work.buyer-name-missing': 'Köparens namn saknas.',
+		'house-work.buyer-twice': 'Samma person är med två gånger.',
+		'house-work.claim-decided': 'Skatteverkets beslut är redan registrerat.',
+		'house-work.claim-not-found': 'Begäran finns inte.',
+		'house-work.currency': 'Med ROT eller RUT är fakturan i kronor.',
+		'house-work.hours-missing': 'Skriv hur många timmar arbetet tog.',
+		'house-work.seller-number-invalid':
+			'Företagets organisationsnummer har fel kontrollsiffra. Det ändras i inställningarna.',
+		'house-work.name-too-long': 'Begärans namn får ha högst 16 tecken.',
+		'house-work.no-invoices': 'Välj minst en faktura.',
+		'house-work.no-labour': 'Ingen rad avser arbete, och bara arbete ger avdrag.',
+		'house-work.no-rate': 'Programmet vet inte vad avdraget var den dagen.',
+		'house-work.not-claimable':
+			'Det finns inget att begära för en av fakturorna. Läs in sidan på nytt.',
+		'house-work.not-person': 'Bara en privatperson kan få ROT- eller RUT-avdrag.',
+		'house-work.personal-number-invalid': 'Det är inget personnummer.',
+		'house-work.personal-number-missing': 'Personnumret för den som får avdraget saknas.',
+		'house-work.property-and-flat': 'Skriv antingen fastigheten eller bostadsrätten.',
+		'house-work.property-missing':
+			'Skriv fastighetsbeteckningen, eller föreningens nummer och lägenhetens.',
+		'house-work.too-many': 'Fakturorna har fler än 100 köpare. Gör flera begäranden.',
+		'house-work.too-much': 'Köparna får mer än vad arbetet ger i avdrag.',
+		'house-work.work-missing': 'Välj typ av arbete.',
+		'house-work.work-other-kind': 'Arbetet hör inte till det valda avdraget.',
+		'house-work.work-unknown': 'Typen av arbete finns inte.',
 		'invoice.account-missing':
 			'Kontot för den här raden saknas i kontoplanen. Välj ett annat i fakturainställningarna.',
 		'invoice.buyer-vat-missing': 'Köparens VAT-nummer behövs för den här momsen.',

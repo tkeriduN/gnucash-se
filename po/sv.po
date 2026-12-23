@@ -32915,3 +32915,24 @@ msgstr "Påminnelse %s om faktura %s skapades: %s %s."
 #, c-format
 msgid "Reminder %s of invoice %s was taken away."
 msgstr "Påminnelse %s om faktura %s togs bort."
+
+#. Translators: the numbers of the invoices, and the amount with its
+#. currency.
+#, c-format
+msgid "The tax agency paid for house work: %s, %s."
+msgstr "Skatteverket betalade för ROT eller RUT: %s, %s."
+
+#, c-format
+msgid "The tax agency was paid back for house work: %s, %s."
+msgstr "Skatteverket fick tillbaka för ROT eller RUT: %s, %s."
+
+#. Translators: ROT or RUT, the name of the request, and what is asked
+#. for in kronor.
+#, c-format
+msgid "A request to the tax agency for %s was made: %s, %s."
+msgstr "En begäran till Skatteverket om %s skapades: %s, %s."
+
+#. Translators: the name of a request to the tax agency.
+#, c-format
+msgid "The request to the tax agency was taken away: %s."
+msgstr "Begäran till Skatteverket togs bort: %s."

@@ -44,6 +44,7 @@ that the form shows exactly what would be posted.
 	import { pdfUrl } from '#lib/reports/pdf.js';
 	import ConfirmDialog from './confirm-dialog.svelte';
 	import DateField from './date-field.svelte';
+	import HouseWorkFields from './house-work-fields.svelte';
 	import InvoiceLines from './invoice-lines.svelte';
 	import InvoiceTotals from './invoice-totals.svelte';
 	import NativeSelect from './native-select.svelte';
@@ -147,7 +148,7 @@ that the form shows exactly what would be posted.
 				...read,
 				hindrances: read.hindrances.map((one) => ({
 					...one,
-					field: one.field && formField(one.field, keys)
+					field: one.field && formField(one.field, keys, form.buyers.length)
 				}))
 			};
 			comesTo = new Map(read.amounts.lines.map((amount, index) => [keys[index], amount]));
@@ -244,8 +245,10 @@ that the form shows exactly what would be posted.
 		} catch (error) {
 			const said = describeFailure(error);
 			conflict = said.conflict;
-			if (said.field) await show([{ field: formField(said.field, keys), message: said.message }]);
-			else {
+			if (said.field) {
+				const field = formField(said.field, keys, form.buyers.length);
+				await show([{ field, message: said.message }]);
+			} else {
 				failure = said.message;
 				await tick();
 				document.getElementById('invoice-problems')?.focus();
@@ -263,7 +266,7 @@ that the form shows exactly what would be posted.
 			const { keys } = toNewInvoice(form);
 			await show(
 				saved.worked_out.hindrances.map((one) => ({
-					field: formField(one.field ?? '', keys),
+					field: formField(one.field ?? '', keys, form.buyers.length),
 					message: i18n.error(one.code)
 				}))
 			);
@@ -336,6 +339,8 @@ that the form shows exactly what would be posted.
 	);
 	const settingsHref = $derived(resolve('/c/[company]/settings/invoices', { company: companyId }));
 	const remarks = $derived(worked?.remarks ?? []);
+	const remarkText = (code: string) =>
+		({ ...v.remarks, ...t.houseWork.remarks })[code as keyof typeof v.remarks] ?? code;
 </script>
 
 {#snippet field(
@@ -522,12 +527,17 @@ that the form shows exactly what would be posted.
 			</div>
 		</div>
 
+		{#if !form.credit && (party?.person || form.house_work)}
+			<HouseWorkFields bind:form {party} {problem} />
+		{/if}
+
 		<InvoiceLines
 			{companyId}
 			{invoicing}
 			{selectable}
 			{taxed}
 			credited={form.credits ? (credited?.lines ?? []) : undefined}
+			houseWork={form.credit ? '' : form.house_work}
 			{comesTo}
 			{wrong}
 			onchanged={() => (problems = [])}
@@ -637,7 +647,7 @@ that the form shows exactly what would be posted.
 				{#if remarks.length > 0}
 					<ul class="flex flex-col gap-1 border-t pt-3 text-sm" aria-label={v.remarksTitle}>
 						{#each remarks as remark (remark)}
-							<li>{v.remarks[remark as keyof typeof v.remarks] ?? remark}</li>
+							<li>{remarkText(remark)}</li>
 						{/each}
 					</ul>
 				{/if}
@@ -690,7 +700,10 @@ that the form shows exactly what would be posted.
 			{/if}
 			<dt class="text-muted-foreground">{v.total}</dt>
 			<dd>
-				{formatApi(invoice.worked_out.amounts.total, { language: i18n.language })}
+				{formatApi(
+					invoice.worked_out.amounts.house_work?.to_pay ?? invoice.worked_out.amounts.total,
+					{ language: i18n.language }
+				)}
 				{invoice.worked_out.currency ?? ''}
 			</dd>
 		</dl>

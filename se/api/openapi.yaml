@@ -2922,6 +2922,121 @@ paths:
             application/pdf: { schema: { type: string, format: binary } }
         default: { $ref: "#/components/responses/Problem" }
 
+  /companies/{company}/house-work:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [invoices]
+      operationId: getHouseWork
+      summary: What can be asked for of the tax agency for ROT and RUT
+      description: >
+        The invoices that the customers have paid their part of, in whole or in
+        part, by the year that it was paid. As large a part of the deduction can
+        be asked for as was paid of the rest. The agency has to have the request
+        by 31 January of the year after.
+      responses:
+        "200":
+          description: Those that have not been asked for.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HouseWorkClaimable" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/house-work/claims:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [invoices]
+      operationId: listHouseWorkClaims
+      summary: The requests to the tax agency, the latest first
+      responses:
+        "200":
+          description: All of them.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HouseWorkClaimList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [invoices]
+      operationId: createHouseWorkClaim
+      summary: Ask the tax agency for what was taken off invoices
+      description: >
+        Of one kind, for one year of payment and with at most 100 buyers.
+        Nothing is sent: the file is got with `getHouseWorkFile` and handed in
+        by somebody who is signed in at the agency. What the agency decides is
+        entered as a payment of the type `claim`.
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewHouseWorkClaim" }
+      responses:
+        "201":
+          description: The request.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Location: { $ref: "#/components/headers/Location" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HouseWorkClaim" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/house-work/claims/{claim}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/claim"
+    get:
+      tags: [invoices]
+      operationId: getHouseWorkClaim
+      summary: One request
+      parameters:
+        - $ref: "#/components/parameters/ifNoneMatch"
+      responses:
+        "200":
+          description: With what is asked for on behalf of each buyer.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HouseWorkClaim" }
+        "304": { description: It is as the client has it. }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [invoices]
+      operationId: deleteHouseWorkClaim
+      summary: Take a request away
+      description: >
+        One that was not handed in after all. It cannot be done once the
+        decision has been entered.
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      responses:
+        "204": { description: It is gone. }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/house-work/claims/{claim}/file:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/claim"
+    get:
+      tags: [invoices]
+      operationId: getHouseWorkFile
+      summary: The file for the e-service of the tax agency
+      description: >
+        By version 1.1 of its schema. It has personal identity numbers in it,
+        and is for those who may issue invoices.
+      responses:
+        "200":
+          description: The file, in UTF-8.
+          headers:
+            Content-Disposition: { $ref: "#/components/headers/Content-Disposition" }
+            Content-Security-Policy: { $ref: "#/components/headers/Content-Security-Policy" }
+          content:
+            application/xml: { schema: { type: string, format: binary } }
+        default: { $ref: "#/components/responses/Problem" }
+
   /companies/{company}/existing-invoices:
     parameters:
       - $ref: "#/components/parameters/company"
@@ -3542,6 +3657,7 @@ components:
     invoice: { name: invoice, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
     payment: { name: payment, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
 
+    claim: { name: claim, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
     reminder: { name: reminder, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
   headers:
     Content-Disposition:
@@ -5633,7 +5749,7 @@ components:
 
     InvoiceRules:
       type: object
-      required: [accounts, sales, purchases, reference_rates]
+      required: [accounts, sales, purchases, reference_rates, house_work_rates, house_works]
       additionalProperties: false
       properties:
         accounts:
@@ -5668,6 +5784,31 @@ components:
           type: array
           description: "Those that hold here, with those of the settings; one for each half year."
           items: { $ref: "#/components/schemas/ReferenceRate" }
+        house_work_rates:
+          type: array
+          description: "What is taken off for ROT and RUT, each from a day on."
+          items:
+            type: object
+            required: [from, rot, rut, limit, rot_limit]
+            additionalProperties: false
+            properties:
+              from: { $ref: "#/components/schemas/Date" }
+              rot: { type: integer, description: Percent of the labour with VAT. }
+              rut: { type: integer }
+              limit: { type: string, description: "What a person can get in a year of both, in kronor," }
+              rot_limit: { type: string, description: and of ROT. }
+        house_works:
+          type: array
+          description: The kinds of work that the tax agency knows.
+          items:
+            type: object
+            required: [code, kind, title, flat]
+            additionalProperties: false
+            properties:
+              code: { type: string }
+              kind: { enum: [rot, rut] }
+              title: { type: string }
+              flat: { type: boolean, description: "At a flat rate: no hours are told." }
         purchases:
           type: array
           description: The ways that a line of an invoice from a supplier can be taxed.
@@ -5906,6 +6047,9 @@ components:
           description: Another account than the one that goes with the VAT.
         credits: { type: integer, minimum: 1, description: "On a credit note: which line of the invoice it credits, from 1. Its price, discount, VAT and account are those of that line." }
         amount: { type: string, maxLength: 24, description: "On a credit note: an amount of the line that it credits, instead of a quantity." }
+        cost: { enum: [labour, material, other], description: "With ROT or RUT: what the line is for. Absent: other." }
+        work: { type: string, maxLength: 40, description: "With ROT or RUT: the `code` of the kind of work." }
+        hours: { type: string, maxLength: 24, description: "Of labour. Absent: the quantity, if that is hours." }
 
     NewInvoice:
       type: object
@@ -5931,10 +6075,238 @@ components:
         order: { type: string, maxLength: 200, description: The order number or mark of the customer. }
         text: { type: string, maxLength: 2000, description: Above the lines. }
         exempt_note: { type: string, maxLength: 500, description: "Why there is no VAT, if it is not for the reason in the rules." }
+        house_work: { $ref: "#/components/schemas/HouseWork", description: "ROT or RUT. The lines then say what is labour and what is material." }
         lines:
           type: array
           maxItems: 500
           items: { $ref: "#/components/schemas/InvoiceLine" }
+
+    HouseWorkBuyer:
+      type: object
+      description: >
+        Someone who gets a tax reduction for the work.
+      additionalProperties: false
+      properties:
+        name: { type: string, maxLength: 200 }
+        personal_number: { type: string, maxLength: 20 }
+        amount: { type: string, maxLength: 24, description: "In whole kronor, for one who has not all of the year's left. Absent: a share as large as that of the others who say nothing." }
+
+    HouseWork:
+      type: object
+      description: >
+        ROT or RUT: the tax agency pays a part of the labour, and the customer
+        the rest.
+      required: [kind]
+      additionalProperties: false
+      properties:
+        kind: { enum: [rot, rut] }
+        buyers:
+          type: array
+          maxItems: 10
+          description: "Absent: the customer, who gets all of it."
+          items: { $ref: "#/components/schemas/HouseWorkBuyer" }
+        property: { type: string, maxLength: 80, description: "Of ROT: the designation of the property, `NYBY 1:1`; not for a flat." }
+        association: { type: string, maxLength: 20, description: "Of ROT in a flat: the number of the housing association." }
+        apartment: { type: string, maxLength: 25, description: "Of ROT in a flat: its number." }
+
+    HouseWorkAmounts:
+      type: object
+      description: >
+        All of it with VAT. On a credit note it is what is taken back.
+      required:
+        - percent
+        - works
+        - labour
+        - material
+        - other
+        - deduction
+        - to_pay
+        - shares
+      additionalProperties: false
+      properties:
+        percent: { type: integer, description: Of the labour. }
+        works:
+          type: array
+          items:
+            type: object
+            required: [work, title, labour, material]
+            additionalProperties: false
+            properties:
+              work: { type: string, description: "The `code` in the rules." }
+              title: { type: string }
+              hours: { type: string }
+              labour: { $ref: "#/components/schemas/Amount" }
+              material: { $ref: "#/components/schemas/Amount" }
+        labour: { $ref: "#/components/schemas/Amount" }
+        material: { $ref: "#/components/schemas/Amount" }
+        other: { $ref: "#/components/schemas/Amount" }
+        deduction: { $ref: "#/components/schemas/Amount", description: "What the tax agency is to pay, in whole kronor." }
+        to_pay: { $ref: "#/components/schemas/Amount", description: "What is left of the total for the customer." }
+        shares:
+          type: array
+          description: "Of the deduction, by buyer in the same order."
+          items: { $ref: "#/components/schemas/Amount" }
+
+    HouseWorkStatus:
+      type: object
+      description: >
+        What has become of the part of the tax agency.
+      required: [deduction, credited, claimed, received, refused, open]
+      additionalProperties: false
+      properties:
+        deduction: { $ref: "#/components/schemas/Amount", description: "On the invoice." }
+        credited: { $ref: "#/components/schemas/Amount" }
+        claimed: { $ref: "#/components/schemas/Amount" }
+        received: { $ref: "#/components/schemas/Amount" }
+        refused: { $ref: "#/components/schemas/Amount", description: "The customer owes it instead." }
+        open: { $ref: "#/components/schemas/Amount", description: "What the agency owes. Less than nothing: it is to be paid back." }
+
+    HouseWorkClaimable:
+      type: object
+      required: [invoices, total]
+      additionalProperties: false
+      properties:
+        invoices:
+          type: array
+          items:
+            type: object
+            required: [invoice, number, customer, name, date, kind, year, paid_on, amount, buyers]
+            additionalProperties: false
+            properties:
+              invoice: { $ref: "#/components/schemas/Id" }
+              number: { type: string }
+              customer: { $ref: "#/components/schemas/Id" }
+              name: { type: string }
+              date: { $ref: "#/components/schemas/Date" }
+              kind: { enum: [rot, rut] }
+              year: { type: integer, description: That the customer paid. }
+              paid_on: { $ref: "#/components/schemas/Date" }
+              amount: { $ref: "#/components/schemas/Amount" }
+              buyers: { type: integer }
+        total: { $ref: "#/components/schemas/Amount" }
+
+    NewHouseWorkClaim:
+      type: object
+      required: [kind, year, invoices]
+      additionalProperties: false
+      properties:
+        kind: { enum: [rot, rut] }
+        year: { type: integer, description: That the customers paid. }
+        name: { type: string, maxLength: 64, description: "What the agency shows it as; at most 16 characters. Absent: `ROT 2026-12-23`." }
+        invoices:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            required: [invoice]
+            additionalProperties: false
+            properties:
+              invoice: { $ref: "#/components/schemas/Id" }
+              subcontractor: { type: boolean, description: Another company did some of the work. }
+              staffing: { type: boolean, description: People hired from another company did some of it. }
+
+    HouseWorkClaimRow:
+      type: object
+      required: [id, kind, year, name, buyers, amount, state, made_at]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        kind: { enum: [rot, rut] }
+        year: { type: integer }
+        name: { type: string }
+        buyers: { type: integer }
+        amount: { $ref: "#/components/schemas/Amount" }
+        state: { enum: [made, decided], description: "`decided` once what the agency paid has been entered." }
+        payment: { $ref: "#/components/schemas/Id", description: The payment that says what was decided. }
+        received: { $ref: "#/components/schemas/Amount" }
+        made_at: { $ref: "#/components/schemas/Time" }
+        made_by: { type: string }
+
+    HouseWorkClaimList:
+      type: object
+      required: [claims]
+      additionalProperties: false
+      properties:
+        claims:
+          type: array
+          items: { $ref: "#/components/schemas/HouseWorkClaimRow" }
+
+    HouseWorkClaim:
+      type: object
+      required:
+        - id
+        - kind
+        - year
+        - name
+        - buyers
+        - amount
+        - state
+        - made_at
+        - seller
+        - cases
+        - etag
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        kind: { enum: [rot, rut] }
+        year: { type: integer }
+        name: { type: string }
+        buyers: { type: integer }
+        amount: { $ref: "#/components/schemas/Amount" }
+        state: { enum: [made, decided], description: "`decided` once what the agency paid has been entered." }
+        payment: { $ref: "#/components/schemas/Id", description: The payment that says what was decided. }
+        received: { $ref: "#/components/schemas/Amount" }
+        made_at: { $ref: "#/components/schemas/Time" }
+        made_by: { type: string }
+        seller: { type: string, description: The number of the company. }
+        cases:
+          type: array
+          items: { $ref: "#/components/schemas/HouseWorkCase" }
+        etag: { $ref: "#/components/schemas/ETagValue" }
+
+    HouseWorkCase:
+      type: object
+      description: >
+        What is asked for on behalf of one buyer. Whole kronor, with VAT.
+      required:
+        - invoice
+        - number
+        - name
+        - personal_number
+        - works
+        - paid_on
+        - labour
+        - paid
+        - amount
+        - subcontractor
+        - staffing
+      additionalProperties: false
+      properties:
+        invoice: { $ref: "#/components/schemas/Id" }
+        number: { type: string }
+        name: { type: string }
+        personal_number: { type: string }
+        property: { type: string }
+        association: { type: string }
+        apartment: { type: string }
+        works:
+          type: array
+          items:
+            type: object
+            required: [work]
+            additionalProperties: false
+            properties:
+              work: { type: string }
+              hours: { type: integer, description: "Whole ones, rounded up. Absent at a flat rate, like the material." }
+              material: { $ref: "#/components/schemas/Amount" }
+        other: { $ref: "#/components/schemas/Amount", description: "Absent when all of it is at a flat rate." }
+        paid_on: { $ref: "#/components/schemas/Date" }
+        labour: { $ref: "#/components/schemas/Amount" }
+        paid: { $ref: "#/components/schemas/Amount", description: "Of the labour, by the buyer." }
+        amount: { $ref: "#/components/schemas/Amount", description: "What is asked for." }
+        subcontractor: { type: boolean }
+        staffing: { type: boolean }
 
     InvoiceVat:
       type: object
@@ -5968,6 +6340,7 @@ components:
         total: { $ref: "#/components/schemas/Amount" }
         vat_value: { $ref: "#/components/schemas/Amount", description: "In the currency of the company, if the invoice has another." }
         total_value: { $ref: "#/components/schemas/Amount", description: Likewise. }
+        house_work: { $ref: "#/components/schemas/HouseWorkAmounts" }
 
     Hindrance:
       type: object
@@ -6051,6 +6424,7 @@ components:
         due: { $ref: "#/components/schemas/Date" }
         currency: { type: string }
         total: { $ref: "#/components/schemas/Amount" }
+        to_pay: { $ref: "#/components/schemas/Amount", description: "With ROT or RUT: what the customer pays of it." }
         credits:
           $ref: "#/components/schemas/Id"
           description: The invoice that it credits.
@@ -6106,6 +6480,7 @@ components:
         order: { type: string, maxLength: 200, description: The order number or mark of the customer. }
         text: { type: string, maxLength: 2000, description: Above the lines. }
         exempt_note: { type: string, maxLength: 500, description: "Why there is no VAT, if it is not for the reason in the rules." }
+        house_work: { $ref: "#/components/schemas/HouseWork", description: "ROT or RUT. The lines then say what is labour and what is material." }
         lines:
           type: array
           maxItems: 500
@@ -6149,6 +6524,7 @@ components:
           properties:
             interest: { $ref: "#/components/schemas/Amount" }
             fee: { $ref: "#/components/schemas/Amount" }
+        house_work_status: { $ref: "#/components/schemas/HouseWorkStatus" }
         etag: { $ref: "#/components/schemas/ETagValue" }
 
     InvoiceSettled:
@@ -6205,10 +6581,11 @@ components:
         number: { type: string, description: "As it is written: `F-0007`." }
 
     PaymentType:
-      enum: [payment, linked, offset, loss, undone]
+      enum: [payment, linked, offset, loss, claim, repaid, undone]
       description: >
         Money that was paid; a voucher that was there already; a credit note
-        against an invoice; what will not be paid; or one that takes another
+        against an invoice; what will not be paid; what the tax agency paid of
+        a request for ROT or RUT; what it got back; or one that takes another
         one back.
 
     NewPaymentPart:
@@ -6226,10 +6603,9 @@ components:
         part of it. A difference of less than 1 in the currency of the company
         is rounded off; in another currency it is a gain or a loss on the
         exchange.
-      required: [parts]
       additionalProperties: false
       properties:
-        type: { enum: [payment, linked, offset, loss], description: "Absent: payment." }
+        type: { enum: [payment, linked, offset, loss, claim, repaid], description: "Absent: payment." }
         date: { type: string, format: date, description: "Absent: today. Of a linked one it is that of the voucher." }
         account: { $ref: "#/components/schemas/Id", description: "Where the money is. Absent: the one in the settings." }
         amount: { type: string, maxLength: 24, description: "What a customer paid, or what was paid to a supplier, in the currency of the company; less than nothing when it was paid back. Absent: what the parts come to with the interest and the charge. It has to be there for an invoice in another currency." }
@@ -6239,9 +6615,10 @@ components:
         fee: { type: string, maxLength: 24, description: "What was paid for having been reminded." }
         voucher: { $ref: "#/components/schemas/Id", description: "Of a linked one." }
         note: { type: string, maxLength: 500 }
+        claim: { $ref: "#/components/schemas/Id", description: "The request that the tax agency has decided on." }
         parts:
           type: array
-          minItems: 1
+          description: "There has to be one, but for a `claim`: there a part is what was paid of an invoice, and what is not named was paid in full. What was refused the customer owes instead."
           maxItems: 200
           items: { $ref: "#/components/schemas/NewPaymentPart" }
 
@@ -6257,6 +6634,7 @@ components:
         amount: { $ref: "#/components/schemas/Amount" }
         value: { $ref: "#/components/schemas/Amount", description: "What that was in the books." }
         open: { $ref: "#/components/schemas/Amount", description: "What is open of the invoice afterwards; only when it is worked out." }
+        state: { $ref: "#/components/schemas/Amount", description: "Of ROT and RUT: what the tax agency owes less of it. The amount is then what the customer owes less." }
 
     PaymentLine:
       type: object
@@ -6286,18 +6664,18 @@ components:
           items: { $ref: "#/components/schemas/PaymentLine" }
         remarks:
           type: array
-          description: "Codes for what may be wrong but does not stop it: `payment.overpaid`, `payment.overpaid-supplier`, `payment.loss-without-vat`."
+          description: "Codes for what may be wrong but does not stop it: `payment.overpaid`, `payment.overpaid-supplier`, `payment.loss-without-vat`, `house-work.refused`."
           items: { type: string }
 
     Payment:
       type: object
-      required: [id, type, date, party, supplier, parts, made_at, etag]
+      required: [id, type, date, supplier, parts, made_at, etag]
       additionalProperties: false
       properties:
         id: { $ref: "#/components/schemas/Id" }
         type: { $ref: "#/components/schemas/PaymentType" }
         date: { $ref: "#/components/schemas/Date" }
-        party: { $ref: "#/components/schemas/Id", description: The customer or the supplier. }
+        party: { $ref: "#/components/schemas/Id", description: "The customer or the supplier; absent of the tax agency." }
         supplier: { type: boolean, description: It is with a supplier. }
         name: { type: string, description: What it is called now. }
         account: { $ref: "#/components/schemas/Id" }
@@ -6313,6 +6691,7 @@ components:
           items: { $ref: "#/components/schemas/SettledPart" }
         voucher: { $ref: "#/components/schemas/Id" }
         voucher_label: { type: string, description: "`A 12`, once the voucher is posted." }
+        claim: { $ref: "#/components/schemas/Id", description: The request for ROT or RUT that it decides. }
         undoes: { $ref: "#/components/schemas/Id", description: The payment that this one takes back. }
         undone_by: { $ref: "#/components/schemas/Id", description: The payment that takes this one back. }
         made_at: { $ref: "#/components/schemas/Time" }
@@ -6378,10 +6757,10 @@ components:
 
     OpenParty:
       type: object
-      required: [id, number, name, value, ages, items]
+      required: [name, value, ages, items]
       additionalProperties: false
       properties:
-        id: { $ref: "#/components/schemas/Id" }
+        id: { $ref: "#/components/schemas/Id", description: "Absent of the tax agency, which owes a part of invoices with ROT and RUT." }
         number: { type: string }
         name: { type: string }
         value: { $ref: "#/components/schemas/Amount" }

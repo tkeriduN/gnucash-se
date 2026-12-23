@@ -219,6 +219,11 @@ export async function expectAccessible(page: Page) {
 				`${violation.id}: ${violation.help} (${violation.nodes.map((node) => node.target.join(' ')).join('; ')})`
 		)
 	).toEqual([]);
+	// What is wide scrolls by itself: the page is never wider than the window.
+	const wider = await page.evaluate(
+		() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+	);
+	expect(wider, 'pixels that the page is wider than the window').toBeLessThanOrEqual(0);
 }
 
 /** A picture for people to look at, in the directory that CI keeps. */

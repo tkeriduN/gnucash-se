@@ -218,7 +218,7 @@ header with search, and who is logged in.
 		</Sidebar.Footer>
 		<Sidebar.Rail />
 	</Sidebar.Root>
-	<Sidebar.Inset>
+	<Sidebar.Inset class="min-w-0">
 		<header
 			class="sticky top-0 z-10 flex h-12 shrink-0 items-center gap-2 border-b bg-background/95 px-3"
 		>

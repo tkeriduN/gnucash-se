@@ -164,6 +164,7 @@ Invoicing::Impl::Held_invoices::forget (const std::string& id)
     (found->second.supplier ? bills : order).erase (places.at (id));
     places.erase (id);
     drafts.erase (id);
+    house_work.erase (id);
     all.erase (found);
 }
 
@@ -195,10 +196,23 @@ Invoicing::Impl::Held_invoices::take (const GncSeRecord& record)
         held.reference = kept->reference;
         held.receivable = kept->receivable;
         const auto& in_books {kept->amounts.total_value};
-        held.total = from_money (kept->existing ? kept->open : row.total);
+        held.total = from_money (kept->existing ? kept->open
+                                                : kept->amounts.to_pay ());
         held.value = kept->existing      ? from_money (kept->open_value)
             : in_books.empty ()          ? held.total
                                          : from_money (in_books);
+        if (const auto& of {kept->amounts.house_work}; of && kept->content.house_work)
+        {
+            row.to_pay = of->to_pay;
+            held.deduction = from_money (of->deduction);
+            held.state_account = kept->house_work;
+            held.house_work = kept->content.house_work->kind;
+            const auto& buyers {kept->content.house_work->buyers};
+            for (size_t i {0}; i < std::min (buyers.size (), of->shares.size ()); ++i)
+                held.shares.emplace_back (buyers[i].personal_number,
+                                          from_money (of->shares[i]));
+            house_work.insert (record.id);
+        }
         if (!row.credits.empty ())
             credited_by[row.credits].insert (record.id);
     }
@@ -286,6 +300,7 @@ Invoicing::Impl::check (const InvoiceContent& content) const
         wanted.currency = of.currency;
         wanted.rate = of.rate;
         wanted.prices_with_vat = of.prices_with_vat;
+        wanted.house_work = of.house_work;
         wanted.credits_text.clear ();
     }
     /* One from another program has no lines here to credit. */
@@ -331,6 +346,9 @@ Invoicing::Impl::check (const InvoiceContent& content) const
             line.discount = of.discount;
             line.vat = of.vat;
             line.account = of.account;
+            line.cost = of.cost;
+            line.work = of.work;
+            line.hours.clear ();
             if (line.text.empty ())
                 line.text = of.text;
             continue;
@@ -356,6 +374,13 @@ Invoicing::Impl::check (const InvoiceContent& content) const
             return refused ("invoice.too-large", "The amount is too large.",
                             at_line (i, "price"));
     }
+    if (wanted.credit)
+    {
+        if (!by_line)
+            wanted.house_work.reset ();
+    }
+    else if (auto wrong {check_house_work (wanted)})
+        return std::unexpected (*wrong);
     return wanted;
 }
 
@@ -670,6 +695,8 @@ Invoicing::Impl::work_out (const InvoiceContent& content) const
                "The total has to be more than zero; what is paid back goes on a "
                "credit note.", "lines");
 
+    work_out_house_work (worked, by_line ? &*original : nullptr, before, after);
+
     /* What the law asks for (design 16, section 5). */
     bool taxable {false}, reverse {false};
     for (auto sale : used)
@@ -741,6 +768,8 @@ Invoicing::Impl::work_out (const InvoiceContent& content) const
                                "accounts; choose one in the settings.", key);
                 }};
     needs ("receivable");
+    if (worked.deduction)
+        needs ("house-work");
     if (sums.rounding)
         needs ("rounding");
     for (auto sale : used)
@@ -772,7 +801,8 @@ Invoicing::Impl::posting_of (const Worked& worked) const
                        found->second += amount;
                }};
     const auto& sums {worked.sums};
-    post (account_for ("receivable", chosen), sums.total_value);
+    post (account_for ("receivable", chosen), worked.to_pay_value ());
+    post (account_for ("house-work", chosen), worked.deduction);
     for (const auto& [key, sale] : sums.sales)
         post (key.second, -sale.value);
     for (const auto& [code, vat] : sums.vat)
@@ -819,6 +849,8 @@ Invoicing::Impl::row_of (const std::string& id) const
     row.due = worked.told.due;
     row.currency = worked.told.currency;
     row.total = worked.told.amounts.total;
+    if (worked.told.amounts.house_work)
+        row.to_pay = worked.told.amounts.house_work->to_pay;
     row.credits = content->credits;
     return row;
 }
@@ -872,6 +904,7 @@ Invoicing::Impl::told (const GncSeRecord& record) const
                                            invoices.payments.at (one.payment).type,
                                            one.date, money (one.amount)});
         tell_happened (result);
+        result.house_work_status = house_work_status (record.id);
     }
     else
     {
@@ -1040,7 +1073,7 @@ Invoicing::print_invoice (const std::string& id) const
         print.qr = payment_qr::svg_of (payment_qr::text_of (
             {seller.name, seller.organisation_number, seller.address, seller.pay_to,
              invoice.reference, invoice.date, invoice.due,
-             invoice.worked_out.amounts.total, invoice.worked_out.amounts.vat_total,
+             invoice.worked_out.amounts.to_pay (), invoice.worked_out.amounts.vat_total,
              invoice.currency,
              invoice.currency == print.company_currency &&
                  (country.empty () || country == "SE")}));
@@ -1181,6 +1214,8 @@ Invoicing::issue_invoice (const std::string& id, const std::string& etag)
     kept.round_total = worked.round_total;
     kept.amounts = worked.told.amounts;
     kept.receivable = m->account_for ("receivable", chosen);
+    if (worked.deduction)
+        kept.house_work = m->account_for ("house-work", chosen);
 
     /* Translators: the text of a voucher: the number of the invoice and the
      * name of the customer. */
@@ -1195,7 +1230,7 @@ Invoicing::issue_invoice (const std::string& id, const std::string& etag)
     std::optional<Impl::WorkedPayment> offset;
     if (worked.filled.credit)
         offset = m->settled_by_credit ({worked.filled.credits, worked.filled.date,
-                                        worked.sums.total, worked.sums.total_value,
+                                        worked.to_pay (), worked.to_pay_value (),
                                         id, kept.number});
     auto seller {m->seller_now (chosen)};
 

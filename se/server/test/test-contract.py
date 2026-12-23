@@ -398,7 +398,7 @@ def books(host, client):
     assert host.company in mine, mine
     assert mine[host.company]["role"] == "administrator"
     company = get("")
-    call("PATCH", "", {"name": "Kontraktsbolaget AB", "organisation_number": "556111-1111",
+    call("PATCH", "", {"name": "Kontraktsbolaget AB", "organisation_number": "556111-1112",
                        "deferral": "quarter"},
          headers={"If-Match": company.headers["etag"]}, expect=200)
     post("/series", {"code": "B", "description": "Bank", "period_type": "continuous"},
@@ -845,6 +845,7 @@ def payments(client, customer, line, first, bank):
     get("/reports/receivables?date=2026-02-30", expect=422)
     assert get("/reports/eu-sales?from=2026-01-01&to=2026-12-31").json["buyers"] == []
     get("/reports/eu-sales?from=2026-01-01", expect=422)
+    house_work(client, bank)
     supplier_invoices(client, bank)
 
 
@@ -878,6 +879,70 @@ def reminders(client, invoice):
     post(f"{path}/deliveries", {"way": "post", "reminder": made.json["id"]})
     assert get(at).json["sent"] is True
     get("/reminders/x", expect=404)
+
+
+def house_work(client, bank):
+    """ROT: the customer pays a part, and the tax agency is asked for the rest."""
+    get, post, call = client.get, client.post, client.call
+
+    def match(answer):
+        return {"If-Match": answer.headers["etag"]}
+
+    state = post("/accounts", {"number": "1516", "name": "Skatteverkets del", "type": "receivable"}).json["id"]
+    settings = get("/invoice-settings")
+    content = {name: value for name, value in settings.json.items()
+               if name not in ("etag", "logo", "remarks", "numbers_begun")}
+    call("PUT", "/invoice-settings", content | {"accounts": content["accounts"] | {"house-work": state}},
+         headers=match(settings), expect=200)
+    rules = get("/invoice-rules").json
+    assert rules["house_work_rates"][0]["rot"] == 30 and any(one["flat"] for one in rules["house_works"])
+    person = post("/customers", {"name": "Anna Berg", "person": True, "organisation_number": "811218-9876",
+                                 "address": {"street": "Villagatan 3", "city": "Lund"}}).json["id"]
+    wanted = {"customer": person, "date": "2026-05-04",
+              "house_work": {"kind": "rot", "property": "NYBY 1:1",
+                             "buyers": [{"name": "Anna Berg", "personal_number": "811218-9876", "amount": "1000"},
+                                        {"name": "Bo Berg", "personal_number": "640823-3234"}]},
+              "lines": [{"text": "Golv", "quantity": "10", "unit": "tim", "price": "1000", "vat": "25",
+                         "cost": "labour", "work": "BYGG"},
+                        {"text": "Trall", "quantity": "1", "price": "2000", "vat": "25", "cost": "material",
+                         "work": "BYGG"}]}
+    told = post("/invoice-calculation", wanted, expect=200).json
+    assert (told["amounts"]["house_work"]["to_pay"], told["hindrances"]) == ("11250.00", []), told
+    wrong = post("/invoice-calculation", wanted | {"house_work": {"kind": "rot"}}, expect=200).json
+    assert "house-work.property-missing" in [one["code"] for one in wrong["hindrances"]], wrong
+    draft = post("/invoices", wanted)
+    issued = call("POST", f"/invoices/{draft.json['id']}/issue", headers=match(draft), expect=200).json
+    path = f"/invoices/{issued['id']}"
+    assert get("/reports/receivables").json["parties"][-1]["name"] == "Skatteverket"
+    assert get("/house-work").json == {"invoices": [], "total": "0.00"}
+    ask = {"kind": "rot", "year": 2026, "invoices": [{"invoice": issued["id"], "subcontractor": True}]}
+    post("/house-work/claims", ask, expect=409)
+    post("/payments", {"date": "2026-05-20", "account": bank, "parts": [{"invoice": issued["id"]}]})
+    assert get("/house-work").json["total"] == "3750.00"
+    post("/house-work/claims", ask | {"name": "Sjutton tecken är"}, expect=422)
+    first = post("/house-work/claims", ask, headers={"Idempotency-Key": "claim-00001"})
+    at = f"/house-work/claims/{first.json['id']}"
+    get(at, expect=304, headers={"If-None-Match": first.headers["etag"]})
+    file = get(f"{at}/file")
+    assert b"<p:TypAvBegaran>ROT</p:TypAvBegaran>" in file.body, file.body
+    assert file.headers["content-type"] == "application/xml"
+    call("DELETE", at, headers={"If-Match": '"old"'}, expect=412)
+    call("DELETE", at, headers=match(first), expect=204)
+    get(at, expect=404)
+    claim = post("/house-work/claims", ask | {"name": "Maj"}).json
+    assert [one["name"] for one in get("/house-work/claims").json["claims"]] == ["Maj"]
+    decided = {"type": "claim", "date": "2026-06-01", "account": bank, "claim": claim["id"],
+               "parts": [{"invoice": issued["id"], "amount": "3000"}]}
+    assert post("/payment-calculation", decided, expect=200).json["remarks"] == ["house-work.refused"]
+    paid = post("/payments", decided).json
+    assert (paid["name"], paid["claim"], paid["parts"][0]["state"]) == ("Skatteverket", claim["id"], "3750.00"), paid
+    now = get(path).json
+    assert (now["open"], now["house_work_status"]["refused"]) == ("750.00", "750.00"), now
+    post("/payments", {"type": "claim", "claim": claim["id"]}, expect=409)
+    post("/payments", {"date": "2026-06-20", "account": bank, "parts": [{"invoice": issued["id"]}]})
+    back = {"type": "repaid", "date": "2026-07-01", "account": bank, "parts": [{"invoice": issued["id"], "amount": "10"}]}
+    assert post("/payments", back).json["type"] == "repaid"
+    post("/payments", {"date": "2026-07-20", "account": bank, "parts": [{"invoice": issued["id"]}]})
 
 
 def supplier_invoices(client, bank):

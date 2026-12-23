@@ -89,9 +89,11 @@ it is posted a correcting voucher is entered, with a date and a reason.
 				{#if payment}
 					{payment.type === 'linked'
 						? y.undoLinked
-						: posted
-							? y.undoPosted(payment.voucher_label ?? '')
-							: y.undoPreliminary}
+						: payment.type === 'claim' || payment.type === 'repaid'
+							? y.undoAgency
+							: posted
+								? y.undoPosted(payment.voucher_label ?? '')
+								: y.undoPreliminary}
 				{:else}
 					{failure ? '' : t.app.loading}
 				{/if}

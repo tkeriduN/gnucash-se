@@ -3,6 +3,7 @@
   "title": { "sv": "BAS 2026", "en": "BAS 2026" },
   "accounts": [
     { "key": "receivable", "number": "1510", "title": { "sv": "Kundfordringar", "en": "Accounts receivable" } },
+    { "key": "house-work", "number": "1513", "optional": true, "title": { "sv": "Skatteverkets del av fakturor med ROT och RUT", "en": "The tax agency's part of invoices with ROT and RUT" } },
     { "key": "rounding", "number": "3740", "title": { "sv": "Öres- och kronutjämning", "en": "Rounding" } },
     { "key": "bank", "number": "1930", "title": { "sv": "Inbetalningar och utbetalningar", "en": "Money received and paid" } },
     { "key": "bank-charge", "number": "6570", "title": { "sv": "Bankavgifter", "en": "Bank charges" } },

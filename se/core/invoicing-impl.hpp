@@ -10,6 +10,8 @@
 #define GCSE_INVOICING_IMPL_HPP
 
 #include "books.hpp"
+#include "claim-fields.hpp"
+#include "house-work.hpp"
 #include "invoice-fields.hpp"
 #include "invoice-math.hpp"
 #include "invoicing.hpp"
@@ -129,6 +131,7 @@ inline constexpr const char* settlement {"settlement"};
 inline constexpr const char* supplier_invoice {"supplier-invoice"};
 inline constexpr const char* delivery {"delivery"};
 inline constexpr const char* reminder {"reminder"};
+inline constexpr const char* claim {"claim"};
 } // namespace kinds
 
 /** The body of an invoice that has been issued. */
@@ -147,6 +150,7 @@ struct KeptInvoice
     std::string open;
     std::string open_value;
     std::string receivable; ///< The account that it is owed on.
+    std::string house_work; ///< And that of what the tax agency owes of it.
 };
 
 template <> struct Fields<KeptInvoice>
@@ -158,7 +162,8 @@ template <> struct Fields<KeptInvoice>
         field ("buyer", &T::buyer), field ("seller", &T::seller),
         field ("round_total", &T::round_total), field ("amounts", &T::amounts),
         field ("open", &T::open), field ("open_value", &T::open_value),
-        field ("receivable", &T::receivable));
+        field ("receivable", &T::receivable),
+        field ("house_work", &T::house_work));
 };
 
 /** The PDF of an invoice; the record belongs to that of the invoice. */
@@ -234,9 +239,35 @@ template <> struct Fields<KeptReminder>
         field ("seller", &T::seller));
 };
 
+/** The body of a request for house work. */
+struct KeptClaim
+{
+    std::string kind;
+    int year = 0;
+    std::string name;
+    std::string seller; ///< The number of the company.
+    std::vector<ClaimCase> cases;
+};
+
+template <> struct Fields<KeptClaim>
+{
+    using T = KeptClaim;
+    static constexpr auto list = std::make_tuple (
+        field ("kind", &T::kind), field ("year", &T::year), field ("name", &T::name),
+        field ("seller", &T::seller), field ("cases", &T::cases));
+};
+
 /** The type of the settlement of one that was taken back when its voucher
  *  was posted. It is no payment. */
 inline constexpr const char* voided {"void"};
+
+/** Of a payment for house work: it is of the tax agency, and of no party. */
+inline constexpr const char* tax_agency {"Skatteverket"};
+inline bool
+is_of_state (const std::string& type)
+{
+    return type == "claim" || type == "repaid";
+}
 
 /** The body of a payment, or of what else settles an invoice. */
 struct KeptPayment
@@ -246,6 +277,8 @@ struct KeptPayment
         std::string invoice;
         std::string amount;
         std::string value;
+        std::string received; ///< From the tax agency, for house work;
+        std::string state;    ///< and what it owes less.
     };
     std::string type;
     std::string date;
@@ -259,6 +292,7 @@ struct KeptPayment
     std::string note;
     std::vector<Part> parts;
     std::string undoes;
+    std::string claim;
 };
 
 template <> struct Fields<KeptPayment::Part>
@@ -266,7 +300,8 @@ template <> struct Fields<KeptPayment::Part>
     using T = KeptPayment::Part;
     static constexpr auto list = std::make_tuple (
         field ("invoice", &T::invoice), field ("amount", &T::amount),
-        field ("value", &T::value));
+        field ("value", &T::value), field ("received", &T::received),
+        field ("state", &T::state));
 };
 
 template <> struct Fields<KeptPayment>
@@ -278,7 +313,7 @@ template <> struct Fields<KeptPayment>
         field ("charge", &T::charge), field ("interest", &T::interest),
         field ("fee", &T::fee), field ("rounding", &T::rounding), field ("exchange", &T::exchange),
         field ("note", &T::note), field ("parts", &T::parts),
-        field ("undoes", &T::undoes));
+        field ("undoes", &T::undoes), field ("claim", &T::claim));
 };
 
 struct Invoicing::Impl
@@ -308,6 +343,12 @@ struct Invoicing::Impl
         std::string receivable; ///< The account that it is owed on.
         int64_t total {0};      ///< What there was to pay of it here,
         int64_t value {0};      ///< and what that was in the books.
+        /* With house work: what the tax agency is to pay, on which account,
+         * and how much of it is for whom. */
+        int64_t deduction {0};
+        std::string state_account;
+        std::string house_work; ///< "rot" or "rut".
+        std::vector<std::pair<std::string, int64_t>> shares;
         bool operator== (const Held&) const = default;
     };
     /* A part of a payment. */
@@ -318,6 +359,25 @@ struct Invoicing::Impl
         int64_t amount {0};
         int64_t value {0};
         auto operator<=> (const Settled&) const = default;
+    };
+    /* What the tax agency paid of an invoice, or refused to. */
+    struct SettledByState
+    {
+        std::string date;
+        std::string payment;
+        int64_t received {0};
+        int64_t state {0};
+        auto operator<=> (const SettledByState&) const = default;
+    };
+    struct HeldClaim
+    {
+        std::string kind;
+        int year {0};
+        int64_t made {0};
+        int64_t amount {0};
+        /* By invoice, and by who gets the reduction. */
+        std::map<std::string, std::map<std::string, int64_t>> cases;
+        bool operator== (const HeldClaim&) const = default;
     };
     struct HeldPayment
     {
@@ -330,6 +390,7 @@ struct Invoicing::Impl
         std::vector<std::string> invoices;
         int64_t interest {0};
         int64_t fee {0};
+        std::string claim;
         bool operator== (const HeldPayment&) const = default;
     };
     /* That an invoice was sent, or a reminder of it made, in order. */
@@ -370,6 +431,14 @@ struct Invoicing::Impl
         std::map<std::string, std::set<Happened>> deliveries;
         std::map<std::string, std::set<Happened>> reminders;
         std::map<std::string, std::string> happened_to; ///< The invoice of each.
+        /* House work: the invoices and credit notes with it, what the tax
+         * agency has settled of each, and what it was asked for. */
+        std::set<std::string> house_work;
+        std::map<std::string, std::vector<SettledByState>> by_state;
+        std::map<std::string, HeldClaim> claims;
+        std::map<std::string, std::set<std::string>> claimed_by;
+        void take_claim (const GncSeRecord& record);
+        void forget_claim (const std::string& id);
         bool operator== (const Held_invoices&) const = default;
         void forget (const std::string& id);
         void take (const GncSeRecord& record);
@@ -420,6 +489,11 @@ struct Invoicing::Impl
         const Party* customer {nullptr};
         bool round_total {false};
         reckon::Sums sums;     ///< Of a credit note too: more is more credit.
+        /* With house work: what the tax agency pays, and what the customer
+         * does. */
+        int64_t deduction {0};
+        int64_t to_pay () const { return sums.total - deduction; }
+        int64_t to_pay_value () const { return sums.total_value - deduction; }
     };
     /** What has been credited of a line. */
     struct Credited
@@ -480,6 +554,38 @@ struct Invoicing::Impl
     std::optional<WorkedPayment> settled_by_credit (const CreditNote& note) const;
     Result<OpenItemsReport> open_items (PartyKind kind, const std::string& date,
                                         const std::string& party) const;
+
+    /* --- House work: claims.cpp --- */
+
+    /** The content of one with house work, tidied; or why it cannot be. */
+    std::optional<Error> check_house_work (InvoiceContent& content) const;
+    /** Works out the deduction, once the lines have been added up; @a before
+     *  and @a after are what has been credited of the lines of @a original,
+     *  when it is a credit note. */
+    void work_out_house_work (Worked& worked, const KeptInvoice* original,
+                              const std::vector<Credited>& before,
+                              const std::vector<Credited>& after) const;
+    /** What the tax agency owes of an invoice, on a day or when all is
+     *  counted. */
+    struct OfState
+    {
+        int64_t deduction {0};
+        int64_t credited {0};
+        int64_t received {0};
+        int64_t refused {0};
+        int64_t open () const { return deduction - credited - received - refused; }
+    };
+    OfState of_state (const std::string& id, const std::string& date = "") const;
+    std::optional<HouseWorkStatus> house_work_status (const std::string& id) const;
+    /** How the deduction that is left is shared, by who gets it. */
+    std::vector<std::pair<std::string, int64_t>>
+    shares_left (const std::string& id) const;
+    std::vector<Claimable> claimable () const;
+    /** The payment that settles a request, or empty. */
+    std::string settled_claim (const std::string& id) const;
+    ClaimRow claim_row (const std::string& id) const;
+    HouseWorkClaim told_claim (const GncSeRecord& record) const;
+    Result<WorkedPayment> work_out_of_state (const NewPayment& wanted) const;
 
     /* --- Sent, and asked for again: reminders.cpp --- */
 

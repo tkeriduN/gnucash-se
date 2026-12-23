@@ -3,13 +3,13 @@
 #
 # The data files of GnuCash SE: which charts of accounts a company can start
 # from, the layouts of the balance report and the result report, the boxes of
-# the VAT return for the accounts of a chart, what invoices are posted on, and the
-# reference rates for interest. They are read by the book host when it starts, from share/gnucash/se. In pdf/ are the templates that Typst
+# the VAT return for the accounts of a chart, what invoices are posted on, the
+# reference rates for interest, and the rates of ROT and RUT. They are read by the book host when it starts, from share/gnucash/se. In pdf/ are the templates that Typst
 # sets the reports with, and the typeface of the PDFs.
 # Design: docs/design/10-reports-and-closing.md, docs/design/13-vat.md and
 # docs/design/15-pdf-and-mail.md.
 
-set (se_DATA charts.json reference-rates.json)
+set (se_DATA charts.json house-work.json reference-rates.json)
 set (se_LAYOUTS report-layouts/bas-2026.json report-layouts/by-type.json)
 set (se_VAT vat/bas-2026.json)
 set (se_INVOICING invoicing/bas-2026.json)

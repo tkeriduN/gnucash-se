@@ -15,6 +15,7 @@ import FileInputIcon from '@lucide/svelte/icons/file-input';
 import FilePlusIcon from '@lucide/svelte/icons/file-plus';
 import FileStackIcon from '@lucide/svelte/icons/file-stack';
 import HandCoinsIcon from '@lucide/svelte/icons/hand-coins';
+import HammerIcon from '@lucide/svelte/icons/hammer';
 import HistoryIcon from '@lucide/svelte/icons/history';
 import InboxIcon from '@lucide/svelte/icons/inbox';
 import LandmarkIcon from '@lucide/svelte/icons/landmark';
@@ -129,6 +130,14 @@ export function destinations(company: string): Destination[] {
 			label: (t) => t.nav.reminders,
 			href: resolve('/c/[company]/reminders', { company }),
 			icon: BellRingIcon,
+			permission: 'invoices.read'
+		},
+		{
+			id: 'house-work',
+			group: 'sales',
+			label: (t) => t.nav.houseWork,
+			href: resolve('/c/[company]/house-work', { company }),
+			icon: HammerIcon,
 			permission: 'invoices.read'
 		},
 		{

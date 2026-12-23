@@ -180,7 +180,7 @@ server while it is written.
 	onDestroy(() => clearTimeout(timer));
 	let told = $state('');
 
-	async function calculate(payment: Schemas['NewPayment'], problems: string[]) {
+	async function calculate({ payment, problems }: ReturnType<typeof toNewPayment>) {
 		const mine = ++asked;
 		if (payment.parts.length === 0 || problems.length > 0) {
 			worked = null;
@@ -207,9 +207,9 @@ server while it is written.
 
 	$effect(() => {
 		if (!open) return;
-		const { payment, problems } = toNewPayment(form);
+		const wanted = toNewPayment(form);
 		clearTimeout(timer);
-		timer = setTimeout(() => void calculate(payment, problems), 250);
+		timer = setTimeout(() => void calculate(wanted), 250);
 	});
 
 	/* --- Saving ----------------------------------------------------------- */

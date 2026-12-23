@@ -56,6 +56,7 @@ take the one that is pointed at, Escape closes it.
 	let input = $state<HTMLInputElement>();
 	let list = $state<HTMLUListElement>();
 	let shownFor: string | undefined;
+	let shownAs = '';
 	let asked = 0;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	onDestroy(() => clearTimeout(timer));
@@ -63,12 +64,14 @@ take the one that is pointed at, Escape closes it.
 	const shownText = (choice: Choice) => `${choice.number} ${choice.name}`.trim();
 
 	/* A value that is set from outside is shown as soon as it is known what
-	 * it is called. */
+	 * it is called, and again if it is renamed. What is being typed is not
+	 * looked at: this can run between the letter and oninput() below. */
 	$effect(() => {
 		const now = value && chosen?.id === value ? shownText(chosen) : '';
-		if (value === shownFor && (now === '' || now === text)) return;
 		if (value && !now) return;
+		if (value === shownFor && now === shownAs) return;
 		shownFor = value;
+		shownAs = now;
 		text = now;
 	});
 
@@ -91,6 +94,7 @@ take the one that is pointed at, Escape closes it.
 		value = choice?.id ?? '';
 		shownFor = value;
 		text = choice ? shownText(choice) : '';
+		shownAs = text;
 		open = false;
 		clearTimeout(timer);
 		asked++;
@@ -125,6 +129,7 @@ take the one that is pointed at, Escape closes it.
 		if (value !== '') {
 			value = '';
 			shownFor = value;
+			shownAs = '';
 			onchosen?.(null);
 		}
 		clearTimeout(timer);

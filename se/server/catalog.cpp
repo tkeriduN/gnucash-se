@@ -330,6 +330,39 @@ read_invoicing (const std::string& path)
     return std::move (*rules);
 }
 
+/* ROT and RUT. A rate is of whole percents and at most half, and the days are
+ * in order. */
+std::expected<gcse::HouseWorkRules, std::string>
+read_house_work (const std::string& path)
+{
+    std::ifstream in {path};
+    if (!in)
+        return {};
+    std::stringstream content;
+    content << in.rdbuf ();
+    auto rules {gcse::from_request<gcse::HouseWorkRules> (content.str ())};
+    if (!in || !rules)
+        return std::unexpected (in ? rules.error ().field + ": " +
+                                         rules.error ().message
+                                   : std::string {"it cannot be read"});
+    std::string last;
+    for (const auto& one : rules->rates)
+    {
+        if (one.from <= last || one.rot <= 0 || one.rot > 50 || one.rut <= 0 ||
+            one.rut > 50 || one.limit.empty () || one.rot_limit.empty ())
+            return std::unexpected ("the rate from " + one.from + " is not in order, "
+                                    "or lacks something");
+        last = one.from;
+    }
+    std::set<std::string> codes;
+    for (const auto& one : rules->works)
+        if ((one.kind != "rot" && one.kind != "rut") || one.title.empty () ||
+            !codes.insert (one.code).second)
+            return std::unexpected ("the work " + one.code + " is there twice, or "
+                                    "lacks its kind or title");
+    return std::move (*rules);
+}
+
 /* Every JSON file in a directory, by name; it may not be there. */
 std::vector<std::filesystem::path>
 json_files (const std::string& directory)
@@ -373,8 +406,15 @@ Catalog::load (const std::string& directory)
     auto rates {read_rates (directory + "/reference-rates.json")};
     if (!rates)
         return std::unexpected (directory + "/reference-rates.json: " + rates.error ());
+    auto house_work {read_house_work (directory + "/house-work.json")};
+    if (!house_work)
+        return std::unexpected (directory + "/house-work.json: " +
+                                house_work.error ());
     for (auto& rules : catalog->m_invoicing)
+    {
         rules.reference_rates = *rates;
+        rules.house_work = *house_work;
+    }
     /* The charts of accounts to start from; there may be none. */
     auto read_charts {[&] () -> std::expected<void, std::string> {
         auto path {directory + "/charts.json"};

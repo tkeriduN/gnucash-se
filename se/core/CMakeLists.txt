@@ -6,12 +6,13 @@
 # Design: docs/design/07-command-layer.md.
 
 # The invoicing (docs/design/16-invoices.md) is in files of its own, which
-# reach the books through books.hpp; invoice-math, late-interest, number-format,
+# reach the books through books.hpp; house-work, invoice-math, late-interest, number-format,
 # payment-qr and payment-reference know nothing of the engine. document-files
 # keeps the files of the supporting documents, sie reads SIE files and
 # sie-import plans what they become here, and vat has the rules of the VAT
 # return; none of them knows anything of the engine.
 add_library (gcse-core STATIC gcse-core.cpp gcse-core.hpp books.hpp
+  claim-fields.hpp claim-types.hpp claims.cpp house-work.cpp house-work.hpp
   invoicing.cpp invoicing.hpp invoicing-impl.hpp invoice-fields.hpp
   invoice-types.hpp invoice-math.cpp invoice-math.hpp invoices.cpp
   json-fields.hpp late-interest.cpp late-interest.hpp number-format.cpp number-format.hpp

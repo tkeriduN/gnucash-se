@@ -33,7 +33,9 @@ struct PaymentPart
 struct NewPayment
 {
     /** "payment"; "linked", when the voucher is there already; "offset", a
-     *  credit note against an invoice; or "loss", when it will not be paid. */
+     *  credit note against an invoice; "loss", when it will not be paid;
+     *  "claim", what the tax agency paid of a request for house work; or
+     *  "repaid", what it got back. */
     std::string type = "payment";
     std::string date;    ///< Empty: today. Of a linked one that of its voucher.
     std::string account; ///< Where the money is. Empty: the one in the settings.
@@ -46,6 +48,10 @@ struct NewPayment
     std::string interest; ///< What was paid of interest besides the invoices,
     std::string fee;      ///< and for having been reminded.
     std::string voucher;  ///< Of a linked one: the id.
+    /** The id of the request that the tax agency has decided on. A part is
+     *  then what it paid of an invoice: what is not named was paid in full,
+     *  and what is refused is owed by the customer instead. */
+    std::string claim;
     std::string note;
     std::vector<PaymentPart> parts;
 };
@@ -68,6 +74,9 @@ struct SettledPart
     std::string amount;
     std::string value; ///< What that was in the books.
     std::string open;  ///< What is open of the invoice after this.
+    /** Of house work: what the tax agency owes less of it. The amount is then
+     *  what the customer owes less, and is less than nothing when more. */
+    std::string state;
 };
 
 /** What a payment would be. */
@@ -98,6 +107,7 @@ struct Payment
     std::string rounding;
     std::string exchange;
     std::string note;
+    std::string claim;
     std::vector<SettledPart> parts; ///< Without what is open.
     std::string voucher;
     std::string voucher_label;

@@ -134,6 +134,9 @@ struct PdfOf
 
 /* Why there is no PDF: for the log, and for the one who asked. */
 Response pdf_problem (const gcse::pdf::Failure& failure, const std::string& report);
+/* A file for an e-service of the tax agency. It is always to be saved: what is
+ * in it is shown by the program. */
+Response xml_file (const std::string& name, const std::string& content);
 /* An answer that is a PDF, but for its body. */
 Response pdf_head (const std::string& name, bool download);
 

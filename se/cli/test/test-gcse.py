@@ -229,7 +229,39 @@ class TheRegisters(Cli):
         self.ok("invoicing", "set", "late_interest=agreed", "late_interest_rate=12", "reminder_days=5",
                 "reference_rates.2027-01-01=3")
         self.assertIn("2027-01-01", self.ok("invoicing", "show"))
+        self.house_work()
         self.assertEqual(self.gcse("invoice", "show", "F009")[0], 1)
+
+    def house_work(self):
+        """RUT, from the invoice to what the tax agency paid."""
+        self.ok("account", "add", "--number", "1513", "--name", "Delad faktura", "--type", "receivable")
+        self.ok("customer", "add", "Anna Berg", "number=77", "person=yes", "organisation_number=811218-9876",
+                "address.city=Lund")
+        draft = self.json("Invoice", "invoice", "add", "77", "date=2026-05-04", "house_work.kind=rut",
+                          "buyer", "name=Anna Berg", "personal_number=811218-9876",
+                          "buyer", "name=Bo", "personal_number=640823-3234", "amount=100",
+                          "line", "text=Städning", "quantity=4", "unit=tim", "price=400", "vat=25",
+                          "cost=labour", "work=STADNING")
+        self.assertEqual(draft["worked_out"]["hindrances"], [], draft)
+        issued = self.json("Invoice", "invoice", "issue", draft["id"], "--yes")
+        shown = self.ok("invoice", "show", issued["number"])
+        self.assertIn("1000.00 SEK", shown)
+        self.ok("payment", "add", issued["number"], "date=2026-05-20")
+        self.assertIn("1000.00", self.ok("house-work", "list"))
+        self.assertEqual(self.gcse("house-work", "claim", "rut", "2026", issued["number"] + ":me")[0], 2)
+        claim = self.json("HouseWorkClaim", "house-work", "claim", "rut", "2026",
+                          issued["number"] + ":subcontractor,staffing", "--name", "Maj")
+        self.assertTrue(claim["cases"][0]["subcontractor"] and claim["cases"][1]["staffing"], claim)
+        self.assertIn("Maj", self.ok("house-work", "claims"))
+        self.ok("house-work", "rm", claim["id"])
+        claim = self.json("HouseWorkClaim", "house-work", "claim", "rut", "2026")
+        self.assertIn("640823-3234", self.ok("house-work", "show", claim["id"]))
+        self.assertIn("<p:TypAvBegaran>RUT</p:TypAvBegaran>",
+                      self.ok("house-work", "file", claim["id"], "--output", "-"))
+        self.ok("payment", "add", "type=claim", "claim=" + claim["id"], issued["number"] + ":900", "date=2026-06-01")
+        self.assertIn("900.00", self.ok("house-work", "show", claim["id"]))
+        self.assertIn("100.00", self.ok("invoice", "show", issued["number"]))
+
 
 
 class TheDocuments(Cli):

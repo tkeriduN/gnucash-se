@@ -26,6 +26,18 @@ export type LineForm = {
 	credits?: number;
 	/** Of a credit note: an amount of the line, instead of a quantity. */
 	amount: string;
+	/** With ROT or RUT: what it is for, the kind of work, and how long. */
+	cost: '' | 'labour' | 'material';
+	work: string;
+	hours: string;
+};
+
+/** Someone who gets a tax reduction for the work. */
+export type BuyerForm = {
+	key: number;
+	name: string;
+	personal_number: string;
+	amount: string;
 };
 
 export type InvoiceForm = {
@@ -47,6 +59,13 @@ export type InvoiceForm = {
 	order: string;
 	text: string;
 	exempt_note: string;
+	/** ROT or RUT. A credit note has that of the invoice it credits. */
+	house_work: '' | 'rot' | 'rut';
+	property: string;
+	association: string;
+	apartment: string;
+	/** Nobody: the customer gets all of it. */
+	buyers: BuyerForm[];
 	lines: LineForm[];
 };
 
@@ -66,8 +85,15 @@ export function emptyLine(): LineForm {
 		discount: '',
 		vat: '',
 		account: '',
-		amount: ''
+		amount: '',
+		cost: '',
+		work: '',
+		hours: ''
 	};
+}
+
+export function emptyBuyer(name = '', personal_number = ''): BuyerForm {
+	return { key: ++lastKey, name, personal_number, amount: '' };
 }
 
 export function emptyInvoice(customer = ''): InvoiceForm {
@@ -90,6 +116,11 @@ export function emptyInvoice(customer = ''): InvoiceForm {
 		order: '',
 		text: '',
 		exempt_note: '',
+		house_work: '',
+		property: '',
+		association: '',
+		apartment: '',
+		buyers: [],
 		lines: [emptyLine()]
 	};
 }
@@ -128,6 +159,16 @@ export function formOf(invoice: Schemas['Invoice'], language: 'sv' | 'en'): Invo
 		order: invoice.order ?? '',
 		text: invoice.text ?? '',
 		exempt_note: invoice.exempt_note ?? '',
+		house_work: invoice.house_work?.kind ?? '',
+		property: invoice.house_work?.property ?? '',
+		association: invoice.house_work?.association ?? '',
+		apartment: invoice.house_work?.apartment ?? '',
+		buyers: (invoice.house_work?.buyers ?? []).map((buyer) => ({
+			key: ++lastKey,
+			name: buyer.name ?? '',
+			personal_number: buyer.personal_number ?? '',
+			amount: typedNumber(buyer.amount, language)
+		})),
 		lines: invoice.lines.map((line) => ({
 			key: ++lastKey,
 			article: line.article ?? '',
@@ -139,7 +180,10 @@ export function formOf(invoice: Schemas['Invoice'], language: 'sv' | 'en'): Invo
 			vat: line.vat ?? '',
 			account: line.account ?? '',
 			credits: line.credits,
-			amount: typedPrice(line.amount, language)
+			amount: typedPrice(line.amount, language),
+			cost: line.cost === 'labour' || line.cost === 'material' ? line.cost : '',
+			work: line.work ?? '',
+			hours: typedNumber(line.hours, language)
 		}))
 	};
 	if (form.lines.length === 0 && !form.credits) form.lines.push(emptyLine());
@@ -172,6 +216,8 @@ export function toNewInvoice(form: InvoiceForm): {
 		else problems.push({ field: 'payment_days', code: 'days' });
 	}
 	const lines = form.lines.filter((line) => !isBlank(line));
+	const houseWork = form.credit ? '' : form.house_work;
+	const rot = houseWork === 'rot';
 	const invoice: Schemas['NewInvoice'] = {
 		customer: word(form.customer),
 		credit: form.credit || undefined,
@@ -191,6 +237,22 @@ export function toNewInvoice(form: InvoiceForm): {
 		order: word(form.order),
 		text: word(form.text),
 		exempt_note: word(form.exempt_note),
+		house_work: houseWork
+			? {
+					kind: houseWork,
+					property: rot ? word(form.property) : undefined,
+					association: rot ? word(form.association) : undefined,
+					apartment: rot ? word(form.apartment) : undefined,
+					buyers:
+						form.buyers.length > 0
+							? form.buyers.map((buyer, index) => ({
+									name: word(buyer.name),
+									personal_number: word(buyer.personal_number),
+									amount: number(buyer.amount, `house_work.buyers[${index}].amount`)
+								}))
+							: undefined
+				}
+			: undefined,
 		lines: lines.map((line) => {
 			const at = `lines[${line.key}]`;
 			// Of a credit note the rest is that of the line it credits.
@@ -209,7 +271,14 @@ export function toNewInvoice(form: InvoiceForm): {
 				price: number(line.price, `${at}.price`),
 				discount: number(line.discount, `${at}.discount`),
 				vat: word(line.vat),
-				account: word(line.account)
+				account: word(line.account),
+				...(houseWork && line.cost
+					? {
+							cost: line.cost,
+							work: word(line.work),
+							hours: line.cost === 'labour' ? number(line.hours, `${at}.hours`) : undefined
+						}
+					: {})
 			};
 		})
 	};
@@ -217,8 +286,10 @@ export function toNewInvoice(form: InvoiceForm): {
 }
 
 /** The field of the form that the server means: its lines are counted as
- *  they were sent, those of the form by their keys. */
-export function formField(field: string, keys: readonly number[]): string {
+ *  they were sent, those of the form by their keys. What is wrong with the
+ *  buyer when none is named (@a buyers) is wrong with the customer. */
+export function formField(field: string, keys: readonly number[], buyers = 0): string {
+	if (buyers === 0 && field.startsWith('house_work.buyers[')) return 'customer';
 	const match = /^lines\[(\d+)\](.*)$/.exec(field);
 	if (!match) return field;
 	const key = keys[Number(match[1])];
@@ -250,6 +321,11 @@ export function withArticle(
 	};
 }
 
+/** Whether the quantity is hours already, as the server reads the unit. */
+export function isHours(unit: string): boolean {
+	return /^(h|tim|timme|timmar|hours?|hrs)\.?$/i.test(unit.trim());
+}
+
 /** The VAT that a new line starts with: that of the line before, or the
  *  first that goes with the customer. */
 export function usualVat(
@@ -267,7 +343,7 @@ export type Standing =
 	'draft' | 'open' | 'partly' | 'overdue' | 'settled' | 'overpaid' | 'credit-open';
 
 export function standing(
-	row: Pick<Schemas['InvoiceRow'], 'state' | 'credit' | 'open' | 'total' | 'due'>,
+	row: Pick<Schemas['InvoiceRow'], 'state' | 'credit' | 'open' | 'total' | 'to_pay' | 'due'>,
 	today: string
 ): Standing {
 	if (row.state === 'draft') return 'draft';
@@ -276,5 +352,6 @@ export function standing(
 	if (row.credit) return 'credit-open';
 	if (open < 0n) return 'overpaid';
 	if (row.due && row.due < today) return 'overdue';
-	return row.total !== undefined && open < fromApi(row.total) ? 'partly' : 'open';
+	const whole = row.to_pay ?? row.total;
+	return whole !== undefined && open < fromApi(whole) ? 'partly' : 'open';
 }

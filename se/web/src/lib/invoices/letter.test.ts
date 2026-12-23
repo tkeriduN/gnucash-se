@@ -42,6 +42,13 @@ describe('a message with an invoice', () => {
 		);
 	});
 
+	it('asks for what is left when a part is taken off for ROT or RUT', () => {
+		const some = invoice({});
+		const amounts = { total: '1250.00', house_work: { to_pay: '950.00' } };
+		Object.assign(some.worked_out, { amounts });
+		expect(plain(invoiceLetter(some, 'Norrsken AB', '').text)).toContain('på 950,00 SEK');
+	});
+
 	it('is in the language of the invoice', () => {
 		const letter = invoiceLetter(invoice({ reference: undefined }, 'en'), 'Norrsken AB', '');
 		expect(letter.subject).toBe('Invoice F-007 from Norrsken AB');

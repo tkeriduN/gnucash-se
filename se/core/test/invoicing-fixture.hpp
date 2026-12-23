@@ -45,6 +45,10 @@ protected:
         std::stringstream rates;
         rates << file.rdbuf ();
         rules->reference_rates = from_kept<ReferenceRates> (rates.str ())->rates;
+        std::ifstream works {data_directory () + "/se/house-work.json"};
+        std::stringstream house_work;
+        house_work << works.rdbuf ();
+        rules->house_work = *from_request<HouseWorkRules> (house_work.str ());
         m_company->invoicing ().set_rules (*rules);
     }
 

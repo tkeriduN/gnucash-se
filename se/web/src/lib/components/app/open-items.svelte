@@ -60,10 +60,10 @@ and what the accounts in the books say.
 				</tr>
 			</thead>
 			<tbody>
-				{#each report.parties as one (one.id)}
+				{#each report.parties as one (one.id ?? '')}
 					<tr class="border-b">
 						<th scope="row" class="px-2 py-1 text-left font-normal">
-							<span class="font-mono">{one.number}</span>
+							{#if one.number}<span class="font-mono">{one.number}</span>{/if}
 							{one.name}
 						</th>
 						{#each one.ages as amount, index (index)}
@@ -104,11 +104,11 @@ and what the accounts in the books say.
 					<th scope="col" class="amount w-36 px-2 py-2 font-medium">{t.invoices.list.open}</th>
 				</tr>
 			</thead>
-			{#each report.parties as one (one.id)}
+			{#each report.parties as one (one.id ?? '')}
 				<tbody>
 					<tr class="border-b bg-muted/30">
 						<th scope="rowgroup" colspan="6" class="px-2 py-1 text-left font-medium">
-							<span class="font-mono">{one.number}</span>
+							{#if one.number}<span class="font-mono">{one.number}</span>{/if}
 							{one.name}
 						</th>
 					</tr>
