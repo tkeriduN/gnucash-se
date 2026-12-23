@@ -334,6 +334,45 @@ TEST_P (BillTest, entered_again_and_taken_away)
     expect_sound ();
 }
 
+/* Whoever sends money to a new number is told that it is new. */
+TEST_P (BillTest, a_supplier_that_is_paid_in_another_way)
+{
+    auto bill {entered (content ())};
+    EXPECT_FALSE (bill.pay_to_changed);
+    PartyContent changed {m_supplier};
+    changed.pay_to.bankgiro = "5555-5551";
+    changed.pay_to.iban = "SE4550000000058398257466";
+    auto supplier {invoicing ().update_party (PartyKind::Supplier, m_supplier.id,
+                                              changed, m_supplier.etag)};
+    ASSERT_TRUE (supplier.has_value ()) << where (supplier);
+    for (int again {0}; again < 2; ++again)
+    {
+        EXPECT_TRUE (invoicing ().bill (bill.id)->pay_to_changed);
+        auto page {invoicing ().bills ({.open = true})};
+        ASSERT_TRUE (page.has_value () && page->items.size () == 1);
+        EXPECT_TRUE (page->items[0].pay_to_changed);
+        EXPECT_EQ (page->items[0].pay_to.bankgiro, "5555-5551");
+        open_again ();
+    }
+    /* The history says from what to what, and of an IBAN only the end. */
+    auto history {m_company->history (10, "", true)};
+    ASSERT_TRUE (history.has_value ());
+    std::string text;
+    for (const auto& event : history->items)
+        if (event.text.find ("5555-5551") != std::string::npos)
+            text = event.text;
+    EXPECT_NE (text.find ("bankgiro 991-2346"), std::string::npos) << text;
+    EXPECT_NE (text.find ("bankgiro 5555-5551, IBAN …7466"), std::string::npos) << text;
+    EXPECT_EQ (text.find ("SE45"), std::string::npos) << text;
+    /* What is entered from now on goes there from the start. */
+    EXPECT_FALSE (entered (content ("A-18")).pay_to_changed);
+    changed.name = "Leverantören i Lund AB";
+    supplier = invoicing ().update_party (PartyKind::Supplier, m_supplier.id, changed,
+                                          supplier->etag);
+    ASSERT_TRUE (supplier.has_value ()) << where (supplier);
+    expect_sound ();
+}
+
 TEST_P (BillTest, taken_back_when_it_is_posted)
 {
     auto bill {entered (content ())};

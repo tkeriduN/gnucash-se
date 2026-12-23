@@ -32957,3 +32957,13 @@ msgstr "Kundfakturor som var obetalda %s bokfördes: %s, %s."
 #, c-format
 msgid "What was entered of invoices not paid on %s was taken away."
 msgstr "Bokföringen av fakturor som var obetalda %s togs bort."
+
+#. Translators: how a supplier was paid before, and how it is paid
+#. now: a bankgiro number, for example.
+#, c-format
+msgid "It was paid to %s, and is now paid to %s."
+msgstr "Den betalades till %s och betalas nu till %s."
+
+#. Translators: no way to pay a supplier is known.
+msgid "nothing known"
+msgstr "ingen känd uppgift"

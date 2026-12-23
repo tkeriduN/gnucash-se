@@ -285,7 +285,8 @@ that the form shows exactly what would be posted.
 			})
 		);
 		const number = issued.number ?? '';
-		toast.success(issued.worked_out.cash ? v.issuedCash(number) : v.issued(number));
+		const said = issued.worked_out.cash ? v.issuedCash : v.issued;
+		toast.success(said(number, issued.credit));
 		leaving = true;
 		onissued(issued);
 	}

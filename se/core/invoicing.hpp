@@ -84,8 +84,9 @@ public:
                                     const InvoiceContent& content,
                                     const std::string& etag);
     /** A draft; or one from another program that nothing has been done
-     *  with here. */
-    Result<void> delete_invoice (const std::string& id, const std::string& etag);
+     *  with here, unless @a only_a_draft ("auth.forbidden"): that is a debt. */
+    Result<void> delete_invoice (const std::string& id, const std::string& etag,
+                                 bool only_a_draft = false);
     /** Give it its number, post it and close it for good. The etag is of
      *  what was looked at, with the amounts and the names. */
     Result<Invoice> issue_invoice (const std::string& id, const std::string& etag);

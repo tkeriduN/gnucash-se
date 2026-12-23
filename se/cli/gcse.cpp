@@ -3892,6 +3892,8 @@ private:
                 {"Reference", text (bill, "reference")},
                 {"Voucher", voucher_of (bill)},
                 {"Taken back", text (bill, "voided") == "yes" ? "yes" : ""},
+                {"Paid in a new way", text (bill, "pay_to_changed") == "yes"
+                                          ? "yes, since it was entered" : ""},
                 {"Open", text (bill, "open") + " " + currency}});
         std::cout << "\n";
         show_bill_sums (bill, bill.as_object ().at ("worked_out"));
@@ -3976,7 +3978,7 @@ private:
         auto current {call ("GET", path)};
         json::object wanted {current.json.as_object ()};
         for (auto name : {"id", "serial", "existing", "voided", "name", "pay_to",
-                          "worked_out", "documents", "voucher", "voucher_label",
+                          "pay_to_changed", "worked_out", "documents", "voucher", "voucher_label",
                           "made_at", "made_by", "credit_notes", "open", "open_value", "settled",
                           "etag"})
             wanted.erase (name);

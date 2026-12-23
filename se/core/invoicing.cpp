@@ -69,6 +69,8 @@ parse_scaled (const std::string& text, int decimals)
     bool negative {false};
     if (!text.empty () && (text[0] == '-' || text[0] == '+'))
         negative = text[pos++] == '-';
+    /* What is read can be written and read again, and multiplied by a rate. */
+    constexpr int64_t most {10'000'000'000'000'000};
     int64_t value {0};
     int digits {0}, after {-1};
     for (; pos < text.size (); ++pos)
@@ -79,7 +81,7 @@ parse_scaled (const std::string& text, int decimals)
             after = 0;
             continue;
         }
-        if (c < '0' || c > '9' || ++digits > 14)
+        if (c < '0' || c > '9' || ++digits > 24)
             return std::nullopt;
         if (after >= 0 && ++after > decimals)
         {
@@ -89,11 +91,14 @@ parse_scaled (const std::string& text, int decimals)
             continue;
         }
         value = value * 10 + (c - '0');
+        if (value >= most)
+            return std::nullopt;
     }
     if (digits == 0)
         return std::nullopt;
     for (int i {std::clamp (after, 0, decimals)}; i < decimals; ++i)
-        value *= 10;
+        if (value *= 10; value >= most)
+            return std::nullopt;
     return negative ? -value : value;
 }
 
@@ -1011,6 +1016,24 @@ Invoicing::create_party (PartyKind kind, const PartyContent& content)
     return party (kind, made.id);
 }
 
+/* For the history: of an IBAN, which may be of a person, only the end. */
+static std::string
+spelled_out (const PaymentMeans& means)
+{
+    std::string text;
+    auto add {[&text] (const char* what, const std::string& number)
+              {
+                  if (!number.empty ())
+                      text += (text.empty () ? "" : ", ") + (what + number);
+              }};
+    add ("bankgiro ", means.bankgiro);
+    add ("plusgiro ", means.plusgiro);
+    if (means.iban.size () > 4)
+        add ("IBAN …", means.iban.substr (means.iban.size () - 4));
+    /* Translators: no way to pay a supplier is known. */
+    return text.empty () ? _("nothing known") : text;
+}
+
 Result<Party>
 Invoicing::update_party (PartyKind kind, const std::string& id,
                          const PartyContent& content, const std::string& etag)
@@ -1028,10 +1051,17 @@ Invoicing::update_party (PartyKind kind, const std::string& id,
         auto customer {_("Customer %s was changed: %s.")};
         /* Translators: a supplier's number and name. */
         auto supplier {_("Supplier %s was changed: %s.")};
-        if (!gnc_se_record_change (
-                m->books.engine_book (), id, "", to_kept (*wanted),
-                said (kind == PartyKind::Customer ? customer : supplier,
-                      wanted->number, wanted->name)))
+        auto text {said (kind == PartyKind::Customer ? customer : supplier,
+                         wanted->number, wanted->name)};
+        /* Where money goes is worth a word of its own. */
+        if (kind == PartyKind::Supplier && wanted->pay_to != before->pay_to)
+            /* Translators: how a supplier was paid before, and how it is paid
+             * now: a bankgiro number, for example. */
+            text += " " + said (_("It was paid to %s, and is now paid to %s."),
+                                spelled_out (before->pay_to),
+                                spelled_out (wanted->pay_to));
+        if (!gnc_se_record_change (m->books.engine_book (), id, "",
+                                   to_kept (*wanted), text))
             return refused ("invoicing.failed", "It was not changed.");
         return {};
     })};

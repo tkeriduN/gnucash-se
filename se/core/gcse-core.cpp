@@ -4412,7 +4412,21 @@ struct Company::Impl final : Books
             gnc_se_set_actor ("");
             return refuse ("storage.failed", "The storage does not answer.");
         }
-        auto result {work ()};
+        auto result {[&] {
+            try
+            {
+                return work ();
+            }
+            catch (...)
+            {
+                /* Something that should not happen: as below, and whoever asked
+                 * for it answers for it. */
+                gnc_se_set_actor ("");
+                broken = true;
+                gnc_se_command_rollback (book);
+                throw;
+            }
+        } ()};
         gnc_se_set_actor ("");
         if (broken)
         {

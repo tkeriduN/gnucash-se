@@ -12,6 +12,7 @@
 #include <payment-fields.hpp>
 #include <supplier-invoice-fields.hpp>
 
+#include <algorithm>
 #include <random>
 
 class CashTest : public InvoiceTest
@@ -327,7 +328,10 @@ TEST_P (CashTest, a_year_that_was_locked_without_it)
     ASSERT_TRUE (enter ("2025-02-01", "Hyra", "1.00", "5010", "1930"));
     ASSERT_TRUE (lock ("2025-12-31"));
     EXPECT_EQ (invoicing ().cash_closing ("2025-12-31")->customers.invoices.size (), 1u);
-    EXPECT_EQ (invoicing ().cash_closing ("")->due.size (), 0u);
+    /* That year is not waited for any more. (The one after it is, on the day
+     * that it has ended: the test is run in later years too.) */
+    auto due {invoicing ().cash_closing ("")->due};
+    EXPECT_EQ (std::ranges::count (due, "2025-12-31"), 0);
     /* It is too late: it is entered as it is paid. An invoice of that time can
      * still be made, since nothing is entered then. */
     EXPECT_EQ (paid_as (invoice.id), "1930 1250.00, 2611 -250.00, 3001 -1000.00");

@@ -81,7 +81,8 @@ template <> struct Fields<BillRow>
         told ("date", &T::date), told ("due", &T::due),
         told ("currency", &T::currency), told ("total", &T::total),
         told ("credits", &T::credits), told ("reference", &T::reference),
-        told ("pay_to", &T::pay_to), told ("open", &T::open));
+        told ("pay_to", &T::pay_to),
+        told ("pay_to_changed", &T::pay_to_changed), told ("open", &T::open));
 };
 
 template <> struct Fields<Bill>
@@ -93,6 +94,7 @@ template <> struct Fields<Bill>
                          told ("existing", &T::existing),
                          told ("voided", &T::voided), told ("name", &T::name),
                          told ("pay_to", &T::pay_to),
+                         told ("pay_to_changed", &T::pay_to_changed),
                          told ("worked_out", &T::worked_out),
                          told ("documents", &T::documents),
                          told ("voucher", &T::voucher),

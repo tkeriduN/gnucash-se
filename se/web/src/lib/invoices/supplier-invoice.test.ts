@@ -28,6 +28,7 @@ const bill = (more: Partial<Schemas['SupplierInvoice']> = {}): Schemas['Supplier
 	total: '1250.00',
 	lines: [{ account: 'a1', text: 'Hyra', amount: '1000.00', vat: '25' }],
 	pay_to: {},
+	pay_to_changed: false,
 	worked_out: { cash: false, amounts: { lines: [] }, posting: [], hindrances: [], remarks: [] },
 	documents: [],
 	made_at: '2026-03-02T08:00:00Z',

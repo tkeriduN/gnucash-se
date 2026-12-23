@@ -7,7 +7,8 @@ import { drawInvoice } from './documents';
 
 type Row = { id: string; serial: number; number: string; open: string; voided: boolean };
 
-const year = new Date().getFullYear();
+/* Last year, so that what is entered is behind us whatever day the tests are run. */
+const year = new Date().getFullYear() - 1;
 const day = (month: number, date: number) =>
 	`${year}-${String(month).padStart(2, '0')}-${String(date).padStart(2, '0')}`;
 
@@ -189,6 +190,45 @@ test('what is to be paid is entered as paid in one go', async ({ signedIn: page,
 	await expect(page.getByTestId('open-total')).toHaveText('1 000,00');
 	await expect(page.getByTestId('open-difference')).toHaveText('0,00');
 	await looksRight(page, 'payables');
+});
+
+test('a supplier that is to be paid in a new way is pointed out', async ({
+	signedIn: page,
+	host
+}) => {
+	// The giro number of the supplier is changed after its invoice was entered:
+	// what the invoice said and what would be paid to are no longer the same.
+	const suppliers = `${host.url}/api/v1/companies/${host.company}/suppliers`;
+	const headers = { Authorization: `Bearer ${host.token}` };
+	const listed = (await (await fetch(suppliers, { headers })).json()) as {
+		items: { id: string }[];
+	};
+	const [{ id }] = listed.items;
+	const found = await fetch(`${suppliers}/${id}`, { headers });
+	const supplier = (await found.json()) as Record<string, unknown>;
+	for (const told of ['id', 'etag', 'in_use', 'remarks']) delete supplier[told];
+	const changed = await fetch(`${suppliers}/${id}`, {
+		method: 'PUT',
+		headers: {
+			...headers,
+			'Content-Type': 'application/json',
+			'If-Match': found.headers.get('ETag')!
+		},
+		body: JSON.stringify({ ...supplier, pay_to: { bankgiro: '5555-5551' } })
+	});
+	expect(changed.status, await changed.text()).toBe(200);
+
+	await page.getByRole('link', { name: 'Att betala', exact: true }).click();
+	const row = page.getByRole('row').filter({ hasText: 'A-18' });
+	await expect(row).toContainText('Bankgiro 5555-5551');
+	await expect(row).toContainText('Ändrat sedan fakturan registrerades. Jämför med fakturan.');
+	await looksRight(page, 'to-pay-changed');
+
+	await page.getByRole('link', { name: 'Leverantörsfakturor', exact: true }).click();
+	await page.getByRole('link', { name: 'A-18 Hyresvärden AB' }).click();
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Faktura A-18');
+	await expect(page.getByText('Ändrat sedan fakturan registrerades.')).toBeVisible();
+	await expectAccessible(page);
 });
 
 test('a credit note is set off, and an invoice is taken away', async ({ signedIn: page, host }) => {

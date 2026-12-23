@@ -23,14 +23,13 @@ divided (Wide value, Wide by)
     return (value < 0 ? value - half : value + half) / by;
 }
 
-constexpr int64_t ten_thousand_million {1'000'000'000'000};
-
 } // namespace
 
 int64_t
 part_of (int64_t value, int64_t times, int64_t by)
 {
-    return static_cast<int64_t> (divided (static_cast<Wide> (value) * times, by));
+    return by == 0 ? 0 : static_cast<int64_t> (
+                             divided (static_cast<Wide> (value) * times, by));
 }
 
 std::optional<int64_t>

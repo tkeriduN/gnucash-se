@@ -22,7 +22,10 @@
 namespace gcse::reckon
 {
 
-/** @a value times @a times divided by @a by, which is more than 0. */
+/** The most that an invoice, or anything paid, can come to: in hundredths. */
+inline constexpr int64_t ten_thousand_million {1'000'000'000'000};
+
+/** @a value times @a times divided by @a by; 0 when that is 0. */
 int64_t part_of (int64_t value, int64_t times, int64_t by);
 
 /** The amount of a line in hundredths. The quantity and the price have four

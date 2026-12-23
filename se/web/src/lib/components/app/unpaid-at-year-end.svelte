@@ -173,7 +173,9 @@ entered. Nothing at all for a company that has never had that method.
 					<thead class="bg-muted/50 text-left text-xs text-muted-foreground">
 						<tr class="border-y">
 							<th scope="col" class="px-3 py-2 font-medium">{t.invoices.number}</th>
-							<th scope="col" class="px-3 py-2 font-medium">{t.common.name}</th>
+							<th scope="col" class="px-3 py-2 font-medium">
+								{of === 'customers' ? t.invoices.customer : t.supplierInvoices.supplier}
+							</th>
 							<th scope="col" class="w-28 px-3 py-2 font-medium">{t.invoices.date}</th>
 							<th scope="col" class="amount w-36 px-3 py-2 font-medium">{c.open}</th>
 							<th scope="col" class="amount w-36 px-3 py-2 font-medium">{c.value}</th>
