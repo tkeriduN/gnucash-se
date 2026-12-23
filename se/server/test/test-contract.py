@@ -837,6 +837,7 @@ def payments(client, customer, line, first, bank):
     assert undone.json == {}, undone.json
     get(path, expect=404)
     assert [one["number"] for one in get("/invoices?overdue=true").json["items"]] in ([], ["F-003", "F-001"])
+    reminders(client, second)
 
     report = get("/reports/receivables?date=2026-07-31").json
     assert (report["total"], report["parties"][0]["ages"][2]) == ("2000.00", "1250.00"), report
@@ -845,6 +846,38 @@ def payments(client, customer, line, first, bank):
     assert get("/reports/eu-sales?from=2026-01-01&to=2026-12-31").json["buyers"] == []
     get("/reports/eu-sales?from=2026-01-01", expect=422)
     supplier_invoices(client, bank)
+
+
+def reminders(client, invoice):
+    """An invoice that is sent, and asked for again when it is not paid."""
+    get, post, call = client.get, client.post, client.call
+    path = f"/invoices/{invoice}"
+    mailed = {"way": "mail", "date": "2026-05-06", "to": ["kund@example.com"], "message_id": "<1@example.com>"}
+    first = post(f"{path}/deliveries", mailed, headers={"Idempotency-Key": "delivery-0001"}).json
+    assert post(f"{path}/deliveries", mailed).json == first
+    post(f"{path}/deliveries", {"way": "pigeon"}, expect=400)
+    told = post(f"{path}/reminder-calculation", {"date": "2026-07-05", "fee": "50"}, expect=200).json
+    assert (told["ordinal"], told["interest"], told["total"]) == (1, "10.27", "1310.27"), told
+    assert told["remarks"] == ["reminder.fee-not-agreed"], told
+    post(f"{path}/reminder-calculation", {"date": "2026-05-07"}, expect=422)
+    made = post(f"{path}/reminders", {"date": "2026-07-05", "fee": "50", "text": "Hej!"},
+                headers={"Idempotency-Key": "reminder-0001"})
+    at = f"/reminders/{made.json['id']}"
+    get(at, expect=304, headers={"If-None-Match": made.headers["etag"]})
+    now = get(path).json
+    assert (now["claimed"], len(now["reminders"])) == ({"interest": "10.27", "fee": "50.00"}, 1), now
+    assert get("/invoices?text=F-003").json["items"][0]["reminded"] == "2026-07-05"
+    can = get("/api/v1/server", login=False).json["pdf"]
+    get(f"{at}/pdf?download=true", expect=200 if can else 501)
+    if not can:
+        client.contract.carried_out.add("getReminderPdf")
+    second = post(f"{path}/reminders", {"date": "2026-08-05", "interest": False})
+    call("DELETE", at, headers={"If-Match": made.headers["etag"]}, expect=409)
+    call("DELETE", f"/reminders/{second.json['id']}", headers={"If-Match": '"old"'}, expect=412)
+    call("DELETE", f"/reminders/{second.json['id']}", headers={"If-Match": second.headers["etag"]}, expect=204)
+    post(f"{path}/deliveries", {"way": "post", "reminder": made.json["id"]})
+    assert get(at).json["sent"] is True
+    get("/reminders/x", expect=404)
 
 
 def supplier_invoices(client, bank):

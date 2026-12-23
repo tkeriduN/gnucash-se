@@ -6,7 +6,7 @@
 # Design: docs/design/07-command-layer.md.
 
 # The invoicing (docs/design/16-invoices.md) is in files of its own, which
-# reach the books through books.hpp; invoice-math, number-format,
+# reach the books through books.hpp; invoice-math, late-interest, number-format,
 # payment-qr and payment-reference know nothing of the engine. document-files
 # keeps the files of the supporting documents, sie reads SIE files and
 # sie-import plans what they become here, and vat has the rules of the VAT
@@ -14,9 +14,10 @@
 add_library (gcse-core STATIC gcse-core.cpp gcse-core.hpp books.hpp
   invoicing.cpp invoicing.hpp invoicing-impl.hpp invoice-fields.hpp
   invoice-types.hpp invoice-math.cpp invoice-math.hpp invoices.cpp
-  json-fields.hpp number-format.cpp number-format.hpp
+  json-fields.hpp late-interest.cpp late-interest.hpp number-format.cpp number-format.hpp
   payment-reference.cpp payment-reference.hpp payment-qr.cpp payment-qr.hpp
   payment-fields.hpp payment-types.hpp payments.cpp
+  reminder-fields.hpp reminder-types.hpp reminders.cpp
   supplier-invoice-fields.hpp supplier-invoice-types.hpp supplier-invoices.cpp
   ${CMAKE_SOURCE_DIR}/se/third-party/qrcodegen/qrcodegen.cpp
   document-files.cpp document-files.hpp sie.cpp sie.hpp

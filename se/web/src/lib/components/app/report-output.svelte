@@ -14,6 +14,7 @@ who may send mail from the company. Design 15, section 11.
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import type { Letter } from '#lib/invoices/letter.js';
 	import { PdfOpener } from '#lib/reports/opener.svelte.js';
 	import { pdfUrl } from '#lib/reports/pdf.js';
 	import SendDialog from './send-dialog.svelte';
@@ -42,7 +43,7 @@ who may send mail from the company. Design 15, section 11.
 	onDestroy(() => pdf.dispose());
 
 	// What of the dialog is used: typed here, as the linter does not see into .svelte files.
-	let sender = $state<{ openWith: () => void }>();
+	let sender = $state<{ openWith: (letter: Letter) => void }>();
 </script>
 
 <div class="ml-auto flex flex-wrap items-center gap-2">
@@ -61,7 +62,14 @@ who may send mail from the company. Design 15, section 11.
 			type="button"
 			variant="outline"
 			disabled={unavailable}
-			onclick={() => sender?.openWith()}
+			onclick={() =>
+				sender?.openWith({
+					address,
+					title: `${title}, ${period}`,
+					to: '',
+					subject: m.defaultSubject(title, period, company.info?.name ?? ''),
+					text: m.defaultText(title, period)
+				})}
 		>
 			<SendIcon aria-hidden="true" />
 			{m.send}
@@ -89,5 +97,5 @@ who may send mail from the company. Design 15, section 11.
 {/if}
 
 {#if company.can('mail.send')}
-	<SendDialog bind:this={sender} {companyId} {address} {title} {period} />
+	<SendDialog bind:this={sender} {companyId} />
 {/if}

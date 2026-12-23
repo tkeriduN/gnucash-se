@@ -405,6 +405,9 @@ Invoicing::Impl::seller_now (const InvoiceSettings& chosen) const
     seller.website = chosen.website;
     seller.pay_to = chosen.pay_to;
     seller.text = chosen.text;
+    seller.late_interest = chosen.late_interest;
+    seller.late_interest_rate = chosen.late_interest_rate;
+    seller.reminder_fee = chosen.reminder_fee;
     if (auto logo {current_logo ()})
     {
         seller.logo = logo->sha256;
@@ -412,6 +415,29 @@ Invoicing::Impl::seller_now (const InvoiceSettings& chosen) const
         seller.logo_kind = logo->kind;
     }
     return seller;
+}
+
+std::string
+Invoicing::Impl::seller_record (const InvoiceSeller& seller) const
+{
+    std::string found;
+    for (auto record : records ().of_kind (kinds::seller))
+        if (from_kept<InvoiceSeller> (record->body) == seller)
+            found = record->id;
+    return found;
+}
+
+std::string
+Invoicing::Impl::keep_seller (const InvoiceSeller& seller)
+{
+    if (auto there {seller_record (seller)}; !there.empty ())
+        return there;
+    GncSeRecord made;
+    made.kind = kinds::seller;
+    made.body = to_kept (seller);
+    return gnc_se_record_seal (
+        books.engine_book (), made, nullptr,
+        _("From now on the invoices say other things of the company."));
 }
 
 /* Content that has been through check(). Nothing is refused: what stops it
@@ -770,6 +796,16 @@ Invoicing::Impl::row_of (const std::string& id) const
     if (row.state != "draft")
     {
         row.open = money (open_of (id).amount);
+        if (auto sent {invoices.deliveries.find (id)};
+            sent != invoices.deliveries.end ())
+            for (const auto& one : sent->second)
+                if (one.reminder.empty ())
+                    row.sent = one.date;
+        if (auto of {invoices.reminders.find (id)}; of != invoices.reminders.end ())
+        {
+            row.reminders = static_cast<int> (of->second.size ());
+            row.reminded = of->second.rbegin ()->date;
+        }
         return row;
     }
     auto content {from_kept<InvoiceContent> (records ().record (id)->body)};
@@ -791,6 +827,7 @@ Invoice
 Invoicing::Impl::told (const GncSeRecord& record) const
 {
     Invoice result;
+    result.id = record.id;
     if (record.sealed)
     {
         auto kept {from_kept<KeptInvoice> (record.body).value_or (KeptInvoice {})};
@@ -834,6 +871,7 @@ Invoicing::Impl::told (const GncSeRecord& record) const
                 result.settled.push_back ({one.payment,
                                            invoices.payments.at (one.payment).type,
                                            one.date, money (one.amount)});
+        tell_happened (result);
     }
     else
     {
@@ -843,7 +881,6 @@ Invoicing::Impl::told (const GncSeRecord& record) const
         result.state = "draft";
         result.worked_out = work_out (content).told;
     }
-    result.id = record.id;
     /* Of everything that is told: who issues it has seen what it comes to. */
     result.etag = checksum_of (record.body + boost::json::serialize (to_told (result)),
                                20);
@@ -1081,6 +1118,9 @@ Invoicing::delete_invoice (const std::string& id, const std::string& etag)
     if (!before->settled.empty ())
         return refused ("invoice.settled", "Payments go with the invoice. Take "
                                            "them back first.");
+    if (!before->reminders.empty () || !before->deliveries.empty ())
+        return refused ("invoice.reminded", "The customer has been reminded of the "
+                                            "invoice.");
     return m->books.command ([&] () -> Result<void> {
         auto book {m->books.engine_book ()};
         /* Translators: the number of an invoice, and its customer. */
@@ -1158,20 +1198,9 @@ Invoicing::issue_invoice (const std::string& id, const std::string& etag)
                                         worked.sums.total, worked.sums.total_value,
                                         id, kept.number});
     auto seller {m->seller_now (chosen)};
-    for (auto record : m->records ().of_kind (kinds::seller))
-        if (from_kept<InvoiceSeller> (record->body) == seller)
-            kept.seller = record->id;
 
     auto done {m->books.command ([&] () -> Result<void> {
-        if (kept.seller.empty ())
-        {
-            GncSeRecord from;
-            from.kind = kinds::seller;
-            from.body = to_kept (seller);
-            kept.seller = gnc_se_record_seal (
-                book, from, nullptr,
-                _("From now on the invoices say other things of the company."));
-        }
+        kept.seller = m->keep_seller (seller);
         auto trans {m->books.enter (**voucher)};
         GncSeRecord issued;
         issued.id = id;

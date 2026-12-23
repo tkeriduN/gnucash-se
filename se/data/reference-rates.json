@@ -1,0 +1,22 @@
+{
+  "//": [
+    "The reference rate (referensräntan) of the Swedish central bank, which",
+    "decides it for half a year at a time (räntelagen 1975:635, § 9). Late",
+    "payment costs eight percent more than that (§ 6). One for each half year,",
+    "also when it is the same as the one before: a half year that is not here",
+    "is one that is not known. A company can add to it in its settings.",
+    "SPDX-License-Identifier: AGPL-3.0-or-later"
+  ],
+  "rates": [
+    { "from": "2022-01-01", "rate": "0" },
+    { "from": "2022-07-01", "rate": "0.5" },
+    { "from": "2023-01-01", "rate": "2.5" },
+    { "from": "2023-07-01", "rate": "3.5" },
+    { "from": "2024-01-01", "rate": "4" },
+    { "from": "2024-07-01", "rate": "4" },
+    { "from": "2025-01-01", "rate": "3" },
+    { "from": "2025-07-01", "rate": "2" },
+    { "from": "2026-01-01", "rate": "2" },
+    { "from": "2026-07-01", "rate": "2" }
+  ]
+}

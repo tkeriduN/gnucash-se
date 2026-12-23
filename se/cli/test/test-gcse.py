@@ -214,6 +214,21 @@ class TheRegisters(Cli):
         self.assertEqual(self.gcse("payment", "undo", paid["id"])[0], 2)
         self.assertIn("taken away", self.ok("payment", "undo", paid["id"], "--yes"))
         self.assertEqual(self.gcse("invoice", "rm", "F001")[0], 5)
+
+        self.assertIn("2026-03-02", self.ok("invoice", "sent", "F001", "date=2026-03-02"))
+        self.assertIn("To pay", self.ok("reminder", "add", "F001", "date=2026-05-01", "--check"))
+        plain = self.json("ReminderWorkedOut", "reminder", "add", "F001", "date=2026-05-01", "interest=no", "--check")
+        self.assertEqual(plain["total"], "1250.00")
+        reminder = self.json("Reminder", "reminder", "add", "F001", "date=2026-05-01", "fee=60", "text=Hej")
+        self.assertIn("1250.00", self.ok("reminder", "show", reminder["id"]))
+        shown = self.ok("invoice", "show", "F001")
+        self.assertIn("post", shown)
+        self.assertIn(reminder["id"], shown)
+        self.assertEqual(self.gcse("reminder", "pdf", reminder["id"])[0], 2)
+        self.assertIn("taken away", self.ok("reminder", "rm", reminder["id"]))
+        self.ok("invoicing", "set", "late_interest=agreed", "late_interest_rate=12", "reminder_days=5",
+                "reference_rates.2027-01-01=3")
+        self.assertIn("2027-01-01", self.ok("invoicing", "show"))
         self.assertEqual(self.gcse("invoice", "show", "F009")[0], 1)
 
 

@@ -156,6 +156,11 @@ const char* usage_text {
     "  invoice pdf INVOICE --output FILE\n"
     "  invoice credit INVOICE\n"
     "  invoice existing CUSTOMER FIELD=VALUE ...\n"
+    "  invoice sent INVOICE [way=post|mail|other] [date=DATE]\n"
+    "  reminder add INVOICE [FIELD=VALUE ...] [--check]\n"
+    "  reminder show ID\n"
+    "  reminder pdf ID --output FILE\n"
+    "  reminder rm ID\n"
     "  supplier-invoice list [--text TEXT] [--supplier SUPPLIER] [--from DATE]\n"
     "                 [--to DATE] [--open] [--overdue] [--by-due] [--limit N]\n"
     "                 [--all]\n"
@@ -229,7 +234,8 @@ const char* usage_text {
     "A CUSTOMER, a SUPPLIER and an ARTICLE are a number or an id. A FIELD is\n"
     "named as in the API, with a dot for what is inside another:\n"
     "address.city=Lund, pay_to.bankgiro=991-2346, person=yes, account=3001.\n"
-    "A VALUE that is empty takes away what was there.\n"
+    "A VALUE that is empty takes away what was there. The reference rate of a\n"
+    "half year is reference_rates.2027-01-01=2.\n"
     "\n"
     "An INVOICE is a number, or the id that a draft has. Each \"line\" begins\n"
     "a line of the invoice: line article=7 quantity=3 line text=Frakt\n"
@@ -237,6 +243,12 @@ const char* usage_text {
     "the VAT is that of the customer. With \"set\" the lines that are given\n"
     "take the place of all there were. \"invoice credit\" makes a draft of a\n"
     "credit note, which is then changed and issued as an invoice is.\n"
+    "\n"
+    "\"reminder add\" asks for an invoice again that was not paid in time. The\n"
+    "fields are date, due, fee (empty for none), interest=yes|no and text; what\n"
+    "is not said is as the invoice and the settings have it. With --check it is\n"
+    "only worked out. \"invoice show\" has the reminders, and \"invoice sent\"\n"
+    "says that an invoice was sent, or with reminder=ID that a reminder was.\n"
     "\n"
     "A SERIAL is the number that an invoice from a supplier has here, or its\n"
     "id. The fields are number, date, total and what else there is; a line has\n"
@@ -250,7 +262,7 @@ const char* usage_text {
     "\"payment add\" settles invoices of one customer, or with --suppliers of\n"
     "one supplier and then an INVOICE is a SERIAL: all that is open of\n"
     "each, or the AMOUNT. The fields are date, amount (what was paid), account,\n"
-    "charge, interest, note and account_amount; type=offset sets a credit note\n"
+    "charge, interest, fee, note and account_amount; type=offset sets a credit note\n"
     "off against an invoice, type=loss writes off what will not be paid, and\n"
     "type=linked voucher=ID goes with a voucher that is there already. With\n"
     "--check what it comes to is shown, and nothing is entered. \"payment undo\"\n"
@@ -779,6 +791,11 @@ public:
             {"invoice pdf", &Program::invoice_pdf},
             {"invoice credit", &Program::invoice_credit},
             {"invoice existing", &Program::invoice_existing},
+            {"invoice sent", &Program::invoice_sent},
+            {"reminder add", &Program::reminder_add},
+            {"reminder show", &Program::reminder_show},
+            {"reminder pdf", &Program::reminder_pdf},
+            {"reminder rm", &Program::reminder_rm},
             {"supplier-invoice list", &Program::bill_list},
             {"supplier-invoice show", &Program::bill_show},
             {"supplier-invoice add", &Program::bill_add},
@@ -2818,6 +2835,20 @@ private:
 
     /* --- Customers, suppliers, articles and the settings of invoices --- */
 
+    /* The reference rate from a day on; without one it is taken away. */
+    static void set_rate (json::object& object, const std::string& from,
+                          const std::string& rate)
+    {
+        json::array rates;
+        if (auto had {object.if_contains ("reference_rates")}; had && had->is_array ())
+            for (const auto& one : had->as_array ())
+                if (text (one, "from") != from)
+                    rates.push_back (one);
+        if (!rate.empty ())
+            rates.push_back (json::object {{"from", from}, {"rate", rate}});
+        object["reference_rates"] = std::move (rates);
+    }
+
     /* A field of the API from "NAME=VALUE", put into the object that is
      * going to be sent; a dot goes into an object inside it. */
     void set_field (json::object& into, const std::string& spec)
@@ -2833,6 +2864,8 @@ private:
              dot = name.find ('.'))
         {
             auto outer {name.substr (0, dot)};
+            if (outer == "reference_rates")
+                return set_rate (*object, name.substr (dot + 1), value);
             of_accounts = outer == "accounts";
             auto& inner = (*object)[outer];
             if (!inner.is_object ())
@@ -2842,7 +2875,8 @@ private:
         }
         static const std::set<std::string> truths {
             "person", "hidden", "f_tax", "round_total", "credit", "prices_with_vat"};
-        static const std::set<std::string> numbers {"payment_days", "first"};
+        static const std::set<std::string> numbers {"payment_days", "first",
+                                                    "reminder_days"};
         if (truths.count (name))
         {
             if (value != "yes" && value != "no")
@@ -3188,6 +3222,30 @@ private:
             table ({"Date", "Settled by", "Amount>", "Payment"}, rows);
         }
         rows.clear ();
+        for (const auto& one : list (invoice, "deliveries"))
+        {
+            std::string to;
+            if (one.as_object ().contains ("to"))
+                for (const auto& address : list (one, "to"))
+                    to += (to.empty () ? "" : ", ") + std::string {address.as_string ()};
+            rows.push_back ({text (one, "date"), text (one, "way"), to,
+                             text (one, "reminder")});
+        }
+        if (!rows.empty ())
+        {
+            std::cout << "\n";
+            table ({"Date", "Sent by", "To", "Reminder"}, rows);
+        }
+        rows.clear ();
+        for (const auto& one : list (invoice, "reminders"))
+            rows.push_back ({text (one, "date"), text (one, "ordinal"),
+                             text (one, "total"), text (one, "due"), text (one, "id")});
+        if (!rows.empty ())
+        {
+            std::cout << "\n";
+            table ({"Date", "Reminder>", "To pay>", "Due", "Id"}, rows);
+        }
+        rows.clear ();
         for (const auto& one : list (worked, "hindrances"))
             rows.push_back ({text (one, "code"), text (one, "field"),
                              text (one, "detail")});
@@ -3268,7 +3326,8 @@ private:
         for (auto name : {"id", "state", "existing", "number", "reference",
                           "worked_out", "buyer", "seller", "voucher",
                           "voucher_label", "issued_at", "issued_by",
-                          "credit_notes", "settled", "etag"})
+                          "credit_notes", "settled", "deliveries", "reminders",
+                          "etag"})
             wanted.erase (name);
         set_invoice (wanted, 1);
         return told_invoice (call ("PUT", path, wanted,
@@ -3326,6 +3385,103 @@ private:
             set_field (wanted, argument (i, ""));
         return told_invoice (call ("POST", base () + "/existing-invoices", wanted,
                                    {{"Idempotency-Key", random_key ()}}));
+    }
+
+    int invoice_sent ()
+    {
+        auto path {invoice_path (argument (0, "which invoice"))};
+        json::object wanted {{"way", "post"}};
+        for (size_t i = 1; i < arguments (); ++i)
+            set_field (wanted, argument (i, ""));
+        auto made {call ("POST", path + "/deliveries", wanted,
+                         {{"Idempotency-Key", random_key ()}})};
+        if (!raw (made))
+            std::cout << "It was sent " << text (made.json, "date") << ".\n";
+        return exit_ok;
+    }
+
+    /* --- Reminders --- */
+
+    int told_reminder (const Reply& answer)
+    {
+        if (raw (answer))
+            return exit_ok;
+        const auto& reminder {answer.json};
+        auto currency {" " + text (reminder, "currency")};
+        auto sum {[&] (const char* name)
+                  {
+                      auto value {text (reminder, name)};
+                      return value.empty () ? value : value + currency;
+                  }};
+        pairs ({{"Reminder", text (reminder, "ordinal")},
+                {"Id", text (reminder, "id")},
+                {"Invoice", text (reminder, "number")},
+                {"Date", text (reminder, "date")},
+                {"Due", text (reminder, "due")},
+                {"Open", sum ("open")},
+                {"Interest", sum ("interest")},
+                {"Fee", sum ("fee")},
+                {"Earlier fees", sum ("earlier_fees")},
+                {"To pay", sum ("total")},
+                {"Sent", text (reminder, "sent")}});
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& one : list (reminder, "periods"))
+            rows.push_back ({text (one, "from"), text (one, "to"), text (one, "days"),
+                             text (one, "amount"), text (one, "rate"),
+                             text (one, "interest")});
+        if (!rows.empty ())
+        {
+            std::cout << "\n";
+            table ({"From", "To", "Days>", "Unpaid>", "Percent>", "Interest>"}, rows);
+        }
+        for (const auto& remark : list (reminder, "remarks"))
+            std::cout << "\nNote: " << std::string {remark.as_string ()} << "\n";
+        return exit_ok;
+    }
+
+    int reminder_add ()
+    {
+        auto path {invoice_path (argument (0, "which invoice"))};
+        json::object wanted;
+        for (size_t i = 1; i < arguments (); ++i)
+        {
+            auto field {argument (i, "")};
+            /* Of a payment it is an amount, and here whether there is any. */
+            if (field == "interest=yes" || field == "interest=no")
+                wanted["interest"] = field == "interest=yes";
+            else
+                set_field (wanted, field);
+        }
+        return told_reminder (
+            has ("check") ? call ("POST", path + "/reminder-calculation", wanted)
+                          : call ("POST", path + "/reminders", wanted,
+                                  {{"Idempotency-Key", random_key ()}}));
+    }
+
+    std::string reminder_path ()
+    {
+        auto path {base () + "/reminders/" + encoded (argument (0, "which reminder"))};
+        no_more (1);
+        return path;
+    }
+
+    int reminder_show () { return told_reminder (call ("GET", reminder_path ())); }
+
+    int reminder_pdf ()
+    {
+        auto path {reminder_path ()};
+        auto where {need ("output")};
+        return write_out (call ("GET", path + "/pdf?download=true").body, where);
+    }
+
+    int reminder_rm ()
+    {
+        auto path {reminder_path ()};
+        auto current {call ("GET", path)};
+        call ("DELETE", path, nullptr, {{"If-Match", current.header ("etag")}});
+        if (!m_json)
+            std::cout << "The reminder is taken away.\n";
+        return exit_ok;
     }
 
     /* --- Invoices from suppliers --- */
@@ -3584,6 +3740,7 @@ private:
                 {"Amount", text (payment, "amount")},
                 {"Charge", text (payment, "charge")},
                 {"Interest", text (payment, "interest")},
+                {"Fee", text (payment, "fee")},
                 {"Rounding", text (payment, "rounding")},
                 {"Exchange", text (payment, "exchange")},
                 {"Note", text (payment, "note")},

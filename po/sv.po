@@ -32890,3 +32890,28 @@ msgstr "Faktura %s från %s togs tillbaka."
 #, c-format
 msgid "Invoice %s from %s, entered by another program, was entered with %s %s left to pay."
 msgstr "Faktura %s från %s, från ett annat program, lades in med %s %s kvar att betala."
+
+#. Not to whom: the processing history is for good, and an address is about
+#. a person. Translators: the number of an invoice, and of a reminder.
+#, c-format
+msgid "Invoice %s was sent by e-mail."
+msgstr "Faktura %s skickades med e-post."
+
+#, c-format
+msgid "Invoice %s was sent."
+msgstr "Faktura %s skickades."
+
+#, c-format
+msgid "Reminder %s of invoice %s was sent."
+msgstr "Påminnelse %s om faktura %s skickades."
+
+#. Translators: the number of the reminder and of its invoice, and what is
+#. to be paid with its currency.
+#, c-format
+msgid "Reminder %s of invoice %s was made: %s %s."
+msgstr "Påminnelse %s om faktura %s skapades: %s %s."
+
+#. Translators: the number of a reminder, and of its invoice.
+#, c-format
+msgid "Reminder %s of invoice %s was taken away."
+msgstr "Påminnelse %s om faktura %s togs bort."

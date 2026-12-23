@@ -2,12 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 /** @file test-gcse-invoice-rules.cpp
- *  @brief What the invoicing works out without the books: numbers and
- *  references.
+ *  @brief What the invoicing works out without the books: numbers,
+ *  references and interest.
  */
 
 #include <invoice-math.hpp>
 #include <json-fields.hpp>
+#include <late-interest.hpp>
 #include <number-format.hpp>
 #include <payment-qr.hpp>
 #include <payment-reference.hpp>
@@ -549,4 +550,73 @@ TEST (PaymentQr, can_be_read)
     EXPECT_TRUE (dark[4][4]);
     EXPECT_EQ (payment_qr::svg_of (""), "");
     EXPECT_EQ (payment_qr::svg_of (std::string (4000, 'x')), "");
+}
+
+/* --- Interest on what is paid too late -------------------------------- */
+
+namespace
+{
+
+/* The periods as "2026-01-01..2026-01-31 31 100000 1000 849". */
+std::vector<std::string>
+periods_of (const std::string& due, const std::string& until,
+          const std::vector<gcse::late::From>& open,
+          const std::vector<gcse::late::From>& rates)
+{
+    std::vector<std::string> all;
+    for (const auto& one : gcse::late::interest (due, until, open, rates))
+        all.push_back (one.from + ".." + one.to + " " + std::to_string (one.days) +
+                       " " + std::to_string (one.amount) + " " +
+                       std::to_string (one.rate) + " " + std::to_string (one.interest));
+    return all;
+}
+
+} // namespace
+
+TEST (LateInterest, is_for_each_day_after_the_due_date)
+{
+    using Lines = std::vector<std::string>;
+    EXPECT_EQ (periods_of ("2026-03-12", "2026-03-12", {{"", 1000'00}}, {{"", 10'00}}),
+               Lines {});
+    EXPECT_EQ (periods_of ("2026-03-12", "2026-03-13", {{"", 1000'00}}, {{"", 10'00}}),
+               Lines {"2026-03-13..2026-03-13 1 100000 1000 27"});
+    /* A whole year is the rate itself, and a leap year a day more. */
+    EXPECT_EQ (periods_of ("2025-12-31", "2026-12-31", {{"", 1000'00}}, {{"", 10'00}}),
+               Lines {"2026-01-01..2026-12-31 365 100000 1000 10000"});
+    EXPECT_EQ (periods_of ("2027-12-31", "2028-12-31", {{"", 1000'00}}, {{"", 10'00}}),
+               Lines {"2028-01-01..2028-12-31 366 100000 1000 10027"});
+    EXPECT_EQ (periods_of ("2026-03-12", "2026-06-12", {{"", 1000'00}}, {{"", 0}}),
+               Lines {});
+    /* The same rate for another half year is no other period. */
+    EXPECT_EQ (periods_of ("2026-06-03", "2026-07-03", {{"", 1250'00}},
+                         {{"2026-01-01", 10'00}, {"2026-07-01", 10'00}}),
+               Lines {"2026-06-04..2026-07-03 30 125000 1000 1027"});
+}
+
+TEST (LateInterest, changes_with_the_rate_and_with_what_is_paid)
+{
+    using Lines = std::vector<std::string>;
+    std::vector<gcse::late::From> rates {
+        {"2025-07-01", 10'00}, {"2026-01-01", 10'00}, {"2026-07-01", 10'50}};
+    EXPECT_EQ (periods_of ("2026-06-20", "2026-07-10",
+                         {{"", 1000'00}, {"2026-06-26", 400'00}}, rates),
+               (Lines {"2026-06-21..2026-06-25 5 100000 1000 137",
+                       "2026-06-26..2026-06-30 5 40000 1000 55",
+                       "2026-07-01..2026-07-10 10 40000 1050 115"}));
+    /* Paid before it was due, and paid in full before the last day. */
+    EXPECT_EQ (periods_of ("2026-06-20", "2026-07-10",
+                         {{"", 1000'00}, {"2026-06-01", 500'00}, {"2026-06-23", 0}},
+                         rates),
+               Lines {"2026-06-21..2026-06-22 2 50000 1000 27"});
+}
+
+TEST (LateInterest, knows_what_it_does_not_know)
+{
+    using gcse::late::is_known;
+    std::vector<gcse::late::From> rates {{"2026-01-01", 200}, {"2026-07-01", 200}};
+    EXPECT_TRUE (is_known ("2026-01-31", "2026-12-31", rates));
+    EXPECT_TRUE (is_known ("2025-12-31", "2026-01-01", rates));
+    EXPECT_FALSE (is_known ("2025-12-30", "2026-03-01", rates));
+    EXPECT_FALSE (is_known ("2026-11-30", "2027-01-01", rates));
+    EXPECT_FALSE (is_known ("2026-01-31", "2026-02-28", {}));
 }

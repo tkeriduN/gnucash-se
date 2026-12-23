@@ -1610,11 +1610,12 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
     {
         if (at == addresses.size ())
             return hand_in (turn, caller.user.username, "message", account, message, on_way,
-                            [self = shared_from_this (), turn] (const SentMail& sent)
+                            [self = shared_from_this (), turn, caller, reach,
+                             addresses] (const SentMail& sent)
                             {
                                 if (!sent.sent)
                                     return self->mail_failed (turn, sent);
-                                self->answer (turn, json_response (201, sent_mail_json (sent)));
+                                self->note_sent (turn, caller, reach, addresses, 0, sent);
                             });
         const auto& id {reach.company.id};
         auto field {"attachments[" + std::to_string (at) + "]"};
@@ -1707,6 +1708,119 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                 self->leave (self->in_flight, id);
                 failed (400, "mail.attachment-invalid", "The attachment is not a PDF.");
             });
+    }
+
+    /* A question of the gateway's own to a book host, as the caller. */
+    std::optional<UpstreamRequest> as_caller (const TurnPtr& turn, const Caller& caller,
+                                              const Reach& reach, const char* method,
+                                              const std::string& below)
+    {
+        auto status {supervisor.status (reach.company.id)};
+        if (stopping || !status || std::string {state_of (reach.company.id)} != "ready")
+            return std::nullopt;
+        UpstreamRequest upstream;
+        upstream.socket = status->socket;
+        upstream.method = method;
+        upstream.target = "/api/v1/companies/" + reach.company.id + below;
+        upstream.headers.emplace_back ("Host", "localhost");
+        upstream.headers.emplace_back ("Accept", "application/json");
+        upstream.headers.emplace_back ("X-GCSE-User", caller.user.username);
+        upstream.headers.emplace_back ("X-GCSE-Role", effective_role (reach, caller.key));
+        upstream.headers.emplace_back ("X-GCSE-Request-Id", turn->note.request_id);
+        return upstream;
+    }
+
+    /* The message has gone. Say so of the invoices and the reminders that
+     * were in it, one after the other, and give the answer. It is the same
+     * answer if that cannot be noted: what went, went. A draft and what
+     * another program issued are not noted; nor is it an error. */
+    void note_sent (const TurnPtr& turn, const Caller& caller, const Reach& reach,
+                    const std::vector<std::string>& addresses, size_t at,
+                    const SentMail& sent)
+    {
+        std::optional<Letter> letter;
+        while (at < addresses.size () && !(letter = letter_of (addresses[at])))
+            ++at;
+        if (!letter)
+            return answer (turn, json_response (201, sent_mail_json (sent)));
+        auto next {[self = shared_from_this (), turn, caller, reach, addresses, at, sent]
+                   { self->note_sent (turn, caller, reach, addresses, at + 1, sent); }};
+        if (!letter->reminder)
+            return note_letter (turn, caller, reach, letter->id, "", at, sent, next);
+        /* The reminder knows its invoice. */
+        auto asked {as_caller (turn, caller, reach, "GET", "/reminders/" + letter->id)};
+        auto said {[self = shared_from_this (), turn, caller, reach, at, sent, next,
+                    id = letter->id] (const UpstreamAnswer& answer)
+                   {
+                       boost::system::error_code unreadable;
+                       auto parsed {json::parse (answer.body, unreadable)};
+                       auto of {!unreadable && parsed.is_object ()
+                                    ? parsed.as_object ().if_contains ("invoice")
+                                    : nullptr};
+                       if (answer.status != 200 || !of || !of->is_string ())
+                       {
+                           self->not_noted (turn, answer.status);
+                           return next ();
+                       }
+                       self->note_letter (turn, caller, reach,
+                                          std::string {of->as_string ()}, id, at, sent,
+                                          next);
+                   }};
+        note_by (turn, std::move (asked), std::move (said));
+    }
+
+    void note_letter (const TurnPtr& turn, const Caller& caller, const Reach& reach,
+                      const std::string& invoice, const std::string& reminder, size_t at,
+                      const SentMail& sent, std::function<void ()> next)
+    {
+        auto request {as_caller (turn, caller, reach, "POST",
+                                 "/invoices/" + invoice + "/deliveries")};
+        if (request)
+        {
+            json::object body {{"way", "mail"},
+                               {"to", json::value_from (sent.to)},
+                               {"message_id", sent.message_id}};
+            if (!reminder.empty ())
+                body["reminder"] = reminder;
+            request->body = json::serialize (body);
+            request->headers.emplace_back ("Content-Type", "application/json");
+            request->headers.emplace_back ("Idempotency-Key", "mail-" + random_hex (8) + "-" +
+                                                                  std::to_string (at));
+        }
+        note_by (turn, std::move (request),
+                 [self = shared_from_this (), turn, next] (const UpstreamAnswer& answer)
+                 {
+                     if (answer.status != 201 && answer.status != 409)
+                         self->not_noted (turn, answer.status);
+                     next ();
+                 });
+    }
+
+    /* Ask, for a short while: whoever sent the message waits for it. */
+    void note_by (const TurnPtr& turn, std::optional<UpstreamRequest> request,
+                  std::function<void (const UpstreamAnswer&)> said)
+    {
+        if (!request)
+            return said ({UpstreamFailure::NotReached, 0, {}, {}, {}});
+        auto limits {settings.upstream};
+        limits.answer = std::min<std::chrono::milliseconds> (
+            limits.answer, std::chrono::seconds {20});
+        ask_book_host (net, std::move (*request), limits,
+                       [said] (UpstreamAnswer answer) { said (answer); },
+                       [said, self = shared_from_this (), turn] (
+                           UpstreamAnswer, std::shared_ptr<UpstreamStream> stream)
+                       {
+                           stream->close ();
+                           said ({UpstreamFailure::Lost, 0, {}, {}, {}});
+                       });
+    }
+
+    void not_noted (const TurnPtr& turn, int status)
+    {
+        gcse::http::log_event ({{"event", "error"},
+                                {"detail", "What was mailed was not noted as sent."},
+                                {"status", status},
+                                {"request_id", turn->note.request_id}});
     }
 
     /* A message that only says that the account works, to an address that

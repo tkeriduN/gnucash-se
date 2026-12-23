@@ -343,7 +343,55 @@ As built in `feat/supplier-invoices`. In the API it is a `SupplierInvoice`; in t
   dialog, which asks for what left the bank.
 - **Accounts payable** (`getPayables`) is the counterpart of accounts receivable, compared with 2440.
 
-## 14. Sections to come
+## 14. Sending, reminders and interest
 
-Sending and reminders, ROT and RUT, and the cash method
-are described here as they are built.
+As built in `feat/send-invoices`.
+
+**Sending**
+
+- **What is mailed is the file that is kept.** The gateway asks for `/invoices/ID/pdf` or `/reminders/ID/pdf` as the
+  user, as it does for a report, and nothing that the browser says of the file is believed.
+- **The gateway notes that it was sent.** When the mail server has taken the message, it calls
+  `addInvoiceDelivery` with the addresses and the message id. The same message id is one delivery. If the note fails, the message has
+  still been sent: the user is told that it was, and the gateway's log says that it was not noted.
+- **Anybody who may issue can say that it was sent** by post or in another way. An invoice that another program
+  issued was sent by that; only its reminders are sent from here.
+- **The address is not in the history.** A delivery is a record of its own (`delivery`), sealed in the history by its
+  checksum; the text there says that the invoice was sent, not to whom.
+- **The message is in the language of the invoice**, and goes to the address that the customer has now. Both can be
+  changed before it is sent.
+- A draft is mailed like any other PDF, and is not marked as sent.
+
+**Late payment interest**
+
+- By law (räntelagen 1975:635 §§ 3–6) interest runs from the due date when that was set in advance, at the reference
+  rate and 8 percentage points. The settings say if it is that, a rate that was agreed on, or none.
+- **An invoice keeps the terms it was issued with.** They are printed on it, and its reminders go by them whatever the
+  settings say later. An older invoice, without terms, goes by the law.
+- The reference rate is decided for half a year at a time (§ 9). Those that are known are in
+  `se/data/reference-rates.json`; a company adds the next one in its settings, and does not have to wait for a new
+  version of the program. When one is missing the latest one is used, and that is remarked on.
+- **The interest is worked out in periods** with the same rate and the same amount unpaid, from the day after the due
+  date up to the day of the reminder, on a year of 365 days. What has been paid of it already is
+  taken off.
+
+**Reminders**
+
+- A reminder is a record sealed like an invoice: what was open, the interest by period, the fee, the fees of earlier
+  reminders that are not paid, and what it comes to. **Nothing is posted** until the customer pays: then interest goes
+  to 8313 and fees to 3540, neither with VAT.
+- **The fee** is at most 60 kronor (lag 1981:739 §§ 2 and 4) and has to have been agreed on when the debt arose. It is
+  therefore off to begin with, and stands on the invoice when it is on. It is suggested on the first reminder only;
+  another one is possible and remarked on, since the law allows only what was reasonably called for.
+- The PDF is set from the sealed record each time, and is not kept as a file.
+- The last reminder can be taken away as long as it has not been sent.
+- **A payment does not take the interest and the fee for granted.** Many customers pay the invoice alone. The dialog says what the
+  reminders have asked for and fills it in when that is chosen. Interest that is paid with several invoices in one payment is
+  not known to be of any one of them, and is not taken off the next reminder.
+
+**Not built:** the compensation of 450 kronor for late payment between traders (lag 1981:739 § 4 a), and
+interest that is still owed when the invoice itself has been paid: what comes in for it later is an ordinary voucher.
+
+## 15. Sections to come
+
+ROT and RUT, and the cash method are described here as they are built.

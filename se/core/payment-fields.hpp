@@ -29,6 +29,7 @@ template <> struct Fields<NewPayment>
         field ("account", &T::account, 64), field ("amount", &T::amount, 24),
         field ("account_amount", &T::account_amount, 24),
         field ("charge", &T::charge, 24), field ("interest", &T::interest, 24),
+        field ("fee", &T::fee, 24),
         field ("voucher", &T::voucher, 64), field ("note", &T::note, 500),
         field ("parts", &T::parts, 200));
 };
@@ -69,6 +70,7 @@ template <> struct Fields<Payment>
         told ("supplier", &T::supplier), told ("party", &T::party),
         told ("name", &T::name), told ("account", &T::account), told ("amount", &T::amount),
         told ("charge", &T::charge), told ("interest", &T::interest),
+        told ("fee", &T::fee),
         told ("rounding", &T::rounding), told ("exchange", &T::exchange),
         told ("note", &T::note), told ("parts", &T::parts),
         told ("voucher", &T::voucher),

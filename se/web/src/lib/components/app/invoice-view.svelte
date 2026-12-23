@@ -6,7 +6,9 @@ An invoice that has been issued: what it says, what has settled it, and
 what can be done with it. It cannot be changed, only credited.
 -->
 <script lang="ts">
+	import BellIcon from '@lucide/svelte/icons/bell';
 	import FileTextIcon from '@lucide/svelte/icons/file-text';
+	import SendIcon from '@lucide/svelte/icons/send';
 	import Undo2Icon from '@lucide/svelte/icons/undo-2';
 	import { onDestroy } from 'svelte';
 	import { toast } from 'svelte-sonner';
@@ -18,7 +20,7 @@ what can be done with it. It cannot be changed, only credited.
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { company } from '#lib/company.svelte.js';
-	import { localMoment } from '#lib/dates.js';
+	import { localMoment, today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import type { Invoicing } from '#lib/invoices/books.js';
 	import type { Way } from '#lib/invoices/payment.js';
@@ -26,12 +28,17 @@ what can be done with it. It cannot be changed, only credited.
 	import { PdfOpener } from '#lib/reports/opener.svelte.js';
 	import { pdfUrl } from '#lib/reports/pdf.js';
 	import ConfirmDialog from './confirm-dialog.svelte';
+	import InvoiceSendings from './invoice-sendings.svelte';
 	import InvoiceState from './invoice-state.svelte';
 	import InvoiceTotals from './invoice-totals.svelte';
+	import LetterSender from './letter-sender.svelte';
 	import PaymentDialog from './payment-dialog.svelte';
+	import ReminderDialog from './reminder-dialog.svelte';
+	import SentDialog from './sent-dialog.svelte';
 	import UndoPaymentDialog from './undo-payment-dialog.svelte';
 
 	type Invoice = Schemas['Invoice'];
+	type Reminder = Schemas['Reminder'];
 
 	let {
 		companyId,
@@ -111,6 +118,18 @@ what can be done with it. It cannot be changed, only credited.
 	let paying = $state<{
 		openWith: (of: { id: string; name: string }, chosen: readonly string[], type?: Way) => void;
 	}>();
+	const mayMail = $derived(mayIssue && company.can('mail.send') && company.server?.pdf !== false);
+	const overdue = $derived(
+		!invoice.credit && open > 0n && (invoice.due ?? invoice.worked_out.due ?? '9') < today()
+	);
+	let sender = $state<{ send: (invoice: Invoice, reminder?: Reminder) => Promise<void> }>();
+	let marking = $state<{ ask: (invoice: Invoice, reminder?: Reminder) => void }>();
+	let reminding = $state<{ openWith: (invoice: { id: string; number?: string }) => void }>();
+	async function reminded(reminder: Reminder, send: boolean) {
+		await onchanged();
+		if (send) await sender?.send(invoice, reminder);
+	}
+
 	let undoing = $state<{ ask: (id: string) => void }>();
 	let removing = $state<{ ask: (invoice: Invoice) => void }>();
 	async function remove(one: Invoice) {
@@ -155,6 +174,18 @@ what can be done with it. It cannot be changed, only credited.
 			>
 				<FileTextIcon aria-hidden="true" />
 				{pdf.making ? t.mail.pdfMaking : t.mail.pdf}
+			</Button>
+		{/if}
+		{#if mayMail && !invoice.existing}
+			<Button type="button" variant="outline" onclick={() => sender?.send(invoice)}>
+				<SendIcon aria-hidden="true" />
+				{t.mail.send}
+			</Button>
+		{/if}
+		{#if mayIssue && overdue}
+			<Button type="button" variant="outline" onclick={() => reminding?.openWith(invoice)}>
+				<BellIcon aria-hidden="true" />
+				{v.reminders.remind}
 			</Button>
 		{/if}
 		{#if mayWrite && !invoice.credit && !invoice.existing}
@@ -331,6 +362,24 @@ what can be done with it. It cannot be changed, only credited.
 					</p>
 				{/if}
 			</section>
+			<InvoiceSendings
+				{companyId}
+				{invoice}
+				onsend={(reminder: Reminder) => void sender?.send(invoice, reminder)}
+				onmark={(reminder: Reminder) => marking?.ask(invoice, reminder)}
+				{onchanged}
+			/>
+			{#if mayIssue && !invoice.existing}
+				<p>
+					<button
+						type="button"
+						class="underline underline-offset-2"
+						onclick={() => marking?.ask(invoice)}
+					>
+						{v.sending.markInvoice}
+					</button>
+				</p>
+			{/if}
 			{#if invoice.credit_notes.length > 0}
 				<section aria-labelledby="credits-title">
 					<h2 id="credits-title" class="mb-2 font-medium">{v.creditNotes}</h2>
@@ -363,6 +412,11 @@ what can be done with it. It cannot be changed, only credited.
 </div>
 
 <PaymentDialog bind:this={paying} {companyId} {invoicing} {series} onsaved={() => onchanged()} />
+{#if mayIssue}
+	<LetterSender bind:this={sender} {companyId} onsent={onchanged} />
+	<SentDialog bind:this={marking} {companyId} onmarked={onchanged} />
+	<ReminderDialog bind:this={reminding} {companyId} onmade={reminded} />
+{/if}
 <UndoPaymentDialog bind:this={undoing} {companyId} onundone={onchanged} />
 <ConfirmDialog
 	bind:this={removing}

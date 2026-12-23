@@ -875,6 +875,43 @@ class ThePdfs(unittest.TestCase):
         self.assertEqual(host.request("POST", "/verify", body={}).json, {"issues": []})
         self.assertEqual(host.stop(), 0)
 
+    def test_the_pdf_of_a_reminder(self):
+        self.needs_typst()
+        host = self.host
+        host.start()
+        path = self.an_invoice()
+        now = host.get("/invoice-settings")
+        wanted = {name: value for name, value in now.json.items()
+                  if name not in ("etag", "logo", "remarks", "numbers_begun")}
+        self.assertEqual(host.request("PUT", "/invoice-settings", headers={"If-Match": now.headers["etag"]},
+                                      body=wanted | {"reminder_fee": "60"}).status, 200)
+        draft = host.get(path)
+        issued = host.post(f"{path}/issue", None, headers={"If-Match": draft.headers["etag"]})
+        self.assertEqual(issued.status, 200, issued)
+        # What it costs to be late stands on the invoice.
+        text = text_of(host.get(f"{path}/pdf").body)
+        for part in ("dröjsmålsränta enligt räntelagen", "påminnelse debiteras 60"):
+            self.assertIn(part, text)
+        # Due on 3 June; thirty days at 10 percent of 1 250.
+        first = host.post(f"{path}/reminders", {"date": "2026-07-03", "due": "2026-07-13"})
+        self.assertEqual((first.status, first.json.get("total")), (201, "1320.27"), first)
+        pdf = host.get(f"/reminders/{first.json['id']}/pdf?download=true")
+        self.assertEqual(pdf.status, 200, pdf.body[:300])
+        self.assertEqual(file_name(pdf), ("attachment", "Påminnelse F-001.pdf"))
+        self.assertIn(b"<pdfuaid:part>1</pdfuaid:part>", pdf.body)
+        text = text_of(pdf.body)
+        for part in ("Påminnelse", "Avser faktura F-001", "Köparen AB", "2026-06-04 – 2026-07-03", "10,27", "60,00",
+                     "Att betala SEK", "1 320,27", "2026-07-13", "5555-5551", issued.json["reference"], "10 %"):
+            self.assertIn(part, text)
+        second = host.post(f"{path}/reminders", {"date": "2026-08-03", "text": "Hör av er!"}).json
+        text = text_of(host.get(f"/reminders/{second['id']}/pdf").body)
+        for part in ("Påminnelse 2", "Hör av er!", "Tidigare påminnelseavgifter", "Tidigare påminnelser: 2026-07-03"):
+            self.assertIn(part, text)
+        # It is what it was when it was made, and the same file every time.
+        self.assertEqual(host.get(f"/reminders/{first.json['id']}/pdf").body, pdf.body)
+        self.assertEqual(host.get(f"/reminders/{first.json['id']}/pdf?download=perhaps").status, 400)
+        self.assertEqual(host.stop(), 0)
+
     def test_an_invoice_is_issued_without_its_pdf(self):
         self.needs_typst()
         host = self.host
@@ -1265,7 +1302,7 @@ class HowItStartsAndEnds(unittest.TestCase):
         code, out, _ = self.host.run("routes", "--json")
         self.assertEqual(code, 0)
         routes = json.loads(out)
-        self.assertEqual(len(routes), 113)
+        self.assertEqual(len(routes), 119)
         self.assertIn(
             {
                 "method": "POST",

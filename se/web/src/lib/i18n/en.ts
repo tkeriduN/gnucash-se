@@ -26,6 +26,7 @@ export const en: Messages = {
 		posting: 'Post',
 		invoices: 'Invoices',
 		payments: 'Payments',
+		reminders: 'Reminders',
 		customers: 'Customers',
 		articles: 'Articles',
 		receivables: 'Accounts receivable',
@@ -1661,8 +1662,68 @@ export const en: Messages = {
 			},
 			allCustomers: 'All customers',
 			state: 'State',
+			sent: 'Sent',
+			notSent: 'Not sent',
+			reminded: (date: string) => `Reminded ${date}`,
 			open: 'Left to pay',
 			empty: 'There are no invoices yet.'
+		},
+		sending: {
+			title: 'Sent',
+			notSent: 'The invoice has not been sent.',
+			elsewhere: 'The invoice was sent from another program.',
+			theInvoice: 'The invoice',
+			ways: { mail: 'E-mail', post: 'Post', other: 'In another way' },
+			mark: 'Mark as sent …',
+			markInvoice: 'Mark the invoice as sent',
+			markTitle: 'Mark as sent',
+			markBody: 'For what was not mailed from here, which is marked by itself.',
+			how: 'How was it sent?',
+			markNow: 'Mark as sent',
+			marked: 'Marked as sent'
+		},
+		reminders: {
+			many: 'Reminders',
+			remind: 'Remind …',
+			title: (number: string) => `Reminder of invoice ${number}`,
+			one: (ordinal: number, number: string) => `Reminder ${ordinal} of invoice ${number}`,
+			short: (ordinal: number) => `Reminder ${ordinal}`,
+			help: 'The customer is reminded of what is left to pay. Nothing is posted until it is paid.',
+			due: 'To be paid by',
+			payBy: (date: string) => `to be paid by ${date}`,
+			fee: 'Reminder fee',
+			feeHelp: 'Empty: no fee.',
+			withInterest: 'Ask for late payment interest',
+			textHelp: 'Empty: a standing text in the language of the invoice.',
+			comesTo: (ordinal: number) => `Reminder ${ordinal}`,
+			open: 'Left to pay of the invoice',
+			period: (from: string, to: string, rate: string, amount: string) =>
+				`Interest ${from} – ${to}, ${rate} on ${amount}`,
+			interestPaid: 'Interest already paid',
+			earlierFees: 'Fees for earlier reminders',
+			make: 'Create',
+			makeAndSend: 'Create and send …',
+			made: 'The reminder is created',
+			removed: 'The reminder is removed',
+			removeBody: 'It has not been sent. It cannot be brought back, but you can create a new one.',
+			listHelp:
+				'Invoices that have not been paid in time. A reminder becomes a PDF, which can be sent by e-mail.',
+			caption: 'Overdue invoices, the oldest first',
+			none: 'No invoices are overdue.',
+			daysLate: 'Days late',
+			last: 'Last reminded',
+			never: 'Never',
+			count: (count: number) => (count === 1 ? 'once' : `${count} times`),
+			overview: 'Overdue customer invoices',
+			remarks: {
+				'reference-rate.unknown':
+					'The reference rate of the central bank is not known for all of the time, so the latest one is used. Enter the new one in the invoice settings.',
+				'reminder.fee-again':
+					'The customer has been reminded already. Another fee may only be charged if it is reasonable to remind again.',
+				'reminder.fee-not-agreed':
+					'The invoice says nothing of a reminder fee. It may only be charged if it was agreed before the debt arose.',
+				'reminder.invoice-not-sent': 'The invoice is not marked as sent.'
+			}
 		},
 		existing: {
 			add: 'Enter an older invoice',
@@ -1734,6 +1795,7 @@ export const en: Messages = {
 				'The account of a line with reverse charge is not in the right box of the VAT return. Choose an account for such purchases, or set the contra accounts in the invoice settings.'
 		},
 		toPay: 'To pay',
+		overview: 'Overdue supplier invoices',
 		toPayHelp:
 			'Pay at the bank, and then enter here what has been paid. Each invoice gets a voucher of its own.',
 		nothingToPay: 'There is nothing to pay.',
@@ -1770,7 +1832,8 @@ export const en: Messages = {
 			amountForeignHelp: 'What came in on the account.',
 			nothingOpen: 'The customer owes nothing.',
 			chargeHelp: 'What the bank took from the payment.',
-			interestHelp: 'What the customer paid in interest.'
+			interestHelp: 'What the customer paid in interest.',
+			feeHelp: 'What the customer paid for a reminder.'
 		},
 		supplier: {
 			of: 'To suppliers',
@@ -1780,7 +1843,8 @@ export const en: Messages = {
 			amountForeignHelp: 'What was taken from the account.',
 			nothingOpen: 'Nothing is owed to the supplier.',
 			chargeHelp: 'What the bank took besides the payment.',
-			interestHelp: 'What was paid in interest.'
+			interestHelp: 'What was paid in interest.',
+			feeHelp: 'What was paid for a reminder.'
 		},
 		what: 'What has happened?',
 		ways: {
@@ -1824,9 +1888,18 @@ export const en: Messages = {
 		chooseOne: (number: string) => `Choose ${number}`,
 		part: 'Paid of it',
 		allOfIt: 'All',
-		more: 'Bank charge and interest',
+		more: 'Bank charge, interest and reminder fee',
 		charge: 'Bank charge',
 		interest: 'Interest',
+		fee: 'Reminder fee',
+		claimed: (interest: string, fee: string) =>
+			`The reminders have also asked for ${[
+				interest && `${interest} in interest`,
+				fee && `${fee} in fees`
+			]
+				.filter(Boolean)
+				.join(' and ')}.`,
+		takeClaimed: 'Fill it in',
 		note: 'Note',
 		posted: 'In the books',
 		notPosted: 'Nothing is entered in the books.',
@@ -1888,6 +1961,27 @@ export const en: Messages = {
 		paymentTitle: 'Payment',
 		roundTotal: 'Round to whole kronor',
 		text: 'Text at the bottom of every invoice',
+		lateTitle: 'Late payment interest and reminders',
+		lateHelp:
+			'This stands on the invoices, and holds for those issued from now on. An older invoice keeps what it says.',
+		lateInterest: 'Late payment interest',
+		lateWays: {
+			law: 'By law: the reference rate plus 8 percentage points',
+			agreed: 'An agreed rate',
+			none: 'None'
+		},
+		lateRate: 'Rate, % a year',
+		reminderFee: (currency: string) => `Reminder fee, ${currency}`,
+		reminderFeeHelp:
+			'At most SEK 60. It has to be agreed with the customer before the debt arises. Empty: no fee.',
+		reminderDays: 'Days to pay after a reminder',
+		rates: 'Reference rate of the central bank',
+		ratesHelp: (known: string) =>
+			`It changes on 1 January and 1 July. The program knows ${known}. Add one that is missing.`,
+		rateFrom: 'From',
+		rate: 'Percent',
+		rateAdd: 'Add a reference rate',
+		rateRemove: (from: string) => `Remove the reference rate ${from}`.trim(),
 		numbersTitle: 'Numbers',
 		numbersHelp:
 			'Write what the number is to look like. The running number has to be there and never starts over. These are the variables; those after the running number are only for invoices.',
@@ -2338,6 +2432,7 @@ export const en: Messages = {
 		'invoice.quantity-missing': 'The quantity is missing.',
 		'invoice.rate-invalid': 'The rate has to be more than 0.',
 		'invoice.rate-missing': 'Say what the currency is worth in kronor.',
+		'invoice.reminded': 'The customer has been reminded of the invoice.',
 		'invoice.seat-missing':
 			'A limited company has to say where it has its seat. Enter it in the invoice settings.',
 		'invoice.seller-address-missing':
@@ -2353,6 +2448,16 @@ export const en: Messages = {
 		'invoice.value-missing': 'Say what the amount is in the books, in kronor.',
 		'invoice.vat-missing': 'Choose the VAT of the line.',
 		'voucher.of-invoice': 'The voucher goes with an invoice. Make a credit note instead.',
+		'late-interest.rate-invalid': 'The rate has to be more than 0 and at most 100 %.',
+		'reference-rate.day-invalid': 'The reference rate changes on 1 January and 1 July.',
+		'reference-rate.twice': 'The same half year is there twice.',
+		'reminder.before-last': 'There is a reminder with a later date.',
+		'reminder.fee-too-high': 'A reminder fee may be at most SEK 60.',
+		'reminder.not-found': 'There is no such reminder.',
+		'reminder.not-last': 'There is a later reminder.',
+		'reminder.not-overdue': 'The invoice is not overdue on that day.',
+		'reminder.nothing-open': 'The invoice is paid.',
+		'reminder.sent': 'The reminder has been sent and cannot be removed.',
 		'payment.amount-missing': 'Enter how much was paid, in the currency of the company.',
 		'payment.amount-zero': 'Nothing is paid. A credit note is offset against an invoice.',
 		'payment.difference':
@@ -2393,7 +2498,7 @@ export const en: Messages = {
 		'number-format.too-long': 'The format is too long.',
 		'number-format.two-numbers': 'The running number {nr} can only be there once.',
 		'number-format.unknown-variable': 'The format has a variable that does not exist.',
-		'payment-days.invalid': 'The terms of payment have to be from 0 to 365 days.',
+		'payment-days.invalid': 'The number of days has to be a whole number, at most 365.',
 		'payment.bankgiro-invalid': 'The bankgiro number is not right. Check its digits.',
 		'payment.bic-invalid': 'The BIC is not right. It has 8 or 11 characters.',
 		'payment.iban-invalid': 'The IBAN is not right. Check its digits.',

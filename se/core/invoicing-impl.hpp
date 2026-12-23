@@ -74,6 +74,9 @@ std::string date_of (const Transaction* trans);
 std::string at_line (size_t i, const char* field);
 std::string days_after (const std::string& date, int days);
 
+/** For a reminder, in hundredths: lag (1981:739) § 4. */
+inline constexpr int64_t highest_fee {60'00};
+
 inline std::string
 id_text (const GncGUID* guid)
 {
@@ -124,6 +127,8 @@ inline constexpr const char* seller {"seller"};
 inline constexpr const char* invoice_file {"invoice-file"};
 inline constexpr const char* settlement {"settlement"};
 inline constexpr const char* supplier_invoice {"supplier-invoice"};
+inline constexpr const char* delivery {"delivery"};
+inline constexpr const char* reminder {"reminder"};
 } // namespace kinds
 
 /** The body of an invoice that has been issued. */
@@ -195,6 +200,40 @@ template <> struct Fields<KeptBill>
         field ("open_value", &T::open_value), field ("payable", &T::payable));
 };
 
+/** The body of a delivery: what was said of it, and which one it is of those
+ *  of the invoice. The record belongs to that of the invoice, as that of a
+ *  reminder. */
+struct KeptDelivery : NewDelivery
+{
+    int ordinal = 0;
+};
+
+template <> struct Fields<KeptDelivery>
+{
+    static constexpr auto list = std::tuple_cat (
+        Fields<NewDelivery>::list,
+        std::make_tuple (field ("ordinal", &KeptDelivery::ordinal)));
+};
+
+/** The body of a reminder. */
+struct KeptReminder
+{
+    ReminderWorkedOut worked;
+    std::string text;
+    std::string language;
+    InvoiceBuyer buyer;
+    std::string seller; ///< The record with what the company said of itself.
+};
+
+template <> struct Fields<KeptReminder>
+{
+    using T = KeptReminder;
+    static constexpr auto list = std::make_tuple (
+        field ("worked", &T::worked), field ("text", &T::text),
+        field ("language", &T::language), field ("buyer", &T::buyer),
+        field ("seller", &T::seller));
+};
+
 /** The type of the settlement of one that was taken back when its voucher
  *  was posted. It is no payment. */
 inline constexpr const char* voided {"void"};
@@ -214,6 +253,7 @@ struct KeptPayment
     std::string amount;
     std::string charge;
     std::string interest;
+    std::string fee;
     std::string rounding;
     std::string exchange;
     std::string note;
@@ -236,7 +276,7 @@ template <> struct Fields<KeptPayment>
         field ("type", &T::type), field ("date", &T::date),
         field ("account", &T::account), field ("amount", &T::amount),
         field ("charge", &T::charge), field ("interest", &T::interest),
-        field ("rounding", &T::rounding), field ("exchange", &T::exchange),
+        field ("fee", &T::fee), field ("rounding", &T::rounding), field ("exchange", &T::exchange),
         field ("note", &T::note), field ("parts", &T::parts),
         field ("undoes", &T::undoes));
 };
@@ -288,7 +328,22 @@ struct Invoicing::Impl
         std::string linked; ///< The voucher that was there already.
         std::string undoes;
         std::vector<std::string> invoices;
+        int64_t interest {0};
+        int64_t fee {0};
         bool operator== (const HeldPayment&) const = default;
+    };
+    /* That an invoice was sent, or a reminder of it made, in order. */
+    struct Happened
+    {
+        std::string date;
+        int ordinal {0}; ///< Of all of the same kind on the invoice.
+        int64_t made {0};
+        std::string id;
+        std::string reminder;   ///< Of a delivery: that it was one.
+        std::string message_id; ///< Of a delivery.
+        int64_t fee {0};        ///< Of a reminder.
+        int64_t interest {0};
+        auto operator<=> (const Happened&) const = default;
     };
     /* The drafts last, by when they were made; the others by date and
      * number. The lists begin at the end. */
@@ -311,6 +366,10 @@ struct Invoicing::Impl
         std::set<std::tuple<std::string, int64_t, std::string>> payment_order;
         std::map<std::string, std::string> undone_by;
         std::map<std::string, std::set<std::string>> linked; ///< Payments by voucher.
+        /* By invoice. One that was never sent has none. */
+        std::map<std::string, std::set<Happened>> deliveries;
+        std::map<std::string, std::set<Happened>> reminders;
+        std::map<std::string, std::string> happened_to; ///< The invoice of each.
         bool operator== (const Held_invoices&) const = default;
         void forget (const std::string& id);
         void take (const GncSeRecord& record);
@@ -318,6 +377,8 @@ struct Invoicing::Impl
         void take_bill (const GncSeRecord& record);
         void take_payment (const GncSeRecord& record);
         void forget_payment (const std::string& id);
+        void take_happened (const GncSeRecord& record);
+        void forget_happened (const std::string& id);
     };
     mutable Held_invoices invoices;
 
@@ -374,6 +435,10 @@ struct Invoicing::Impl
     std::vector<Credited> credited (const std::string& id,
                                     const KeptInvoice& invoice) const;
     InvoiceSeller seller_now (const InvoiceSettings& chosen) const;
+    /** The record that says it, or empty; and one that does, inside a
+     *  command, made if there is none. */
+    std::string seller_record (const InvoiceSeller& seller) const;
+    std::string keep_seller (const InvoiceSeller& seller);
     Invoice told (const GncSeRecord& record) const;
     InvoiceRow row_of (const std::string& id) const;
     bool number_is_taken (const std::string& number) const;
@@ -415,6 +480,26 @@ struct Invoicing::Impl
     std::optional<WorkedPayment> settled_by_credit (const CreditNote& note) const;
     Result<OpenItemsReport> open_items (PartyKind kind, const std::string& date,
                                         const std::string& party) const;
+
+    /* --- Sent, and asked for again: reminders.cpp --- */
+
+    /** The reference rates, with those of the settings; in order. */
+    std::vector<ReferenceRate>
+    reference_rates (const InvoiceSettingsContent& chosen) const;
+    static std::optional<Error> tidy (std::vector<ReferenceRate>& rates);
+    /** What has been asked for by reminders and is not paid. */
+    struct Claims
+    {
+        int64_t fee {0};
+        int64_t interest {0};
+        int64_t interest_paid {0};
+    };
+    Claims claims_on (const std::string& invoice) const;
+    Result<KeptReminder> work_out (const Invoice& invoice,
+                                   const NewReminder& wanted) const;
+    Reminder told_reminder (const GncSeRecord& record) const;
+    /** What an invoice says of having been sent and asked for again. */
+    void tell_happened (Invoice& invoice) const;
 
     /* --- Invoices from suppliers: supplier-invoices.cpp --- */
 

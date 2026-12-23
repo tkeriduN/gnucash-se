@@ -101,6 +101,22 @@ public:
                                        const StoredFile& file,
                                        const std::string& name);
 
+    /* That an invoice was sent, and that it was asked for again, in
+     * reminders.cpp. */
+    /** The same message is one delivery: said again, it is the one that is
+     *  there. */
+    Result<Delivery> add_delivery (const std::string& id,
+                                   const NewDelivery& delivery);
+    /** What a reminder would ask for. */
+    Result<ReminderWorkedOut> work_out (const std::string& id,
+                                        const NewReminder& reminder) const;
+    Result<Reminder> create_reminder (const std::string& id,
+                                      const NewReminder& reminder);
+    Result<Reminder> reminder (const std::string& id) const;
+    Result<ReminderPrint> print_reminder (const std::string& id) const;
+    /** The last one of its invoice, if it has not been sent. */
+    Result<void> delete_reminder (const std::string& id, const std::string& etag);
+
     /* What settles invoices, in payments.cpp. */
     Result<Page<Payment>> payments (const PaymentQuery& query) const;
     Result<Payment> payment (const std::string& id) const;

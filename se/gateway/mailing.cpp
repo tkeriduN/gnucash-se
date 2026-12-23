@@ -71,6 +71,9 @@ pdf_address (const std::string& address)
 {
     if (address.empty () || address.size () > 2048 || address.front () != '/')
         return false;
+    /* These are nothing but a PDF. */
+    if (letter_of (address))
+        return true;
     auto question {address.find ('?')};
     if (question == std::string::npos)
         return false;
@@ -295,8 +298,9 @@ read_new_mail (const std::string& body)
         if (!pdf_address (wanted.attachments[i]))
             return std::unexpected (refused (
                 "mail.attachment-invalid",
-                "An attachment is the address of a report as a PDF in the same company, "
-                "such as /reports/balance?from=2026-01-01&to=2026-12-31&format=pdf.",
+                "An attachment is the address of a PDF in the same company, such as "
+                "/reports/balance?from=2026-01-01&to=2026-12-31&format=pdf or "
+                "/invoices/ID/pdf.",
                 "attachments[" + std::to_string (i) + "]"));
     return wanted;
 }
@@ -323,6 +327,25 @@ attachment_target (const std::string& company, const std::string& address)
     if (!pdf_address (address))
         return std::nullopt;
     return "/api/v1/companies/" + company + address;
+}
+
+std::optional<Letter>
+letter_of (const std::string& address)
+{
+    for (const auto& [before, reminder] : {std::pair {std::string {"/invoices/"}, false},
+                                           std::pair {std::string {"/reminders/"}, true}})
+    {
+        const std::string after {"/pdf"};
+        if (address.size () <= before.size () + after.size () ||
+            !address.starts_with (before) || !address.ends_with (after))
+            continue;
+        auto id {address.substr (before.size (),
+                                 address.size () - before.size () - after.size ())};
+        if (id.size () <= 64 &&
+            std::all_of (id.begin (), id.end (), is_letter_or_digit))
+            return Letter {reminder, std::move (id)};
+    }
+    return std::nullopt;
 }
 
 std::string

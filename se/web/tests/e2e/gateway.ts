@@ -129,6 +129,11 @@ export class Gateway {
 	#process: ChildProcess | undefined;
 	#key = '';
 
+	/** An API key of the administrator, for calls that api() cannot make. */
+	get key(): string {
+		return this.#key;
+	}
+
 	static binary(): string {
 		const binary = process.env.GCSE_GATEWAY_BIN ?? join(dirname(BookHost.binary()), 'gcse-gateway');
 		if (!existsSync(binary))

@@ -90,6 +90,8 @@ describe('an invoice that is typed', () => {
 			worked_out: { amounts: { lines: [], vat: [], total: '0.00' }, hindrances: [], remarks: [] },
 			credit_notes: [],
 			settled: [],
+			deliveries: [],
+			reminders: [],
 			etag: 'e'
 		};
 		const form = formOf(sent, 'sv');

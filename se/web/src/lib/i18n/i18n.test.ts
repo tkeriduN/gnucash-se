@@ -49,6 +49,7 @@ function serverCodes(): string[] {
 		'../core/invoicing.cpp',
 		'../core/invoices.cpp',
 		'../core/payments.cpp',
+		'../core/reminders.cpp',
 		'../core/supplier-invoices.cpp',
 		'../core/number-format.cpp',
 		'../server/invoicing-routes.cpp',
@@ -113,6 +114,9 @@ function serverCodes(): string[] {
 		'invoicing',
 		'payment',
 		'language',
+		'late-interest',
+		'reference-rate',
+		'reminder',
 		'logo',
 		'number-format',
 		'payment-days',
@@ -153,7 +157,11 @@ function serverCodes(): string[] {
 		'supplier-invoice.number-used',
 		'supplier-invoice.reference-check-digit',
 		'supplier-invoice.vat-unusual',
-		'payment.loss-without-vat'
+		'payment.loss-without-vat',
+		'reference-rate.unknown',
+		'reminder.fee-again',
+		'reminder.fee-not-agreed',
+		'reminder.invoice-not-sent'
 	]);
 	const logged = new Set([
 		'user.created',

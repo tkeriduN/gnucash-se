@@ -43,7 +43,8 @@ struct NewPayment
     std::string amount;
     std::string account_amount; ///< In the currency of the account, if another.
     std::string charge;   ///< What the bank took of it.
-    std::string interest; ///< What was paid of interest besides the invoices.
+    std::string interest; ///< What was paid of interest besides the invoices,
+    std::string fee;      ///< and for having been reminded.
     std::string voucher;  ///< Of a linked one: the id.
     std::string note;
     std::vector<PaymentPart> parts;
@@ -93,6 +94,7 @@ struct Payment
     std::string amount;
     std::string charge;
     std::string interest;
+    std::string fee;
     std::string rounding;
     std::string exchange;
     std::string note;

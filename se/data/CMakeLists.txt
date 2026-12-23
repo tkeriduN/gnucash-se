@@ -3,19 +3,19 @@
 #
 # The data files of GnuCash SE: which charts of accounts a company can start
 # from, the layouts of the balance report and the result report, the boxes of
-# the VAT return for the accounts of a chart, and what invoices are posted on. They are read by the book host
-# when it starts, from share/gnucash/se. In pdf/ are the templates that Typst
+# the VAT return for the accounts of a chart, what invoices are posted on, and the
+# reference rates for interest. They are read by the book host when it starts, from share/gnucash/se. In pdf/ are the templates that Typst
 # sets the reports with, and the typeface of the PDFs.
 # Design: docs/design/10-reports-and-closing.md, docs/design/13-vat.md and
 # docs/design/15-pdf-and-mail.md.
 
-set (se_DATA charts.json)
+set (se_DATA charts.json reference-rates.json)
 set (se_LAYOUTS report-layouts/bas-2026.json report-layouts/by-type.json)
 set (se_VAT vat/bas-2026.json)
 set (se_INVOICING invoicing/bas-2026.json)
 # The names of the countries are those of the CLDR (Unicode License v3).
 set (se_PDF pdf/base.typ pdf/countries.json pdf/format.typ pdf/invoice.typ
-  pdf/journal.typ pdf/ledger.typ pdf/open-items.typ pdf/statement.typ pdf/texts.json pdf/trial-balance.typ pdf/vat.typ)
+  pdf/journal.typ pdf/ledger.typ pdf/letter.typ pdf/open-items.typ pdf/reminder.typ pdf/statement.typ pdf/texts.json pdf/trial-balance.typ pdf/vat.typ)
 # Inter 4.1, as its makers publish it (github.com/rsms/inter), and Last Resort
 # 18.000 of the Unicode Consortium (github.com/unicode-org/last-resort-font),
 # which has a sign for every character that Inter lacks. Both are under the

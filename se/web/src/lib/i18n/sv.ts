@@ -27,6 +27,7 @@ export const sv = {
 		posting: 'Bokför',
 		invoices: 'Fakturor',
 		payments: 'Betalningar',
+		reminders: 'Påminnelser',
 		customers: 'Kunder',
 		articles: 'Artiklar',
 		receivables: 'Kundreskontra',
@@ -1646,8 +1647,68 @@ export const sv = {
 			},
 			allCustomers: 'Alla kunder',
 			state: 'Läge',
+			sent: 'Skickad',
+			notSent: 'Inte skickad',
+			reminded: (date: string) => `Påmind ${date}`,
 			open: 'Kvar att betala',
 			empty: 'Här finns inga fakturor ännu.'
+		},
+		sending: {
+			title: 'Skickat',
+			notSent: 'Fakturan är inte skickad.',
+			elsewhere: 'Fakturan skickades från ett annat program.',
+			theInvoice: 'Fakturan',
+			ways: { mail: 'E-post', post: 'Post', other: 'På annat sätt' },
+			mark: 'Märk som skickad …',
+			markInvoice: 'Märk fakturan som skickad',
+			markTitle: 'Märk som skickad',
+			markBody: 'För det som inte skickades med e-post härifrån, som märks av sig självt.',
+			how: 'Hur skickades den?',
+			markNow: 'Märk som skickad',
+			marked: 'Märkt som skickad'
+		},
+		reminders: {
+			many: 'Påminnelser',
+			remind: 'Påminn …',
+			title: (number: string) => `Påminnelse om faktura ${number}`,
+			one: (ordinal: number, number: string) => `Påminnelse ${ordinal} om faktura ${number}`,
+			short: (ordinal: number) => `Påminnelse ${ordinal}`,
+			help: 'Kunden blir påmind om det som är kvar att betala. Inget bokförs förrän det betalas.',
+			due: 'Betalas senast',
+			payBy: (date: string) => `betalas senast ${date}`,
+			fee: 'Påminnelseavgift',
+			feeHelp: 'Tomt: ingen avgift.',
+			withInterest: 'Begär dröjsmålsränta',
+			textHelp: 'Tomt: en stående text på fakturans språk.',
+			comesTo: (ordinal: number) => `Påminnelse ${ordinal}`,
+			open: 'Kvar att betala av fakturan',
+			period: (from: string, to: string, rate: string, amount: string) =>
+				`Ränta ${from} – ${to}, ${rate} på ${amount}`,
+			interestPaid: 'Betald ränta',
+			earlierFees: 'Avgifter för tidigare påminnelser',
+			make: 'Skapa',
+			makeAndSend: 'Skapa och skicka …',
+			made: 'Påminnelsen är skapad',
+			removed: 'Påminnelsen är borttagen',
+			removeBody: 'Den är inte skickad. Den går inte att få tillbaka, men du kan skapa en ny.',
+			listHelp:
+				'Fakturor som inte är betalda i tid. En påminnelse blir en PDF, som kan skickas med e-post.',
+			caption: 'Förfallna fakturor, den äldsta först',
+			none: 'Inga fakturor är förfallna.',
+			daysLate: 'Dagar sen',
+			last: 'Senast påmind',
+			never: 'Aldrig',
+			count: (count: number) => (count === 1 ? '1 gång' : `${count} gånger`),
+			overview: 'Förfallna kundfakturor',
+			remarks: {
+				'reference-rate.unknown':
+					'Riksbankens referensränta är inte känd för hela tiden, så den senaste används. Lägg in den nya i fakturainställningarna.',
+				'reminder.fee-again':
+					'Kunden är redan påmind. En avgift till får bara tas ut om det är skäligt att påminna igen.',
+				'reminder.fee-not-agreed':
+					'Fakturan säger inget om en påminnelseavgift. Den får bara tas ut om den var avtalad innan skulden uppkom.',
+				'reminder.invoice-not-sent': 'Fakturan är inte märkt som skickad.'
+			}
 		},
 		existing: {
 			add: 'Lägg in en äldre faktura',
@@ -1720,6 +1781,7 @@ export const sv = {
 				'Kontot på en rad med omvänd moms hör inte till rätt ruta i momsdeklarationen. Välj ett konto för sådana inköp, eller ange motkonton i fakturainställningarna.'
 		},
 		toPay: 'Att betala',
+		overview: 'Förfallna leverantörsfakturor',
 		toPayHelp:
 			'Betala på banken, och registrera sedan här vad som är betalt. Varje faktura får en egen verifikation.',
 		nothingToPay: 'Det finns inget att betala.',
@@ -1757,7 +1819,8 @@ export const sv = {
 			amountForeignHelp: 'Vad som kom in på kontot.',
 			nothingOpen: 'Kunden har inget obetalt.',
 			chargeHelp: 'Vad banken drog från betalningen.',
-			interestHelp: 'Vad kunden betalade i ränta.'
+			interestHelp: 'Vad kunden betalade i ränta.',
+			feeHelp: 'Vad kunden betalade för en påminnelse.'
 		},
 		supplier: {
 			of: 'Till leverantörer',
@@ -1767,7 +1830,8 @@ export const sv = {
 			amountForeignHelp: 'Vad som drogs från kontot.',
 			nothingOpen: 'Inget är obetalt till leverantören.',
 			chargeHelp: 'Vad banken tog utöver betalningen.',
-			interestHelp: 'Vad som betalades i ränta.'
+			interestHelp: 'Vad som betalades i ränta.',
+			feeHelp: 'Vad som betalades för en påminnelse.'
 		},
 		what: 'Vad har hänt?',
 		ways: {
@@ -1811,9 +1875,18 @@ export const sv = {
 		chooseOne: (number: string) => `Välj ${number}`,
 		part: 'Betalas av den',
 		allOfIt: 'Allt',
-		more: 'Bankavgift och ränta',
+		more: 'Bankavgift, ränta och påminnelseavgift',
 		charge: 'Bankavgift',
 		interest: 'Ränta',
+		fee: 'Påminnelseavgift',
+		claimed: (interest: string, fee: string) =>
+			`Påminnelserna har också begärt ${[
+				interest && `${interest} i ränta`,
+				fee && `${fee} i avgift`
+			]
+				.filter(Boolean)
+				.join(' och ')}.`,
+		takeClaimed: 'Fyll i det',
 		note: 'Anteckning',
 		posted: 'Så bokförs det',
 		notPosted: 'Inget bokförs.',
@@ -1875,6 +1948,27 @@ export const sv = {
 		paymentTitle: 'Betalning',
 		roundTotal: 'Avrunda till hela kronor',
 		text: 'Text längst ned på varje faktura',
+		lateTitle: 'Dröjsmålsränta och påminnelser',
+		lateHelp:
+			'Det här skrivs på fakturorna och gäller dem som ställs ut från och med nu. En äldre faktura behåller det som står på den.',
+		lateInterest: 'Dröjsmålsränta',
+		lateWays: {
+			law: 'Enligt lag: referensräntan plus 8 procentenheter',
+			agreed: 'Avtalad räntesats',
+			none: 'Ingen'
+		},
+		lateRate: 'Räntesats, % per år',
+		reminderFee: (currency: string) => `Påminnelseavgift, ${currency}`,
+		reminderFeeHelp:
+			'Högst 60 kr. Den måste vara avtalad med kunden innan skulden uppkommer. Tomt: ingen avgift.',
+		reminderDays: 'Dagar att betala efter en påminnelse',
+		rates: 'Riksbankens referensränta',
+		ratesHelp: (known: string) =>
+			`Den ändras den 1 januari och den 1 juli. Programmet känner till ${known}. Lägg till den som saknas.`,
+		rateFrom: 'Från och med',
+		rate: 'Procent',
+		rateAdd: 'Lägg till referensränta',
+		rateRemove: (from: string) => `Ta bort referensräntan ${from}`.trim(),
 		numbersTitle: 'Nummer',
 		numbersHelp:
 			'Skriv hur numret ska se ut. Löpnumret måste vara med och börjar aldrig om. Dessa variabler finns; de efter löpnumret bara för fakturor.',
@@ -2327,6 +2421,7 @@ export const sv = {
 		'invoice.quantity-missing': 'Antalet saknas.',
 		'invoice.rate-invalid': 'Kursen måste vara större än 0.',
 		'invoice.rate-missing': 'Skriv vad valutan är värd i kronor.',
+		'invoice.reminded': 'Kunden är påmind om fakturan.',
 		'invoice.seat-missing':
 			'Ett aktiebolag måste skriva sitt säte på fakturan. Fyll i det i fakturainställningarna.',
 		'invoice.seller-address-missing': 'Företagets adress saknas i fakturainställningarna.',
@@ -2340,6 +2435,16 @@ export const sv = {
 		'invoice.value-missing': 'Skriv vad beloppet är i bokföringen, i kronor.',
 		'invoice.vat-missing': 'Välj moms för raden.',
 		'voucher.of-invoice': 'Verifikationen hör till en faktura. Gör en kreditfaktura i stället.',
+		'late-interest.rate-invalid': 'Räntesatsen måste vara större än 0 och högst 100 %.',
+		'reference-rate.day-invalid': 'Referensräntan ändras den 1 januari och den 1 juli.',
+		'reference-rate.twice': 'Samma halvår finns två gånger.',
+		'reminder.before-last': 'Det finns en påminnelse med ett senare datum.',
+		'reminder.fee-too-high': 'En påminnelseavgift får vara högst 60 kr.',
+		'reminder.not-found': 'Påminnelsen finns inte.',
+		'reminder.not-last': 'Det finns en senare påminnelse.',
+		'reminder.not-overdue': 'Fakturan är inte förfallen den dagen.',
+		'reminder.nothing-open': 'Fakturan är betald.',
+		'reminder.sent': 'Påminnelsen är skickad och kan inte tas bort.',
 		'payment.amount-missing': 'Skriv hur mycket som betalades, i kronor.',
 		'payment.amount-zero': 'Inget betalas. En kreditfaktura kvittas mot en faktura.',
 		'payment.difference': 'Beloppet stämmer inte med fakturorna, räntan och avgiften.',
@@ -2380,7 +2485,7 @@ export const sv = {
 		'number-format.too-long': 'Formatet är för långt.',
 		'number-format.two-numbers': 'Löpnumret {nr} får bara vara med en gång.',
 		'number-format.unknown-variable': 'Formatet innehåller en variabel som inte finns.',
-		'payment-days.invalid': 'Betalningsvillkoret ska vara mellan 0 och 365 dagar.',
+		'payment-days.invalid': 'Antalet dagar måste vara ett helt tal, högst 365.',
 		'payment.bankgiro-invalid': 'Bankgironumret stämmer inte. Kontrollera siffrorna.',
 		'payment.bic-invalid': 'BIC-koden stämmer inte. Den har 8 eller 11 tecken.',
 		'payment.iban-invalid': 'IBAN-numret stämmer inte. Kontrollera siffrorna.',

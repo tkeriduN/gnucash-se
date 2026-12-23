@@ -128,7 +128,10 @@
       "seat": "Styrelsens säte:",
       "f-tax": "Godkänd för F-skatt",
       "page": "Sida",
-      "of": "av"
+      "of": "av",
+      "interest-by-law": "Efter förfallodagen debiteras dröjsmålsränta enligt räntelagen.",
+      "interest-agreed": "Efter förfallodagen debiteras dröjsmålsränta med %1 % per år.",
+      "fee-agreed": "För en skriftlig påminnelse debiteras %1."
     },
     "open-items": {
       "titles": {
@@ -161,6 +164,33 @@
       "held-against": "Jämfört med bokföringen",
       "open-invoices": "Öppna fakturor",
       "difference": "Skillnad"
+    },
+    "reminder": {
+      "reminder": "Påminnelse",
+      "of-invoice": "Avser faktura",
+      "date": "Datum",
+      "invoice": "Faktura",
+      "invoice-date": "Fakturadatum",
+      "due": "Förföll",
+      "reference": "OCR-nummer",
+      "customer-number": "Kundnummer",
+      "your-reference": "Er referens",
+      "standing": "Vi har inte sett någon betalning för fakturan. Betala det som står nedan.",
+      "what": "Avser",
+      "amount": "Belopp",
+      "of": "av",
+      "open": "Kvar att betala av faktura",
+      "interest": "Dröjsmålsränta",
+      "fee": "Påminnelseavgift",
+      "earlier-fees": "Tidigare påminnelseavgifter",
+      "to-pay": "Att betala",
+      "interest-days": "Räntan har räknats så här",
+      "days": "Dagar",
+      "unpaid": "Obetalt",
+      "rate": "Ränta per år",
+      "interest-paid": "Ränta som är betald",
+      "earlier": "Tidigare påminnelser:",
+      "crossed": "Om ni redan har betalat kan ni bortse från påminnelsen."
     }
   },
   "en": {
@@ -292,7 +322,10 @@
       "seat": "Registered office:",
       "f-tax": "Approved for Swedish F-tax",
       "page": "Page",
-      "of": "of"
+      "of": "of",
+      "interest-by-law": "Interest on late payment is charged after the due date according to the Swedish Interest Act.",
+      "interest-agreed": "Interest on late payment is charged after the due date at %1% a year.",
+      "fee-agreed": "A written reminder costs %1."
     },
     "open-items": {
       "titles": {
@@ -325,6 +358,33 @@
       "held-against": "Held against the books",
       "open-invoices": "Open invoices",
       "difference": "Difference"
+    },
+    "reminder": {
+      "reminder": "Reminder",
+      "of-invoice": "Concerns invoice",
+      "date": "Date",
+      "invoice": "Invoice",
+      "invoice-date": "Invoice date",
+      "due": "Was due",
+      "reference": "Payment reference",
+      "customer-number": "Customer number",
+      "your-reference": "Your reference",
+      "standing": "We have not seen any payment for the invoice. Please pay what is stated below.",
+      "what": "What for",
+      "amount": "Amount",
+      "of": "of",
+      "open": "Left to pay of invoice",
+      "interest": "Interest on late payment",
+      "fee": "Fee for the reminder",
+      "earlier-fees": "Fees for earlier reminders",
+      "to-pay": "To pay",
+      "interest-days": "How the interest was worked out",
+      "days": "Days",
+      "unpaid": "Unpaid",
+      "rate": "Rate a year",
+      "interest-paid": "Interest that has been paid",
+      "earlier": "Earlier reminders:",
+      "crossed": "If you have paid already, please disregard this reminder."
     }
   }
 }

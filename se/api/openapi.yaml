@@ -815,17 +815,18 @@ paths:
     post:
       tags: [mail]
       operationId: sendMail
-      summary: Send a message, with reports of the company as PDFs
+      summary: Send a message, with PDFs of the company
       x-gcse-served-by: [gateway]
       description: >
         For those who may send (`mail.send`), with the company's mail
-        account. Each attachment is the address of a report as a PDF in the
-        same company, which is made as the caller asks for it and with the
+        account. Each attachment is the address of a report, an invoice or a
+        reminder as a PDF in the same company, which is made as the caller asks for it and with the
         caller's role. What the book host refuses a report with is what the
         message is refused with, at `attachments[N]`. The answer comes when
         the mail server has taken the message, or refused it: then with
         `502` and the code of what went wrong, and what the server said in
-        `detail`. `Idempotency-Key` is needed: asked again with a key that a
+        `detail`. An invoice or a reminder that has been mailed is noted as
+        sent. `Idempotency-Key` is needed: asked again with a key that a
         message was sent with, the answer is that message, with
         `Idempotent-Replay: true`, and nothing is sent; a message that was
         not sent can be tried again with the same key. `429 mail.limit` when
@@ -2782,6 +2783,145 @@ paths:
               schema: { $ref: "#/components/schemas/Invoice" }
         default: { $ref: "#/components/responses/Problem" }
 
+  /companies/{company}/invoices/{invoice}/deliveries:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/invoice"
+    post:
+      tags: [invoices]
+      operationId: addInvoiceDelivery
+      summary: Say that an invoice, or a reminder of it, was sent
+      description: >
+        The gateway says it when it has mailed the PDF of the one or the other;
+        anybody who may issue can say that it was sent by post or in another
+        way. The same `message_id` is one delivery, however many times it is
+        said. An invoice that another program issued was sent by that; its
+        reminders are sent from here.
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewInvoiceDelivery" }
+      responses:
+        "201":
+          description: What was noted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InvoiceDelivery" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/invoices/{invoice}/reminder-calculation:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/invoice"
+    post:
+      tags: [invoices]
+      operationId: calculateReminder
+      summary: What a reminder would ask for
+      description: >
+        Nothing is made. See `createReminder`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewReminder" }
+      responses:
+        "200":
+          description: What it comes to.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReminderWorkedOut" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/invoices/{invoice}/reminders:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/invoice"
+    post:
+      tags: [invoices]
+      operationId: createReminder
+      summary: Ask for an invoice again that was not paid in time
+      description: >
+        It asks for what is open, with interest from the day after the due date
+        up to the date of the reminder, and a fee. Both go by what the invoice
+        said when it was issued. The fee is at most 60 kronor, and suggested
+        only on the first reminder. Nothing is posted: interest and fee are
+        posted when they are paid.
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewReminder" }
+      responses:
+        "201":
+          description: The reminder.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Location: { $ref: "#/components/headers/Location" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Reminder" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/reminders/{reminder}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/reminder"
+    get:
+      tags: [invoices]
+      operationId: getReminder
+      summary: One reminder
+      parameters:
+        - $ref: "#/components/parameters/ifNoneMatch"
+      responses:
+        "200":
+          description: As it was made.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Reminder" }
+        "304": { description: It is as the client has it. }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [invoices]
+      operationId: deleteReminder
+      summary: Take a reminder away
+      description: >
+        Only the last one of its invoice, and only if it has not been sent.
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      responses:
+        "204": { description: It is gone. }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/reminders/{reminder}/pdf:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/reminder"
+    get:
+      tags: [invoices]
+      operationId: getReminderPdf
+      summary: The reminder as the customer gets it
+      description: >
+        In the language of the invoice, and always from what was kept when the
+        reminder was made.
+      parameters:
+        - name: download
+          in: query
+          description: To be saved, and not shown.
+          schema: { type: boolean }
+      responses:
+        "200":
+          description: The PDF.
+          content:
+            application/pdf: { schema: { type: string, format: binary } }
+        default: { $ref: "#/components/responses/Problem" }
+
   /companies/{company}/existing-invoices:
     parameters:
       - $ref: "#/components/parameters/company"
@@ -3402,6 +3542,7 @@ components:
     invoice: { name: invoice, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
     payment: { name: payment, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
 
+    reminder: { name: reminder, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
   headers:
     Content-Disposition:
       description: Whether the file is to be shown or saved, and its name (RFC 6266).
@@ -5407,6 +5548,15 @@ components:
         language: { enum: [sv, en], description: Of the invoices to customers that have no other. }
         text: { type: string, maxLength: 1000, description: "On every invoice, below its lines." }
         round_total: { type: boolean, description: The total is rounded to whole kronor. }
+        late_interest: { enum: [law, agreed, none], description: "On what is paid too late: the reference rate and 8 percent more, the rate below, or none. It stands on the invoices, and holds for those issued from then on." }
+        late_interest_rate: { type: string, maxLength: 10, description: "Percent a year, if it is agreed." }
+        reminder_fee: { type: string, maxLength: 10, description: "At most 60 kronor. Absent: none. It has to be agreed on, and stands on the invoices." }
+        reminder_days: { type: integer, minimum: 0, maximum: 365, description: To pay when one has been reminded; 10 if it is not chosen. }
+        reference_rates:
+          type: array
+          description: "Those that the program does not know, or other ones; see `reference_rates` of the rules."
+          maxItems: 100
+          items: { $ref: "#/components/schemas/ReferenceRate" }
         invoice_series: { $ref: "#/components/schemas/SeriesCode" }
         payment_series: { $ref: "#/components/schemas/SeriesCode" }
         supplier_invoice_series: { $ref: "#/components/schemas/SeriesCode" }
@@ -5428,6 +5578,9 @@ components:
         - payment_days
         - language
         - round_total
+        - late_interest
+        - reminder_days
+        - reference_rates
         - invoice_numbers
         - customer_numbers
         - supplier_numbers
@@ -5450,6 +5603,15 @@ components:
         language: { enum: [sv, en], description: Of the invoices to customers that have no other. }
         text: { type: string, maxLength: 1000, description: "On every invoice, below its lines." }
         round_total: { type: boolean, description: The total is rounded to whole kronor. }
+        late_interest: { enum: [law, agreed, none], description: "On what is paid too late: the reference rate and 8 percent more, the rate below, or none. It stands on the invoices, and holds for those issued from then on." }
+        late_interest_rate: { type: string, maxLength: 10, description: "Percent a year, if it is agreed." }
+        reminder_fee: { type: string, maxLength: 10, description: "At most 60 kronor. Absent: none. It has to be agreed on, and stands on the invoices." }
+        reminder_days: { type: integer, minimum: 0, maximum: 365, description: To pay when one has been reminded; 10 if it is not chosen. }
+        reference_rates:
+          type: array
+          description: "Those that the program does not know, or other ones; see `reference_rates` of the rules."
+          maxItems: 100
+          items: { $ref: "#/components/schemas/ReferenceRate" }
         invoice_series: { $ref: "#/components/schemas/SeriesCode" }
         payment_series: { $ref: "#/components/schemas/SeriesCode" }
         supplier_invoice_series: { $ref: "#/components/schemas/SeriesCode" }
@@ -5471,7 +5633,7 @@ components:
 
     InvoiceRules:
       type: object
-      required: [accounts, sales, purchases]
+      required: [accounts, sales, purchases, reference_rates]
       additionalProperties: false
       properties:
         accounts:
@@ -5502,6 +5664,10 @@ components:
               kind: { enum: [goods, service], description: What it is for; absent if it is for both. }
               note: { type: string, description: What the invoice says about it. }
               buyer_vat: { type: boolean, description: The VAT number of the buyer is needed. }
+        reference_rates:
+          type: array
+          description: "Those that hold here, with those of the settings; one for each half year."
+          items: { $ref: "#/components/schemas/ReferenceRate" }
         purchases:
           type: array
           description: The ways that a line of an invoice from a supplier can be taxed.
@@ -5862,13 +6028,16 @@ components:
         website: { type: string }
         pay_to: { $ref: "#/components/schemas/PaymentMeans" }
         text: { type: string }
+        late_interest: { enum: [law, agreed, none] }
+        late_interest_rate: { type: string }
+        reminder_fee: { type: string }
         logo: { type: string, description: The SHA-256 of the file. }
         logo_size: { type: integer }
         logo_kind: { type: string }
 
     InvoiceRow:
       type: object
-      required: [id, state, credit, existing]
+      required: [id, state, credit, existing, reminders]
       additionalProperties: false
       properties:
         id: { $ref: "#/components/schemas/Id" }
@@ -5886,6 +6055,9 @@ components:
           $ref: "#/components/schemas/Id"
           description: The invoice that it credits.
         open: { $ref: "#/components/schemas/Amount", description: "What is left to pay, once it is issued; of a credit note to pay back. Less than nothing: too much was paid." }
+        sent: { type: string, format: date, description: "The day that it was sent, the last time." }
+        reminders: { type: integer, description: How many times it has been asked for again. }
+        reminded: { type: string, format: date, description: The day of the last reminder. }
 
     InvoicePage:
       type: object
@@ -5909,6 +6081,8 @@ components:
         - worked_out
         - credit_notes
         - settled
+        - deliveries
+        - reminders
         - etag
       additionalProperties: false
       properties:
@@ -5961,6 +6135,20 @@ components:
           type: array
           description: "What has settled it, by date."
           items: { $ref: "#/components/schemas/InvoiceSettled" }
+        deliveries:
+          type: array
+          description: "When it was sent, and its reminders."
+          items: { $ref: "#/components/schemas/InvoiceDelivery" }
+        reminders:
+          type: array
+          items: { $ref: "#/components/schemas/Reminder" }
+        claimed:
+          type: object
+          description: "What the reminders have asked for besides the invoice, and that is not paid."
+          additionalProperties: false
+          properties:
+            interest: { $ref: "#/components/schemas/Amount" }
+            fee: { $ref: "#/components/schemas/Amount" }
         etag: { $ref: "#/components/schemas/ETagValue" }
 
     InvoiceSettled:
@@ -6048,6 +6236,7 @@ components:
         account_amount: { type: string, maxLength: 24, description: "The same in the currency of the account, if that is another one." }
         charge: { type: string, maxLength: 24, description: "What the bank took for it." }
         interest: { type: string, maxLength: 24, description: "What was paid of interest besides the invoices." }
+        fee: { type: string, maxLength: 24, description: "What was paid for having been reminded." }
         voucher: { $ref: "#/components/schemas/Id", description: "Of a linked one." }
         note: { type: string, maxLength: 500 }
         parts:
@@ -6115,6 +6304,7 @@ components:
         amount: { $ref: "#/components/schemas/Amount" }
         charge: { $ref: "#/components/schemas/Amount" }
         interest: { $ref: "#/components/schemas/Amount" }
+        fee: { $ref: "#/components/schemas/Amount" }
         rounding: { $ref: "#/components/schemas/Amount" }
         exchange: { $ref: "#/components/schemas/Amount" }
         note: { type: string }
@@ -6478,3 +6668,141 @@ components:
         total: { type: string, maxLength: 24 }
         open: { type: string, maxLength: 24, description: "What is left to pay of it. Absent: all of it." }
         value: { type: string, maxLength: 24, description: "What that is in the books, if it is in another currency." }
+
+    NewInvoiceDelivery:
+      type: object
+      additionalProperties: false
+      properties:
+        way: { enum: [mail, post, other] }
+        date: { type: string, format: date, description: "Absent: today." }
+        to:
+          type: array
+          description: The addresses that it was mailed to.
+          maxItems: 50
+          items: { type: string, maxLength: 254 }
+        message_id: { type: string, maxLength: 250, description: Of the message. }
+        reminder: { $ref: "#/components/schemas/Id", description: "It was this reminder that was sent, and not the invoice." }
+
+    InvoiceDelivery:
+      type: object
+      required: [way, date, id, made_at]
+      additionalProperties: false
+      properties:
+        way: { enum: [mail, post, other] }
+        date: { type: string, format: date }
+        to:
+          type: array
+          description: The addresses that it was mailed to.
+          maxItems: 50
+          items: { type: string, maxLength: 254 }
+        message_id: { type: string, maxLength: 250, description: Of the message. }
+        reminder: { $ref: "#/components/schemas/Id", description: "It was this reminder that was sent, and not the invoice." }
+        id: { $ref: "#/components/schemas/Id" }
+        made_at: { $ref: "#/components/schemas/Time" }
+        made_by: { type: string }
+
+    NewReminder:
+      type: object
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date, description: "Absent: today." }
+        due: { type: string, format: date, description: "Absent: by the days in the settings." }
+        fee: { type: string, maxLength: 24, description: "Absent: what the invoice says, on the first reminder. Empty: none." }
+        interest: { type: boolean, description: "Absent: if the invoice asks for it." }
+        text: { type: string, maxLength: 1000, description: "Absent: a standing one." }
+
+    InterestPeriod:
+      type: object
+      description: >
+        Days with the same rate and the same amount that is not paid.
+      required: [from, to, days, amount, rate, interest]
+      additionalProperties: false
+      properties:
+        from: { $ref: "#/components/schemas/Date" }
+        to: { $ref: "#/components/schemas/Date" }
+        days: { type: integer }
+        amount: { $ref: "#/components/schemas/Amount", description: What was not paid on those days. }
+        rate: { type: string, description: Percent a year. }
+        interest: { $ref: "#/components/schemas/Amount" }
+
+    ReminderWorkedOut:
+      type: object
+      required: [ordinal, date, due, currency, open, periods, total, remarks]
+      additionalProperties: false
+      properties:
+        ordinal: { type: integer, minimum: 1, description: The how many-th of the invoice. }
+        date: { $ref: "#/components/schemas/Date" }
+        due: { $ref: "#/components/schemas/Date" }
+        currency: { type: string }
+        open: { $ref: "#/components/schemas/Amount", description: What is left to pay of the invoice. }
+        periods:
+          type: array
+          description: How the interest is worked out; none if there is none.
+          items: { $ref: "#/components/schemas/InterestPeriod" }
+        interest: { $ref: "#/components/schemas/Amount", description: "Less what has been paid of it already." }
+        interest_paid: { $ref: "#/components/schemas/Amount" }
+        fee: { $ref: "#/components/schemas/Amount" }
+        earlier_fees: { $ref: "#/components/schemas/Amount", description: "Of the reminders before, and not paid." }
+        total: { $ref: "#/components/schemas/Amount" }
+        remarks:
+          type: array
+          description: "Codes for what may be wrong but does not stop it: `reference-rate.unknown`, `reminder.fee-again`, `reminder.fee-not-agreed`, `reminder.invoice-not-sent`."
+          items: { type: string }
+
+    Reminder:
+      type: object
+      required:
+        - ordinal
+        - date
+        - due
+        - currency
+        - open
+        - periods
+        - total
+        - remarks
+        - id
+        - invoice
+        - number
+        - language
+        - sent
+        - made_at
+        - etag
+      additionalProperties: false
+      properties:
+        ordinal: { type: integer, minimum: 1, description: The how many-th of the invoice. }
+        date: { $ref: "#/components/schemas/Date" }
+        due: { $ref: "#/components/schemas/Date" }
+        currency: { type: string }
+        open: { $ref: "#/components/schemas/Amount", description: What is left to pay of the invoice. }
+        periods:
+          type: array
+          description: How the interest is worked out; none if there is none.
+          items: { $ref: "#/components/schemas/InterestPeriod" }
+        interest: { $ref: "#/components/schemas/Amount", description: "Less what has been paid of it already." }
+        interest_paid: { $ref: "#/components/schemas/Amount" }
+        fee: { $ref: "#/components/schemas/Amount" }
+        earlier_fees: { $ref: "#/components/schemas/Amount", description: "Of the reminders before, and not paid." }
+        total: { $ref: "#/components/schemas/Amount" }
+        remarks:
+          type: array
+          description: "Codes for what may be wrong but does not stop it: `reference-rate.unknown`, `reminder.fee-again`, `reminder.fee-not-agreed`, `reminder.invoice-not-sent`."
+          items: { type: string }
+        id: { $ref: "#/components/schemas/Id" }
+        invoice: { $ref: "#/components/schemas/Id" }
+        number: { type: string, description: Of the invoice. }
+        text: { type: string }
+        language: { enum: [sv, en] }
+        sent: { type: boolean }
+        made_at: { $ref: "#/components/schemas/Time" }
+        made_by: { type: string }
+        etag: { $ref: "#/components/schemas/ETagValue" }
+
+    ReferenceRate:
+      type: object
+      description: >
+        The reference rate of the central bank for half a year (räntelagen § 9).
+      required: [from, rate]
+      additionalProperties: false
+      properties:
+        from: { type: string, format: date, description: The first of January or July. }
+        rate: { type: string, maxLength: 10, description: Percent. }

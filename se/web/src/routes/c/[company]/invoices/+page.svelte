@@ -243,6 +243,7 @@ overdue or to the invoices of one customer.
 						<Table.Head scope="col" class="w-28">{v.date}</Table.Head>
 						<Table.Head scope="col" class="w-28">{v.due}</Table.Head>
 						<Table.Head scope="col" class="w-36">{l.state}</Table.Head>
+						<Table.Head scope="col" class="w-32">{l.sent}</Table.Head>
 						<Table.Head scope="col" class="amount w-36">{v.total}</Table.Head>
 						<Table.Head scope="col" class="amount w-36">{l.open}</Table.Head>
 					</Table.Row>
@@ -265,6 +266,15 @@ overdue or to the invoices of one customer.
 							<Table.Cell class="font-mono">{row.date ?? ''}</Table.Cell>
 							<Table.Cell class="font-mono">{row.due ?? ''}</Table.Cell>
 							<Table.Cell><InvoiceState {row} /></Table.Cell>
+							<Table.Cell>
+								{#if row.reminders > 0}
+									{l.reminded(row.reminded ?? '')}
+								{:else if row.sent}
+									<span class="font-mono">{row.sent}</span>
+								{:else if row.state === 'issued' && !row.existing}
+									<span class="text-muted-foreground">{l.notSent}</span>
+								{/if}
+							</Table.Cell>
 							<Table.Cell class="amount">
 								{row.credit && row.total ? '−' : ''}{show(row.total, row.currency)}
 							</Table.Cell>
