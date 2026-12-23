@@ -687,6 +687,53 @@ book should be written (SIE, step 9).
 so times from the two sections are not to be compared with each other; the table of the four variants is from
 one run.
 
+### 7.4 An account that knows whether its lines are in order (2026-12-23)
+
+Section 7.3 left the look through the account's lines, to see that they are in order before a new one is put in
+its place. With invoices it became what the commands cost (design 16 section 17): a company with 20,000
+invoices has 34,000 lines on 1510, 30,000 on 1930 and 18,000 on the accounts for sales and VAT, an invoice
+enters lines on three of them and a payment on two, and a sample of the engine thread showed five sixths of its
+time in that look. A comparison of two lines of the same day takes about 2.5 microseconds here.
+
+**What was done:** the account keeps a mark of its own for "a line may have moved" (`splits_unordered` in
+`AccountP.hpp`), and looks through its lines only when the mark is set.
+
+- The mark is set when a transaction that already has lines on the account is committed with another date,
+  number, description or closing mark, or with a changed line; when an edit is rolled back, since the lines may
+  have been sorted by what it said meanwhile; when the amount of a new line is rounded after it was put in its
+  place; and when lines are added while the account itself is edited, as when a book is loaded.
+- It is not set when a new line is put in its place. That is the difference from the engine's own mark
+  (`sort_dirty`), which every saved line sets and which was ruled out in 7.3 for that reason.
+- With the mark set, the account does what it did before: it looks, and sorts if the lines are out of order.
+  So nothing takes longer than before, and the lines lie exactly as they would have.
+- Three files of the engine tell the account (`docs/deviations-from-upstream.md`). `test-gnc-se` changes,
+  deletes, moves and rolls back at random and looks at the order after every new line; with either of the
+  two calls in `Transaction.cpp` taken away it fails.
+
+**Measured** with `util/se/invoice-measure` as in design 16 section 17 (optimised build, through the gateway,
+about 50,000 vouchers of which 20,000 are invoices; one user alone, medians, and twenty users at work):
+
+| | Before (SQLite) | After (SQLite) | After (PostgreSQL) | Limit |
+|---|---|---|---|---|
+| Issue an invoice, the engine | 214 ms | 50 ms | 52 ms | 150 ms |
+| A payment, the engine | 163 ms | 25 ms | 23 ms | 150 ms |
+| An invoice from a supplier, the engine | 45 ms | 30 ms | 37 ms | 150 ms |
+| The same commands among twenty users, the engine, 95th percentile | 221 and 200 ms | 80 and 37 ms | 76 and 38 ms | 150 ms |
+| Queue wait with twenty users, 95th percentile | 135 ms | 57 ms | 36 ms | 100 ms |
+| Filling the company through the API | 80 min | 34 min | 31 min | |
+| Memory of the book host after the twenty users | 579 MB | 579 MB | 515 MB | 500 MB |
+
+Before, PostgreSQL was not measured to the end: the run was cut off by a restart of the server.
+
+- **All the limits for time are met.** What is read is as before, as is the memory, which is over its limit
+  with both ways of storing (it was 536 MB with SQLite and 462 MB with PostgreSQL without invoices, 7.1).
+- Most of what issuing an invoice takes now is its PDF, which is made outside the engine thread. A sample of
+  the engine thread while the company was filled in PostgreSQL showed it waiting for the database in seven
+  samples of eight.
+- **What remains:** a voucher that is changed so that its lines move (another date, most often) makes the
+  next new line on each of its accounts look through the lines, and sort them if needed, once. The reports of
+  what is owed take a tenth to a fifth of a second and are in the command layer.
+
 ## 8. Known limitations of the measurement
 
 - One run per size, on a shared server. No confidence intervals. Two runs of the same measurement have

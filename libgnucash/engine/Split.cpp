@@ -1024,7 +1024,12 @@ xaccSplitCommitEdit(Split *s)
         {
             PERR("Account grabbed split prematurely.");
         }
-        xaccSplitSetAmount(s, xaccSplitGetAmount(s));
+        /* GnuCash SE: the amount is among what the account's splits are
+         * ordered by, and the split has been put in its place already. */
+        gnc_numeric placed_with = xaccSplitGetAmount(s);
+        xaccSplitSetAmount(s, placed_with);
+        if (!gnc_numeric_equal (placed_with, xaccSplitGetAmount(s)))
+            gnc_account_set_splits_unordered (acc);
     }
 
     if (s->parent != s->orig_parent)

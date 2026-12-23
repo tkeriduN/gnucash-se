@@ -116,6 +116,12 @@ typedef struct AccountPrivate
     std::vector<Split*> splits;              /* list of split pointers */
     GHashTable* splits_hash;
     gboolean sort_dirty;        /* sort order of splits is bad */
+    /* GnuCash SE: the splits may be out of order: one that was already here
+     * was changed, or they were added while the account was edited. Unlike
+     * sort_dirty this is not set when a split is added and put in its place,
+     * so that the next one can be put in its place without looking at them
+     * all. See gnc_account_insert_split(). */
+    bool splits_unordered;
 
     LotList   *lots;		/* list of lot pointers */
     GNCPolicy *policy;		/* Cached pointer to policy method */
@@ -147,6 +153,10 @@ void xaccAccountSetGUID (Account *account, const GncGUID *guid);
 
 /* Register Accounts with the engine */
 gboolean xaccAccountRegister (void);
+
+/* GnuCash SE: what the account's splits are ordered by may have changed for
+ * one that it already has (see splits_unordered above). */
+void gnc_account_set_splits_unordered (Account *acc);
 
 /* Structure for accessing static functions for testing */
 typedef struct

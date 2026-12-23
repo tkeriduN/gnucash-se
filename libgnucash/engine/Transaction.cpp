@@ -1454,10 +1454,42 @@ static void trans_on_error(QofInstance *inst, QofBackendError errcode)
     gnc_engine_signal_commit_error( errcode );
 }
 
+/* GnuCash SE: the splits that the transaction had before this edit are in
+ * the lists of their accounts, which are ordered by what the transaction and
+ * the split say (xaccSplitOrder()). If the transaction says something else
+ * now, all its splits may be out of place, also those that were not changed
+ * themselves; otherwise the ones that were changed. A split that is new is put
+ * in its place by its account. @a taken_back: the edit is rolled back, and the
+ * lists may have been sorted by what it said meanwhile. */
+static void
+splits_may_be_out_of_place (Transaction *trans, bool taken_back)
+{
+    /* The accounts may be gone already, and nothing is put in order then. */
+    if (qof_book_shutting_down (qof_instance_get_book (trans)))
+        return;
+
+    const Transaction *orig = trans->orig;
+    bool all = taken_back || !orig
+        || trans->date_posted != orig->date_posted
+        || trans->date_entered != orig->date_entered
+        || g_strcmp0 (trans->num, orig->num) != 0
+        || g_strcmp0 (trans->description, orig->description) != 0
+        || xaccTransGetIsClosingTxn (trans) != xaccTransGetIsClosingTxn (orig);
+
+    for (GList *node = trans->splits; node; node = node->next)
+    {
+        Split *s = GNC_SPLIT(node->data);
+        if (s && s->orig_acc && (all || qof_instance_is_dirty (QOF_INSTANCE(s))))
+            gnc_account_set_splits_unordered (s->orig_acc);
+    }
+}
+
 static void trans_cleanup_commit(QofInstance *inst)
 {
     Transaction *trans{GNC_TRANSACTION(inst)};
     GList *slist, *node;
+
+    splits_may_be_out_of_place (trans, false);
 
     /* ------------------------------------------------- */
     /* Make sure all associated splits are in proper order
@@ -1630,6 +1662,9 @@ xaccTransRollbackEdit (Transaction *trans)
     ENTER ("trans addr=%p\n", trans);
 
     check_open(trans);
+
+    /* GnuCash SE: see splits_may_be_out_of_place(). */
+    splits_may_be_out_of_place (trans, true);
 
     /* copy the original values back in. */
 

@@ -794,6 +794,176 @@ TEST_F (SeTest, without_the_guard_nothing_is_refused)
 }
 
 /* ------------------------------------------------------------------ */
+/* The order of an account's splits                                   */
+
+/* When a split is added to an account, the engine puts it in its place and
+ * leaves the account's splits in order. It does not look through them all to
+ * know that they were in order before, so it has to be told of everything that
+ * moves one of them. */
+static bool
+in_order (const Account* account)
+{
+    const auto& splits {xaccAccountGetSplits (account)};
+    return std::is_sorted (splits.begin (), splits.end (),
+                           [] (const Split* a, const Split* b)
+                           { return xaccSplitOrder (a, b) < 0; });
+}
+
+TEST_F (SeTest, a_split_is_put_in_its_place_whatever_was_done_before)
+{
+    gnc_se_shutdown (); /* Numbers are set from outside here. */
+
+    std::mt19937 random {20261223};
+    auto pick {[&random] (size_t below)
+               { return static_cast<size_t> (random () % below); }};
+    const std::vector<Account*> accounts {m_bank, m_sales, m_costs};
+    const std::vector<const char*> texts {"Hyra", "Faktura", "Lön", ""};
+    const std::vector<const char*> numbers {"", "1", "2", "10", "A 3"};
+    auto a_day {[&pick] { return date (2025, 1, 1 + static_cast<int> (pick (5))); }};
+    auto ore {[&pick] { return static_cast<int64_t> (100 * (1 + pick (3))); }};
+    std::vector<Transaction*> made;
+
+    for (int round = 0; round < 800; ++round)
+    {
+        SCOPED_TRACE (round);
+        auto at {made.empty () ? 0 : pick (made.size ())};
+        auto one {made.empty () ? nullptr : made[at]};
+        switch (made.size () < 6 ? 0 : pick (13))
+        {
+        default: /* A new one, also with both its splits on one account. */
+        {
+            auto debit {accounts[pick (3)]};
+            auto credit {accounts[pick (3)]};
+            made.push_back (add (a_day (), 1000 + static_cast<time64> (pick (3)),
+                                 texts[pick (4)], ore (), debit, credit));
+            ASSERT_TRUE (in_order (debit));
+            ASSERT_TRUE (in_order (credit));
+            break;
+        }
+        case 4:
+            xaccTransSetDatePostedGDate (one, a_day ());
+            break;
+        case 5:
+            xaccTransSetNum (one, numbers[pick (5)]);
+            break;
+        case 6: /* Nothing tells the account of this but the commit. */
+            xaccTransSetDescription (one, texts[pick (4)]);
+            break;
+        case 7:
+        {
+            auto split {xaccTransGetSplit (one, static_cast<int> (pick (2)))};
+            xaccTransBeginEdit (one);
+            if (pick (2))
+                xaccSplitSetMemo (split, texts[pick (4)]);
+            else
+            {
+                auto amount {gnc_numeric_create (pick (2) ? ore () : -ore (), 100)};
+                xaccSplitSetAmount (split, amount);
+                xaccSplitSetValue (split, amount);
+            }
+            xaccTransCommitEdit (one);
+            break;
+        }
+        case 8: /* A change that is taken back, perhaps after the splits were
+                 * sorted by it. */
+        {
+            xaccTransBeginEdit (one);
+            xaccTransSetDatePostedGDate (one, a_day ());
+            xaccTransSetDescription (one, texts[pick (4)]);
+            if (pick (2))
+                for (auto account : accounts)
+                    xaccAccountSortSplits (account, TRUE);
+            xaccTransRollbackEdit (one);
+            break;
+        }
+        case 9:
+            xaccTransDestroy (one);
+            made.erase (made.begin () + static_cast<std::ptrdiff_t> (at));
+            break;
+        case 10: /* A split moves to another account. */
+        {
+            auto to {accounts[pick (3)]};
+            auto split {xaccTransGetSplit (one, static_cast<int> (pick (2)))};
+            auto moves {xaccSplitGetAccount (split) != to};
+            xaccTransBeginEdit (one);
+            xaccSplitSetAccount (split, to);
+            xaccTransCommitEdit (one);
+            if (moves)
+            {
+                ASSERT_TRUE (in_order (to));
+            }
+            break;
+        }
+        case 11: /* Several while the accounts are edited, as when a book is
+                  * loaded: they are sorted when the edit ends. */
+        {
+            std::vector<Account*> got;
+            for (auto account : accounts)
+                xaccAccountBeginEdit (account);
+            for (int n = 0; n < 3; ++n)
+            {
+                got.push_back (accounts[pick (3)]);
+                got.push_back (accounts[pick (3)]);
+                made.push_back (add (a_day (), 1000, texts[pick (4)], 100,
+                                     got[got.size () - 2], got.back ()));
+            }
+            for (auto account : accounts)
+                xaccAccountCommitEdit (account);
+            for (auto account : got)
+                ASSERT_TRUE (in_order (account));
+            break;
+        }
+        case 12: /* One more split in a transaction that is changed as well. */
+        {
+            auto to {accounts[pick (3)]};
+            xaccTransBeginEdit (one);
+            xaccTransSetDatePostedGDate (one, a_day ());
+            auto split {xaccMallocSplit (m_book)};
+            xaccSplitSetParent (split, one);
+            xaccSplitSetAccount (split, to);
+            xaccSplitSetAmount (split, gnc_numeric_create (ore (), 100));
+            xaccSplitSetValue (split, gnc_numeric_create (ore (), 100));
+            xaccTransCommitEdit (one);
+            ASSERT_TRUE (in_order (to));
+            break;
+        }
+        }
+    }
+    EXPECT_GT (made.size (), 100u);
+}
+
+TEST_F (SeTest, a_change_that_is_taken_back_does_not_leave_the_splits_out_of_order)
+{
+    add_january ();
+
+    /* The splits are sorted while the first one says another day. */
+    xaccTransBeginEdit (m_first);
+    xaccTransSetDatePostedGDate (m_first, date (2025, 1, 1));
+    xaccAccountSortSplits (m_bank, TRUE);
+    EXPECT_EQ (xaccSplitGetParent (xaccAccountGetSplits (m_bank).front ()), m_first);
+    xaccTransRollbackEdit (m_first);
+    EXPECT_FALSE (in_order (m_bank));
+
+    add (date (2025, 1, 12), 4000, "Entered fourth", 40000, m_bank, m_sales);
+    EXPECT_TRUE (in_order (m_bank));
+    EXPECT_TRUE (in_order (m_sales));
+}
+
+TEST_F (SeTest, a_description_that_is_changed_moves_the_split)
+{
+    auto day {date (2025, 1, 10)};
+    add (day, 1000, "B", 10000, m_bank, m_sales);
+    auto moved {add (day, 1000, "C", 10000, m_bank, m_sales)};
+    add (day, 1000, "D", 10000, m_bank, m_sales);
+    ASSERT_TRUE (in_order (m_bank));
+
+    xaccTransSetDescription (moved, "A");
+    add (day, 1000, "E", 10000, m_bank, m_sales);
+    EXPECT_TRUE (in_order (m_bank));
+    EXPECT_EQ (xaccSplitGetParent (xaccAccountGetSplits (m_bank).front ()), moved);
+}
+
+/* ------------------------------------------------------------------ */
 /* Corrections                                                        */
 
 class SeCorrectionTest : public SeTest

@@ -331,6 +331,7 @@ gnc_account_init(Account* acc)
     new (&priv->splits) SplitsVec ();
     priv->splits_hash = g_hash_table_new (g_direct_hash, g_direct_equal);
     priv->sort_dirty = FALSE;
+    priv->splits_unordered = false;
 }
 
 static void
@@ -1452,6 +1453,7 @@ xaccFreeAccount (Account *acc)
     priv->balance_dirty = FALSE;
     priv->has_stock_split = false;
     priv->sort_dirty = FALSE;
+    priv->splits_unordered = false;
     priv->splits.~SplitsVec();
     priv->children.~AccountVec();
     g_hash_table_destroy (priv->splits_hash);
@@ -1895,6 +1897,15 @@ gnc_account_set_sort_dirty (Account *acc)
     priv->sort_dirty = TRUE;
 }
 
+/* GnuCash SE: see AccountP.hpp. */
+void
+gnc_account_set_splits_unordered (Account *acc)
+{
+    g_return_if_fail(GNC_IS_ACCOUNT(acc));
+
+    GET_PRIVATE(acc)->splits_unordered = true;
+}
+
 void
 gnc_account_set_balance_dirty (Account *acc)
 {
@@ -1957,17 +1968,25 @@ gnc_account_insert_split (Account *acc, Split *s)
     if (qof_instance_get_editlevel(acc) == 0)
     {
         /* GnuCash SE: the splits are most often in order already, and then
-         * the new one is moved to its place instead of sorting them all. */
+         * the new one is moved to its place instead of sorting them all.
+         * To look through them costs as much as the account has splits, so
+         * that is done only when one of them may have moved
+         * (splits_unordered). */
         auto last = priv->splits.end() - 1;
-        if (std::is_sorted (priv->splits.begin(), last, split_cmp_less))
+        if (!priv->splits_unordered ||
+            std::is_sorted (priv->splits.begin(), last, split_cmp_less))
             std::rotate (std::upper_bound (priv->splits.begin(), last, s,
                                            split_cmp_less),
                          last, priv->splits.end());
         else
             std::sort (priv->splits.begin(), priv->splits.end(), split_cmp_less);
+        priv->splits_unordered = false;
     }
     else
+    {
         priv->sort_dirty = true;
+        priv->splits_unordered = true;
+    }
 
     //FIXME: find better event
     qof_event_gen (&acc->inst, QOF_EVENT_MODIFY, nullptr);
@@ -2023,6 +2042,7 @@ xaccAccountSortSplits (Account *acc, gboolean force)
         return;
     std::sort (priv->splits.begin(), priv->splits.end(), split_cmp_less);
     priv->sort_dirty = FALSE;
+    priv->splits_unordered = false;
     priv->balance_dirty = TRUE;
 }
 
