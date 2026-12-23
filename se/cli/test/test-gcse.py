@@ -162,6 +162,21 @@ class TheRegisters(Cli):
         self.assertEqual([one["number"] for one in listed["items"]], ["F002", "F001", "4711"])
         self.assertIn("credit", self.ok("invoice", "list", "--from", "2026-03-01", "--all", "--limit", "1"))
         self.assertIn("removed", self.ok("invoice", "rm", "4711"))
+
+        self.assertIn("250.00", self.ok("payment", "add", "F001:1000", "amount=1000", "date=2026-03-20", "--check"))
+        paid = self.json("Payment", "payment", "add", "F001:1000", "date=2026-03-20", "account=1930", "note=Bank")
+        self.assertIn("250.00", self.ok("invoice", "show", "F001"))
+        self.assertIn("F001", self.ok("payment", "show", paid["id"]))
+        self.assertIn("payment", self.ok("voucher", "show", paid["voucher"]))
+        self.assertEqual(self.json("InvoicePage", "invoice", "list", "--open", "--overdue=no")["items"][0]["open"],
+                         "250.00")
+        listed = self.ok("payment", "list", "--invoice", "F001", "--customer", "7", "--from", "2026-03-01", "--all")
+        self.assertIn("offset", listed)
+        self.assertIn("250.00", self.ok("report", "receivables", "--date", "2026-05-01", "--customer", "7"))
+        self.assertIn("difference", self.ok("report", "receivables"))
+        self.assertIn("Services", self.ok("report", "eu-sales", "2026-01-01", "2026-12-31"))
+        self.assertEqual(self.gcse("payment", "undo", paid["id"])[0], 2)
+        self.assertIn("taken away", self.ok("payment", "undo", paid["id"], "--yes"))
         self.assertEqual(self.gcse("invoice", "rm", "F001")[0], 5)
         self.assertEqual(self.gcse("invoice", "show", "F009")[0], 1)
 

@@ -365,6 +365,9 @@ struct InvoiceRow
     std::string currency;
     std::string total;
     std::string credits;  ///< The invoice that it credits, if it is here.
+    /** What is left to pay; of a credit note what is left to give back. Less
+     *  than nothing when too much has been paid. Empty for a draft. */
+    std::string open;
     bool operator== (const InvoiceRow&) const = default;
 };
 
@@ -377,6 +380,15 @@ struct InvoiceFile
     std::string sha256;
     int64_t size = 0;
     Moment made_at;
+};
+
+/** What has been paid of an invoice, or settled in another way. */
+struct InvoiceSettled
+{
+    std::string id;   ///< Of the payment.
+    std::string type;
+    std::string date;
+    std::string amount;
 };
 
 struct Invoice : InvoiceContent
@@ -395,6 +407,9 @@ struct Invoice : InvoiceContent
     std::string issued_by;
     std::vector<InvoiceRow> credit_notes; ///< Those that credit it.
     std::optional<InvoiceFile> file;
+    std::string open;       ///< As in InvoiceRow.
+    std::string open_value; ///< In the books, if it is in another currency.
+    std::vector<InvoiceSettled> settled;
     std::string etag;
 };
 
@@ -432,6 +447,8 @@ struct InvoiceQuery
     std::string customer;
     std::string from;      ///< The first and the last date.
     std::string to;
+    bool open = false;     ///< Only what is not settled,
+    bool overdue = false;  ///< or not, and should have been.
     int limit = 100;
     std::string after;
 };

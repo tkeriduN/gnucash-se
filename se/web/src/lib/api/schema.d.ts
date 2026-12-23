@@ -1804,6 +1804,138 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/companies/{company}/payments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /** What has settled invoices, the latest first */
+        get: operations["listPayments"];
+        put?: never;
+        /**
+         * Settle invoices
+         * @description A payment is posted with a voucher. So is a loss, with the VAT that is taken back, and what is offset when the parts are not worth the same in the books. Of a `linked` one the voucher is there already: it is preliminary or posted, credits the account of the invoices, and is not changed. The parts are of one customer. See `calculatePayment` for what it comes to first.
+         */
+        post: operations["createPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/payments/{payment}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                payment: components["parameters"]["payment"];
+            };
+            cookie?: never;
+        };
+        /** One payment */
+        get: operations["getPayment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/payments/{payment}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                payment: components["parameters"]["payment"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take a payment back
+         * @description One whose voucher is preliminary, or that made none, is taken away. One whose voucher is posted is taken back by another payment with a correcting voucher, which is what is answered. What is taken back can not be so again.
+         */
+        post: operations["undoPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/payment-calculation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What a payment would come to
+         * @description Nothing is saved. What would be refused is refused here too.
+         */
+        post: operations["calculatePayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/reports/receivables": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * What customers owe on a day, by age
+         * @description The open invoices, held against the balance of the accounts that they are posted on. With one customer there is nothing to hold them against.
+         */
+        get: operations["getReceivables"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/reports/eu-sales": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * What has been sold to other EU countries without VAT, by buyer
+         * @description By the dates of the invoices, with credit notes taken off. For the recapitulative statement; vouchers that are not of an invoice are not in it.
+         */
+        get: operations["getEuSales"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/companies/{company}/events": {
         parameters: {
             query?: never;
@@ -3609,6 +3741,8 @@ export interface components {
             total?: components["schemas"]["Amount"];
             /** @description The invoice that it credits. */
             credits?: components["schemas"]["Id"];
+            /** @description What is left to pay, once it is issued; of a credit note to pay back. Less than nothing: too much was paid. */
+            open?: components["schemas"]["Amount"];
         };
         InvoicePage: {
             items: components["schemas"]["InvoiceRow"][];
@@ -3688,7 +3822,20 @@ export interface components {
             /** @description Those that credit it. */
             credit_notes: components["schemas"]["InvoiceRow"][];
             file?: components["schemas"]["InvoiceFile"];
+            /** @description What is left to pay, as in the list. */
+            open?: components["schemas"]["Amount"];
+            /** @description What that is in the books, of an invoice in another currency. */
+            open_value?: components["schemas"]["Amount"];
+            /** @description What has settled it, by date. */
+            settled: components["schemas"]["InvoiceSettled"][];
             etag: components["schemas"]["ETagValue"];
+        };
+        InvoiceSettled: {
+            /** @description Of the payment. */
+            id: components["schemas"]["Id"];
+            type: components["schemas"]["PaymentType"];
+            date: components["schemas"]["Date"];
+            amount: components["schemas"]["Amount"];
         };
         /** @description The PDF of an issued invoice, once it has been made. */
         InvoiceFile: {
@@ -3720,13 +3867,182 @@ export interface components {
             /** @description What that is in the books, if it is in another currency. */
             value?: string;
         };
-        /** @description What a voucher was made for. It is not changed, deleted or corrected by itself (409 `voucher.of-invoice`). */
+        /** @description What a voucher was made for, or the payment that it was linked to. It is not changed, deleted or corrected by itself (409 `voucher.of-invoice`, `voucher.of-payment` or `voucher.linked`). */
         VoucherOf: {
             /** @enum {unknown} */
-            kind: "invoice";
+            kind: "invoice" | "payment";
             id: components["schemas"]["Id"];
             /** @description As it is written: `F-0007`. */
+            number?: string;
+        };
+        /**
+         * @description Money that was paid; a voucher that was there already; a credit note against an invoice; what will not be paid; or one that takes another one back.
+         * @enum {unknown}
+         */
+        PaymentType: "payment" | "linked" | "offset" | "loss" | "undone";
+        NewPaymentPart: {
+            invoice: components["schemas"]["Id"];
+            /** @description In the currency of the invoice, also of a credit note more than nothing. Less than nothing gives back what was paid too much. Absent: all that is open. */
+            amount?: string;
+        };
+        /** @description When what came in for a single invoice is not all that is open, it is a part of it. A difference of less than 1 in the currency of the company is rounded off; in another currency it is a gain or a loss on the exchange. */
+        NewPayment: {
+            /**
+             * @description Absent: payment.
+             * @enum {unknown}
+             */
+            type?: "payment" | "linked" | "offset" | "loss";
+            /**
+             * Format: date
+             * @description Absent: today. Of a linked one it is that of the voucher.
+             */
+            date?: string;
+            /** @description Where the money is. Absent: the one in the settings. */
+            account?: components["schemas"]["Id"];
+            /** @description What came in, in the currency of the company; less than nothing when it was paid out. Absent: what the parts come to with the interest and the charge. It has to be there for an invoice in another currency. */
+            amount?: string;
+            /** @description What came in in the currency of the account, if that is another one. */
+            account_amount?: string;
+            /** @description What the bank took of it. */
+            charge?: string;
+            /** @description What was paid of interest besides the invoices. */
+            interest?: string;
+            /** @description Of a linked one. */
+            voucher?: components["schemas"]["Id"];
+            note?: string;
+            parts: components["schemas"]["NewPaymentPart"][];
+        };
+        SettledPart: {
+            invoice: components["schemas"]["Id"];
             number: string;
+            credit: boolean;
+            currency: string;
+            amount: components["schemas"]["Amount"];
+            /** @description What that was in the books. */
+            value: components["schemas"]["Amount"];
+            /** @description What is open of the invoice afterwards; only when it is worked out. */
+            open?: components["schemas"]["Amount"];
+        };
+        PaymentLine: {
+            account: components["schemas"]["Id"];
+            number: string;
+            name: string;
+            amount: components["schemas"]["Amount"];
+        };
+        PaymentWorkedOut: {
+            date: components["schemas"]["Date"];
+            amount?: components["schemas"]["Amount"];
+            /** @description Less than nothing: too little was paid. */
+            rounding?: components["schemas"]["Amount"];
+            /** @description More than nothing: a gain. */
+            exchange?: components["schemas"]["Amount"];
+            parts: components["schemas"]["SettledPart"][];
+            /** @description Of the voucher; none if there is not to be one. */
+            lines: components["schemas"]["PaymentLine"][];
+            /** @description Codes for what may be wrong but does not stop it: `payment.overpaid`, `payment.loss-without-vat`. */
+            remarks: string[];
+        };
+        Payment: {
+            id: components["schemas"]["Id"];
+            type: components["schemas"]["PaymentType"];
+            date: components["schemas"]["Date"];
+            /** @description The customer. */
+            party: components["schemas"]["Id"];
+            /** @description What it is called now. */
+            name?: string;
+            account?: components["schemas"]["Id"];
+            amount?: components["schemas"]["Amount"];
+            charge?: components["schemas"]["Amount"];
+            interest?: components["schemas"]["Amount"];
+            rounding?: components["schemas"]["Amount"];
+            exchange?: components["schemas"]["Amount"];
+            note?: string;
+            parts: components["schemas"]["SettledPart"][];
+            voucher?: components["schemas"]["Id"];
+            /** @description `A 12`, once the voucher is posted. */
+            voucher_label?: string;
+            /** @description The payment that this one takes back. */
+            undoes?: components["schemas"]["Id"];
+            /** @description The payment that takes this one back. */
+            undone_by?: components["schemas"]["Id"];
+            made_at: components["schemas"]["Time"];
+            made_by?: string;
+            etag: components["schemas"]["ETagValue"];
+        };
+        PaymentPage: {
+            items: components["schemas"]["Payment"][];
+            /** @description For `after`; absent on the last page. */
+            next?: string;
+        };
+        UndoPayment: {
+            /**
+             * Format: date
+             * @description Of the correcting voucher, if there is to be one. Absent: today.
+             */
+            date?: string;
+            reason?: string;
+        };
+        PaymentUndone: {
+            /** @description The one that takes it back; absent if it was taken away. */
+            payment?: components["schemas"]["Payment"];
+        };
+        OpenItem: {
+            id: components["schemas"]["Id"];
+            number: string;
+            credit: boolean;
+            date: components["schemas"]["Date"];
+            due?: components["schemas"]["Date"];
+            /** @description Days after the due date. */
+            overdue: number;
+            currency: string;
+            total: components["schemas"]["Amount"];
+            open: components["schemas"]["Amount"];
+            /** @description What is open in the books; of a credit note less than nothing. */
+            value: components["schemas"]["Amount"];
+        };
+        /** @description Amounts by how long they are overdue: not at all, up to 30, 60 and 90 days, and longer. */
+        Ages: components["schemas"]["Amount"][];
+        OpenParty: {
+            id: components["schemas"]["Id"];
+            number: string;
+            name: string;
+            value: components["schemas"]["Amount"];
+            ages: components["schemas"]["Ages"];
+            items: components["schemas"]["OpenItem"][];
+        };
+        LedgerAccount: {
+            id: components["schemas"]["Id"];
+            number: string;
+            name: string;
+            balance: components["schemas"]["Amount"];
+        };
+        OpenItemsReport: {
+            date: components["schemas"]["Date"];
+            currency: string;
+            /** @description Those that something is open of, by name. */
+            parties: components["schemas"]["OpenParty"][];
+            ages: components["schemas"]["Ages"];
+            total: components["schemas"]["Amount"];
+            /** @description The accounts that the invoices are posted on; none when one customer was asked for. */
+            accounts: components["schemas"]["LedgerAccount"][];
+            /** @description What the accounts come to, preliminary vouchers counted. */
+            ledger?: components["schemas"]["Amount"];
+            /** @description Between the accounts and the invoices. It is nothing when all that is on the accounts is of invoices. */
+            difference?: components["schemas"]["Amount"];
+        };
+        EuSale: {
+            vat_number?: string;
+            name: string;
+            goods: components["schemas"]["Amount"];
+            services: components["schemas"]["Amount"];
+        };
+        EuSalesReport: {
+            from: components["schemas"]["Date"];
+            to: components["schemas"]["Date"];
+            currency: string;
+            buyers: components["schemas"]["EuSale"][];
+            goods: components["schemas"]["Amount"];
+            services: components["schemas"]["Amount"];
         };
     };
     responses: {
@@ -3797,6 +4113,7 @@ export interface components {
         /** @description Those that are hidden too. */
         registerHidden: boolean;
         invoice: components["schemas"]["Id"];
+        payment: components["schemas"]["Id"];
     };
     requestBodies: never;
     headers: {
@@ -7171,6 +7488,10 @@ export interface operations {
                 from?: components["schemas"]["Date"];
                 /** @description The last date. */
                 to?: components["schemas"]["Date"];
+                /** @description Only those that are not settled. */
+                open?: boolean;
+                /** @description Only those that are not settled and are past their due date. */
+                overdue?: boolean;
                 /** @description The most items wanted; the server may give fewer. */
                 limit?: components["parameters"]["limit"];
                 /** @description The `next` of the page before. */
@@ -7466,6 +7787,225 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Invoice"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listPayments: {
+        parameters: {
+            query?: {
+                customer?: components["schemas"]["Id"];
+                /** @description Those that settle some of it. */
+                invoice?: components["schemas"]["Id"];
+                /** @description The first date. */
+                from?: components["schemas"]["Date"];
+                /** @description The last date. */
+                to?: components["schemas"]["Date"];
+                /** @description The most items wanted; the server may give fewer. */
+                limit?: components["parameters"]["limit"];
+                /** @description The `next` of the page before. */
+                after?: components["parameters"]["after"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of them. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createPayment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPayment"];
+            };
+        };
+        responses: {
+            /** @description What was entered. */
+            201: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Payment"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getPayment: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-None-Match"?: components["parameters"]["ifNoneMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                payment: components["parameters"]["payment"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description As it is now. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Payment"];
+                };
+            };
+            /** @description It is as the client has it. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    undoPayment: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` of the resource as the client last read it. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                payment: components["parameters"]["payment"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UndoPayment"];
+            };
+        };
+        responses: {
+            /** @description It is taken back. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentUndone"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    calculatePayment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPayment"];
+            };
+        };
+        responses: {
+            /** @description What would be settled and posted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentWorkedOut"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getReceivables: {
+        parameters: {
+            query?: {
+                /** @description Absent: today. */
+                date?: components["schemas"]["Date"];
+                customer?: components["schemas"]["Id"];
+                /** @description `json`, which is what is answered when nothing is said, or `pdf`. A PDF is the whole report, set for print, in PDF/A-2a and PDF/UA-1. It has no pages of the answer, so `limit` and `after` do not go with it, and a report with more lines than the server sets is refused with 422 `report.too-large`: a shorter period is to be chosen. The answer has a `Content-Disposition` with a name for the file and is not to be kept by anything on the way. A server without Typst answers 501 `pdf.unavailable`, which `pdf` of `GET /server` says beforehand; 503 `pdf.too-slow` and `server.busy` are answered when the report took too long to set and when too many are waiting to be. */
+                format?: components["parameters"]["reportFormat"];
+                /** @description With `format=pdf`: the language of the PDF. The language of the company if it is not said. */
+                language?: components["parameters"]["reportLanguage"];
+                /** @description With `format=pdf`: to be saved, and not shown. */
+                download?: components["parameters"]["reportDownload"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The open invoices. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenItemsReport"];
+                    "application/pdf": string;
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getEuSales: {
+        parameters: {
+            query: {
+                from: components["schemas"]["Date"];
+                to: components["schemas"]["Date"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description In the currency of the company. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EuSalesReport"];
                 };
             };
             default: components["responses"]["Problem"];

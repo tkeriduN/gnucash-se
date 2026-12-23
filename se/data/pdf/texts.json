@@ -129,6 +129,36 @@
       "f-tax": "Godkänd för F-skatt",
       "page": "Sida",
       "of": "av"
+    },
+    "open-items": {
+      "titles": {
+        "receivables": "Kundreskontra"
+      },
+      "parties": {
+        "receivables": "Kund"
+      },
+      "ages": [
+        "Ej förfallet",
+        "1–30 dagar",
+        "31–60",
+        "61–90",
+        "Över 90"
+      ],
+      "by-age": "Efter ålder",
+      "items": "Öppna poster",
+      "none": "Inget är öppet.",
+      "number": "Faktura",
+      "credit": "kredit",
+      "due": "Förfaller",
+      "days": "Dagar sen",
+      "total": "Summa",
+      "open": "Öppet",
+      "value": "I bokföringen",
+      "invoices-one": "faktura",
+      "invoices-count": "fakturor",
+      "held-against": "Jämfört med bokföringen",
+      "open-invoices": "Öppna fakturor",
+      "difference": "Skillnad"
     }
   },
   "en": {
@@ -261,6 +291,36 @@
       "f-tax": "Approved for Swedish F-tax",
       "page": "Page",
       "of": "of"
+    },
+    "open-items": {
+      "titles": {
+        "receivables": "Accounts receivable"
+      },
+      "parties": {
+        "receivables": "Customer"
+      },
+      "ages": [
+        "Not due",
+        "1–30 days",
+        "31–60",
+        "61–90",
+        "Over 90"
+      ],
+      "by-age": "By age",
+      "items": "Open items",
+      "none": "Nothing is open.",
+      "number": "Invoice",
+      "credit": "credit",
+      "due": "Due",
+      "days": "Days late",
+      "total": "Total",
+      "open": "Open",
+      "value": "In the books",
+      "invoices-one": "invoice",
+      "invoices-count": "invoices",
+      "held-against": "Held against the books",
+      "open-invoices": "Open invoices",
+      "difference": "Difference"
     }
   }
 }

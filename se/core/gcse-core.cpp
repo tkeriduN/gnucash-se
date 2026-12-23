@@ -1353,6 +1353,9 @@ struct Company::Impl final : Books
         result.vat_transfer = gnc_se_trans_get_vat_transfer (trans);
         if (auto record {gnc_se_trans_get_record (trans)}; !record.empty ())
             result.of = invoicing->voucher_of (record);
+        else if (auto payment {invoicing->payment_of_voucher (result.id)};
+                 !payment.empty ())
+            result.of = VoucherOf {"payment", payment, ""};
         const auto& documents {gnc_se_book_get_documents (book)};
         for (auto link : documents.links_of_trans (result.id))
             if (auto document {documents.document (link->document)})
@@ -1545,8 +1548,20 @@ struct Company::Impl final : Books
      * the invoicing made it, and would no longer agree with the books. */
     std::optional<Error> goes_with_invoicing (const Transaction* trans) const
     {
-        if (gnc_se_trans_get_record (trans).empty ())
-            return std::nullopt;
+        auto record {gnc_se_trans_get_record (trans)};
+        if (record.empty ())
+        {
+            if (invoicing->payment_of_voucher (id_of (xaccTransGetGUID (trans)))
+                    .empty ())
+                return std::nullopt;
+            return Error {"voucher.linked",
+                          "The voucher has been linked to an invoice. Take the "
+                          "link away first.", ""};
+        }
+        if (auto of {invoicing->voucher_of (record)}; of && of->kind == "payment")
+            return Error {"voucher.of-payment",
+                          "The voucher goes with a payment. Take the payment "
+                          "back instead.", ""};
         return Error {"voucher.of-invoice",
                       "The voucher goes with an invoice. An invoice is put "
                       "right with a credit note.", ""};
@@ -3519,6 +3534,21 @@ struct Company::Impl final : Books
                 registers_differ ("What the accounts come to in a report");
         }
         return worked_out;
+    }
+
+    int64_t balance_on (const std::string& account,
+                        const std::string& date) const override
+    {
+        auto day {parse_date (date)};
+        if (!day)
+            return 0;
+        for (const auto& summed :
+             sums_of_spans ({{INT64_MIN, gnc_time64_get_day_end_gdate (&*day)}},
+                            false, 0))
+            if (id_of (xaccAccountGetGUID (summed.account)) == account)
+                return gnc_numeric_convert (summed.sums[0], 100,
+                                            GNC_HOW_RND_ROUND_HALF_UP).num;
+        return 0;
     }
 
     /* --- The list of vouchers ----------------------------------------- */

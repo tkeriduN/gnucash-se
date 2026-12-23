@@ -272,7 +272,15 @@ template <> struct Fields<InvoiceRow>
         told ("number", &T::number), told ("customer", &T::customer),
         told ("name", &T::name), told ("date", &T::date), told ("due", &T::due),
         told ("currency", &T::currency), told ("total", &T::total),
-        told ("credits", &T::credits));
+        told ("credits", &T::credits), told ("open", &T::open));
+};
+
+template <> struct Fields<InvoiceSettled>
+{
+    using T = InvoiceSettled;
+    static constexpr auto list = std::make_tuple (
+        told ("id", &T::id), told ("type", &T::type), told ("date", &T::date),
+        told ("amount", &T::amount));
 };
 
 template <> struct Fields<InvoiceFile>
@@ -299,7 +307,9 @@ template <> struct Fields<Invoice>
                          told ("issued_at", &T::issued_at),
                          told ("issued_by", &T::issued_by),
                          told ("credit_notes", &T::credit_notes),
-                         told ("file", &T::file),
+                         told ("file", &T::file), told ("open", &T::open),
+                         told ("open_value", &T::open_value),
+                         told ("settled", &T::settled),
                          told ("etag", &T::etag)));
 };
 

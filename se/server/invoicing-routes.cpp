@@ -12,6 +12,7 @@
 
 #include <invoice-fields.hpp>
 #include <invoicing.hpp>
+#include <payment-fields.hpp>
 #include <log.hpp>
 
 #include <charconv>
@@ -412,6 +413,11 @@ list_invoices (const Context& context)
     if (!limit)
         return bad_query ("limit", "A number from 1 to 1000 is expected.");
     wanted.limit = *limit;
+    auto open {yes_or_no (context, "open")}, overdue {yes_or_no (context, "overdue")};
+    if (!open || !overdue)
+        return bad_query (open ? "overdue" : "open", "true or false is expected.");
+    wanted.open = open->value_or (false);
+    wanted.overdue = overdue->value_or (false);
     return [wanted] (gcse::Company& company)
     {
         auto page {company.invoicing ().invoices (wanted)};
@@ -430,6 +436,111 @@ make_invoice (const Context& context)
         return refuse (wanted.error ());
     return [wanted = *wanted, base = context.company] (gcse::Company& company)
     { return made_at ((company.invoicing ().*make) (wanted), base, "invoices"); };
+}
+
+/* --- Payments --------------------------------------------------------- */
+
+std::vector<std::string>
+payment_changes (const gcse::Payment& payment)
+{
+    std::vector<std::string> changed {"payments", "payments/" + payment.id, "invoices",
+                                      "vouchers", "history"};
+    for (const auto& part : payment.parts)
+        changed.push_back ("invoices/" + part.invoice);
+    if (!payment.voucher.empty ())
+        changed.push_back ("vouchers/" + payment.voucher);
+    return changed;
+}
+
+Made
+list_payments (const Context& context)
+{
+    gcse::PaymentQuery wanted;
+    wanted.party = query (context, "customer");
+    wanted.invoice = query (context, "invoice");
+    wanted.from = query (context, "from");
+    wanted.to = query (context, "to");
+    wanted.after = query (context, "after");
+    auto limit {limit_of (context, 100)};
+    if (!limit)
+        return bad_query ("limit", "A number from 1 to 1000 is expected.");
+    wanted.limit = *limit;
+    return [wanted] (gcse::Company& company)
+    {
+        auto page {company.invoicing ().payments (wanted)};
+        return page ? json_response (200, list_json (page->items, page->next))
+                    : problem (page.error ());
+    };
+}
+
+Made
+create_payment (const Context& context)
+{
+    auto wanted {gcse::from_request<gcse::NewPayment> (context.request.body)};
+    if (!wanted)
+        return refuse (wanted.error ());
+    return [wanted = *wanted, base = context.company] (gcse::Company& company)
+    {
+        auto made {company.invoicing ().create_payment (wanted)};
+        auto response {made_at (made, base, "payments")};
+        if (made)
+            response.changed = payment_changes (*made);
+        return response;
+    };
+}
+
+Made
+undo_payment (const Context& context)
+{
+    auto wanted {gcse::from_request<gcse::UndoPayment> (context.request.body)};
+    if (!wanted)
+        return refuse (wanted.error ());
+    return [wanted = *wanted, id = context.params[1],
+            etag = context.etag] (gcse::Company& company)
+    {
+        auto before {company.invoicing ().payment (id)};
+        auto undone {company.invoicing ().undo_payment (id, wanted, etag)};
+        if (!undone)
+            return problem (undone.error ());
+        json::object outcome;
+        auto changed {payment_changes (*before)};
+        if (*undone)
+        {
+            outcome["payment"] = gcse::to_told (**undone);
+            changed.push_back ("payments/" + (*undone)->id);
+            changed.push_back ("vouchers/" + (*undone)->voucher);
+        }
+        return changing (json_response (200, outcome), std::move (changed));
+    };
+}
+
+Made
+receivables (const Context& context)
+{
+    auto pdf {as_pdf (context)};
+    if (!pdf)
+        return std::unexpected (pdf.error ());
+    return [date = query (context, "date"), customer = query (context, "customer"),
+            pdf = *pdf] (gcse::Company& company)
+    {
+        auto report {company.invoicing ().receivables (date, customer)};
+        if (!pdf || !report)
+            return answer (report);
+        size_t lines {0};
+        for (const auto& party : report->parties)
+            lines += party.items.size ();
+        if (lines > pdf->lines)
+            return problem (gcse::Error {"report.too-large",
+                                         "The report has more lines than can be made "
+                                         "in one piece. Choose one customer.",
+                                         "customer"});
+        return pdf_answer (company, *pdf,
+                           {"open-items", "receivables",
+                            customer.empty () || report->parties.empty ()
+                                ? "" : report->parties.front ().name,
+                            "", report->date},
+                           gcse::to_told (*report), {{"kind", "receivables"}});
+    };
 }
 
 using Customers = Parties<PartyKind::Customer>;
@@ -634,6 +745,40 @@ const Route table[] {
     {"POST", "/companies/{company}/existing-invoices", "createExistingInvoice",
      Permission::InvoicesIssue, false, true, true,
      make_invoice<gcse::ExistingInvoice, &gcse::Invoicing::enter_existing>},
+
+    {"GET", "/companies/{company}/payments", "listPayments",
+     Permission::InvoicesRead, false, false, false, list_payments},
+    {"POST", "/companies/{company}/payments", "createPayment",
+     Permission::InvoicesIssue, false, true, true, create_payment},
+    {"GET", "/companies/{company}/payments/{payment}", "getPayment",
+     Permission::InvoicesRead, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         return [id = context.params[1]] (gcse::Company& company)
+         { return answer_with_etag (company.invoicing ().payment (id)); };
+     }},
+    {"POST", "/companies/{company}/payments/{payment}/undo", "undoPayment",
+     Permission::InvoicesIssue, true, false, true, undo_payment},
+    {"POST", "/companies/{company}/payment-calculation", "calculatePayment",
+     Permission::InvoicesRead, false, false, true,
+     [] (const Context& context) -> Made
+     {
+         auto wanted {gcse::from_request<gcse::NewPayment> (context.request.body)};
+         if (!wanted)
+             return refuse (wanted.error ());
+         return [wanted = *wanted] (gcse::Company& company)
+         { return answer (company.invoicing ().work_out (wanted)); };
+     }},
+    {"GET", "/companies/{company}/reports/receivables", "getReceivables",
+     Permission::InvoicesRead, false, false, false, receivables},
+    {"GET", "/companies/{company}/reports/eu-sales", "getEuSales",
+     Permission::InvoicesRead, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         return [from = query (context, "from"),
+                 to = query (context, "to")] (gcse::Company& company)
+         { return answer (company.invoicing ().eu_sales (from, to)); };
+     }},
 };
 
 } // namespace

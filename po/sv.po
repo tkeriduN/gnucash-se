@@ -32810,3 +32810,43 @@ msgstr "Faktura %s till %s, från ett annat program, togs bort."
 #, c-format
 msgid "The PDF of invoice %s was made."
 msgstr "PDF-filen till faktura %s skapades."
+
+#. Translators: the numbers of the invoices, and the amount with its currency.
+#, c-format
+msgid "Invoices were offset: %s, %s."
+msgstr "Fakturor kvittades: %s, %s."
+
+#, c-format
+msgid "Invoices were written off: %s, %s."
+msgstr "Fakturor skrevs av: %s, %s."
+
+#, c-format
+msgid "A voucher was linked to invoices: %s, %s."
+msgstr "En verifikation kopplades till fakturor: %s, %s."
+
+#, c-format
+msgid "A payment was taken back: %s, %s."
+msgstr "En betalning togs tillbaka: %s, %s."
+
+#, c-format
+msgid "A payment was entered: %s, %s."
+msgstr "En betalning registrerades: %s, %s."
+
+#. Translators: the text of a voucher: the numbers of the invoices, and the name
+#. of the customer.
+#, c-format
+msgid "Written off %s, %s"
+msgstr "Kundförlust %s, %s"
+
+#, c-format
+msgid "Offset %s, %s"
+msgstr "Kvittning %s, %s"
+
+#, c-format
+msgid "Payment %s, %s"
+msgstr "Betalning %s, %s"
+
+#. Translators: the numbers of the invoices.
+#, c-format
+msgid "A payment was taken away: %s."
+msgstr "En betalning togs bort: %s."

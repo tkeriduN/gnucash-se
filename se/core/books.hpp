@@ -57,6 +57,11 @@ public:
     virtual ::Account* account_with_id (const std::string& id) const = 0;
     virtual ::Account* account_with_number (const std::string& number) const = 0;
 
+    /** What an account comes to at the end of a day, in hundredths of the
+     *  company's currency: preliminary vouchers are counted. */
+    virtual int64_t balance_on (const std::string& account,
+                                const std::string& date) const = 0;
+
     /** Where the files are, if the company has a directory for them. */
     virtual const DocumentFiles* document_directory () const = 0;
 };

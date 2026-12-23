@@ -127,6 +127,8 @@ const char* usage_text {
     "  report ledger ACCOUNT FROM TO [--posted]\n"
     "  report general-ledger FROM TO [--posted]\n"
     "  report journal [--from DATE] [--to DATE] [--posted]\n"
+    "  report receivables [--date DATE] [--customer CUSTOMER]\n"
+    "  report eu-sales FROM TO\n"
     "  vat periods\n"
     "  vat report PERIOD [--posted]\n"
     "  vat file PERIOD --output FILE [--return N]   (- for standard out)\n"
@@ -143,7 +145,8 @@ const char* usage_text {
     "  supplier list|show|add|set|rm  (as for a customer)\n"
     "  article list|show|add|set|rm   (as for a customer)\n"
     "  invoice list [--text TEXT] [--state draft|issued] [--customer CUSTOMER]\n"
-    "               [--from DATE] [--to DATE] [--limit N] [--all]\n"
+    "               [--from DATE] [--to DATE] [--open] [--overdue] [--limit N]\n"
+    "               [--all]\n"
     "  invoice show INVOICE\n"
     "  invoice add CUSTOMER [FIELD=VALUE ...] [line FIELD=VALUE ...] ...\n"
     "  invoice set INVOICE [FIELD=VALUE ...] [line FIELD=VALUE ...] ...\n"
@@ -152,6 +155,11 @@ const char* usage_text {
     "  invoice pdf INVOICE --output FILE\n"
     "  invoice credit INVOICE\n"
     "  invoice existing CUSTOMER FIELD=VALUE ...\n"
+    "  payment list [--customer CUSTOMER] [--invoice INVOICE] [--from DATE]\n"
+    "               [--to DATE] [--limit N] [--all]\n"
+    "  payment show ID\n"
+    "  payment add INVOICE[:AMOUNT] ... [FIELD=VALUE ...] [--check]\n"
+    "  payment undo ID [--date DATE] [--reason TEXT] [--yes]\n"
     "  invoicing show\n"
     "  invoicing set FIELD=VALUE ...\n"
     "  invoicing logo FILE | invoicing logo --remove\n"
@@ -217,6 +225,15 @@ const char* usage_text {
     "the VAT is that of the customer. With \"set\" the lines that are given\n"
     "take the place of all there were. \"invoice credit\" makes a draft of a\n"
     "credit note, which is then changed and issued as an invoice is.\n"
+    "\n"
+    "\"payment add\" settles invoices of one customer: all that is open of\n"
+    "each, or the AMOUNT. The fields are date, amount (what came in), account,\n"
+    "charge, interest, note and account_amount; type=offset sets a credit note\n"
+    "off against an invoice, type=loss writes off what will not be paid, and\n"
+    "type=linked voucher=ID goes with a voucher that is there already. With\n"
+    "--check what it comes to is shown, and nothing is entered. \"payment undo\"\n"
+    "takes one away, or takes it back with a correcting voucher if it is\n"
+    "posted.\n"
     "\n"
     "The server is found through --server (http://127.0.0.1:PORT or\n"
     "unix:PATH) or --connection-file, then the environment variables\n"
@@ -705,6 +722,8 @@ public:
             {"report balance", &Program::report_balance},
             {"report result", &Program::report_result},
             {"report journal", &Program::report_journal},
+            {"report receivables", &Program::report_receivables},
+            {"report eu-sales", &Program::report_eu_sales},
             {"vat periods", &Program::vat_periods},
             {"vat report", &Program::vat_report},
             {"vat file", &Program::vat_file},
@@ -737,6 +756,10 @@ public:
             {"invoice pdf", &Program::invoice_pdf},
             {"invoice credit", &Program::invoice_credit},
             {"invoice existing", &Program::invoice_existing},
+            {"payment list", &Program::payment_list},
+            {"payment show", &Program::payment_show},
+            {"payment add", &Program::payment_add},
+            {"payment undo", &Program::payment_undo},
             {"invoicing show", &Program::invoicing_show},
             {"invoicing set", &Program::invoicing_set},
             {"invoicing logo", &Program::invoicing_logo},
@@ -3123,7 +3146,18 @@ private:
             all.emplace_back (text (one, "title"), text (one, "vat"));
         all.emplace_back ("Rounding", text (amounts, "rounding"));
         all.emplace_back ("Total", text (amounts, "total") + " " + currency);
+        if (auto open {text (invoice, "open")}; !open.empty ())
+            all.emplace_back ("Open", open + " " + currency);
         pairs (all);
+        rows.clear ();
+        for (const auto& one : list (invoice, "settled"))
+            rows.push_back ({text (one, "date"), text (one, "type"),
+                             text (one, "amount"), text (one, "id")});
+        if (!rows.empty ())
+        {
+            std::cout << "\n";
+            table ({"Date", "Settled by", "Amount>", "Payment"}, rows);
+        }
         rows.clear ();
         for (const auto& one : list (worked, "hindrances"))
             rows.push_back ({text (one, "code"), text (one, "field"),
@@ -3143,6 +3177,9 @@ private:
         for (auto name : {"text", "state", "from", "to"})
             if (has (name))
                 query += std::string {"&"} + name + "=" + encoded (option (name));
+        for (auto name : {"open", "overdue"})
+            if (has (name) && yes_no (name))
+                query += std::string {"&"} + name + "=true";
         if (has ("customer"))
             query += "&customer=" + register_id (Register::Customers, option ("customer"));
         std::vector<std::vector<std::string>> rows;
@@ -3159,12 +3196,12 @@ private:
                                  : text (one, "credit") == "yes" ? "credit" : "",
                                  text (one, "name"), text (one, "date"),
                                  text (one, "due"), text (one, "total"),
-                                 text (one, "currency")});
+                                 text (one, "open"), text (one, "currency")});
             after = text (page.json, "next");
         } while (!after.empty () && has ("all"));
         if (m_json)
             return exit_ok;
-        table ({"Number", "", "Customer", "Date", "Due", "Total>", ""}, rows);
+        table ({"Number", "", "Customer", "Date", "Due", "Total>", "Open>", ""}, rows);
         if (!after.empty ())
             std::cout << "(There are more; --all shows every one.)\n";
         return exit_ok;
@@ -3202,7 +3239,7 @@ private:
         for (auto name : {"id", "state", "existing", "number", "reference",
                           "worked_out", "buyer", "seller", "voucher",
                           "voucher_label", "issued_at", "issued_by",
-                          "credit_notes", "etag"})
+                          "credit_notes", "settled", "etag"})
             wanted.erase (name);
         set_invoice (wanted, 1);
         return told_invoice (call ("PUT", path, wanted,
@@ -3260,6 +3297,205 @@ private:
             set_field (wanted, argument (i, ""));
         return told_invoice (call ("POST", base () + "/existing-invoices", wanted,
                                    {{"Idempotency-Key", random_key ()}}));
+    }
+
+    /* --- Payments --- */
+
+    void show_payment (const json::value& payment)
+    {
+        pairs ({{"Payment", text (payment, "id")},
+                {"Type", text (payment, "type")},
+                {"Date", text (payment, "date")},
+                {"Customer", text (payment, "name")},
+                {"Amount", text (payment, "amount")},
+                {"Charge", text (payment, "charge")},
+                {"Interest", text (payment, "interest")},
+                {"Rounding", text (payment, "rounding")},
+                {"Exchange", text (payment, "exchange")},
+                {"Note", text (payment, "note")},
+                {"Voucher", text (payment, "voucher_label").empty ()
+                                ? text (payment, "voucher")
+                                : text (payment, "voucher_label")},
+                {"Takes back", text (payment, "undoes")},
+                {"Taken back by", text (payment, "undone_by")}});
+        std::cout << "\n";
+        std::vector<std::vector<std::string>> rows;
+        bool open {false};
+        for (const auto& part : list (payment, "parts"))
+        {
+            open = open || !text (part, "open").empty ();
+            rows.push_back ({text (part, "number"),
+                             text (part, "credit") == "yes" ? "credit" : "",
+                             text (part, "amount"), text (part, "currency"),
+                             text (part, "open")});
+        }
+        table ({"Invoice", "", "Settled>", "", open ? "Left>" : ""}, rows);
+        rows.clear ();
+        for (const auto& line : list (payment, "lines"))
+            rows.push_back ({text (line, "number"), text (line, "name"),
+                             text (line, "amount")});
+        if (!rows.empty ())
+        {
+            std::cout << "\n";
+            table ({"Account", "Name", "Amount>"}, rows);
+        }
+    }
+
+    int payment_list ()
+    {
+        no_more (0);
+        std::string query {"?limit=" + (has ("limit") ? encoded (option ("limit"))
+                                                      : std::string {"100"})};
+        for (auto name : {"from", "to"})
+            if (has (name))
+                query += std::string {"&"} + name + "=" + encoded (option (name));
+        if (has ("customer"))
+            query += "&customer=" + register_id (Register::Customers, option ("customer"));
+        if (has ("invoice"))
+            query += "&invoice=" + invoice_id (option ("invoice"));
+        std::vector<std::vector<std::string>> rows;
+        std::string after;
+        do
+        {
+            auto page {call ("GET", base () + "/payments" + query +
+                                        (after.empty () ? "" : "&after=" + after))};
+            raw (page);
+            for (const auto& one : list (page.json, "items"))
+            {
+                std::string numbers;
+                for (const auto& part : list (one, "parts"))
+                    numbers += (numbers.empty () ? "" : ", ") + text (part, "number");
+                rows.push_back ({text (one, "date"), text (one, "type"),
+                                 text (one, "name"), numbers, text (one, "amount"),
+                                 text (one, "voucher_label"), text (one, "id")});
+            }
+            after = text (page.json, "next");
+        } while (!after.empty () && has ("all"));
+        if (m_json)
+            return exit_ok;
+        table ({"Date", "Type", "Customer", "Invoices", "Amount>", "Voucher", "Id"},
+               rows);
+        if (!after.empty ())
+            std::cout << "(There are more; --all shows every one.)\n";
+        return exit_ok;
+    }
+
+    int payment_show ()
+    {
+        auto payment {call ("GET", base () + "/payments/" +
+                                       encoded (argument (0, "which payment")))};
+        no_more (1);
+        if (!raw (payment))
+            show_payment (payment.json);
+        return exit_ok;
+    }
+
+    int payment_add ()
+    {
+        json::object wanted;
+        json::array parts;
+        argument (0, "which invoice");
+        for (size_t i = 0; i < arguments (); ++i)
+        {
+            auto word {argument (i, "")};
+            if (word.find ('=') != std::string::npos)
+            {
+                set_field (wanted, word);
+                continue;
+            }
+            auto colon {word.rfind (':')};
+            json::object part {{"invoice", invoice_id (word.substr (0, colon))}};
+            if (colon != std::string::npos)
+                part["amount"] = word.substr (colon + 1);
+            parts.push_back (std::move (part));
+        }
+        wanted["parts"] = std::move (parts);
+        auto made {has ("check")
+                       ? call ("POST", base () + "/payment-calculation", wanted)
+                       : call ("POST", base () + "/payments", wanted,
+                               {{"Idempotency-Key", random_key ()}})};
+        if (!raw (made))
+            show_payment (made.json);
+        return exit_ok;
+    }
+
+    int payment_undo ()
+    {
+        auto path {base () + "/payments/" + encoded (argument (0, "which payment"))};
+        no_more (1);
+        auto current {call ("GET", path)};
+        json::object wanted;
+        for (auto name : {"date", "reason"})
+            if (has (name))
+                wanted[name] = option (name);
+        confirm ("Take it back?");
+        auto undone {call ("POST", path + "/undo", wanted,
+                           {{"If-Match", current.header ("etag")}})};
+        if (raw (undone))
+            return exit_ok;
+        if (undone.json.as_object ().contains ("payment"))
+            show_payment (undone.json.as_object ().at ("payment"));
+        else
+            std::cout << "The payment is taken away.\n";
+        return exit_ok;
+    }
+
+    int report_receivables ()
+    {
+        no_more (0);
+        auto address {base () + "/reports/receivables"};
+        std::string query;
+        if (has ("date"))
+            query += "&date=" + encoded (option ("date"));
+        if (has ("customer"))
+            query += "&customer=" + register_id (Register::Customers, option ("customer"));
+        if (!query.empty ())
+            address += "?" + query.substr (1);
+        if (auto written {as_pdf (address)})
+            return *written;
+        auto report {call ("GET", address)};
+        if (raw (report))
+            return exit_ok;
+        std::cout << "Accounts receivable " << text (report.json, "date") << ", "
+                  << text (report.json, "currency") << "\n\n";
+        std::vector<std::vector<std::string>> rows;
+        auto ages {[] (std::vector<std::string> row, const json::value& of,
+                       const char* sum)
+                   {
+                       for (const auto& age : list (of, "ages"))
+                           row.emplace_back (age.as_string ());
+                       row.push_back (text (of, sum));
+                       return row;
+                   }};
+        for (const auto& party : list (report.json, "parties"))
+            rows.push_back (ages ({text (party, "number"), text (party, "name")}, party,
+                                  "value"));
+        rows.push_back (ages ({"", ""}, report.json, "total"));
+        table ({"Customer", "Name", "Not due>", "1-30>", "31-60>", "61-90>", "Over 90>",
+                "Total>"}, rows);
+        if (auto difference {text (report.json, "difference")}; !difference.empty ())
+            std::cout << "\nThe accounts have " << text (report.json, "ledger")
+                      << "; the difference is " << difference << ".\n";
+        return exit_ok;
+    }
+
+    int report_eu_sales ()
+    {
+        auto from {argument (0, "from which date")};
+        auto to {argument (1, "to which date")};
+        no_more (2);
+        auto report {call ("GET", base () + "/reports/eu-sales?from=" + encoded (from) +
+                                      "&to=" + encoded (to))};
+        if (raw (report))
+            return exit_ok;
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& one : list (report.json, "buyers"))
+            rows.push_back ({text (one, "vat_number"), text (one, "name"),
+                             text (one, "goods"), text (one, "services")});
+        rows.push_back ({"", "", text (report.json, "goods"),
+                         text (report.json, "services")});
+        table ({"VAT number", "Name", "Goods>", "Services>"}, rows);
+        return exit_ok;
     }
 
     int invoicing_show ()
@@ -3628,7 +3864,9 @@ main (int argc, char** argv)
         ("hidden", value ()->implicit_value ("yes"), "")
         ("posted", value ()->implicit_value ("yes"), "")
         ("date", value (), "")("text", value (), "")("series", value (), "")
-        ("state", value (), "")("customer", value (), "")
+        ("state", value (), "")("customer", value (), "")("invoice", value (), "")
+        ("open", value ()->implicit_value ("yes"), "")
+        ("overdue", value ()->implicit_value ("yes"), "")("check", "")
         ("from", value (), "")("to", value (), "")("account", value (), "")
         ("limit", value (), "")("all", "")("stdin", "")("reason", value (), "")
         ("note", value (), "")("output", value (), "")("voucher", value (), "")("inbox", "")

@@ -22,7 +22,6 @@ namespace gcse
 
 namespace
 {
-
 constexpr int quantity_decimals {4};
 constexpr int price_decimals {4};
 constexpr int discount_decimals {2};
@@ -34,6 +33,7 @@ line_credited (const InvoiceLine& line)
 {
     return static_cast<size_t> (std::max (line.credits.value_or (0), 0));
 }
+} // namespace
 
 std::string
 money (int64_t amount)
@@ -41,20 +41,12 @@ money (int64_t amount)
     return write_scaled (amount, money_decimals, money_decimals);
 }
 
-/* What we have written ourselves, or 0. */
 int64_t
 from_money (const std::string& text)
 {
     return parse_scaled (text, money_decimals).value_or (0);
 }
 
-std::string
-at_line (size_t i, const char* field)
-{
-    return "lines[" + std::to_string (i) + "]" + (*field ? "." : "") + field;
-}
-
-/* A number as it is kept: without zeros that say nothing. */
 std::optional<Error>
 tidy_number (std::string& text, int decimals, int least, const std::string& at)
 {
@@ -82,15 +74,6 @@ tidy_date (std::string& text, const char* at)
     return std::nullopt;
 }
 
-std::string
-days_after (const std::string& date, int days)
-{
-    auto from {vat::parse_date (date)};
-    return from ? vat::format_date (std::chrono::sys_days {*from} +
-                                    std::chrono::days {days})
-                : date;
-}
-
 GDate
 g_date (const std::string& text)
 {
@@ -101,6 +84,41 @@ g_date (const std::string& text)
                         static_cast<GDateMonth> (static_cast<unsigned> (date->month ())),
                         static_cast<GDateYear> (static_cast<int> (date->year ())));
     return day;
+}
+
+int64_t
+minor_value (const Split* split)
+{
+    return gnc_numeric_convert (xaccSplitGetValue (split), 100,
+                                GNC_HOW_RND_ROUND_HALF_UP).num;
+}
+
+std::string
+date_of (const Transaction* trans)
+{
+    auto day {xaccTransGetDatePostedGDate (trans)};
+    return vat::format_date (std::chrono::year_month_day {
+        std::chrono::year {static_cast<int> (g_date_get_year (&day))},
+        std::chrono::month {static_cast<unsigned> (g_date_get_month (&day))},
+        std::chrono::day {static_cast<unsigned> (g_date_get_day (&day))}});
+}
+
+namespace
+{
+
+std::string
+at_line (size_t i, const char* field)
+{
+    return "lines[" + std::to_string (i) + "]" + (*field ? "." : "") + field;
+}
+
+std::string
+days_after (const std::string& date, int days)
+{
+    auto from {vat::parse_date (date)};
+    return from ? vat::format_date (std::chrono::sys_days {*from} +
+                                    std::chrono::days {days})
+                : date;
 }
 
 /* The amount that a line of an invoice comes to. */
@@ -175,6 +193,12 @@ Invoicing::Impl::Held_invoices::take (const GncSeRecord& record)
         row.total = kept->amounts.total;
         row.credits = kept->content.credits;
         held.reference = kept->reference;
+        held.receivable = kept->receivable;
+        const auto& in_books {kept->amounts.total_value};
+        held.total = from_money (kept->existing ? kept->open : row.total);
+        held.value = kept->existing      ? from_money (kept->open_value)
+            : in_books.empty ()          ? held.total
+                                         : from_money (in_books);
         if (!row.credits.empty ())
             credited_by[row.credits].insert (record.id);
     }
@@ -743,7 +767,10 @@ Invoicing::Impl::row_of (const std::string& id) const
 {
     auto row {invoices.all.at (id).row};
     if (row.state != "draft")
+    {
+        row.open = money (open_of (id).amount);
         return row;
+    }
     auto content {from_kept<InvoiceContent> (records ().record (id)->body)};
     if (!content)
         return row;
@@ -796,6 +823,16 @@ Invoicing::Impl::told (const GncSeRecord& record) const
                 if (auto file {from_kept<KeptInvoiceFile> (belongs->body)})
                     result.file = {file->document, file->sha256, file->size,
                                    {belongs->made}};
+        auto open {open_of (record.id)};
+        result.open = money (open.amount);
+        if (kept.content.currency !=
+            gnc_se_book_get_setting (books.engine_book (), "currency"))
+            result.open_value = money (open.value);
+        if (auto of {invoices.settled.find (record.id)}; of != invoices.settled.end ())
+            for (const auto& one : of->second)
+                result.settled.push_back ({one.payment,
+                                           invoices.payments.at (one.payment).type,
+                                           one.date, money (one.amount)});
     }
     else
     {
@@ -825,6 +862,7 @@ Invoicing::invoices (const InvoiceQuery& query) const
     if (!query.state.empty () && query.state != "draft" && query.state != "issued")
         return refused ("request.invalid", "draft or issued is expected.", "state");
     auto wanted {folded_text (trimmed (query.text))};
+    auto today {vat::format_date (m->today ())};
 
     const auto& order {m->invoices.order};
     auto at {order.rbegin ()};
@@ -843,6 +881,12 @@ Invoicing::invoices (const InvoiceQuery& query) const
         const auto& held {m->invoices.all.at (id)};
         if (!query.state.empty () && held.row.state != query.state)
             continue;
+        if (query.open || query.overdue)
+        {
+            if (held.row.state == "draft" || m->open_of (id).amount == 0 ||
+                (query.overdue && (held.row.due.empty () || held.row.due >= today)))
+                continue;
+        }
         std::optional<InvoiceRow> draft;
         if (held.row.state == "draft")
             draft = m->row_of (id);
@@ -860,7 +904,7 @@ Invoicing::invoices (const InvoiceQuery& query) const
             page.next = page.items.back ().id;
             break;
         }
-        page.items.push_back (row);
+        page.items.push_back (draft ? row : m->row_of (id));
     }
     return page;
 }
@@ -898,7 +942,8 @@ Invoicing::voucher_of (const std::string& record) const
     m->refresh ();
     if (auto held {m->invoices.all.find (record)}; held != m->invoices.all.end ())
         return VoucherOf {"invoice", record, held->second.row.number};
-    return VoucherOf {found->kind, record, ""};
+    return VoucherOf {found->kind == kinds::settlement ? "payment" : found->kind,
+                      record, ""};
 }
 
 std::string
@@ -1027,6 +1072,9 @@ Invoicing::delete_invoice (const std::string& id, const std::string& etag)
     if (before->etag != etag)
         return refused ("conflict", "The invoice has been changed by someone "
                                     "else, or comes to something else now.");
+    if (!before->settled.empty ())
+        return refused ("invoice.settled", "Payments go with the invoice. Take "
+                                           "them back first.");
     return m->books.command ([&] () -> Result<void> {
         auto book {m->books.engine_book ()};
         /* Translators: the number of an invoice, and its customer. */
@@ -1086,6 +1134,7 @@ Invoicing::issue_invoice (const std::string& id, const std::string& etag)
                   customer.address, customer.email};
     kept.round_total = worked.round_total;
     kept.amounts = worked.told.amounts;
+    kept.receivable = m->account_for ("receivable", chosen);
 
     /* Translators: the text of a voucher: the number of the invoice and the
      * name of the customer. */
@@ -1097,6 +1146,7 @@ Invoicing::issue_invoice (const std::string& id, const std::string& etag)
     if (!voucher)
         return std::unexpected (voucher.error ());
 
+    auto offset {m->settled_by_credit (worked, id, kept.number)};
     auto seller {m->seller_now (chosen)};
     for (auto record : m->records ().of_kind (kinds::seller))
         if (from_kept<InvoiceSeller> (record->body) == seller)
@@ -1127,7 +1177,8 @@ Invoicing::issue_invoice (const std::string& id, const std::string& etag)
                           kept.number, customer.name, kept.amounts.total,
                           worked.filled.currency)};
         if (kept.seller.empty () || !trans ||
-            gnc_se_record_seal (book, issued, trans, event).empty ())
+            gnc_se_record_seal (book, issued, trans, event).empty () ||
+            (offset && m->enter_payment (*offset, nullptr).empty ()))
             return refused ("invoicing.failed", "The invoice was not issued.");
         return {};
     })};
@@ -1243,6 +1294,11 @@ Invoicing::enter_existing (const ExistingInvoice& what)
     const auto& customer {found->second};
     KeptInvoice kept;
     kept.existing = true;
+    kept.receivable = m->account_for ("receivable", m->settings ());
+    if (kept.receivable.empty ())
+        return refused ("invoice.account-missing",
+                        "There is no account for it in the chart of accounts; "
+                        "choose one in the settings.", "receivable");
     kept.number = wanted.number;
     kept.reference = wanted.reference;
     kept.content.customer = customer.id;

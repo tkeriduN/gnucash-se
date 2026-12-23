@@ -13,6 +13,7 @@
 
 #include "gcse-core.hpp"
 #include "invoice-types.hpp"
+#include "payment-types.hpp"
 
 #include <memory>
 #include <string>
@@ -99,8 +100,29 @@ public:
                                        const StoredFile& file,
                                        const std::string& name);
 
+    /* What settles invoices, in payments.cpp. */
+    Result<Page<Payment>> payments (const PaymentQuery& query) const;
+    Result<Payment> payment (const std::string& id) const;
+    /** What it would be, before it is made. */
+    Result<PaymentWorkedOut> work_out (const NewPayment& payment) const;
+    Result<Payment> create_payment (const NewPayment& payment);
+    /** One whose voucher is posted is taken back by another, with a
+     *  correcting voucher: that is what is returned. Any other is taken
+     *  away, with its voucher, and nothing is returned. */
+    Result<std::optional<Payment>> undo_payment (const std::string& id,
+                                                 const UndoPayment& how,
+                                                 const std::string& etag);
+    /** What the customers owe on a day; an empty one is today. */
+    Result<OpenItemsReport> receivables (const std::string& date,
+                                         const std::string& customer) const;
+    /** By the dates of the invoices. */
+    Result<EuSalesReport> eu_sales (const std::string& from,
+                                    const std::string& to) const;
+
     /** What a voucher with the mark of a record was made for. */
     std::optional<VoucherOf> voucher_of (const std::string& record) const;
+    /** The payment that a voucher was linked to, or empty. */
+    std::string payment_of_voucher (const std::string& voucher) const;
 
     /** The invoice whose PDF a document is, or empty. */
     std::string invoice_of_document (const std::string& document) const;

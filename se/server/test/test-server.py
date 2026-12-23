@@ -894,6 +894,23 @@ class ThePdfs(unittest.TestCase):
         self.assertEqual(host.get(f"{path}/pdf").body, first.body)
         self.assertEqual(host.stop(), 0)
 
+    def test_the_open_invoices_as_a_pdf(self):
+        self.needs_typst()
+        host = self.host
+        host.start()
+        path = self.an_invoice()
+        draft = host.get(path)
+        self.assertEqual(host.post(f"{path}/issue", None, headers={"If-Match": draft.headers["etag"]}).status, 200)
+        for language, expected in (
+                ("sv", ("Kundreskontra", "1 Köparen AB", "F-001", "2026-06-03", "1 250,00", "Över 90", "1 faktura",
+                        "1510", "Skillnad", "0,00")),
+                ("en", ("Accounts receivable", "1 Köparen AB", "1,250.00", "Over 90", "1 invoice", "Difference"))):
+            answer = host.get(f"/reports/receivables?date=2026-12-31&format=pdf&language={language}")
+            self.assertEqual(answer.status, 200, answer.body[:300])
+            text = text_of(answer.body)
+            for part in expected:
+                self.assertIn(part, text)
+
     def test_a_report_with_too_many_lines(self):
         host = self.host
         marker = os.path.join(host.directory, "ran")
@@ -1231,7 +1248,7 @@ class HowItStartsAndEnds(unittest.TestCase):
         code, out, _ = self.host.run("routes", "--json")
         self.assertEqual(code, 0)
         routes = json.loads(out)
-        self.assertEqual(len(routes), 98)
+        self.assertEqual(len(routes), 105)
         self.assertIn(
             {
                 "method": "POST",
