@@ -618,6 +618,35 @@ paths:
               schema: { $ref: "#/components/schemas/CompanyAccess" }
         default: { $ref: "#/components/responses/Problem" }
 
+  /companies/{company}/removal:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    post:
+      tags: [administration]
+      operationId: removeCompany
+      summary: Take a company away
+      x-gcse-served-by: [gateway]
+      description: >
+        For an administrator of the organisation who has signed in; an API
+        key does not do it. The company's name is sent along, as it is in
+        the list of companies, to confirm which one is meant. Its book host
+        is stopped, nobody has a role in it any more, API keys that were
+        for it alone are revoked, and its mail account is forgotten.
+        Nothing is deleted: the books and the supporting documents are
+        moved to the server's trash, where whoever runs the server finds
+        them. If another program has the books open, nothing is done
+        (`company.lock-held`).
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CompanyRemoval" }
+      responses:
+        "204": { description: The company is removed. }
+        default: { $ref: "#/components/responses/Problem" }
+
   /companies/{company}/members:
     parameters:
       - $ref: "#/components/parameters/company"
@@ -2729,6 +2758,13 @@ components:
       properties:
         role: { enum: [administrator, accountant, clerk, reader] }
 
+    CompanyRemoval:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, description: "The name of the company that is removed, exactly." }
+
     NewCompany:
       type: object
       required: [name]
@@ -2788,7 +2824,7 @@ components:
           type: array
           description: >
             What the caller may do that belongs to no company: `mail.manage`, `users.manage`,
-            `companies.create`, `audit.read`. Nothing, on a book host that is
+            `companies.create`, `companies.remove`, `audit.read`. Nothing, on a book host that is
             run on its own. For a client to show the right things; the server
             decides for itself with every request.
           items: { type: string }

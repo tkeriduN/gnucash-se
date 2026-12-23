@@ -1351,13 +1351,15 @@ TEST (Mail, an_account_and_a_message_are_checked_before_anything_is_sent)
     EXPECT_EQ (mail::check_message (message)->code, "mail.attachment-invalid");
 }
 
-TEST_F (StoreTest, a_database_of_the_first_version_is_brought_to_the_second)
+TEST_F (StoreTest, a_database_of_the_first_version_is_brought_to_the_latest)
 {
     active_user ("anna", true);
     m_store.reset ();
     sqlite3* db = nullptr;
     ASSERT_EQ (sqlite3_open (m_path.c_str (), &db), SQLITE_OK);
     ASSERT_EQ (sqlite3_exec (db,
+                             "ALTER TABLE companies DROP COLUMN removed_at;"
+                             "ALTER TABLE companies DROP COLUMN removed_by;"
                              "DROP TABLE mail_log; DROP TABLE mail_accounts;"
                              "ALTER TABLE users DROP COLUMN email; PRAGMA user_version = 1",
                              nullptr, nullptr, nullptr),
@@ -1375,9 +1377,117 @@ TEST_F (StoreTest, a_database_of_the_first_version_is_brought_to_the_second)
     sqlite3_stmt* statement = nullptr;
     sqlite3_prepare_v2 (again, "PRAGMA user_version", -1, &statement, nullptr);
     ASSERT_EQ (sqlite3_step (statement), SQLITE_ROW);
-    EXPECT_EQ (sqlite3_column_int (statement, 0), 2);
+    EXPECT_EQ (sqlite3_column_int (statement, 0), 3);
     sqlite3_finalize (statement);
     sqlite3_close (again);
+}
+
+TEST_F (StoreTest, a_database_of_the_second_version_keeps_its_companies)
+{
+    active_user ("anna", true);
+    CompanyRecord company;
+    company.id = std::string (32, 'c');
+    company.slug = "abcdefabcdef";
+    company.name = "Provbolaget AB";
+    company.language = "sv";
+    company.timezone = "Europe/Stockholm";
+    company.storage_kind = "sqlite";
+    company.storage_name = "book.gnucash";
+    ASSERT_TRUE (m_store->add_company (company, "", "anna", cli));
+    m_store.reset ();
+    sqlite3* db = nullptr;
+    ASSERT_EQ (sqlite3_open (m_path.c_str (), &db), SQLITE_OK);
+    ASSERT_EQ (sqlite3_exec (db,
+                             "ALTER TABLE companies DROP COLUMN removed_at;"
+                             "ALTER TABLE companies DROP COLUMN removed_by;"
+                             "PRAGMA user_version = 2",
+                             nullptr, nullptr, nullptr),
+               SQLITE_OK) << sqlite3_errmsg (db);
+    sqlite3_close (db);
+    reopen ();
+    ASSERT_EQ (m_store->companies ().size (), 1u);
+    EXPECT_EQ (m_store->companies ()[0].removed_at, 0);
+    EXPECT_EQ (m_store->member_role ("anna", company.id), "administrator");
+    EXPECT_TRUE (m_store->removed_companies ().empty ());
+}
+
+TEST_F (StoreTest, a_company_that_is_removed_is_nobodys_and_can_come_back)
+{
+    active_user ("anna", true);
+    active_user ("bodil");
+    CompanyRecord company;
+    company.id = std::string (32, 'c');
+    company.slug = "abcdefabcdef";
+    company.name = "Provbolaget AB";
+    company.language = "sv";
+    company.timezone = "Europe/Stockholm";
+    company.storage_kind = "sqlite";
+    company.storage_name = "book.gnucash";
+    ASSERT_TRUE (m_store->add_company (company, "key-1", "anna", cli));
+    ASSERT_TRUE (m_store->set_member (company.id, "bodil", "clerk", cli));
+    auto bound {m_store->create_api_key ("bodil", "Kassan", company.id, "", 0, cli)};
+    auto whole {m_store->create_api_key ("bodil", "Allt", "", "", 0, cli)};
+    ASSERT_TRUE (bound && whole);
+    MailAccountRecord account;
+    account.owner = company.id;
+    account.host = "mail.example.se";
+    account.port = 587;
+    account.security = "starttls";
+    account.from_address = "faktura@example.se";
+    account.sealed_password = "sealed";
+    ASSERT_TRUE (m_store->set_mail_account (account, false, cli));
+
+    m_now += 60;
+    auto removed {m_store->remove_company (company.id, {"anna", "browser", "req-7", ""})};
+    ASSERT_TRUE (removed);
+    EXPECT_EQ (removed->slug, company.slug);
+    EXPECT_EQ (removed->removed_at, m_now);
+    EXPECT_EQ (removed->removed_by, "anna");
+    EXPECT_FALSE (m_store->company (company.id));
+    EXPECT_FALSE (m_store->company_by_key ("key-1"));
+    EXPECT_TRUE (m_store->companies ().empty ());
+    EXPECT_TRUE (m_store->companies_of ("anna").empty ());
+    EXPECT_FALSE (m_store->member_role ("bodil", company.id));
+    EXPECT_FALSE (m_store->api_key_holder (bound->token));
+    EXPECT_TRUE (m_store->api_key_holder (whole->token));
+    EXPECT_FALSE (m_store->mail_account (company.id));
+    ASSERT_EQ (m_store->removed_companies ().size (), 1u);
+    EXPECT_EQ (m_store->removed_companies ()[0].removed_at, m_now);
+    /* Nothing is done to it any more. */
+    EXPECT_EQ (m_store->remove_company (company.id, cli).error ().code,
+               "company.not-found");
+    EXPECT_EQ (m_store->set_member (company.id, "bodil", "clerk", cli).error ().code,
+               "company.not-found");
+    EXPECT_EQ (m_store->set_mail_account (account, false, cli).error ().code,
+               "company.not-found");
+    EXPECT_EQ (m_store->create_api_key ("bodil", "Ny", company.id, "", 0, cli).error ().code,
+               "company.not-found");
+    /* The log says who did it, and who had been let in. */
+    auto log {m_store->audit_log ({company.id, 1, 0})};
+    ASSERT_EQ (log.size (), 1u);
+    EXPECT_EQ (log[0].action, "company.removed");
+    EXPECT_EQ (log[0].actor, "anna");
+    auto detail {boost::json::parse (log[0].detail).as_object ()};
+    EXPECT_EQ (detail.at ("name"), "Provbolaget AB");
+    EXPECT_EQ (detail.at ("members"),
+               (boost::json::value {{"anna", "administrator"}, {"bodil", "clerk"}}));
+
+    /* A key to make companies with that was used for it makes another. */
+    CompanyRecord other {company};
+    other.id = std::string (32, 'd');
+    other.slug = "bbbbbbbbbbbb";
+    ASSERT_TRUE (m_store->add_company (other, "key-1", "", cli));
+    /* The same books are taken in again, from another place. */
+    company.slug = "cccccccccccc";
+    auto back {m_store->add_company (company, "", "", cli)};
+    ASSERT_TRUE (back);
+    EXPECT_EQ (back->slug, "cccccccccccc");
+    EXPECT_EQ (back->removed_at, 0);
+    EXPECT_TRUE (m_store->members (company.id).empty ());
+    EXPECT_FALSE (m_store->api_key_holder (bound->token));
+    EXPECT_TRUE (m_store->removed_companies ().empty ());
+    EXPECT_EQ (m_store->add_company (company, "", "", cli).error ().code,
+               "company.exists");
 }
 
 TEST_F (StoreTest, a_user_may_have_an_address_for_invitations)

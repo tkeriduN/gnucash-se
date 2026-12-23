@@ -1273,6 +1273,7 @@ export const sv = {
 			'member.set': 'Gav roll i företag',
 			'member.removed': 'Tog bort roll i företag',
 			'company.created': 'Skapade företag',
+			'company.removed': 'Tog bort företag',
 			'mail.account-set': 'Ställde in e-postkonto',
 			'mail.account-removed': 'Tog bort e-postkonto'
 		} as Record<string, string>
@@ -1533,6 +1534,8 @@ export const sv = {
 			'Servern avbröts mitt i ändringen. Det går inte att säga om den blev gjord: läs om sidan innan du försöker igen.',
 		'company.not-found': 'Företaget finns inte här.',
 		'company.name-missing': 'Företaget behöver ett namn.',
+		'company.name-differs': 'Namnet är inte företagets.',
+		'company.lock-held': 'Ett annat program har företagets bokföring öppen.',
 		'company.currency-missing': 'Företaget behöver en valuta.',
 		'company.deferral-unknown': 'Anståndsregeln finns inte.',
 		'company.vat-period-unknown':

@@ -108,7 +108,7 @@ class SigningIn(unittest.TestCase):
         self.assertEqual(set(answer.json), {"user", "display_name", "login", "permissions", "csrf_token"})
         self.assertEqual((answer.json["user"], answer.json["display_name"], answer.json["login"]),
                          ("anna", "Anna Berg", "browser"))
-        self.assertEqual(answer.json["permissions"], ["users.manage", "companies.create", "audit.read", "mail.manage"])
+        self.assertEqual(answer.json["permissions"], ["users.manage", "companies.create", "companies.remove", "audit.read", "mail.manage"])
         self.assertRegex(answer.json["csrf_token"], r"^[0-9a-f]{64}$")
         self.assertEqual(answer.headers["cache-control"], "no-store")
         # Not for scripts to read and not sent along from other sites. This

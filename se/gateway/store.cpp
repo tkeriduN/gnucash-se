@@ -328,9 +328,17 @@ CREATE INDEX mail_log_key ON mail_log (organisation_id, owner, idempotency_key)
   WHERE idempotency_key <> '';
 )sql"};
 
+/* A company that is removed stays in the register, marked with when and
+ * by whom: what is in the log about it still has a name, and its books are
+ * known when they are found in the trash. */
+const char* schema_3 {R"sql(
+ALTER TABLE companies ADD COLUMN removed_at INTEGER;
+ALTER TABLE companies ADD COLUMN removed_by TEXT NOT NULL DEFAULT '';
+)sql"};
+
 /* What takes a database from one version to the next, in order: the
  * entry at index N makes version N + 1. */
-const std::vector<const char*> migrations {schema_1, schema_2};
+const std::vector<const char*> migrations {schema_1, schema_2, schema_3};
 
 Failure
 refused (std::string code, std::string detail, std::string field = "")
@@ -370,13 +378,15 @@ read_company (const Statement& row)
     company.last_load_ms = row.column_integer (10);
     company.created_at = row.column_integer (11);
     company.created_by = row.column_text (12);
+    company.removed_at = row.column_integer (13);
+    company.removed_by = row.column_text (14);
     return company;
 }
 
 const char* select_company {
     "SELECT id, slug, name, organisation_number, language, timezone, storage_kind,"
     "       storage_name, state, clean_stop, COALESCE (last_load_ms, 0), created_at,"
-    "       created_by"
+    "       created_by, COALESCE (removed_at, 0), removed_by"
     "  FROM companies"};
 
 ApiKey
@@ -899,12 +909,25 @@ Store::add_company (const CompanyRecord& company, const std::string& key,
     if (!administrator.empty () && !m_impl->user (m_organisation, administrator))
         return std::unexpected (
             refused ("user.not-found", "There is no such user.", "administrator"));
+    /* The books of a company that was removed can be taken in again: they
+     * are the same books, with the same id, so it is the same company. */
     Statement {m_impl->db,
                "INSERT INTO companies (id, organisation_id, slug, name,"
                " organisation_number, language, timezone, storage_kind, storage_name,"
                " state, clean_stop, create_key, created_at, created_by)"
                " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'active', 1, ?10, ?11,"
-               " ?12)"}
+               " ?12)"
+               " ON CONFLICT (id) DO UPDATE SET slug = excluded.slug,"
+               " name = excluded.name,"
+               " organisation_number = excluded.organisation_number,"
+               " language = excluded.language, timezone = excluded.timezone,"
+               " storage_kind = excluded.storage_kind,"
+               " storage_name = excluded.storage_name, state = 'active',"
+               " clean_stop = 1, last_load_ms = NULL, create_key = excluded.create_key,"
+               " created_at = excluded.created_at, created_by = excluded.created_by,"
+               " removed_at = NULL, removed_by = ''"
+               " WHERE removed_at IS NOT NULL"
+               "   AND organisation_id = excluded.organisation_id"}
         .text (company.id).text (m_organisation).text (company.slug)
         .text (company.name).text (company.organisation_number)
         .text (company.language).text (company.timezone).text (company.storage_kind)
@@ -929,13 +952,63 @@ Store::add_company (const CompanyRecord& company, const std::string& key,
     return *this->company (company.id);
 }
 
+Result<CompanyRecord>
+Store::remove_company (const std::string& id, const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    auto company {this->company (id)};
+    if (!company)
+        return std::unexpected (
+            refused ("company.not-found", "There is no such company."));
+    /* Who had which role is kept in the log, for whoever takes the company
+     * in again. */
+    json::object roles;
+    for (const auto& member : members (id))
+        roles[member.username] = member.role;
+    company->removed_at = m_impl->now ();
+    company->removed_by = actor.name;
+    Statement {m_impl->db,
+               "UPDATE companies SET removed_at = ?1, removed_by = ?2,"
+               " create_key = NULL WHERE id = ?3"}
+        .integer (company->removed_at).text (actor.name).text (id).run ();
+    Statement {m_impl->db, "DELETE FROM memberships WHERE company_id = ?1"}
+        .text (id).run ();
+    Statement {m_impl->db, "UPDATE api_keys SET revoked_at = ?1"
+                           " WHERE company_id = ?2 AND revoked_at IS NULL"}
+        .integer (company->removed_at).text (id).run ();
+    /* The password of its mail account is of no more use here. */
+    Statement {m_impl->db, "DELETE FROM mail_accounts WHERE organisation_id = ?1"
+                           " AND owner = ?2"}
+        .text (m_organisation).text (id).run ();
+    m_impl->audit (m_organisation, actor, "company.removed", "company", id, id,
+                   json::serialize (json::object {{"name", company->name},
+                                                  {"members", roles}}));
+    transaction.commit ();
+    return *company;
+}
+
+std::vector<CompanyRecord>
+Store::removed_companies () const
+{
+    std::vector<CompanyRecord> all;
+    Statement statement {
+        m_impl->db, (std::string {select_company} +
+                     " WHERE organisation_id = ?1 AND removed_at IS NOT NULL"
+                     " ORDER BY removed_at, id").c_str ()};
+    statement.text (m_organisation);
+    while (statement.step ())
+        all.push_back (read_company (statement));
+    return all;
+}
+
 std::vector<CompanyRecord>
 Store::companies () const
 {
     std::vector<CompanyRecord> all;
     Statement statement {
         m_impl->db, (std::string {select_company} +
-                     " WHERE organisation_id = ?1 ORDER BY name, id").c_str ()};
+                     " WHERE organisation_id = ?1 AND removed_at IS NULL"
+                     " ORDER BY name, id").c_str ()};
     statement.text (m_organisation);
     while (statement.step ())
         all.push_back (read_company (statement));
@@ -947,7 +1020,8 @@ Store::company (const std::string& id) const
 {
     Statement statement {
         m_impl->db, (std::string {select_company} +
-                     " WHERE organisation_id = ?1 AND id = ?2").c_str ()};
+                     " WHERE organisation_id = ?1 AND id = ?2"
+                     " AND removed_at IS NULL").c_str ()};
     statement.text (m_organisation).text (id);
     if (!statement.step ())
         return std::nullopt;
@@ -961,7 +1035,8 @@ Store::company_by_key (const std::string& key) const
         return std::nullopt;
     Statement statement {
         m_impl->db, (std::string {select_company} +
-                     " WHERE organisation_id = ?1 AND create_key = ?2").c_str ()};
+                     " WHERE organisation_id = ?1 AND create_key = ?2"
+                     " AND removed_at IS NULL").c_str ()};
     statement.text (m_organisation).text (key);
     if (!statement.step ())
         return std::nullopt;
@@ -1485,7 +1560,7 @@ Store::set_mail_account (const MailAccountRecord& account, bool keep_password,
     if (!account.owner.empty ())
     {
         Statement there {m_impl->db, "SELECT 1 FROM companies WHERE id = ?1 AND "
-                                     "organisation_id = ?2"};
+                                     "organisation_id = ?2 AND removed_at IS NULL"};
         there.text (account.owner).text (m_organisation);
         if (!there.step ())
             return std::unexpected (refused ("company.not-found", "There is no such company."));

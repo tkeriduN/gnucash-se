@@ -362,6 +362,36 @@ class WithTheStandIn(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("gcse-gateway init", error)
 
+    def test_a_company_is_removed_by_command_when_no_gateway_runs(self):
+        gateway = self.gateway
+        company = gateway.json("company", "add", "--name", "Provet AB")
+        other = gateway.json("company", "add", "--name", "Andra AB")
+        for arguments in (("company", "remove"), ("company", "remove", company["id"]),
+                          ("company", "remove", "--confirm", "Provet AB"),
+                          ("company", "list", company["id"]), ("company", "list", "--confirm", "Provet AB")):
+            self.assertEqual(gateway.run(*arguments)[0], 2, arguments)
+        remove = ("company", "remove", company["id"], "--confirm", "Provet AB")
+        gateway.start()
+        gateway.wait_state(company["id"], "ready")
+        code, _, error = gateway.run(*remove)
+        self.assertEqual(code, 1)
+        self.assertIn("company.lock-held", error)
+        self.assertEqual(gateway.stop(), 0)
+
+        gone = gateway.json(*remove)
+        self.assertEqual((gone["id"], gone["name"]), (company["id"], "Provet AB"))
+        self.assertTrue(gone["trash"].startswith(os.path.join(gateway.data, "trash", company["id"] + "-")))
+        self.assertTrue(os.path.isdir(gone["trash"]))
+        self.assertEqual([one["id"] for one in gateway.json("company", "list")["items"]], [other["id"]])
+        code, _, error = gateway.run(*remove)
+        self.assertEqual(code, 1)
+        self.assertIn("company.not-found", error)
+        # The gateway runs the others and knows nothing of it.
+        self.assertEqual(gateway.start()["companies"], 1)
+        gateway.wait_state(other["id"], "ready")
+        self.assertEqual(gateway.states(company["id"]), [])
+        self.assertEqual(gateway.stop(), 0)
+
     def test_a_company_that_cannot_be_made_leaves_nothing_behind(self):
         gateway = self.gateway
         code, out, error = gateway.run("company", "add", "--name", "FAIL AB")
@@ -611,6 +641,31 @@ class WithTheBookHost(unittest.TestCase):
         self.assertEqual((taken["id"], taken["storage"]), (company["id"], "postgres"))
         for wrong in ("no_such_database", "Robert'); DROP TABLE users;--"):
             self.assertEqual(other.run("company", "adopt", "--database", wrong, "--language", LANGUAGE)[0], 1)
+
+        # Removed, its database has another name, by which it is found again.
+        # A server that cannot be reached right then is tried the next time.
+        reachable = dict(other.postgres)
+        other.postgres["port"] = "1"
+        other.write_config()
+        code, out, error = other.run("company", "remove", company["id"], "--confirm", "Databasbolaget AB")
+        self.assertEqual(code, 0, error)
+        self.assertIn("still where they were", error)
+        self.assertEqual(other.json("company", "list")["items"], [])
+        self.assertTrue(os.path.isdir(other.company_directory(taken)))
+        other.postgres = reachable
+        other.write_config()
+        other.start()
+        self.assertEqual(other.stop(), 0)
+        self.assertFalse(os.path.exists(other.company_directory(taken)))
+        kept = os.listdir(os.path.join(other.data, "trash"))
+        self.assertEqual(len(kept), 1)
+        renamed = "gcse_trash_" + kept[0].replace("-", "_").lower()
+        self.addCleanup(psql, f"DROP DATABASE IF EXISTS {renamed} WITH (FORCE)")
+        with open(os.path.join(other.data, "trash", kept[0], "company.json")) as file:
+            self.assertEqual(json.load(file)["database"], renamed)
+        self.assertEqual(other.run("company", "adopt", "--database", database, "--language", LANGUAGE)[0], 1)
+        back = other.json("company", "adopt", "--database", renamed, "--language", LANGUAGE)
+        self.assertEqual(back["id"], company["id"])
 
         # A server that is not there is said to be so, without the password.
         gateway.postgres = {"host": "127.0.0.1", "port": "1", "user": "gnc", "password": "ett-hemligt-ord"}

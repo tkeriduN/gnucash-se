@@ -226,6 +226,14 @@ def own(host, client, gateway, other_company, sink=None):
     assert len(get("/api/v1/companies?all=true").json["items"]) == 3
     get("/api/v1/companies?all=perhaps", expect=400)
 
+    # Taken away again, by its name and with a browser.
+    removal = f"/api/v1/companies/{company.json['id']}/removal"
+    call("POST", removal, {"name": "Nya Bolaget"}, headers=browser, expect=409, login=False)
+    call("POST", removal, {"name": "Nya Bolaget AB"}, expect=403)
+    call("POST", removal, {"name": "Nya Bolaget AB"}, headers=browser, expect=204, login=False)
+    call("POST", removal, {"name": "Nya Bolaget AB"}, headers=browser, expect=404, login=False)
+    assert len(get("/api/v1/companies?all=true").json["items"]) == 2
+
     # The log, a page at a time.
     page = get("/api/v1/audit-log?limit=5")
     assert len(page.json["items"]) == 5 and "next" in page.json

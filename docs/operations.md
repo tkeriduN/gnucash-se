@@ -91,6 +91,41 @@ copied from `--documents DIRECTORY`; without it, from `BOOK.gnucash.documents` i
 a book host on its own keeps them. The command reads the files through and says if any are missing or are not
 what they were.
 
+**Removing a company.** An administrator of the organisation removes a company in the web client, under
+Administration → Companies, and types its name to confirm it. When no gateway runs,
+`gcse-gateway company remove ID --confirm NAME` does the same. Everybody's role in the company ends, API keys
+that were for it alone are revoked, and its mail account is forgotten. **Nothing of the books is deleted:**
+
+- The company's directory, with the supporting documents and, with SQLite, the book, is moved to
+  `trash/<id>-<time>/` in the data directory. `company.json` in it says which company it was, and who removed
+  it and when.
+- A PostgreSQL database is given the name `gcse_trash_<id>_<time>`.
+
+If the move cannot be made (the database server does not answer, for example), the company is removed all the
+same. The gateway's log says why, and the move is made when the gateway starts the next time.
+
+The trash is never emptied by the program. A company that kept books has to keep them for seven years (section
+4), also after it has moved to another program. What was only a try can be deleted by hand:
+
+```sh
+ls /var/lib/gcse/trash/                              # which there are; read company.json in each
+rm -r /var/lib/gcse/trash/<id>-<time>                # the directory
+dropdb gcse_trash_<id>_<time>                        # with PostgreSQL, the database
+```
+
+**Taking it back** is done with `company adopt`, since the books in the trash are books that exist:
+
+```sh
+gcse-gateway company adopt --file /var/lib/gcse/trash/<id>-<time>/book.gnucash \
+  --documents /var/lib/gcse/trash/<id>-<time>/documents --administrator anna
+# with PostgreSQL:
+gcse-gateway company adopt --database gcse_trash_<id>_<time> \
+  --documents /var/lib/gcse/trash/<id>-<time>/documents --administrator anna
+```
+
+It is the same company with the same history. The members it had are in the gateway's log, in the entry about
+the removal, and are let in again by hand. Restart the gateway for the company to be opened.
+
 ## 4. Backup
 
 What is to be saved is **the data directory**, which has the supporting documents in it, and, with PostgreSQL,

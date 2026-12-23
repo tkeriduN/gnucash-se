@@ -327,16 +327,25 @@ command_company (int argc, char** argv)
         ("administrator", po::value<std::string> (), "")
         ("file", po::value<std::string> (), "")
         ("database", po::value<std::string> (), "")
-        ("documents", po::value<std::string> (), "");
+        ("documents", po::value<std::string> (), "")
+        ("company", po::value<std::string> (), "")
+        ("confirm", po::value<std::string> (), "");
     std::string problem;
-    auto given {parse (argc, argv, options, {"action"}, problem)};
+    auto given {parse (argc, argv, options, {"action", "company"}, problem)};
     if (!given)
         return wrong_use (problem);
     if (!given->count ("action"))
-        return wrong_use ("company add, company adopt or company list.");
+        return wrong_use ("company add, company adopt, company list or company remove.");
     auto action {(*given)["action"].as<std::string> ()};
-    if (action != "add" && action != "adopt" && action != "list")
+    if (action != "add" && action != "adopt" && action != "list" && action != "remove")
         return wrong_use ("There is no company " + action + ".");
+    if ((action == "remove") != (given->count ("company") != 0))
+        return wrong_use (action == "remove"
+                              ? "company remove takes the id of the company."
+                              : "company " + action + " takes no company.");
+    if ((action == "remove") != (given->count ("confirm") != 0))
+        return wrong_use ("company remove, and nothing else, is confirmed with the "
+                          "company's name: --confirm NAME.");
     bool as_json {given->count ("json") != 0};
     if (action == "add" && !given->count ("name"))
         return wrong_use ("The company needs a name: --name NAME.");
@@ -368,6 +377,39 @@ command_company (int argc, char** argv)
             std::printf ("%s  %-8s %-9s %s\n", company.id.c_str (),
                          company.storage_kind.c_str (), company.state.c_str (),
                          company.name.c_str ());
+        return exit_ok;
+    }
+
+    if (action == "remove")
+    {
+        std::optional<Failure> not_moved;
+        auto removed {remove_company (*config, store, text_option (*given, "company"),
+                                      text_option (*given, "confirm"),
+                                      operator_of_the_server (), &not_moved)};
+        if (!removed)
+        {
+            auto failure {removed.error ()};
+            if (failure.code == "company.lock-held")
+                failure.detail += " Remove it in the web client, or stop the gateway first.";
+            return failed (failure);
+        }
+        auto where {trash_directory (*config, *removed)};
+        if (as_json)
+        {
+            json::object out {{"id", removed->id}, {"name", removed->name}};
+            if (!not_moved)
+                out["trash"] = where;
+            std::cout << json::serialize (out) << std::endl;
+        }
+        else
+            std::cout << "Removed the company " << removed->name << " (" << removed->id
+                      << ").\n";
+        if (not_moved)
+            std::cerr << "gcse-gateway: its books are still where they were: "
+                      << not_moved->detail
+                      << "\nThey are moved when the gateway starts the next time.\n";
+        else if (!as_json)
+            std::cout << "Its books are in " << where << ".\n";
         return exit_ok;
     }
 

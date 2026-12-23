@@ -154,7 +154,8 @@ server_permissions (const Caller& caller)
     json::array permissions;
     if (administrator (caller))
         for (const char* name :
-             {"users.manage", "companies.create", "audit.read", "mail.manage"})
+             {"users.manage", "companies.create", "companies.remove", "audit.read",
+              "mail.manage"})
             permissions.emplace_back (name);
     return permissions;
 }
@@ -1172,6 +1173,132 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                     "Companies are being made already. Try again in a moment.", 2);
     }
 
+    /* Take a company away: its book host is stopped, it is out of the
+     * register and its books are in the trash. For an administrator of the
+     * organisation who sits at a browser and types the company's name; a
+     * key does not do it, and neither does the company's own administrator. */
+    void remove_company (const TurnPtr& turn, const Caller& caller,
+                         const std::string& company)
+    {
+        const auto& request {turn->exchange->request ()};
+        if (!administrator (caller) || !caller.session)
+            return refuse (turn, 403, "auth.forbidden",
+                           "Companies are removed by an administrator of the "
+                           "organisation who has signed in.");
+        if (request.method != "POST")
+            return refuse (turn, 405, "method.not-allowed",
+                           "A company is removed with POST.");
+        if (!is_json (request.header ("content-type")))
+            return refuse (turn, 415, "request.media-type",
+                           "Content-Type: application/json is needed.");
+        auto texts {read_texts (request.body, {{"name", 1000}})};
+        if (!texts)
+            return refuse (turn, 400, "request.invalid",
+                           "The name of the company is needed, and nothing else.");
+        auto name {(*texts)["name"]};
+        store.ask (
+            [company] (Store& database) { return database.company (company); },
+            [self = shared_from_this (), turn, name,
+             by = actor (turn, caller.user.username, "browser")] (
+                std::optional<std::optional<CompanyRecord>> found)
+            {
+                if (!found || self->stopping)
+                    return self->refuse (turn, 503, "server.unavailable",
+                                         "The server cannot answer right now.");
+                if (!*found)
+                    return self->refuse (turn, 404, "company.not-found",
+                                         "There is no such company.");
+                /* Nothing is stopped for a name that is wrong. */
+                if ((*found)->name != name)
+                    return self->refuse (turn,
+                                         {"company.name-differs",
+                                          "The name is not that of the company.", "name"},
+                                         409);
+                const auto& id {(*found)->id};
+                /* The books are open in something that is not ours to stop. */
+                if (auto status {self->supervisor.status (id)};
+                    status && status->state == HostState::Locked)
+                    return self->refuse (turn, 409, "company.lock-held",
+                                         "Another program has the company's books open.");
+                self->end_streams ([&id] (const Open& open)
+                                   { return open.listening.company == id; });
+                self->supervisor.remove (
+                    id, [self, turn, id, name, by] (std::optional<HostSpec> host)
+                    { self->trash_company (turn, id, name, by, std::move (host)); });
+            });
+    }
+
+    /* The company's book host has stopped. If the company stays after all,
+     * it is started again. */
+    void trash_company (const TurnPtr& turn, const std::string& id,
+                        const std::string& name, const Actor& by,
+                        std::optional<HostSpec> host)
+    {
+        struct Removed
+        {
+            Result<CompanyRecord> company {std::unexpected (Failure {})};
+            std::optional<Failure> problem;
+        };
+        auto log {[turn] (const Failure& failure)
+                  {
+                      gcse::http::log_event ({{"event", "error"},
+                                              {"code", failure.code},
+                                              {"detail", failure.detail},
+                                              {"request_id", turn->note.request_id}});
+                  }};
+        bool asked {makers.ask (
+            [id, name, by, config = settings.config] () -> Removed
+            {
+                Removed removed;
+                try
+                {
+                    auto database {Store::open (config.control_database ())};
+                    if (!database)
+                        removed.company = std::unexpected (database.error ());
+                    else
+                        removed.company = gcse::gateway::remove_company (
+                            config, **database, id, name, by, &removed.problem);
+                }
+                catch (const std::exception& error)
+                {
+                    removed.company =
+                        std::unexpected (Failure {"store.failed", error.what (), ""});
+                }
+                return removed;
+            },
+            [self = shared_from_this (), turn, host, log] (Removed removed)
+            {
+                if (!removed.company)
+                {
+                    const auto& failure {removed.company.error ()};
+                    if (failure.code == "company.not-found")
+                        return self->refuse (turn, failure, 404);
+                    if (host)
+                        self->supervisor.add (*host);
+                    if (failure.code == "company.name-differs" ||
+                        failure.code == "company.lock-held")
+                        return self->refuse (turn, failure, 409);
+                    log (failure);
+                    return self->refuse (turn, 503, "server.unavailable",
+                                         "The company could not be removed right now.");
+                }
+                /* It is removed. That its books are still where they were
+                 * is for whoever runs the server; the move is made when the
+                 * gateway starts the next time. */
+                if (removed.problem)
+                    log (*removed.problem);
+                Response response;
+                response.status = 204;
+                self->answer (turn, std::move (response));
+            })};
+        if (asked)
+            return;
+        if (host)
+            supervisor.add (*host);
+        refuse (turn, 503, "server.busy",
+                "Companies are being made or removed already. Try again in a moment.", 2);
+    }
+
     /* --- Choosing a password with a link ------------------------------- */
 
     void choose_password (const TurnPtr& turn)
@@ -1677,6 +1804,10 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             return change_password (turn, caller);
         if (rest == "/companies" && request.method == "POST")
             return make_company (turn, caller);
+        /* For one who need not have a role in the company, and never the
+         * book host's to answer. */
+        if (!company.empty () && rest == company_root + "/removal")
+            return remove_company (turn, caller, company);
 
         if (!company.empty ())
         {
