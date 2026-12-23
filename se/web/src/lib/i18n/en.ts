@@ -1088,6 +1088,9 @@ export const en: Messages = {
 			document: 'Document added',
 			'document-removed': 'Document removed',
 			'document-link': 'Document',
+			register: 'Register',
+			record: 'Invoicing',
+			'record-removed': 'Taken back',
 			template: 'Voucher template',
 			vat: 'VAT return',
 			lock: 'Posting',
@@ -1132,6 +1135,10 @@ export const en: Messages = {
 			'vat-return-changed':
 				'A VAT return that was made is not what the processing history says it was.',
 			'import-changed': 'A SIE import is not what the processing history says it was.',
+			'record-changed':
+				'What is kept of an invoice or a payment is not what the processing history says it was.',
+			'record-gap': 'Numbers are missing in a series of invoices.',
+			'record-voucher-broken': 'An invoice or a payment and its voucher do not agree.',
 			unknown: 'A fault of a kind that this client does not know.'
 		}
 	},

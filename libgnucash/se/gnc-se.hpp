@@ -122,8 +122,9 @@ struct GncSeEvent
     std::string type;      ///< "start", "lock", "correction", "settings",
                            ///< "fiscal-year", "account", "tax-table",
                            ///< "program", "check", "document",
-                           ///< "document-removed", "document-link", "vat"
-                           ///< or "import".
+                           ///< "document-removed", "document-link", "vat",
+                           ///< "import", "register", "record" or
+                           ///< "record-removed".
     std::string signature; ///< Who did it, where that was asked for.
     std::string text;      ///< What happened, in the language of the user.
 };
@@ -223,20 +224,26 @@ enum class GncSeIssueType
     VAT_RETURN_CHANGED,    ///< A VAT return that was made is not what the
                            ///< processing history says, or is gone.
     IMPORT_CHANGED,        ///< An import, likewise.
+    RECORD_CHANGED,        ///< A sealed business record (gnc-se-records.hpp),
+                           ///< likewise.
+    RECORD_GAP,            ///< Numbers are missing among those of a kind.
+    RECORD_VOUCHER_BROKEN, ///< A record and a transaction that go together do
+                           ///< not both say so.
 };
 
 /** Something gnc_se_verify() found. */
 struct GncSeIssue
 {
     GncSeIssueType type;
-    std::string series;  ///< Empty when the issue is not about a series.
+    std::string series;  ///< Empty when the issue is not about a series. For
+                         ///< a business record: its kind.
     std::string period;  ///< The period within the series, e.g. "2026". For
                          ///< VAT_RETURN_CHANGED: the period of the return.
     int64_t number;      ///< The (first) number concerned, or 0. For
                          ///< HISTORY_CHANGED: the number of the entry; for
-                         ///< a document, a VAT return or an import: its
-                         ///< number.
-    int64_t count;       ///< For GAP and DOCUMENT_MISSING: how many are
+                         ///< a document, a VAT return, an import or a
+                         ///< record: its number.
+    int64_t count;       ///< For GAP and the like: how many are
                          ///< missing.
     GncGUID guid;        ///< The transaction concerned, or the null GUID.
 };

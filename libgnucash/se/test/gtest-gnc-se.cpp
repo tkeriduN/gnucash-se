@@ -24,6 +24,7 @@
 
 #include <gnc-se.hpp>
 #include <gnc-se-documents.hpp>
+#include <gnc-se-records.hpp>
 
 #include <Account.h>
 #include <Account.hpp>
@@ -2199,6 +2200,133 @@ TEST_F (SeTest, documents_that_do_not_agree_with_the_history_are_found)
     EXPECT_EQ (issue_types (), Types {GncSeIssueType::DOCUMENT_LINK_BROKEN});
 }
 
+/* Design 16: what the engine knows of business records. */
+TEST_F (SeTest, records_are_open_until_they_are_sealed)
+{
+    add_january ();
+    auto events {[this] { return gnc_se_book_get_history (m_book).size (); }};
+    auto before {events ()};
+    EXPECT_EQ (gnc_se_record_add (m_book, {"", "Customer", 0, "", "", "x"}), "");
+    EXPECT_EQ (gnc_se_record_add (m_book, {"", "customer", 0, "", "", ""}), "");
+    EXPECT_EQ (gnc_se_record_add (m_book, {"", "customer", 0, "nobody", "", "x"}),
+               "");
+    EXPECT_EQ (gnc_se_record_add (m_book, {"", "customer", 2, "", "", "x"}), "");
+    EXPECT_EQ (events (), before);
+    auto customer {gnc_se_record_add (m_book, {"", "customer", 1, "", "", "Alfa"},
+                                      "The customer Alfa was added.")};
+    ASSERT_EQ (customer.size (), 32u);
+    EXPECT_EQ (gnc_se_book_get_history (m_book).back ().type, "register");
+    auto draft {gnc_se_record_add (m_book, {"", "invoice", 0, customer, "", "a"})};
+    ASSERT_EQ (draft.size (), 32u);
+    /* A draft is nothing that the history tells of. */
+    EXPECT_EQ (gnc_se_book_get_history (m_book).back ().type, "register");
+    EXPECT_TRUE (gnc_se_record_change (m_book, draft, customer, "b"));
+    EXPECT_FALSE (gnc_se_record_change (m_book, draft, draft, "b"));
+    EXPECT_FALSE (gnc_se_record_remove (m_book, customer));
+
+    const auto& store {gnc_se_book_get_records (m_book)};
+    EXPECT_EQ (store.record (draft)->body, "b");
+    EXPECT_EQ (store.of_owner (customer).size (), 1u);
+    EXPECT_EQ (store.of_kind ("invoice").size (), 1u);
+    EXPECT_TRUE (gnc_se_take_changed_records (m_book).all);
+
+    /* The first number is chosen once. */
+    EXPECT_FALSE (gnc_se_record_begin_numbers (m_book, "invoice", 0));
+    ASSERT_TRUE (gnc_se_record_begin_numbers (m_book, "invoice", 100));
+    EXPECT_EQ (gnc_se_record_next_number (m_book, "invoice"), 100);
+    GncSeRecord what {draft, "invoice", 99, customer, "", "sealed"};
+    EXPECT_EQ (gnc_se_record_seal (m_book, what, m_first, "Issued."), "");
+    what.number = 100;
+    ASSERT_EQ (gnc_se_record_seal (m_book, what, m_first, "Issued."), draft);
+    EXPECT_FALSE (gnc_se_record_begin_numbers (m_book, "invoice", 500));
+    EXPECT_EQ (gnc_se_record_next_number (m_book, "invoice"), 101);
+    EXPECT_EQ (gnc_se_trans_get_record (m_first), draft);
+    EXPECT_EQ (gnc_se_book_get_history (m_book).back ().type, "record");
+    auto changed {gnc_se_take_changed_records (m_book)};
+    EXPECT_FALSE (changed.all);
+    EXPECT_EQ (changed.ids, std::vector<std::string> {draft});
+
+    /* From then on it stays. */
+    EXPECT_FALSE (gnc_se_record_change (m_book, draft, customer, "c"));
+    EXPECT_FALSE (gnc_se_record_remove (m_book, draft));
+    EXPECT_FALSE (gnc_se_record_withdraw (m_book, draft, "Gone."));
+    EXPECT_EQ (gnc_se_record_seal (m_book, what, nullptr, "Issued."), "");
+    /* And one transaction goes with one record. */
+    EXPECT_EQ (gnc_se_record_seal (m_book, {"", "payment", 0, "", "", "p"},
+                                   m_first, "Paid."), "");
+    EXPECT_TRUE (issue_types ().empty ());
+}
+
+TEST_F (SeTest, a_sealed_record_is_withdrawn_with_its_transaction)
+{
+    add_january ();
+    auto one {gnc_se_record_seal (m_book, {"", "payment", 0, "", "", "p"},
+                                  m_second, "Paid.")};
+    ASSERT_FALSE (one.empty ());
+    auto two {gnc_se_record_seal (m_book, {"", "payment", 0, "", "", "q"},
+                                  nullptr, "Paid.", m_third)};
+    ASSERT_FALSE (two.empty ());
+    EXPECT_EQ (gnc_se_trans_get_record (m_third), "");
+    EXPECT_TRUE (issue_types ().empty ());
+
+    auto second {*xaccTransGetGUID (m_second)};
+    auto third {*xaccTransGetGUID (m_third)};
+    EXPECT_TRUE (gnc_se_record_withdraw (m_book, one, "Taken back."));
+    EXPECT_EQ (xaccTransLookup (&second, m_book), nullptr);
+    /* One that it only refers to is another matter. */
+    EXPECT_TRUE (gnc_se_record_withdraw (m_book, two, "Taken back."));
+    EXPECT_NE (xaccTransLookup (&third, m_book), nullptr);
+    EXPECT_TRUE (gnc_se_book_get_records (m_book).records ().empty ());
+    EXPECT_TRUE (issue_types ().empty ());
+
+    auto three {gnc_se_record_seal (m_book, {"", "payment", 0, "", "", "r"},
+                                    m_first, "Paid.")};
+    ASSERT_FALSE (three.empty ());
+    ASSERT_TRUE (lock (date (2025, 1, 31)).ok);
+    EXPECT_FALSE (gnc_se_record_withdraw (m_book, three, "Taken back."));
+    /* What a posted transaction says of its record is a part of it. */
+    qof_instance_set_path_kvp<const char*> (
+        QOF_INSTANCE (m_first), g_strdup ("00000000000000000000000000000000"),
+        {"se-record"});
+    auto types {issue_types ()};
+    EXPECT_NE (std::find (types.begin (), types.end (), GncSeIssueType::CHANGED),
+               types.end ());
+}
+
+TEST_F (SeTest, records_that_do_not_agree_with_the_history_are_found)
+{
+    using Types = std::vector<GncSeIssueType>;
+    add_january ();
+    std::vector<std::string> made;
+    for (int64_t number = 1; number <= 3; ++number)
+        made.push_back (gnc_se_record_seal (
+            m_book, {"", "invoice", number, "", "", "x"},
+            number == 1 ? m_first : nullptr, "Issued."));
+    EXPECT_TRUE (issue_types ().empty ());
+    auto store {gnc_se_book_get_record_store (m_book)};
+
+    auto other {*store->record (made[1])};
+    auto kept {other};
+    other.body = "y";
+    store->put (other);
+    EXPECT_EQ (issue_types (), (Types {GncSeIssueType::RECORD_CHANGED,
+                                       GncSeIssueType::RECORD_CHANGED}));
+    store->remove (made[1]);
+    EXPECT_EQ (issue_types (), (Types {GncSeIssueType::RECORD_CHANGED,
+                                       GncSeIssueType::RECORD_GAP}));
+    auto found {gnc_se_verify (m_book)};
+    EXPECT_EQ (found.back ().series, "invoice");
+    EXPECT_EQ (found.back ().count, 1);
+    store->put (kept);
+    EXPECT_TRUE (issue_types ().empty ());
+
+    /* A transaction that is deleted from under its record. */
+    xaccTransBeginEdit (m_first);
+    xaccTransDestroy (m_first);
+    xaccTransCommitEdit (m_first);
+    EXPECT_EQ (issue_types (), Types {GncSeIssueType::RECORD_VOUCHER_BROKEN});
+}
+
 /* Design 06: whoever is acting signs what has no signature of its own. */
 TEST_F (SeTest, the_actor_signs_entries_without_a_signature)
 {
@@ -2969,6 +3097,61 @@ TEST_P (SeFileTest, documents_survive_save_and_load)
     EXPECT_TRUE (qof_instance_has_path_slot (QOF_INSTANCE (m_book),
                                              {"se-document:" + a->id}));
     EXPECT_EQ (gnc_se_book_get_documents (m_book).documents ().size (), 2u);
+    gnc_se_set_actor ("");
+}
+
+TEST_P (SeFileTest, records_survive_save_and_load)
+{
+    add_january ();
+    gnc_se_set_actor ("åsa");
+    const std::string body {"{\"text\":\"Kund 'ö' 100 % \\n %s; 12:3\"}"};
+    auto customer {gnc_se_record_add (m_book, {"", "customer", 1, "", "", body},
+                                      "Added.")};
+    const std::string large (40000, 'x');
+    auto invoice {gnc_se_record_seal (
+        m_book, {"", "invoice", 1, customer, "", large}, m_first, "Issued.")};
+    ASSERT_FALSE (invoice.empty ());
+    auto made {*gnc_se_book_get_records (m_book).record (invoice)};
+    ASSERT_NO_FATAL_FAILURE (save_and_reopen ());
+
+    auto read {gnc_se_book_get_records (m_book).record (invoice)};
+    ASSERT_NE (read, nullptr);
+    EXPECT_EQ (read->kind, "invoice");
+    EXPECT_EQ (read->number, 1);
+    EXPECT_EQ (read->owner, customer);
+    EXPECT_EQ (read->trans, made.trans);
+    EXPECT_EQ (read->body, large);
+    EXPECT_TRUE (read->sealed);
+    EXPECT_EQ (read->made, made.made);
+    EXPECT_EQ (read->made_by, "åsa");
+    ASSERT_NE (gnc_se_book_get_records (m_book).record (customer), nullptr);
+    EXPECT_EQ (gnc_se_book_get_records (m_book).record (customer)->body, body);
+    EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+
+    /* What is changed in the book as it was opened is stored too. */
+    ASSERT_TRUE (gnc_se_record_change (m_book, customer, "", "new"));
+    auto draft {gnc_se_record_add (m_book, {"", "invoice", 0, customer, "", "a"})};
+    auto gone {gnc_se_record_add (m_book, {"", "invoice", 0, customer, "", "a"})};
+    ASSERT_TRUE (gnc_se_record_remove (m_book, gone));
+    ASSERT_EQ (gnc_se_record_seal (m_book, {draft, "invoice", 2, customer, "", "b"},
+                                   nullptr, "Issued."), draft);
+    ASSERT_NO_FATAL_FAILURE (reopen ());
+    const auto& store {gnc_se_book_get_records (m_book)};
+    EXPECT_EQ (store.records ().size (), 3u);
+    ASSERT_NE (store.record (draft), nullptr);
+    EXPECT_EQ (store.record (draft)->body, "b");
+    EXPECT_TRUE (store.record (draft)->sealed);
+    EXPECT_EQ (store.record (customer)->body, "new");
+    EXPECT_EQ (gnc_se_record_next_number (m_book, "invoice"), 3);
+    EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+
+    bool in_slots {qof_instance_has_path_slot (
+        QOF_INSTANCE (m_book), {"se-record-body:" + draft})};
+    EXPECT_EQ (in_slots, std::string {GetParam ()} == "xml");
+    gnc_se_records_to_book (m_book);
+    EXPECT_TRUE (qof_instance_has_path_slot (QOF_INSTANCE (m_book),
+                                             {"se-record-body:" + draft}));
+    EXPECT_EQ (gnc_se_book_get_records (m_book).records ().size (), 3u);
     gnc_se_set_actor ("");
 }
 

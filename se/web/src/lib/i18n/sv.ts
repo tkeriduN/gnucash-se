@@ -1073,6 +1073,9 @@ export const sv = {
 			document: 'Underlag tillagt',
 			'document-removed': 'Underlag raderat',
 			'document-link': 'Underlag',
+			register: 'Register',
+			record: 'Fakturering',
+			'record-removed': 'Återtaget',
 			template: 'Konteringsmall',
 			vat: 'Momsdeklaration',
 			lock: 'Bokföring',
@@ -1117,6 +1120,11 @@ export const sv = {
 			'document-file-changed': 'Filen till ett underlag har ändrats eller kapats.',
 			'vat-return-changed': 'En redovisad momsperiod stämmer inte med behandlingshistoriken.',
 			'import-changed': 'En SIE-import stämmer inte med behandlingshistoriken.',
+			'record-changed':
+				'Det som finns sparat om en faktura eller en betalning stämmer inte med behandlingshistoriken.',
+			'record-gap': 'Nummer saknas i en fakturaserie.',
+			'record-voucher-broken':
+				'En faktura eller en betalning och dess verifikation stämmer inte överens.',
 			unknown: 'Ett fel av ett slag som den här klienten inte känner till.'
 		}
 	},

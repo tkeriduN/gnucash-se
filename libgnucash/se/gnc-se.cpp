@@ -32,6 +32,7 @@
 
 #include "gnc-se.hpp"
 #include "gnc-se-documents.hpp"
+#include "gnc-se-records.hpp"
 
 #include <Account.h>
 #include <Account.hpp>
@@ -66,6 +67,7 @@ static const char* DEFERRAL_QUARTER = "quarter";
 static const char* FISCAL_YEARS = "fiscal-years";
 static const char* ORIGIN = "origin";
 static const char* OBJECTS = "objects";
+static const char* RECORD = "record"; /* Set in gnc-se-records.cpp. */
 
 /* ------------------------------------------------------------------ */
 /* Slot access                                                        */
@@ -1435,6 +1437,7 @@ lock_slots (const Transaction* trans, bool live)
     put (out, get_string (inst (trans), {SE, "vat-transfer"}));
     put (out, get_string (inst (trans), {SE, ORIGIN}));
     put (out, object_slots (trans, live));
+    put (out, get_string (inst (trans), {SE, RECORD}));
     return out;
 }
 
@@ -1503,6 +1506,11 @@ chain_next (const std::string& previous, const Transaction* trans)
     {
         put (text, OBJECTS);
         put (text, objects);
+    }
+    if (auto record {get_string (inst (trans), {SE, RECORD})}; !record.empty ())
+    {
+        put (text, RECORD);
+        put (text, record);
     }
     return sha256 (text);
 }
@@ -3171,6 +3179,9 @@ issue_code (GncSeIssueType type)
     case GncSeIssueType::DOCUMENT_FILE_CHANGED: return "document-file-changed";
     case GncSeIssueType::VAT_RETURN_CHANGED: return "vat-return-changed";
     case GncSeIssueType::IMPORT_CHANGED: return "import-changed";
+    case GncSeIssueType::RECORD_CHANGED: return "record-changed";
+    case GncSeIssueType::RECORD_GAP: return "record-gap";
+    case GncSeIssueType::RECORD_VOUCHER_BROKEN: return "record-voucher-broken";
     }
     return "unknown";
 }
@@ -4180,5 +4191,6 @@ gnc_se_verify (QofBook* book)
     verify_imports (book, issues);
     verify_voided (book, issues);
     gnc_se_documents_verify (book, issues);
+    gnc_se_records_verify (book, issues);
     return issues;
 }

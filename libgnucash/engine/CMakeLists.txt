@@ -228,6 +228,9 @@ set (engine_se_SOURCES
   ${CMAKE_SOURCE_DIR}/libgnucash/se/gnc-se.hpp
   ${CMAKE_SOURCE_DIR}/libgnucash/se/gnc-se-documents.cpp
   ${CMAKE_SOURCE_DIR}/libgnucash/se/gnc-se-documents.hpp
+  ${CMAKE_SOURCE_DIR}/libgnucash/se/gnc-se-records.cpp
+  ${CMAKE_SOURCE_DIR}/libgnucash/se/gnc-se-records.hpp
+  ${CMAKE_SOURCE_DIR}/libgnucash/se/gnc-se-text.hpp
 )
 set_source_files_properties (${engine_se_SOURCES} PROPERTIES OBJECT_DEPENDS ${CONFIG_H})
 

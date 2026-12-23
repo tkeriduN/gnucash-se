@@ -18,8 +18,8 @@
 \********************************************************************/
 
 /** @file gnc-se-sql.h
- *  @brief Keeps GnuCash SE's processing history in two tables of its
- *  own instead of in the book's slots, where every entry would be
+ *  @brief Keeps GnuCash SE's processing history, supporting documents
+ *  and business records in tables of their own instead of in the book's slots, where every entry would be
  *  written again each time the book is saved.
  *  Design: docs/design/06-engine-for-server.md.
  */
@@ -33,6 +33,7 @@
 
 class GncSeHistoryStore;
 class GncSeDocumentStore;
+class GncSeRecordStore;
 
 class GncSqlSeHistoryBackend : public GncSqlObjectBackend
 {
@@ -57,14 +58,19 @@ public:
     {
         m_documents = store;
     }
+    void set_store (const std::shared_ptr<GncSeRecordStore>& store)
+    {
+        m_records = store;
+    }
 
 private:
     std::weak_ptr<GncSeHistoryStore> m_store;
     std::weak_ptr<GncSeDocumentStore> m_documents;
+    std::weak_ptr<GncSeRecordStore> m_records;
 };
 
-/** Called first in GncSqlBackend::sync(): takes the processing history and
- *  the supporting documents out of the book's slots before the book is
+/** Called first in GncSqlBackend::sync(): takes the processing history,
+ *  the supporting documents and the business records out of the book's slots before the book is
  *  written. */
 void gnc_sql_se_before_sync (GncSqlBackend* sql_be, QofBook* book);
 
