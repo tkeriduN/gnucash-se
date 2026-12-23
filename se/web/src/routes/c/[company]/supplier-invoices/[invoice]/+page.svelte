@@ -52,10 +52,12 @@ one that is being entered; `document` in it names papers from the inbox.
 				params: { path: { company: params.company, invoice: id } }
 			})
 		);
-	/** The papers of a voucher that is there, or those from the inbox. */
+	/** The papers of a voucher that is there, those of an invoice that is not
+	 *  in the books until it is paid, or those from the inbox. */
 	async function readPapers(one: Bill | null): Promise<Listed[]> {
 		const path = { company: params.company };
-		if (one)
+		const kept = one ? one.documents : page.url.searchParams.getAll('document');
+		if (one && kept.length === 0)
 			return one.voucher
 				? ((
 						await unwrap(
@@ -66,7 +68,7 @@ one that is being entered; `document` in it names papers from the inbox.
 					).documents ?? [])
 				: [];
 		return Promise.all(
-			page.url.searchParams.getAll('document').map((document) =>
+			kept.map((document) =>
 				unwrap(
 					api.GET('/companies/{company}/documents/{document}', {
 						params: { path: { ...path, document } }

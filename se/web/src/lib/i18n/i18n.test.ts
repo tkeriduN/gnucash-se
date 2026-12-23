@@ -46,6 +46,7 @@ describe('the languages', () => {
 function serverCodes(): string[] {
 	const sources = [
 		'../core/gcse-core.cpp',
+		'../core/cash-method.cpp',
 		'../core/claims.cpp',
 		'../core/invoicing.cpp',
 		'../core/invoices.cpp',
@@ -113,6 +114,8 @@ function serverCodes(): string[] {
 		'email',
 		'house-work',
 		'invoice',
+		'invoice-settings',
+		'cash-closing',
 		'invoicing',
 		'payment',
 		'language',
@@ -149,6 +152,7 @@ function serverCodes(): string[] {
 		'plusgiro.check-digit',
 		'address.country',
 		'invoice.country-unusual',
+		'invoice.entered-at-once',
 		'invoice.no-payment-means',
 		'invoice.vat-unusual',
 		'payment.overpaid',

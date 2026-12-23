@@ -165,6 +165,8 @@ Invoicing::Impl::Held_invoices::forget (const std::string& id)
     places.erase (id);
     drafts.erase (id);
     house_work.erase (id);
+    if (found->second.supplier && found->second.cash)
+        std::erase_if (of_bill, [&] (const auto& one) { return one.second == id; });
     all.erase (found);
 }
 
@@ -193,6 +195,7 @@ Invoicing::Impl::Held_invoices::take (const GncSeRecord& record)
         row.currency = kept->content.currency;
         row.total = kept->amounts.total;
         row.credits = kept->content.credits;
+        held.cash = kept->cash;
         held.reference = kept->reference;
         held.receivable = kept->receivable;
         const auto& in_books {kept->amounts.total_value};
@@ -517,8 +520,27 @@ Invoicing::Impl::work_out (const InvoiceContent& content) const
     told.language = filled.language;
     told.currency = filled.currency;
 
+    told.cash = by_cash (filled.date, filled.credits);
+    if (told.cash && !invoices.all.contains (filled.credits) &&
+        std::ranges::any_of (filled.lines, [&] (const InvoiceLine& line)
+                             {
+                                 auto sale {rules.sale (line.vat)};
+                                 return sale && sale->by_invoice;
+                             }))
+    {
+        told.cash = false;
+        remark ("invoice.entered-at-once");
+    }
+    if (auto of {invoices.all.find (filled.credits)};
+        of != invoices.all.end () && told.cash &&
+        !year_to_close (filled.credits, filled.date).empty ())
+        stops ("invoice.year-not-closed",
+               "The invoice was not paid at the end of its year. What was not paid "
+               "then has to be entered first.", "credits");
+
+    /* With the cash method nothing is posted now. */
     auto date {g_date (filled.date)};
-    if (gnc_se_date_is_locked (books.engine_book (), date))
+    if (!told.cash && gnc_se_date_is_locked (books.engine_book (), date))
         stops ("voucher.date-locked", "The date is in a period that is posted.",
                "date");
     if (!filled.due.empty () && filled.due < filled.date)
@@ -786,7 +808,7 @@ Invoicing::Impl::work_out (const InvoiceContent& content) const
 /* The lines of the voucher: what the customer owes in debit, what was sold
  * and the VAT in credit; a credit note the other way round. */
 std::vector<VoucherLine>
-Invoicing::Impl::posting_of (const Worked& worked) const
+Invoicing::Impl::posting_of (const Worked& worked, bool owed) const
 {
     auto chosen {settings ()};
     std::vector<std::pair<std::string, int64_t>> amounts;
@@ -801,8 +823,11 @@ Invoicing::Impl::posting_of (const Worked& worked) const
                        found->second += amount;
                }};
     const auto& sums {worked.sums};
-    post (account_for ("receivable", chosen), worked.to_pay_value ());
-    post (account_for ("house-work", chosen), worked.deduction);
+    if (owed)
+    {
+        post (account_for ("receivable", chosen), worked.to_pay_value ());
+        post (account_for ("house-work", chosen), worked.deduction);
+    }
     for (const auto& [key, sale] : sums.sales)
         post (key.second, -sale.value);
     for (const auto& [code, vat] : sums.vat)
@@ -870,12 +895,12 @@ Invoicing::Impl::told (const GncSeRecord& record) const
         result.reference = kept.reference;
         result.worked_out = {kept.content.date, kept.content.due,
                              kept.content.language, kept.content.currency,
-                             kept.amounts, {}, {}};
+                             kept.cash, kept.amounts, {}, {}};
         result.buyer = kept.buyer;
         if (auto from {records ().record (kept.seller)})
             result.seller = from_kept<InvoiceSeller> (from->body);
-        result.voucher = record.trans;
-        result.voucher_label = books.voucher_label (record.trans);
+        result.voucher = kept.cash ? closing_voucher (record.id) : record.trans;
+        result.voucher_label = books.voucher_label (result.voucher);
         result.issued_at.seconds = record.made;
         result.issued_by = record.made_by;
         if (auto by {invoices.credited_by.find (record.id)};
@@ -1222,21 +1247,49 @@ Invoicing::issue_invoice (const std::string& id, const std::string& etag)
     auto name {said (worked.filled.credit ? _("Credit note %s, %s")
                                           : _("Invoice %s, %s"),
                      kept.number, customer.name)};
-    auto voucher {m->books.ready ({worked.filled.date, name, chosen.invoice_series,
-                                   m->posting_of (worked)})};
-    if (!voucher)
-        return std::unexpected (voucher.error ());
+    std::unique_ptr<Books::Ready> voucher, offset_voucher;
+    if (kept.cash = worked.told.cash; kept.cash)
+    {
+        for (const auto& line : m->posting_of (worked, false))
+            kept.lines.push_back ({line.account, line.amount});
+        if (worked.filled.credit && worked.deduction)
+        {
+            auto whole {worked.to_pay_value () + worked.deduction};
+            kept.state_lines = part_of_lines (kept.lines, worked.deduction, whole);
+            for (const auto& line : kept.state_lines)
+                for (auto& of : kept.lines)
+                    if (of.account == line.account)
+                        of.amount = money (from_money (of.amount) -
+                                           from_money (line.amount));
+        }
+    }
+    else
+    {
+        auto ready {m->books.ready ({worked.filled.date, name, chosen.invoice_series,
+                                     m->posting_of (worked)})};
+        if (!ready)
+            return std::unexpected (ready.error ());
+        voucher = std::move (*ready);
+    }
 
     std::optional<Impl::WorkedPayment> offset;
     if (worked.filled.credit)
         offset = m->settled_by_credit ({worked.filled.credits, worked.filled.date,
                                         worked.to_pay (), worked.to_pay_value (),
-                                        id, kept.number});
+                                        id, kept.number, kept.cash, kept.lines});
+    if (offset && !offset->lines.empty ())
+    {
+        auto ready {m->books.ready ({worked.filled.date, name, chosen.payment_series,
+                                     offset->lines})};
+        if (!ready)
+            return std::unexpected (ready.error ());
+        offset_voucher = std::move (*ready);
+    }
     auto seller {m->seller_now (chosen)};
 
     auto done {m->books.command ([&] () -> Result<void> {
         kept.seller = m->keep_seller (seller);
-        auto trans {m->books.enter (**voucher)};
+        auto trans {voucher ? m->books.enter (*voucher) : nullptr};
         GncSeRecord issued;
         issued.id = id;
         issued.kind = kinds::invoice;
@@ -1250,9 +1303,9 @@ Invoicing::issue_invoice (const std::string& id, const std::string& etag)
                               : _("Invoice %s was issued to %s: %s %s."),
                           kept.number, customer.name, kept.amounts.total,
                           worked.filled.currency)};
-        if (kept.seller.empty () || !trans ||
+        if (kept.seller.empty () || (voucher && !trans) ||
             gnc_se_record_seal (book, issued, trans, event).empty () ||
-            (offset && m->enter_payment (*offset, nullptr).empty ()))
+            (offset && m->enter_payment (*offset, offset_voucher.get ()).empty ()))
             return refused ("invoicing.failed", "The invoice was not issued.");
         return {};
     })};
@@ -1432,7 +1485,8 @@ Invoicing::keep_invoice_file (const std::string& id, const StoredFile& file,
         return refused ("document.file-missing",
                         "The file of the document is not in place.");
     auto book {m->books.engine_book ()};
-    auto trans {before->voucher.empty ()
+    bool cash {before->worked_out.cash};
+    auto trans {before->voucher.empty () || cash
                     ? nullptr : m->books.transaction_with_id (before->voucher)};
     auto done {m->books.command ([&] () -> Result<void> {
         KeptInvoiceFile kept {"", file.sha256, file.size};
@@ -1460,6 +1514,13 @@ Invoicing::keep_invoice_file (const std::string& id, const StoredFile& file,
                                 said (_("The PDF of invoice %s was made."),
                                       before->number)).empty ())
             return refused ("invoicing.failed", "The PDF was not kept.");
+        /* It may have been paid already. */
+        if (cash)
+            for (const auto& paid : before->settled)
+                if (auto with {m->books.transaction_with_id (
+                        m->records ().record (paid.id)->trans)};
+                    with && !m->link_papers (id, with))
+                    return refused ("invoicing.failed", "The PDF was not kept.");
         return {};
     })};
     if (!done)

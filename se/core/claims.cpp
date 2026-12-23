@@ -1004,10 +1004,38 @@ Invoicing::Impl::work_out_of_state (const NewPayment& wanted) const
     {
         const auto& held {invoices.all.at (part.invoice)};
         auto refusal {part.state - part.received};
-        post (held.state_account, -part.state);
-        post (held.receivable, refusal);
+        /* What of it was in the books: with the cash method nothing, until the
+         * end of a year. The rest is posted now, as what was sold. */
+        auto state_there {part.state}, refused_there {refusal};
+        if (held.cash)
+        {
+            if (auto end {year_to_close (part.invoice, kept.date)}; !end.empty ())
+                return refused ("payment.year-not-closed",
+                                "What was not paid of " + held.row.number + " on " + end +
+                                    " has to be entered in the books first.", "date");
+            if (!invoices.closed.contains (part.invoice))
+                state_there = refused_there = 0;
+            else if (!repaid)
+            {
+                state_there = std::clamp<int64_t> (in_books (part.invoice).state, 0,
+                                                   part.state);
+                refused_there = std::min (refusal, state_there);
+            }
+        }
+        post (held.state_account, -state_there);
+        post (held.receivable, refused_there);
         kept.parts.push_back ({part.invoice, money (-refusal), money (-refusal),
                                money (part.received), money (part.state)});
+        if (held.cash)
+        {
+            auto& one {kept.parts.back ()};
+            one.cash = money (refused_there - refusal);
+            one.state_cash = money (part.state - state_there);
+            one.lines = lines_for (part.invoice,
+                                   part.received + refused_there - state_there);
+            for (const auto& line : one.lines)
+                post (line.account, from_money (line.amount));
+        }
         worked.told.parts.push_back (
             {part.invoice, held.row.number, false, currency, money (-refusal),
              money (-refusal), money (open_of (part.invoice).amount + refusal),

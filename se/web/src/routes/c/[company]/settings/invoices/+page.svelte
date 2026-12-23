@@ -25,6 +25,7 @@ written, and which accounts are posted on.
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { fiscalYearStart, today } from '#lib/dates.js';
 	import { choosable, loadInvoicing, type Invoicing } from '#lib/invoices/books.js';
 	import { formatApi } from '#lib/money.js';
 	import { settingsForm, toNewSettings, type SettingsForm } from '#lib/invoices/settings-form.js';
@@ -120,6 +121,14 @@ written, and which accounts are posted on.
 		}
 	}
 
+	/** To the other method, from the fiscal year that is now. */
+	function changeMethod() {
+		form?.methods.push({
+			from: fiscalYearStart(today(), company.info?.fiscal_year_start ?? '01-01'),
+			method: form.methods.at(-1)?.method === 'cash' ? 'invoice' : 'cash'
+		});
+	}
+
 	/** The last ones that the program knows, or the company has added. */
 	const known = $derived(
 		(invoicing?.rules.reference_rates ?? [])
@@ -147,6 +156,7 @@ written, and which accounts are posted on.
 		| 'round_total'
 		| 'accounts'
 		| 'reference_rates'
+		| 'methods'
 		| 'invoice_numbers'
 		| 'customer_numbers'
 		| 'supplier_numbers'
@@ -366,6 +376,55 @@ written, and which accounts are posted on.
 							</div>
 						{/if}
 					</fieldset>
+				</section>
+
+				<section class="flex flex-col gap-4 rounded-lg border p-4" aria-labelledby="set-method">
+					<h2 id="set-method" class="font-medium">{s.methodTitle}</h2>
+					<p class="text-sm text-muted-foreground">{s.methodHelp}</p>
+					<p class="text-sm text-muted-foreground">{s.methodChange}</p>
+					<p class="text-sm">
+						{form.methods[0]?.from ? s.methodBefore(form.methods[0].from) : s.methodOnly}
+					</p>
+					{#each form.methods as change, index (change)}
+						<div class="flex flex-wrap items-start gap-3">
+							<DateField
+								id="settings-method-from-{index}"
+								class="w-56"
+								label={s.methodFrom}
+								problem={problem(`methods[${index}].from`) ??
+									(index === 0 ? problem('methods') : undefined)}
+								bind:value={change.from}
+							/>
+							<div class="flex flex-col gap-1.5">
+								<Label for="settings-method-{index}">{s.method}</Label>
+								<NativeSelect id="settings-method-{index}" bind:value={change.method}>
+									<option value="cash">{s.methods.cash}</option>
+									<option value="invoice">{s.methods.invoice}</option>
+								</NativeSelect>
+							</div>
+							<Button
+								type="button"
+								variant="ghost"
+								size="icon"
+								class="mt-5"
+								aria-label={s.methodRemove(change.from)}
+								onclick={() => form?.methods.splice(index, 1)}
+							>
+								<Trash2Icon aria-hidden="true" />
+							</Button>
+						</div>
+					{/each}
+					{#if form.methods.length === 0 && problem('methods')}
+						<p class="text-xs text-destructive" role="alert">{problem('methods')}</p>
+					{/if}
+					{#if mayWrite}
+						<div>
+							<Button type="button" variant="outline" size="sm" onclick={changeMethod}>
+								<PlusIcon aria-hidden="true" />
+								{s.methodAdd}
+							</Button>
+						</div>
+					{/if}
 				</section>
 
 				<section class="flex flex-col gap-4 rounded-lg border p-4" aria-labelledby="set-numbers">

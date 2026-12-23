@@ -1562,6 +1562,10 @@ struct Company::Impl final : Books
             return Error {"voucher.of-payment",
                           "The voucher goes with a payment. Take the payment "
                           "back instead.", ""};
+        else if (of && of->kind == "cash-closing")
+            return Error {"voucher.of-cash-closing",
+                          "The voucher has the invoices that were not paid at the "
+                          "end of the year. Take that back instead.", ""};
         else if (of && of->kind == "supplier-invoice")
             return Error {"voucher.of-supplier-invoice",
                           "The voucher goes with an invoice from a supplier. "
@@ -3054,6 +3058,11 @@ struct Company::Impl final : Books
             earlier += one.returns.empty () && one.period.end < period.start;
         if (earlier > 0)
             remark ({"earlier-not-reported", false, "", {}, earlier});
+        /* What is still owed at the end of the year has its VAT then, also with
+         * the cash method. */
+        if (auto due {invoicing->cash_closings_due (vat::format_date (period.end))};
+            !due.empty ())
+            remark ({"cash-closing-due", true, "", {}, static_cast<int> (due.size ())});
         if (!posted_only)
             result.filing = vat_filing (of, all, declared);
         return result;
@@ -5463,6 +5472,7 @@ Company::documents (const DocumentQuery& query) const
             continue;
         if (query.inbox && *query.inbox !=
                 (store.links_of_document (id).empty () &&
+                 !m->invoicing->is_of_bill (id) &&
                  !m->files_of_imports ().contains (id)))
             continue;
         if (!wanted.empty () &&
@@ -5589,6 +5599,10 @@ Company::delete_document (const std::string& id, const std::string& etag)
                        "kept with them.");
     if (!was->invoice.empty ())
         return Impl::document_of_invoice ();
+    if (m->invoicing->is_of_bill (id))
+        return refuse ("document.of-supplier-invoice",
+                       "The document goes with an invoice from a supplier that has "
+                       "not been paid.");
     auto done {m->run ([&] () -> Result<void> {
         if (auto fault {gnc_se_document_remove (m->book, id)};
             fault != GncSeDocumentFault::NONE)
@@ -5769,7 +5783,7 @@ Company::plan_lock (const std::string& date) const
     auto plan {gnc_se_plan_lock (m->book, *through)};
     if (!plan.ok)
         return refuse ("lock.refused", plan.error);
-    LockPlan result {date, plan.total, {}, ""};
+    LockPlan result {date, plan.total, {}, m->invoicing->cash_closings_due (date), ""};
     Digest digest;
     digest.add (date);
     auto lock_date {gnc_se_book_get_lock_date (m->book)};

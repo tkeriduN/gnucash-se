@@ -63,7 +63,7 @@ template <> struct Fields<InvoicingRules::Purchase>
         field ("code", &T::code), field ("title", &T::title),
         field ("rate", &T::rate), field ("vat", &T::vat),
         field ("owed", &T::owed), field ("bought", &T::bought),
-        field ("taxed", &T::taxed));
+        field ("taxed", &T::taxed), field ("by_invoice", &T::by_invoice));
 };
 
 template <> struct Fields<InvoicingRules::Sale>
@@ -74,7 +74,8 @@ template <> struct Fields<InvoicingRules::Sale>
         field ("rate", &T::rate), field ("sales", &T::sales),
         field ("vat", &T::vat), field ("taxed", &T::taxed),
         field ("kind", &T::kind), field ("note", &T::note),
-        field ("buyer_vat", &T::buyer_vat));
+        field ("buyer_vat", &T::buyer_vat),
+        field ("by_invoice", &T::by_invoice));
 };
 
 template <> struct Fields<InvoicingRules>
@@ -162,6 +163,13 @@ template <> struct Fields<ReferenceRates>
         field ("rates", &ReferenceRates::rates));
 };
 
+template <> struct Fields<MethodChange>
+{
+    using T = MethodChange;
+    static constexpr auto list = std::make_tuple (
+        field ("from", &T::from, 10), field ("method", &T::method, 10));
+};
+
 template <> struct Fields<InvoiceSettingsContent>
 {
     using T = InvoiceSettingsContent;
@@ -185,7 +193,8 @@ template <> struct Fields<InvoiceSettingsContent>
         field ("customer_numbers", &T::customer_numbers),
         field ("supplier_numbers", &T::supplier_numbers),
         field ("article_numbers", &T::article_numbers),
-        field ("accounts", &T::accounts, 100));
+        field ("accounts", &T::accounts, 100),
+        field ("methods", &T::methods, 50));
 };
 
 template <> struct Fields<InvoiceSettings>
@@ -351,6 +360,7 @@ template <> struct Fields<InvoiceWorkedOut>
     static constexpr auto list = std::make_tuple (
         told ("date", &T::date), told ("due", &T::due),
         told ("language", &T::language), told ("currency", &T::currency),
+        told ("cash", &T::cash),
         told ("amounts", &T::amounts), told ("hindrances", &T::hindrances),
         told ("remarks", &T::remarks));
 };

@@ -182,9 +182,13 @@ struct OpenItemsReport
     std::vector<OpenParty> parties;
     Ages ages;
     std::string total;
+    /** With the cash method: what of it is not in the books. */
+    std::string not_in_books;
     std::vector<LedgerAccount> accounts;
     std::string ledger;     ///< What the accounts come to.
-    std::string difference; ///< Between them; nothing is as it should be.
+    /** Between them, but for what is not in the books; nothing is as it should
+     *  be. */
+    std::string difference;
 };
 
 /** What has been sold to other EU countries without VAT, by buyer. */

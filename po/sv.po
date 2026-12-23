@@ -32936,3 +32936,24 @@ msgstr "En begäran till Skatteverket om %s skapades: %s, %s."
 #, c-format
 msgid "The request to the tax agency was taken away: %s."
 msgstr "Begäran till Skatteverket togs bort: %s."
+
+msgid "Supplier invoices not paid at the end of the year"
+msgstr "Leverantörsfakturor som var obetalda vid årets slut"
+
+msgid "Customer invoices not paid at the end of the year"
+msgstr "Kundfakturor som var obetalda vid årets slut"
+
+#. Translators: the last day of the year, how many invoices, and
+#. what they come to.
+#, c-format
+msgid "Supplier invoices not paid on %s were entered: %s, %s."
+msgstr "Leverantörsfakturor som var obetalda %s bokfördes: %s, %s."
+
+#, c-format
+msgid "Customer invoices not paid on %s were entered: %s, %s."
+msgstr "Kundfakturor som var obetalda %s bokfördes: %s, %s."
+
+#. Translators: the last day of a year.
+#, c-format
+msgid "What was entered of invoices not paid on %s was taken away."
+msgstr "Bokföringen av fakturor som var obetalda %s togs bort."

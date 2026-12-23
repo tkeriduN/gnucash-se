@@ -23,6 +23,7 @@ const settings: Schemas['InvoiceSettings'] = {
 	supplier_numbers: numbers,
 	article_numbers: numbers,
 	accounts: {},
+	methods: [{ from: '2026-01-01', method: 'cash' }],
 	numbers_begun: false,
 	remarks: [],
 	etag: 'e'
@@ -54,6 +55,17 @@ describe('the settings of the invoices', () => {
 		const form = settingsForm(settings, [], 'sv');
 		form.reference_rates.push({ from: '', rate: '' });
 		expect(toNewSettings(form)).toMatchObject({ reference_rates: [{ from: '2027-01-01' }] });
+	});
+
+	it('have a method from a day on, and none without a day', () => {
+		const form = settingsForm(settings, [], 'sv');
+		form.methods.push({ from: ' 2028-01-01 ', method: 'invoice' }, { from: '', method: 'cash' });
+		expect(toNewSettings(form)).toMatchObject({
+			methods: [
+				{ from: '2026-01-01', method: 'cash' },
+				{ from: '2028-01-01', method: 'invoice' }
+			]
+		});
 	});
 
 	it('name the field that is no number', () => {

@@ -425,9 +425,13 @@ to_json (const gcse::LockPlan& plan)
                                         {"period", group.period},
                                         {"count", group.count},
                                         {"first_number", group.first_number}});
+    json::array closings;
+    for (const auto& end : plan.cash_closings)
+        closings.emplace_back (end);
     return {{"date", plan.date},
             {"total", plan.total},
             {"groups", std::move (groups)},
+            {"cash_closings", std::move (closings)},
             {"etag", plan.etag}};
 }
 

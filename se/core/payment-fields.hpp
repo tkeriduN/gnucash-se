@@ -121,8 +121,8 @@ template <> struct Fields<OpenItemsReport>
     static constexpr auto list = std::make_tuple (
         told ("date", &T::date), told ("currency", &T::currency),
         told ("parties", &T::parties), told ("ages", &T::ages),
-        told ("total", &T::total), told ("accounts", &T::accounts),
-        told ("ledger", &T::ledger), told ("difference", &T::difference));
+        told ("total", &T::total), told ("not_in_books", &T::not_in_books),
+        told ("accounts", &T::accounts), told ("ledger", &T::ledger), told ("difference", &T::difference));
 };
 
 template <> struct Fields<EuSale>

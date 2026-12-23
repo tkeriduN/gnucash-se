@@ -70,6 +70,9 @@ Invoicing::Impl::Held_invoices::take_bill (const GncSeRecord& record)
     row.total = kept->amounts.total;
     row.credits = kept->content.credits;
     held.supplier = true;
+    held.cash = kept->cash;
+    for (const auto& document : kept->documents)
+        of_bill.insert ({document, record.id});
     held.serial = kept->serial;
     held.booked = kept->content.booked;
     held.reference = kept->content.reference;
@@ -211,11 +214,31 @@ Invoicing::Impl::work_out (const BillContent& content,
             }
         }
 
+    worked.cash = !filled.date.empty () && by_cash (filled.date, filled.credits);
+    if (worked.cash && !invoices.all.contains (filled.credits) &&
+        std::ranges::any_of (filled.lines, [&] (const BillLine& line)
+                             {
+                                 auto purchase {rules.purchase (line.vat)};
+                                 return purchase && purchase->by_invoice;
+                             }))
+    {
+        worked.cash = false;
+        remark ("invoice.entered-at-once");
+    }
+    told.cash = worked.cash;
+    if (worked.cash && invoices.all.contains (filled.credits) &&
+        !year_to_close (filled.credits, filled.date).empty ())
+        stops ("invoice.year-not-closed",
+               "The invoice was not paid at the end of its year. What was not paid "
+               "then has to be entered first.", "credits");
+
     /* When. A voucher is not entered in a period that is posted: the
      * invoice keeps its date, and is posted on the first day that is open. */
     if (filled.date.empty ())
         stops ("supplier-invoice.date-missing", "The date of the invoice is needed.",
                "date");
+    else if (worked.cash)
+        filled.booked = filled.date;
     else if (filled.booked.empty ())
     {
         filled.booked = filled.date;
@@ -230,7 +253,7 @@ Invoicing::Impl::work_out (const BillContent& content,
             remark ("supplier-invoice.booked-later");
         }
     }
-    if (!filled.booked.empty () &&
+    if (!filled.booked.empty () && !worked.cash &&
         gnc_se_date_is_locked (book, g_date (filled.booked)))
         stops ("voucher.date-locked", "The date is in a period that is posted.",
                "booked");
@@ -508,9 +531,10 @@ Invoicing::Impl::told_bill (const GncSeRecord& record) const
         found != suppliers.end ())
         bill.pay_to = found->second.pay_to;
     bill.worked_out = {kept.content.date, kept.content.booked, kept.content.due,
-                       kept.content.currency, kept.amounts, {}, {}, {}};
-    bill.voucher = record.trans;
-    bill.voucher_label = books.voucher_label (record.trans);
+                       kept.content.currency, kept.cash, kept.amounts, {}, {}, {}};
+    bill.voucher = kept.cash ? closing_voucher (record.id) : record.trans;
+    bill.voucher_label = books.voucher_label (bill.voucher);
+    bill.documents = kept.documents;
     bill.made_at.seconds = record.made;
     bill.made_by = record.made_by;
     if (auto by {invoices.credited_by.find (record.id)};
@@ -685,6 +709,28 @@ Invoicing::Impl::enter_bill (const NewBill& bill, const std::string& instead_of)
         before = was.row.number;
         for (auto link : store.links_of_trans (records ().record (instead_of)->trans))
             with (link->document);
+        for (const auto& document : kept_bill (instead_of).value_or (KeptBill {}).documents)
+            with (document);
+    }
+    if (kept.cash = worked.cash; kept.cash)
+    {
+        kept.documents = documents;
+        /* All but what is owed, by account. */
+        for (size_t i {0}; i < worked.lines.size (); ++i)
+        {
+            const auto& [account, amount] {std::tie (worked.lines[i].account,
+                                                     worked.lines[i].amount)};
+            if (i == 0)
+                continue;
+            auto there {std::ranges::find (kept.lines, account, &KeptLine::account)};
+            if (there == kept.lines.end ())
+                kept.lines.push_back ({account, amount});
+            else
+                there->amount = money (from_money (there->amount) +
+                                       from_money (amount));
+        }
+        std::erase_if (kept.lines, [] (const KeptLine& line)
+                       { return from_money (line.amount) == 0; });
     }
 
     const auto& filled {worked.filled};
@@ -693,14 +739,28 @@ Invoicing::Impl::enter_bill (const NewBill& bill, const std::string& instead_of)
     auto text {said (filled.credit ? _("Credit note %s from %s")
                                    : _("Supplier invoice %s from %s"),
                      filled.number, kept.name)};
-    auto voucher {books.ready ({filled.booked, text,
-                                settings ().supplier_invoice_series, worked.lines})};
-    if (!voucher)
-        return std::unexpected (voucher.error ());
+    std::unique_ptr<Books::Ready> voucher, offset_voucher;
+    if (!kept.cash)
+    {
+        auto ready {books.ready ({filled.booked, text,
+                                  settings ().supplier_invoice_series, worked.lines})};
+        if (!ready)
+            return std::unexpected (ready.error ());
+        voucher = std::move (*ready);
+    }
     std::optional<WorkedPayment> offset;
     if (filled.credit)
         offset = settled_by_credit ({filled.credits, filled.booked, worked.total,
-                                     worked.value, "", filled.number});
+                                     worked.value, "", filled.number, kept.cash,
+                                     kept.lines});
+    if (offset && !offset->lines.empty ())
+    {
+        auto ready {books.ready ({filled.booked, text, settings ().payment_series,
+                                  offset->lines})};
+        if (!ready)
+            return std::unexpected (ready.error ());
+        offset_voucher = std::move (*ready);
+    }
     std::string made;
     auto done {books.command ([&] () -> Result<void> {
         auto failed {[] { return refused ("invoicing.failed",
@@ -713,8 +773,8 @@ Invoicing::Impl::enter_bill (const NewBill& bill, const std::string& instead_of)
                 said (_("Invoice %s from %s was taken away, to be entered again."),
                       before, kept.name)))
             return failed ();
-        auto trans {books.enter (**voucher)};
-        if (!trans)
+        auto trans {voucher ? books.enter (*voucher) : nullptr};
+        if (voucher && !trans)
             return failed ();
         GncSeRecord record;
         record.kind = kinds::supplier_invoice;
@@ -730,12 +790,13 @@ Invoicing::Impl::enter_bill (const NewBill& bill, const std::string& instead_of)
         if (made.empty ())
             return failed ();
         for (const auto& document : documents)
-            if (gnc_se_document_link (document, trans) != GncSeDocumentFault::NONE)
+            if (trans && gnc_se_document_link (document, trans) !=
+                             GncSeDocumentFault::NONE)
                 return failed ();
         if (offset)
         {
             offset->kept.parts[1].invoice = offset->told.parts[1].invoice = made;
-            if (enter_payment (*offset, nullptr).empty ())
+            if (enter_payment (*offset, offset_voucher.get ()).empty ())
                 return failed ();
         }
         return {};
@@ -768,6 +829,10 @@ Invoicing::Impl::bill_to_undo (const std::string& id, const std::string& etag) c
     if (bill.voided)
         return refused ("supplier-invoice.voided", "The invoice has been taken back "
                                                    "already.");
+    if (invoices.closed.contains (id))
+        return refused ("cash-closing.included",
+                        "The invoice was entered at the end of the year, when it had "
+                        "not been paid. Take that back first.");
     if (!bill.settled.empty ())
         return refused ("invoice.settled", "Payments go with the invoice. Take "
                                            "them back first.");
@@ -793,6 +858,8 @@ Invoicing::replace_bill (const std::string& id, const NewBill& bill,
         return refused ("invoice.existing", "The invoice was entered by another "
                                             "program. Take it back and enter it "
                                             "again.");
+    if (before->worked_out.cash)
+        return m->enter_bill (bill, id);
     if (auto trans {m->books.transaction_with_id (before->voucher)};
         !trans || gnc_se_trans_is_locked (trans))
         return refused ("supplier-invoice.posted",

@@ -428,7 +428,14 @@ they can be added to a posted voucher too, but not taken from it.
 		{#if voucher.of}
 			<dt class="text-muted-foreground">{v.of[voucher.of.kind]}</dt>
 			<dd>
-				{#if voucher.of.kind !== 'payment'}
+				{#if voucher.of.kind === 'cash-closing'}
+					<a
+						class="text-primary underline underline-offset-4"
+						href={resolve('/c/[company]/fiscal-years', { company: params.company })}
+					>
+						{t.fiscalYears.title}
+					</a>
+				{:else if voucher.of.kind !== 'payment'}
 					<a
 						class="text-primary underline underline-offset-4"
 						href={resolve(

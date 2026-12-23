@@ -50,7 +50,7 @@
       "note": { "sv": "Undantagen från mervärdesskatt", "en": "Exempt from VAT" } },
     { "code": "construction", "title": { "sv": "Omvänd moms, bygg", "en": "Reverse charge, construction" }, "sales": "sales-construction", "taxed": "construction",
       "note": { "sv": "Omvänd betalningsskyldighet", "en": "Reverse charge" }, "buyer_vat": true },
-    { "code": "eu-goods", "title": { "sv": "Vara till annat EU-land", "en": "Goods to another EU country" }, "sales": "sales-eu-goods", "taxed": "eu", "kind": "goods",
+    { "code": "eu-goods", "title": { "sv": "Vara till annat EU-land", "en": "Goods to another EU country" }, "sales": "sales-eu-goods", "taxed": "eu", "kind": "goods", "by_invoice": true,
       "note": { "sv": "Undantagen från mervärdesskatt: gemenskapsintern varuförsäljning, artikel 138 i mervärdesskattedirektivet", "en": "Exempt from VAT: intra-Community supply of goods, Article 138 of the VAT Directive" }, "buyer_vat": true },
     { "code": "eu-services", "title": { "sv": "Tjänst till annat EU-land", "en": "Services to another EU country" }, "sales": "sales-eu-services", "taxed": "eu", "kind": "service",
       "note": { "sv": "Omvänd betalningsskyldighet", "en": "Reverse charge" }, "buyer_vat": true },
@@ -67,9 +67,9 @@
     { "code": "reverse-services", "title": { "sv": "Omvänd moms, tjänst", "en": "Reverse charge, service" }, "rate": 25, "vat": "input-vat-reverse", "owed": "owed-vat-25", "bought": "bought-reverse-services", "taxed": "construction" },
     { "code": "reverse-goods", "title": { "sv": "Omvänd moms, vara", "en": "Reverse charge, goods" }, "rate": 25, "vat": "input-vat-reverse", "owed": "owed-vat-25", "bought": "bought-reverse-goods", "taxed": "construction" },
     { "code": "eu-services", "title": { "sv": "Tjänst från EU-land", "en": "Service from an EU country" }, "rate": 25, "vat": "input-vat-foreign", "owed": "owed-vat-25", "bought": "bought-eu-services", "taxed": "eu" },
-    { "code": "eu-goods", "title": { "sv": "Vara från EU-land, 25 %", "en": "Goods from an EU country, 25%" }, "rate": 25, "vat": "input-vat-foreign", "owed": "owed-vat-25", "bought": "bought-eu-goods", "taxed": "eu" },
-    { "code": "eu-goods-12", "title": { "sv": "Vara från EU-land, 12 %", "en": "Goods from an EU country, 12%" }, "rate": 12, "vat": "input-vat-foreign", "owed": "owed-vat-12", "bought": "bought-eu-goods-12", "taxed": "eu" },
-    { "code": "eu-goods-6", "title": { "sv": "Vara från EU-land, 6 %", "en": "Goods from an EU country, 6%" }, "rate": 6, "vat": "input-vat-foreign", "owed": "owed-vat-6", "bought": "bought-eu-goods-6", "taxed": "eu" },
+    { "code": "eu-goods", "title": { "sv": "Vara från EU-land, 25 %", "en": "Goods from an EU country, 25%" }, "rate": 25, "vat": "input-vat-foreign", "owed": "owed-vat-25", "bought": "bought-eu-goods", "taxed": "eu", "by_invoice": true },
+    { "code": "eu-goods-12", "title": { "sv": "Vara från EU-land, 12 %", "en": "Goods from an EU country, 12%" }, "rate": 12, "vat": "input-vat-foreign", "owed": "owed-vat-12", "bought": "bought-eu-goods-12", "taxed": "eu", "by_invoice": true },
+    { "code": "eu-goods-6", "title": { "sv": "Vara från EU-land, 6 %", "en": "Goods from an EU country, 6%" }, "rate": 6, "vat": "input-vat-foreign", "owed": "owed-vat-6", "bought": "bought-eu-goods-6", "taxed": "eu", "by_invoice": true },
     { "code": "foreign-services", "title": { "sv": "Tjänst från land utanför EU", "en": "Service from outside the EU" }, "rate": 25, "vat": "input-vat-foreign", "owed": "owed-vat-25", "bought": "bought-foreign-services", "taxed": "import" }
   ]
 }

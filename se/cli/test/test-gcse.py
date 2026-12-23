@@ -230,7 +230,27 @@ class TheRegisters(Cli):
                 "reference_rates.2027-01-01=3")
         self.assertIn("2027-01-01", self.ok("invoicing", "show"))
         self.house_work()
+        self.cash_method()
         self.assertEqual(self.gcse("invoice", "show", "F009")[0], 1)
+
+    def cash_method(self):
+        """A year with it: what is not paid is entered when the year ends."""
+        self.assertEqual(self.gcse("invoicing", "set", "methods.2025-02-01=cash")[0], 1)
+        self.assertIn("2025-01-01", self.ok("invoicing", "set", "methods.2026-01-01=invoice",
+                                            "methods.2025-01-01=cash"))
+        draft = self.json("Invoice", "invoice", "add", "7", "date=2025-12-10", "line", "article=T", "quantity=1")
+        issued = self.json("Invoice", "invoice", "issue", draft["id"], "--yes")
+        self.assertIn("none until it is paid", self.ok("invoice", "show", issued["number"]))
+        self.assertIn("Not in the books until it is paid: 1250.00",
+                      self.ok("report", "receivables", "--date", "2025-12-31"))
+        self.assertIn("2025-12-31 are not entered", self.ok("lock", "plan", "2025-12-31"))
+        self.assertIn(issued["number"], self.ok("cash-closing", "show"))
+        self.assertIn("customers", self.ok("cash-closing", "add", "2025-12-31"))
+        self.assertEqual(self.gcse("cash-closing", "add", "2025-12-31")[0], 5)
+        made = self.json("CashClosingPlan", "cash-closing", "show", "2025-12-31")["made"][0]
+        self.assertEqual(self.gcse("cash-closing", "rm", "2025-12-31", "x")[0], 1)
+        self.assertIn("taken back", self.ok("cash-closing", "rm", "2025-12-31", made["id"]))
+        self.assertEqual(self.json("CashClosings", "cash-closing", "add")["closings"][0]["total"], "1250.00")
 
     def house_work(self):
         """RUT, from the invoice to what the tax agency paid."""

@@ -12,6 +12,7 @@
 # sie-import plans what they become here, and vat has the rules of the VAT
 # return; none of them knows anything of the engine.
 add_library (gcse-core STATIC gcse-core.cpp gcse-core.hpp books.hpp
+  cash-fields.hpp cash-method.cpp cash-types.hpp
   claim-fields.hpp claim-types.hpp claims.cpp house-work.cpp house-work.hpp
   invoicing.cpp invoicing.hpp invoicing-impl.hpp invoice-fields.hpp
   invoice-types.hpp invoice-math.cpp invoice-math.hpp invoices.cpp

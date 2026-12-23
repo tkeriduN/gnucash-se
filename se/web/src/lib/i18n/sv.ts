@@ -240,14 +240,21 @@ export const sv = {
 		posted: 'Bokförd',
 		draft: 'Preliminär',
 		postedNote: 'En bokförd verifikation kan inte ändras, bara rättas.',
-		of: { invoice: 'Faktura', 'supplier-invoice': 'Leverantörsfaktura', payment: 'Betalning' },
+		of: {
+			invoice: 'Faktura',
+			'supplier-invoice': 'Leverantörsfaktura',
+			payment: 'Betalning',
+			'cash-closing': 'Årets obetalda fakturor'
+		},
 		ofNote: {
 			invoice:
 				'Verifikationen hör till en faktura och ändras inte för sig. En utställd faktura rättas med en kreditfaktura.',
 			'supplier-invoice':
 				'Verifikationen hör till en leverantörsfaktura och ändras inte för sig. Ändra eller ta bort fakturan i stället.',
 			payment:
-				'Verifikationen hör till en betalning och ändras inte för sig. Ta tillbaka betalningen i stället.'
+				'Verifikationen hör till en betalning och ändras inte för sig. Ta tillbaka betalningen i stället.',
+			'cash-closing':
+				'Verifikationen har de fakturor som var obetalda vid årets slut och ändras inte för sig. Ta tillbaka den under Räkenskapsår i stället.'
 		},
 		voided: (program?: string) => (program ? `Makulerad i ${program}` : 'Makulerad'),
 		voidedNote:
@@ -1595,7 +1602,9 @@ export const sv = {
 			'invoice.no-payment-means':
 				'Fakturan säger inte hur den ska betalas. Bankgiro, plusgiro eller IBAN läggs in i fakturainställningarna.',
 			'invoice.customer-address-missing':
-				'Kundens adress saknas. Det går för en förenklad faktura på högst 4 000 kr.'
+				'Kundens adress saknas. Det går för en förenklad faktura på högst 4 000 kr.',
+			'invoice.entered-at-once':
+				'Varor till ett annat EU-land redovisas efter fakturans datum, så fakturan bokförs direkt också med kontantmetoden.'
 		},
 		saveDraft: 'Spara utkast',
 		savedDraft: 'Utkastet är sparat',
@@ -1611,7 +1620,12 @@ export const sv = {
 		issueCreditTitle: 'Ställa ut kreditfakturan?',
 		issueCreditBody:
 			'Kreditfakturan får ett nummer och bokförs, och räknas av från fakturan. Därefter kan den inte ändras.',
+		issueCashBody:
+			'Fakturan får ett nummer. Den bokförs när den betalas. Därefter kan den inte ändras, bara krediteras.',
+		issueCreditCashBody:
+			'Kreditfakturan får ett nummer och räknas av från fakturan. Därefter kan den inte ändras.',
 		issued: (number: string) => `${number} är utställd och bokförd`,
+		issuedCash: (number: string) => `${number} är utställd`,
 		leaveTitle: 'Lämna utan att spara?',
 		leaveBody: 'Det som har ändrats sedan utkastet sparades försvinner.',
 		leave: 'Lämna',
@@ -1779,7 +1793,9 @@ export const sv = {
 				'Leverantören har inget bankgiro, plusgiro eller IBAN här.',
 			'supplier-invoice.vat-unusual': 'Momsen på en rad är ovanlig för den här leverantören.',
 			'supplier-invoice.no-vat-box':
-				'Kontot på en rad med omvänd moms hör inte till rätt ruta i momsdeklarationen. Välj ett konto för sådana inköp, eller ange motkonton i fakturainställningarna.'
+				'Kontot på en rad med omvänd moms hör inte till rätt ruta i momsdeklarationen. Välj ett konto för sådana inköp, eller ange motkonton i fakturainställningarna.',
+			'invoice.entered-at-once':
+				'Varor från ett annat EU-land redovisas efter fakturans datum, så fakturan bokförs direkt också med kontantmetoden.'
 		},
 		toPay: 'Att betala',
 		overview: 'Förfallna leverantörsfakturor',
@@ -2017,10 +2033,44 @@ export const sv = {
 		overdue: 'Dagar sen',
 		compared: 'Jämfört med bokföringen',
 		openInvoices: 'Öppna fakturor',
+		notInBooks: 'Därav inte bokfört, eftersom det inte är betalt',
 		nothing: 'Inget var öppet den dagen.',
 		differsTitle: (amount: string) => `Det skiljer ${amount} mot bokföringen`,
 		differs:
 			'Något är bokfört direkt på kontot utan att höra till en faktura, eller en äldre faktura är inte inlagd här.'
+	},
+	cashMethod: {
+		whenPaid: 'Bokförs när den betalas',
+		title: 'Årets obetalda fakturor',
+		intro:
+			'Med kontantmetoden bokförs en faktura när den betalas. Det som är obetalt på räkenskapsårets sista dag bokförs den dagen, med moms. Gör det innan årets resultat räknas fram.',
+		year: 'Räkenskapsår',
+		stillDue: (date: string) => `Det som var obetalt ${date} är inte bokfört`,
+		dueBody:
+			'När perioden är bokförd är det för sent: då kommer fakturorna in i bokföringen först när de betalas, under fel år.',
+		dueLink: 'Bokför årets obetalda fakturor',
+		customers: 'Kundfakturor',
+		suppliers: 'Leverantörsfakturor',
+		open: 'Öppet',
+		value: 'Bokförs',
+		nothing: (date: string) => `Allt som var obetalt ${date} är bokfört.`,
+		notCash: 'Företaget har faktureringsmetoden det året.',
+		notEnded: (date: string) =>
+			`Året slutar ${date}. Det här är vad som är obetalt så här långt; det bokförs när året är slut.`,
+		posted: (date: string) =>
+			`${date} är bokförd, så inget mer kan bokföras den dagen. Fakturorna bokförs när de betalas.`,
+		enter: 'Bokför de obetalda',
+		enterHelp:
+			'Det blir en verifikation för kundfakturorna och en för leverantörsfakturorna. De är preliminära tills perioden bokförs.',
+		entered: 'De obetalda fakturorna är bokförda',
+		made: 'Gjorda verifikationer',
+		count: 'Antal fakturor',
+		takeBack: 'Ta tillbaka',
+		takeBackOne: (of: string, total: string) => `Ta tillbaka ${of}, ${total}`,
+		takeBackTitle: 'Ta tillbaka verifikationen?',
+		takeBackBody:
+			'Verifikationen tas bort, och fakturorna är åter obokförda. De kan bokföras på nytt.',
+		takenBack: 'Verifikationen är tillbakatagen'
 	},
 	euSales: {
 		title: 'Försäljning till EU',
@@ -2066,6 +2116,18 @@ export const sv = {
 		rate: 'Procent',
 		rateAdd: 'Lägg till referensränta',
 		rateRemove: (from: string) => `Ta bort referensräntan ${from}`.trim(),
+		methodTitle: 'Bokföringsmetod',
+		methodHelp:
+			'Med faktureringsmetoden bokförs en faktura när den ställs ut eller kommer. Med kontantmetoden bokförs den när den betalas, och det som är obetalt vid räkenskapsårets slut bokförs då. Kontantmetoden får användas av den som normalt omsätter högst 3 miljoner kronor om året.',
+		methodChange:
+			'Metoden byts när ett räkenskapsår börjar. Den som redan redovisar moms ansöker om bytet hos Skatteverket.',
+		methodBefore: (from: string) => `Före ${from} gäller faktureringsmetoden.`,
+		methodOnly: 'Faktureringsmetoden gäller.',
+		methodFrom: 'Från räkenskapsåret som börjar',
+		method: 'Metod',
+		methods: { invoice: 'Faktureringsmetoden', cash: 'Kontantmetoden' },
+		methodAdd: 'Byt metod',
+		methodRemove: (from: string) => `Ta bort bytet ${from}`.trim(),
 		numbersTitle: 'Nummer',
 		numbersHelp:
 			'Skriv hur numret ska se ut. Löpnumret måste vara med och börjar aldrig om. Dessa variabler finns; de efter löpnumret bara för fakturor.',
@@ -2594,6 +2656,25 @@ export const sv = {
 		'payment.loss-of-supplier': 'Bara en fordran på en kund kan skrivas av.',
 		'voucher.of-supplier-invoice':
 			'Verifikationen hör till en leverantörsfaktura. Ändra eller ta bort fakturan i stället.',
+		'voucher.of-cash-closing':
+			'Verifikationen har årets obetalda fakturor. Ta tillbaka den under Räkenskapsår i stället.',
+		'cash-closing.not-found': 'Verifikationen med de obetalda fakturorna finns inte.',
+		'cash-closing.nothing': 'Det finns inget kvar att bokföra vid slutet av det året.',
+		'cash-closing.posted': 'Verifikationen är bokförd och kan inte tas tillbaka.',
+		'cash-closing.too-early': 'Räkenskapsåret är inte slut än.',
+		'cash-closing.used':
+			'En av fakturorna har betalats eller krediterats sedan dess. Ta tillbaka det först.',
+		'cash-closing.included':
+			'Fakturan bokfördes vid årets slut. Ta tillbaka det under Räkenskapsår först, eller registrera en kreditfaktura.',
+		'invoice.year-not-closed':
+			'Fakturan var obetald vid årets slut och är inte bokförd. Bokför årets obetalda fakturor under Räkenskapsår först.',
+		'payment.year-not-closed':
+			'Fakturan var obetald vid årets slut och är inte bokförd. Bokför årets obetalda fakturor under Räkenskapsår först.',
+		'invoice-settings.method-used':
+			'Det finns redan fakturor från den tiden, bokförda med den andra metoden.',
+		'invoice-settings.method-within-year': 'Metoden byts den dag ett räkenskapsår börjar.',
+		'document.of-supplier-invoice':
+			'Underlaget hör till en leverantörsfaktura. Ändra eller ta bort fakturan i stället.',
 		'voucher.of-payment':
 			'Verifikationen hör till en betalning. Ta tillbaka betalningen i stället.',
 		'invoicing.failed': 'Det gick inte att spara. Ingenting är ändrat.',

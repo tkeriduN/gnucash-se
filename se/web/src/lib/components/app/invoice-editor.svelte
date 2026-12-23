@@ -284,7 +284,8 @@ that the form shows exactly what would be posted.
 				}
 			})
 		);
-		toast.success(v.issued(issued.number ?? ''));
+		const number = issued.number ?? '';
+		toast.success(issued.worked_out.cash ? v.issuedCash(number) : v.issued(number));
 		leaving = true;
 		onissued(issued);
 	}
@@ -683,7 +684,13 @@ that the form shows exactly what would be posted.
 <ConfirmDialog
 	bind:this={issuing}
 	title={() => (form.credit ? v.issueCreditTitle : v.issueTitle)}
-	body={form.credit ? v.issueCreditBody : v.issueBody}
+	body={worked?.cash
+		? form.credit
+			? v.issueCreditCashBody
+			: v.issueCashBody
+		: form.credit
+			? v.issueCreditBody
+			: v.issueBody}
 	action={v.issue}
 	confirmed={issue}
 	onconflict={onreload}

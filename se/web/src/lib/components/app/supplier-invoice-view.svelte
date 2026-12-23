@@ -153,6 +153,9 @@ posted, what has settled it, and what can be done with it.
 						{bill.voucher_label ?? t.vouchers.draft}
 					</a>
 				</dd>
+			{:else if bill.worked_out.cash}
+				<dt class="text-muted-foreground">{v.voucher}</dt>
+				<dd>{t.cashMethod.whenPaid}</dd>
 			{/if}
 			<dt class="text-muted-foreground">{s.enteredBy}</dt>
 			<dd>{localMoment(bill.made_at)} {bill.made_by ?? ''}</dd>

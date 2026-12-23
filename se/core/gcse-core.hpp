@@ -555,6 +555,9 @@ struct LockPlan
     std::string date;
     int total;               ///< Vouchers that would be posted.
     std::vector<LockGroup> groups;
+    /** The last days of fiscal years with the cash method that have invoices
+     *  which are neither paid nor entered: after the lock it is too late. */
+    std::vector<std::string> cash_closings;
     std::string etag;
 };
 
@@ -887,7 +890,9 @@ struct VatBox
  *  one of Skatteverket's checks ("FK001", "RK009") or one of these:
  *  "tax-without-box" (VAT on accounts without a box), "sales-without-box",
  *  "preliminary" (vouchers in the period that are not posted),
- *  "earlier-not-reported" (periods before this one). */
+ *  "earlier-not-reported" (periods before this one), "cash-closing-due"
+ *  (invoices that are not paid at the end of a fiscal year with the cash
+ *  method, and that have not been entered). */
 struct VatRemark
 {
     std::string code;
