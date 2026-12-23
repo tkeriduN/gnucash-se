@@ -376,7 +376,7 @@ TEST (Http, Journal)
 TEST (Http, RouteTable)
 {
     auto routes {App::routes ()};
-    EXPECT_EQ (routes.size (), 98U);
+    EXPECT_EQ (routes.size (), 105U);
     std::set<std::string> operations;
     for (const auto& route : routes)
     {
@@ -715,6 +715,10 @@ TEST_F (HttpTest, RoleMatrix)
         {"getInvoicePdf", "arcl"},
         {"issueInvoice", "ar"},       {"createCreditNote", "arc"},
         {"createExistingInvoice", "ar"},
+        {"listPayments", "arcl"},     {"createPayment", "ar"},
+        {"getPayment", "arcl"},       {"undoPayment", "ar"},
+        {"calculatePayment", "arcl"}, {"getReceivables", "arcl"},
+        {"getEuSales", "arcl"},
         {"getHealth", "arcl"},       {"getServer", "arcl"},
         {"getOpenApi", "arcl"},      {"createSession", "arcl"},
         {"createSessionCode", "arcl"}, {"getSession", "arcl"},

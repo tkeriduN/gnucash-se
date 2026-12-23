@@ -210,6 +210,7 @@ Invoicing::Impl::refresh () const
         suppliers.erase (id);
         articles.erase (id);
         invoices.forget (id);
+        invoices.forget_payment (id);
         auto record {records ().record (id)};
         if (!record)
             continue;
@@ -223,6 +224,8 @@ Invoicing::Impl::refresh () const
             invoices.take (*record);
         else if (record->kind == kinds::invoice_file)
             invoices.take_file (*record);
+        else if (record->kind == kinds::settlement)
+            invoices.take_payment (*record);
     }
     /* As for the registers of the books (gcse-core.cpp): in the tests what
      * is remembered is held against what is stored, every time. */
@@ -233,6 +236,8 @@ Invoicing::Impl::refresh () const
             fresh.take (*record);
         for (auto record : records ().of_kind (kinds::invoice_file))
             fresh.take_file (*record);
+        for (auto record : records ().of_kind (kinds::settlement))
+            fresh.take_payment (*record);
         if (!(fresh == invoices))
             g_error ("The invoices that are remembered are not those that are "
                      "stored.");

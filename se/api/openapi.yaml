@@ -2588,6 +2588,8 @@ paths:
         - { name: customer, in: query, schema: { $ref: "#/components/schemas/Id" } }
         - { name: from, in: query, description: The first date., schema: { $ref: "#/components/schemas/Date" } }
         - { name: to, in: query, description: The last date., schema: { $ref: "#/components/schemas/Date" } }
+        - { name: open, in: query, description: Only those that are not settled., schema: { type: boolean } }
+        - { name: overdue, in: query, description: Only those that are not settled and are past their due date., schema: { type: boolean } }
         - $ref: "#/components/parameters/limit"
         - $ref: "#/components/parameters/after"
       responses:
@@ -2808,6 +2810,175 @@ paths:
               schema: { $ref: "#/components/schemas/Invoice" }
         default: { $ref: "#/components/responses/Problem" }
 
+  /companies/{company}/payments:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [invoices]
+      operationId: listPayments
+      summary: What has settled invoices, the latest first
+      parameters:
+        - { name: customer, in: query, schema: { $ref: "#/components/schemas/Id" } }
+        - { name: invoice, in: query, description: "Those that settle some of it.", schema: { $ref: "#/components/schemas/Id" } }
+        - { name: from, in: query, description: "The first date.", schema: { $ref: "#/components/schemas/Date" } }
+        - { name: to, in: query, description: "The last date.", schema: { $ref: "#/components/schemas/Date" } }
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/after"
+      responses:
+        "200":
+          description: A page of them.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PaymentPage" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [invoices]
+      operationId: createPayment
+      summary: Settle invoices
+      description: >
+        A payment is posted with a voucher. So is a loss, with the VAT that is
+        taken back, and what is offset when the parts are not worth the same in
+        the books. Of a `linked` one the voucher is there already: it is
+        preliminary or posted, credits the account of the invoices, and is not
+        changed. The parts are of one customer. See `calculatePayment` for what
+        it comes to first.
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewPayment" }
+      responses:
+        "201":
+          description: What was entered.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Location: { $ref: "#/components/headers/Location" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payment" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/payments/{payment}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/payment"
+    get:
+      tags: [invoices]
+      operationId: getPayment
+      summary: One payment
+      parameters:
+        - $ref: "#/components/parameters/ifNoneMatch"
+      responses:
+        "200":
+          description: As it is now.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payment" }
+        "304": { description: It is as the client has it. }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/payments/{payment}/undo:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/payment"
+    post:
+      tags: [invoices]
+      operationId: undoPayment
+      summary: Take a payment back
+      description: >
+        One whose voucher is preliminary, or that made none, is taken away. One
+        whose voucher is posted is taken back by another payment with a
+        correcting voucher, which is what is answered. What is taken back can
+        not be so again.
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UndoPayment" }
+      responses:
+        "200":
+          description: It is taken back.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PaymentUndone" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/payment-calculation:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    post:
+      tags: [invoices]
+      operationId: calculatePayment
+      summary: What a payment would come to
+      description: >
+        Nothing is saved. What would be refused is refused here too.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewPayment" }
+      responses:
+        "200":
+          description: What would be settled and posted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PaymentWorkedOut" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/reports/receivables:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [reports]
+      operationId: getReceivables
+      summary: What customers owe on a day, by age
+      description: >
+        The open invoices, held against the balance of the accounts that they
+        are posted on. With one customer there is nothing to hold them against.
+      parameters:
+        - { name: date, in: query, description: "Absent: today.", schema: { $ref: "#/components/schemas/Date" } }
+        - { name: customer, in: query, schema: { $ref: "#/components/schemas/Id" } }
+        - $ref: "#/components/parameters/reportFormat"
+        - $ref: "#/components/parameters/reportLanguage"
+        - $ref: "#/components/parameters/reportDownload"
+      responses:
+        "200":
+          description: The open invoices.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OpenItemsReport" }
+            application/pdf:
+              schema: { type: string, format: binary }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/reports/eu-sales:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [reports]
+      operationId: getEuSales
+      summary: What has been sold to other EU countries without VAT, by buyer
+      description: >
+        By the dates of the invoices, with credit notes taken off. For the
+        recapitulative statement; vouchers that are not of an invoice are not in
+        it.
+      parameters:
+        - { name: from, in: query, required: true, schema: { $ref: "#/components/schemas/Date" } }
+        - { name: to, in: query, required: true, schema: { $ref: "#/components/schemas/Date" } }
+      responses:
+        "200":
+          description: In the currency of the company.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EuSalesReport" }
+        default: { $ref: "#/components/responses/Problem" }
+
   /companies/{company}/events:
     parameters:
       - $ref: "#/components/parameters/company"
@@ -3018,6 +3189,7 @@ components:
     registerHidden: { name: hidden, in: query, description: Those that are hidden too., schema: { type: boolean } }
 
     invoice: { name: invoice, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+    payment: { name: payment, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
 
   headers:
     Content-Disposition:
@@ -5485,6 +5657,7 @@ components:
         credits:
           $ref: "#/components/schemas/Id"
           description: The invoice that it credits.
+        open: { $ref: "#/components/schemas/Amount", description: "What is left to pay, once it is issued; of a credit note to pay back. Less than nothing: too much was paid." }
 
     InvoicePage:
       type: object
@@ -5507,6 +5680,7 @@ components:
         - lines
         - worked_out
         - credit_notes
+        - settled
         - etag
       additionalProperties: false
       properties:
@@ -5553,7 +5727,23 @@ components:
           description: Those that credit it.
           items: { $ref: "#/components/schemas/InvoiceRow" }
         file: { $ref: "#/components/schemas/InvoiceFile" }
+        open: { $ref: "#/components/schemas/Amount", description: "What is left to pay, as in the list." }
+        open_value: { $ref: "#/components/schemas/Amount", description: "What that is in the books, of an invoice in another currency." }
+        settled:
+          type: array
+          description: "What has settled it, by date."
+          items: { $ref: "#/components/schemas/InvoiceSettled" }
         etag: { $ref: "#/components/schemas/ETagValue" }
+
+    InvoiceSettled:
+      type: object
+      required: [id, type, date, amount]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id", description: Of the payment. }
+        type: { $ref: "#/components/schemas/PaymentType" }
+        date: { $ref: "#/components/schemas/Date" }
+        amount: { $ref: "#/components/schemas/Amount" }
 
     InvoiceFile:
       type: object
@@ -5587,11 +5777,249 @@ components:
     VoucherOf:
       type: object
       description: >
-        What a voucher was made for. It is not changed, deleted or corrected by
-        itself (409 `voucher.of-invoice`).
-      required: [kind, id, number]
+        What a voucher was made for, or the payment that it was linked to. It
+        is not changed, deleted or corrected by itself (409
+        `voucher.of-invoice`, `voucher.of-payment` or `voucher.linked`).
+      required: [kind, id]
       additionalProperties: false
       properties:
-        kind: { enum: [invoice] }
+        kind: { enum: [invoice, payment] }
         id: { $ref: "#/components/schemas/Id" }
         number: { type: string, description: "As it is written: `F-0007`." }
+
+    PaymentType:
+      enum: [payment, linked, offset, loss, undone]
+      description: >
+        Money that was paid; a voucher that was there already; a credit note
+        against an invoice; what will not be paid; or one that takes another
+        one back.
+
+    NewPaymentPart:
+      type: object
+      required: [invoice]
+      additionalProperties: false
+      properties:
+        invoice: { $ref: "#/components/schemas/Id" }
+        amount: { type: string, maxLength: 24, description: "In the currency of the invoice, also of a credit note more than nothing. Less than nothing gives back what was paid too much. Absent: all that is open." }
+
+    NewPayment:
+      type: object
+      description: >
+        When what came in for a single invoice is not all that is open, it is a
+        part of it. A difference of less than 1 in the currency of the company
+        is rounded off; in another currency it is a gain or a loss on the
+        exchange.
+      required: [parts]
+      additionalProperties: false
+      properties:
+        type: { enum: [payment, linked, offset, loss], description: "Absent: payment." }
+        date: { type: string, format: date, description: "Absent: today. Of a linked one it is that of the voucher." }
+        account: { $ref: "#/components/schemas/Id", description: "Where the money is. Absent: the one in the settings." }
+        amount: { type: string, maxLength: 24, description: "What came in, in the currency of the company; less than nothing when it was paid out. Absent: what the parts come to with the interest and the charge. It has to be there for an invoice in another currency." }
+        account_amount: { type: string, maxLength: 24, description: "What came in in the currency of the account, if that is another one." }
+        charge: { type: string, maxLength: 24, description: "What the bank took of it." }
+        interest: { type: string, maxLength: 24, description: "What was paid of interest besides the invoices." }
+        voucher: { $ref: "#/components/schemas/Id", description: "Of a linked one." }
+        note: { type: string, maxLength: 500 }
+        parts:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items: { $ref: "#/components/schemas/NewPaymentPart" }
+
+    SettledPart:
+      type: object
+      required: [invoice, number, credit, currency, amount, value]
+      additionalProperties: false
+      properties:
+        invoice: { $ref: "#/components/schemas/Id" }
+        number: { type: string }
+        credit: { type: boolean }
+        currency: { type: string }
+        amount: { $ref: "#/components/schemas/Amount" }
+        value: { $ref: "#/components/schemas/Amount", description: "What that was in the books." }
+        open: { $ref: "#/components/schemas/Amount", description: "What is open of the invoice afterwards; only when it is worked out." }
+
+    PaymentLine:
+      type: object
+      required: [account, number, name, amount]
+      additionalProperties: false
+      properties:
+        account: { $ref: "#/components/schemas/Id" }
+        number: { type: string }
+        name: { type: string }
+        amount: { $ref: "#/components/schemas/Amount" }
+
+    PaymentWorkedOut:
+      type: object
+      required: [date, parts, lines, remarks]
+      additionalProperties: false
+      properties:
+        date: { $ref: "#/components/schemas/Date" }
+        amount: { $ref: "#/components/schemas/Amount" }
+        rounding: { $ref: "#/components/schemas/Amount", description: "Less than nothing: too little was paid." }
+        exchange: { $ref: "#/components/schemas/Amount", description: "More than nothing: a gain." }
+        parts:
+          type: array
+          items: { $ref: "#/components/schemas/SettledPart" }
+        lines:
+          type: array
+          description: Of the voucher; none if there is not to be one.
+          items: { $ref: "#/components/schemas/PaymentLine" }
+        remarks:
+          type: array
+          description: "Codes for what may be wrong but does not stop it: `payment.overpaid`, `payment.loss-without-vat`."
+          items: { type: string }
+
+    Payment:
+      type: object
+      required: [id, type, date, party, parts, made_at, etag]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        type: { $ref: "#/components/schemas/PaymentType" }
+        date: { $ref: "#/components/schemas/Date" }
+        party: { $ref: "#/components/schemas/Id", description: The customer. }
+        name: { type: string, description: What it is called now. }
+        account: { $ref: "#/components/schemas/Id" }
+        amount: { $ref: "#/components/schemas/Amount" }
+        charge: { $ref: "#/components/schemas/Amount" }
+        interest: { $ref: "#/components/schemas/Amount" }
+        rounding: { $ref: "#/components/schemas/Amount" }
+        exchange: { $ref: "#/components/schemas/Amount" }
+        note: { type: string }
+        parts:
+          type: array
+          items: { $ref: "#/components/schemas/SettledPart" }
+        voucher: { $ref: "#/components/schemas/Id" }
+        voucher_label: { type: string, description: "`A 12`, once the voucher is posted." }
+        undoes: { $ref: "#/components/schemas/Id", description: The payment that this one takes back. }
+        undone_by: { $ref: "#/components/schemas/Id", description: The payment that takes this one back. }
+        made_at: { $ref: "#/components/schemas/Time" }
+        made_by: { type: string }
+        etag: { $ref: "#/components/schemas/ETagValue" }
+
+    PaymentPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Payment" }
+        next: { type: string, description: For `after`; absent on the last page. }
+
+    UndoPayment:
+      type: object
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date, description: "Of the correcting voucher, if there is to be one. Absent: today." }
+        reason: { type: string, maxLength: 500 }
+
+    PaymentUndone:
+      type: object
+      additionalProperties: false
+      properties:
+        payment: { $ref: "#/components/schemas/Payment", description: "The one that takes it back; absent if it was taken away." }
+
+    OpenItem:
+      type: object
+      required:
+        - id
+        - number
+        - credit
+        - date
+        - overdue
+        - currency
+        - total
+        - open
+        - value
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        number: { type: string }
+        credit: { type: boolean }
+        date: { $ref: "#/components/schemas/Date" }
+        due: { $ref: "#/components/schemas/Date" }
+        overdue: { type: integer, minimum: 0, description: Days after the due date. }
+        currency: { type: string }
+        total: { $ref: "#/components/schemas/Amount" }
+        open: { $ref: "#/components/schemas/Amount" }
+        value: { $ref: "#/components/schemas/Amount", description: "What is open in the books; of a credit note less than nothing." }
+
+    Ages:
+      type: array
+      minItems: 5
+      maxItems: 5
+      description: >
+        Amounts by how long they are overdue: not at all, up to 30, 60 and 90
+        days, and longer.
+      items: { $ref: "#/components/schemas/Amount" }
+
+    OpenParty:
+      type: object
+      required: [id, number, name, value, ages, items]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        number: { type: string }
+        name: { type: string }
+        value: { $ref: "#/components/schemas/Amount" }
+        ages: { $ref: "#/components/schemas/Ages" }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/OpenItem" }
+
+    LedgerAccount:
+      type: object
+      required: [id, number, name, balance]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        number: { type: string }
+        name: { type: string }
+        balance: { $ref: "#/components/schemas/Amount" }
+
+    OpenItemsReport:
+      type: object
+      required: [date, currency, parties, ages, total, accounts]
+      additionalProperties: false
+      properties:
+        date: { $ref: "#/components/schemas/Date" }
+        currency: { type: string }
+        parties:
+          type: array
+          description: Those that something is open of, by name.
+          items: { $ref: "#/components/schemas/OpenParty" }
+        ages: { $ref: "#/components/schemas/Ages" }
+        total: { $ref: "#/components/schemas/Amount" }
+        accounts:
+          type: array
+          description: The accounts that the invoices are posted on; none when one customer was asked for.
+          items: { $ref: "#/components/schemas/LedgerAccount" }
+        ledger: { $ref: "#/components/schemas/Amount", description: "What the accounts come to, preliminary vouchers counted." }
+        difference: { $ref: "#/components/schemas/Amount", description: "Between the accounts and the invoices. It is nothing when all that is on the accounts is of invoices." }
+
+    EuSale:
+      type: object
+      required: [name, goods, services]
+      additionalProperties: false
+      properties:
+        vat_number: { type: string }
+        name: { type: string }
+        goods: { $ref: "#/components/schemas/Amount" }
+        services: { $ref: "#/components/schemas/Amount" }
+
+    EuSalesReport:
+      type: object
+      required: [from, to, currency, buyers, goods, services]
+      additionalProperties: false
+      properties:
+        from: { $ref: "#/components/schemas/Date" }
+        to: { $ref: "#/components/schemas/Date" }
+        currency: { type: string }
+        buyers:
+          type: array
+          items: { $ref: "#/components/schemas/EuSale" }
+        goods: { $ref: "#/components/schemas/Amount" }
+        services: { $ref: "#/components/schemas/Amount" }

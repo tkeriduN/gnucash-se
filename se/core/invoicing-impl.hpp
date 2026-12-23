@@ -14,6 +14,7 @@
 #include "invoice-math.hpp"
 #include "invoicing.hpp"
 #include "number-format.hpp"
+#include "payment-fields.hpp"
 #include "vat.hpp"
 
 #include <glib.h>
@@ -55,6 +56,19 @@ std::string in_language (const TextIn& texts, const std::string& language);
 std::optional<int64_t> parse_scaled (const std::string& text, int decimals);
 /** And back, with no more zeros at the end than to @a least decimals. */
 std::string write_scaled (int64_t value, int decimals, int least);
+
+/** An amount of money in hundredths, written and read. What cannot be read
+ *  is 0: it is what we have written ourselves. */
+std::string money (int64_t amount);
+int64_t from_money (const std::string& text);
+/** A number as it is kept, without zeros that say nothing; or a date. */
+std::optional<Error> tidy_number (std::string& text, int decimals, int least,
+                                  const std::string& at);
+std::optional<Error> tidy_date (std::string& text, const char* at);
+GDate g_date (const std::string& text);
+/** The value of a split in hundredths, and the date of a voucher. */
+int64_t minor_value (const Split* split);
+std::string date_of (const Transaction* trans);
 
 inline std::string
 id_text (const GncGUID* guid)
@@ -104,6 +118,7 @@ inline constexpr const char* article {"article"};
 inline constexpr const char* invoice {"invoice"};
 inline constexpr const char* seller {"seller"};
 inline constexpr const char* invoice_file {"invoice-file"};
+inline constexpr const char* settlement {"settlement"};
 } // namespace kinds
 
 /** The body of an invoice that has been issued. */
@@ -121,6 +136,7 @@ struct KeptInvoice
      *  entered, and what that was in the books. */
     std::string open;
     std::string open_value;
+    std::string receivable; ///< The account that it is owed on.
 };
 
 template <> struct Fields<KeptInvoice>
@@ -131,7 +147,8 @@ template <> struct Fields<KeptInvoice>
         field ("reference", &T::reference), field ("existing", &T::existing),
         field ("buyer", &T::buyer), field ("seller", &T::seller),
         field ("round_total", &T::round_total), field ("amounts", &T::amounts),
-        field ("open", &T::open), field ("open_value", &T::open_value));
+        field ("open", &T::open), field ("open_value", &T::open_value),
+        field ("receivable", &T::receivable));
 };
 
 /** The PDF of an invoice; the record belongs to that of the invoice. */
@@ -148,6 +165,48 @@ template <> struct Fields<KeptInvoiceFile>
     static constexpr auto list = std::make_tuple (
         field ("document", &T::document), field ("sha256", &T::sha256),
         field ("size", &T::size));
+};
+
+/** The body of a payment, or of what else settles an invoice. */
+struct KeptPayment
+{
+    struct Part
+    {
+        std::string invoice;
+        std::string amount;
+        std::string value;
+    };
+    std::string type;
+    std::string date;
+    std::string account;
+    std::string amount;
+    std::string charge;
+    std::string interest;
+    std::string rounding;
+    std::string exchange;
+    std::string note;
+    std::vector<Part> parts;
+    std::string undoes;
+};
+
+template <> struct Fields<KeptPayment::Part>
+{
+    using T = KeptPayment::Part;
+    static constexpr auto list = std::make_tuple (
+        field ("invoice", &T::invoice), field ("amount", &T::amount),
+        field ("value", &T::value));
+};
+
+template <> struct Fields<KeptPayment>
+{
+    using T = KeptPayment;
+    static constexpr auto list = std::make_tuple (
+        field ("type", &T::type), field ("date", &T::date),
+        field ("account", &T::account), field ("amount", &T::amount),
+        field ("charge", &T::charge), field ("interest", &T::interest),
+        field ("rounding", &T::rounding), field ("exchange", &T::exchange),
+        field ("note", &T::note), field ("parts", &T::parts),
+        field ("undoes", &T::undoes));
 };
 
 struct Invoicing::Impl
@@ -169,7 +228,30 @@ struct Invoicing::Impl
     {
         InvoiceRow row;    ///< Of a draft only its id and state.
         std::string reference;
+        std::string receivable; ///< The account that it is owed on.
+        int64_t total {0};      ///< What there was to pay of it here,
+        int64_t value {0};      ///< and what that was in the books.
         bool operator== (const Held&) const = default;
+    };
+    /* A part of a payment. */
+    struct Settled
+    {
+        std::string date;
+        std::string payment;
+        int64_t amount {0};
+        int64_t value {0};
+        auto operator<=> (const Settled&) const = default;
+    };
+    struct HeldPayment
+    {
+        std::string type;
+        std::string party;
+        std::string date;
+        int64_t made {0};
+        std::string linked; ///< The voucher that was there already.
+        std::string undoes;
+        std::vector<std::string> invoices;
+        bool operator== (const HeldPayment&) const = default;
     };
     /* The drafts last, by when they were made; the others by date and
      * number. The lists begin at the end. */
@@ -183,10 +265,18 @@ struct Invoicing::Impl
         std::set<std::string> drafts;
         /* The invoice whose PDF a document is. For good, like the records. */
         std::map<std::string, std::string> of_document;
+        /* By invoice, in order. An invoice that is not paid has none. */
+        std::map<std::string, std::vector<Settled>> settled;
+        std::map<std::string, HeldPayment> payments;
+        std::set<std::tuple<std::string, int64_t, std::string>> payment_order;
+        std::map<std::string, std::string> undone_by;
+        std::map<std::string, std::set<std::string>> linked; ///< Payments by voucher.
         bool operator== (const Held_invoices&) const = default;
         void forget (const std::string& id);
         void take (const GncSeRecord& record);
         void take_file (const GncSeRecord& record);
+        void take_payment (const GncSeRecord& record);
+        void forget_payment (const std::string& id);
     };
     mutable Held_invoices invoices;
 
@@ -247,6 +337,34 @@ struct Invoicing::Impl
     InvoiceRow row_of (const std::string& id) const;
     bool number_is_taken (const std::string& number) const;
     std::vector<VoucherLine> posting_of (const Worked& worked) const;
+
+    /* --- Payments: payments.cpp --- */
+
+    /** What is open of an invoice, on a day or when all is counted. */
+    struct Open
+    {
+        int64_t amount {0};
+        int64_t value {0};
+    };
+    Open open_of (const std::string& id, const std::string& date = "") const;
+    struct WorkedPayment
+    {
+        KeptPayment kept;
+        PaymentWorkedOut told;
+        std::string party;
+        std::vector<VoucherLine> lines;
+        const Transaction* linked {nullptr};
+    };
+    Result<WorkedPayment> work_out (const NewPayment& wanted) const;
+    Payment told_payment (const GncSeRecord& record) const;
+    /** Enter it, inside a command: its id, or empty if it was not done. */
+    std::string enter_payment (const WorkedPayment& payment, const Books::Ready* voucher);
+    /** The credit note settles what it credits, as far as that is open. None
+     *  if there is nothing to settle, or if it cannot be done without a
+     *  voucher. To be worked out before the credit note is issued. */
+    std::optional<WorkedPayment>
+    settled_by_credit (const Worked& note, const std::string& id,
+                       const std::string& number) const;
 
     std::chrono::year_month_day today () const;
     numbering::About about (std::chrono::year_month_day date, bool credit,

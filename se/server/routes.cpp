@@ -201,6 +201,7 @@ report_name (const std::string& kind, const std::string& language)
         {"journal", {"Grundbok", "Journal"}},
         {"vouchers", {"Verifikationslista", "Vouchers"}},
         {"vat", {"Momsrapport", "VAT report"}},
+        {"receivables", {"Kundreskontra", "Accounts receivable"}},
     };
     auto found {names.find (kind)};
     if (found == names.end ())

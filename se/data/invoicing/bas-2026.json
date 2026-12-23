@@ -4,6 +4,12 @@
   "accounts": [
     { "key": "receivable", "number": "1510", "title": { "sv": "Kundfordringar", "en": "Accounts receivable" } },
     { "key": "rounding", "number": "3740", "title": { "sv": "Öres- och kronutjämning", "en": "Rounding" } },
+    { "key": "bank", "number": "1930", "title": { "sv": "Inbetalningar och utbetalningar", "en": "Money received and paid" } },
+    { "key": "bank-charge", "number": "6570", "title": { "sv": "Bankavgifter", "en": "Bank charges" } },
+    { "key": "interest-income", "number": "8313", "title": { "sv": "Ränteintäkter från kundfordringar", "en": "Interest on accounts receivable" } },
+    { "key": "exchange-gain", "number": "3960", "title": { "sv": "Valutakursvinster", "en": "Exchange gains" } },
+    { "key": "exchange-loss", "number": "7960", "title": { "sv": "Valutakursförluster", "en": "Exchange losses" } },
+    { "key": "loss", "number": "6351", "title": { "sv": "Konstaterade kundförluster", "en": "Customer losses" } },
     { "key": "sales-25", "number": "3001", "title": { "sv": "Försäljning, 25 % moms", "en": "Sales, 25% VAT" } },
     { "key": "sales-12", "number": "3002", "title": { "sv": "Försäljning, 12 % moms", "en": "Sales, 12% VAT" } },
     { "key": "sales-6", "number": "3003", "title": { "sv": "Försäljning, 6 % moms", "en": "Sales, 6% VAT" } },

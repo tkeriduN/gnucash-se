@@ -740,9 +740,10 @@ def invoices(client, accounts):
                if name not in ("etag", "logo", "remarks", "numbers_begun")}
     sales = post("/accounts", {"number": "3051", "name": "Försäljning", "type": "income"}).json["id"]
     vat = post("/accounts", {"number": "2612", "name": "Utgående moms", "type": "liability"}).json["id"]
+    owed = post("/accounts", {"number": "1515", "name": "Kundfordringar", "type": "receivable"}).json["id"]
     call("PUT", "/invoice-settings", content | {
         "invoice_numbers": {"format": "F-{nr:3}", "first": 1},
-        "accounts": {"receivable": accounts["1930"], "sales-25": sales, "vat-25": vat}},
+        "accounts": {"receivable": owed, "sales-25": sales, "vat-25": vat}},
          headers=match(settings), expect=200)
     customer = post("/customers", {"name": "Köparen AB", "address": {"street": "Gatan 1", "city": "Lund"}}).json["id"]
     line = {"text": "Rådgivning", "quantity": "2", "unit": "tim", "price": "500", "vat": "25"}
@@ -796,6 +797,53 @@ def invoices(client, accounts):
     found = get(f"/invoices?text=f-&customer={customer}&from=2026-05-01&to=2026-05-04").json["items"]
     assert [one["number"] for one in found] == ["F-001"], found
     call("DELETE", f"/invoices/{old.json['id']}", headers=match(old), expect=204)
+    payments(client, customer, line, issued.json["id"], accounts["1930"])
+
+
+def payments(client, customer, line, first, bank):
+    """What settles invoices, and what is left of them."""
+    get, post, call = client.get, client.post, client.call
+
+    def match(answer):
+        return {"If-Match": answer.headers["etag"]}
+
+    # The credit note settled 500 of the invoice.
+    assert (get(f"/invoices/{first}").json["open"], len(get(f"/invoices/{first}").json["settled"])) == ("750.00", 1)
+    draft = post("/invoices", {"customer": customer, "date": "2026-05-06", "lines": [line]})
+    second = call("POST", f"/invoices/{draft.json['id']}/issue", headers=match(draft), expect=200).json["id"]
+    income = post("/accounts", {"number": "8314", "name": "Ränta", "type": "income"}).json["id"]
+    cost = post("/accounts", {"number": "6571", "name": "Bankavgifter", "type": "expense"}).json["id"]
+    settings = get("/invoice-settings")
+    content = {name: value for name, value in settings.json.items()
+               if name not in ("etag", "logo", "remarks", "numbers_begun")}
+    call("PUT", "/invoice-settings", content | {"accounts": content["accounts"] | {
+        "bank-charge": cost, "interest-income": income}}, headers=match(settings), expect=200)
+
+    wanted = {"date": "2026-05-20", "account": bank, "amount": "2010", "interest": "25", "charge": "15",
+              "note": "Två på en gång", "parts": [{"invoice": first}, {"invoice": second, "amount": "1250"}]}
+    told = post("/payment-calculation", wanted, expect=200).json
+    assert [part["open"] for part in told["parts"]] == ["0.00", "0.00"], told
+    post("/payment-calculation", wanted | {"amount": "1"}, expect=422)
+    paid = post("/payments", wanted, headers={"Idempotency-Key": "payment-0001"})
+    path = f"/payments/{paid.json['id']}"
+    get(path, expect=304, headers={"If-None-Match": paid.headers["etag"]})
+    assert get(f"/vouchers/{paid.json['voucher']}").json["of"] == {"kind": "payment", "id": paid.json["id"]}
+    assert len(get(f"/payments?customer={customer}&invoice={second}&from=2026-05-01&to=2026-05-31").json["items"]) == 1
+    page = get("/payments?limit=1")
+    get(f"/payments?limit=1&after={page.json['next']}")
+    assert get("/invoices?open=true").json["items"] == []
+    call("POST", f"{path}/undo", {}, headers={"If-Match": '"old"'}, expect=412)
+    undone = call("POST", f"{path}/undo", {"reason": "Fel dag"}, headers=match(paid), expect=200)
+    assert undone.json == {}, undone.json
+    get(path, expect=404)
+    assert [one["number"] for one in get("/invoices?overdue=true").json["items"]] in ([], ["F-003", "F-001"])
+
+    report = get("/reports/receivables?date=2026-07-31").json
+    assert (report["total"], report["parties"][0]["ages"][2]) == ("2000.00", "1250.00"), report
+    assert "ledger" not in get(f"/reports/receivables?customer={customer}").json
+    get("/reports/receivables?date=2026-02-30", expect=422)
+    assert get("/reports/eu-sales?from=2026-01-01&to=2026-12-31").json["buyers"] == []
+    get("/reports/eu-sales?from=2026-01-01", expect=422)
 
 
 def pdfs(client, accounts):
@@ -815,6 +863,7 @@ def pdfs(client, accounts):
         (f"/reports/general-ledger?{year}&{how}", "General ledger"),
         (f"/vouchers?sort=entered&{how}", "Journal"),
         (f"/vat/periods/202601?accounts=false&{how}", "VAT report"),
+        (f"/reports/receivables?{how}", "Accounts receivable"),
     ):
         answer = get(target, expect=200 if made else 501)
         if not made:

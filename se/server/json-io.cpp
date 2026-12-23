@@ -331,9 +331,11 @@ to_json (const gcse::Voucher& voucher)
         object["origin"] = std::move (origin);
     }
     if (voucher.of)
-        object["of"] = json::object {{"kind", voucher.of->kind},
-                                     {"id", voucher.of->id},
-                                     {"number", voucher.of->number}};
+    {
+        json::object of {{"kind", voucher.of->kind}, {"id", voucher.of->id}};
+        put (of, "number", voucher.of->number);
+        object["of"] = std::move (of);
+    }
     if (!voucher.documents.empty ())
     {
         json::array documents;

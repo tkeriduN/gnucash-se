@@ -259,7 +259,39 @@ As built in `feat/invoice-pdf`.
 - **Response::then** in the book host is what makes this possible: after the work on a thread for files or PDFs, a
   last step on the engine thread, before the answer is given.
 
-## 11. Sections to come
+## 11. Payments and what is owed
+
+As built in `feat/invoice-payments`.
+
+- **A payment is worked out before it is entered.** `calculatePayment` answers with the parts, the differences and
+  the voucher that would be made, and `createPayment` does the same reckoning, so that a form shows what the server
+  would do.
+- **What came in decides.** One invoice without an amount of its own gets what was paid. A difference under one
+  krona goes to 3740 and the invoice is settled; a larger one leaves the invoice open. Too much paid leaves it with
+  a negative amount, which can be paid back or offset against another invoice.
+- **Another currency.** The part of the invoice is given in its currency and what came in in kronor. The receivable
+  goes down in the kronor that it stood in, in proportion, and the last part takes what is left, so that nothing
+  stays behind on the account. The difference is a gain (3960) or a loss (7960).
+- **A payment that is in the books already** is linked, and no voucher is made. Its voucher has to have moved the
+  receivable by as much as the parts say, together with what it has been linked to before. Such a voucher cannot then be corrected or deleted by itself
+  (`voucher.linked`): the link is taken away first. The voucher of a payment entered here belongs to it in the same
+  way (`voucher.of-payment`).
+- **A credit note settles its invoice when it is issued**, as far as something is owed on it. What is left over can be
+  offset or paid back.
+- **A loss** takes back the VAT of the invoice in proportion to what is lost, by rate, against the accounts for
+  outgoing VAT; the rest is 6351. Of an invoice from another program the VAT is not known, which is remarked on. **Not verified in a source:** whether the taxable amount in box 05 of the VAT return is to go down
+  too. Here only the VAT goes down.
+- **Taking a payment back.** If its voucher is preliminary, or it has none, the payment is withdrawn and says so.
+  If it is posted, a correction is entered and a settlement of the kind `undone` puts back what was owed.
+- **What is owed on a day** (`getReceivables`) is worked out from the settlements up to that day, by age from the due
+  date: not due, 1–30, 31–60, 61–90 and over 90 days. An invoice that is dated later counts with what was paid in advance. The sum is held against the balance of the accounts for
+  receivables, and a difference is shown and not explained away. It is a PDF as the other reports.
+- **Sales to the EU** (`getEuSales`) adds up issued invoices and credit notes by VAT number, goods and services
+  apart, for the recapitulative statement. The file itself is not made.
+- **A random run of invoices, credit notes, payments in several currencies, losses and undone payments** is compared
+  with the balance of the receivables in the tests.
+
+## 12. Sections to come
 
 Supplier invoices, sending and reminders, ROT and RUT, and the cash method
 are described here as they are built.

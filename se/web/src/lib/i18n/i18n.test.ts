@@ -48,6 +48,7 @@ function serverCodes(): string[] {
 		'../core/gcse-core.cpp',
 		'../core/invoicing.cpp',
 		'../core/invoices.cpp',
+		'../core/payments.cpp',
 		'../core/number-format.cpp',
 		'../server/invoicing-routes.cpp',
 		'../server/routes.cpp',
@@ -108,6 +109,7 @@ function serverCodes(): string[] {
 		'email',
 		'invoice',
 		'invoicing',
+		'payment',
 		'language',
 		'logo',
 		'number-format',
@@ -140,7 +142,9 @@ function serverCodes(): string[] {
 		'address.country',
 		'invoice.country-unusual',
 		'invoice.no-payment-means',
-		'invoice.vat-unusual'
+		'invoice.vat-unusual',
+		'payment.overpaid',
+		'payment.loss-without-vat'
 	]);
 	const logged = new Set([
 		'user.created',
