@@ -343,7 +343,13 @@ Renderer::render (const Job& job) const
     auto data_name {"job-" + number + ".json"};
     auto data_path {settings.work + "/" + data_name};
     auto pdf_path {settings.work + "/job-" + number + ".pdf"};
-    Files files {{data_path, pdf_path}};
+    auto picture_name {"job-" + number + "." + job.picture_kind};
+    auto picture_path {settings.work + "/" + picture_name};
+    bool picture {job.picture_kind == "png" || job.picture_kind == "jpg"};
+    Files files {{data_path, pdf_path, picture_path}};
+    if (picture && !http::write_private (picture_path, job.picture))
+        return std::unexpected (
+            Failure {Trouble::Failed, picture_path + " could not be written."});
     if (!http::write_private (data_path, settable (job.data)))
         return std::unexpected (
             Failure {Trouble::Failed, data_path + " could not be written."});
@@ -361,9 +367,13 @@ Renderer::render (const Job& job) const
                        "--pdf-standard", standards,
                        "--creation-timestamp", std::to_string (job.made),
                        "--input", "data=" + data_name,
-                       "--diagnostic-format", "short",
-                       settings.work + "/" + job.report + ".typ",
-                       pdf_path};
+                       "--diagnostic-format", "short"};
+    if (picture)
+        for (const auto& argument : {std::string {"--input"},
+                                     "picture=" + picture_name})
+            spawn.arguments.push_back (argument);
+    spawn.arguments.push_back (settings.work + "/" + job.report + ".typ");
+    spawn.arguments.push_back (pdf_path);
     /* Nothing of this process's environment: Typst needs none of it. */
     spawn.environment = {};
     spawn.directory = settings.work;

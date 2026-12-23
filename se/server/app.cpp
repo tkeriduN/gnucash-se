@@ -111,6 +111,8 @@ status_for (const gcse::Error& error)
         {"document.not-posted", 409},
         {"document.struck", 409},
         {"document.of-import", 409},
+        {"document.of-invoice", 409},
+        {"invoice.existing", 409},
         {"sie.stopped", 409},
         {"sie.chart-missing", 503},
         {"sie.not-confirmed", 409},
@@ -2248,7 +2250,10 @@ App::carry_out (Prepared& prepared, gcse::Company& company)
                             return response;
                         /* A file is not read to say how long it is. */
                         if (response.later && response.content_length)
+                        {
                             response.later = nullptr;
+                            response.then = nullptr;
+                        }
                         else if (response.later)
                             /* How long it is, is known when it is made. */
                             response.later =
@@ -2340,6 +2345,7 @@ App::carry_out (Prepared& prepared, gcse::Company& company)
                 response.body.clear ();
                 response.content_length.reset ();
                 response.later = nullptr;
+                response.then = nullptr;
                 break;
             }
     }
@@ -2368,7 +2374,27 @@ App::handle (const Request& request, gcse::Company& company)
             return std::move (*refused);
     auto response {run (prepared, company)};
     do_later (response, prepared.identity.request_id);
+    do_then (response, company);
     return response;
+}
+
+void
+App::do_then (Response& response, gcse::Company& company)
+{
+    if (!response.then)
+        return;
+    auto then {std::move (response.then)};
+    response.then = nullptr;
+    /* A command since then may have stopped halfway. */
+    if (broken ())
+        return;
+    response.changed.clear ();
+    then (response, company);
+    company.set_actor ("");
+    if (company.needs_reload ())
+        set_broken ();
+    if (!response.changed.empty ())
+        m_journal.append (response.changed);
 }
 
 void

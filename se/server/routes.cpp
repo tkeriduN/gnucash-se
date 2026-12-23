@@ -233,6 +233,41 @@ name_part (const std::string& text)
     return part;
 }
 
+Response
+pdf_problem (const gcse::pdf::Failure& failure, const std::string& report)
+{
+    bool slow {failure.trouble == gcse::pdf::Trouble::TooLong};
+    /* What Typst said can quote the books: it is for the log of the server,
+     * and not for the one who asked. */
+    log_event ({{"event", "error"},
+                {"code", slow ? "pdf.too-slow" : "pdf.failed"},
+                {"report", report},
+                {"detail", failure.detail}});
+    return slow ? problem (503, "pdf.too-slow",
+                           "The report took too long to make. Choose a shorter "
+                           "period.")
+                : problem (500, "pdf.failed", "The PDF could not be made.");
+}
+
+Response
+pdf_head (const std::string& name, bool download)
+{
+    Response response;
+    response.headers.emplace_back ("Content-Type", "application/pdf");
+    response.headers.emplace_back ("Content-Disposition",
+                                   disposition (name, !download));
+    /* As for a supporting document: it may be shown in a frame of our own
+     * page, and nothing in it gets to load or run anything. */
+    response.headers.emplace_back (
+        "Content-Security-Policy",
+        "default-src 'none'; style-src 'unsafe-inline'; object-src 'self'; "
+        "frame-ancestors 'self'");
+    /* It is made anew each time, of the books as they are then. */
+    response.headers.emplace_back ("Cache-Control", "private, no-store");
+    response.heavy = true;
+    return response;
+}
+
 /* The answer that becomes a PDF. What the template reads is put together
  * here, on the engine thread; Typst sets it afterwards, on a thread of
  * its own, which is what "later" is. */
@@ -262,19 +297,7 @@ pdf_answer (gcse::Company& company, const AsPdf& wanted, const PdfOf& of,
                                                             : of.from + "_" + of.to);
     name += ".pdf";
 
-    Response response;
-    response.headers.emplace_back ("Content-Type", "application/pdf");
-    response.headers.emplace_back ("Content-Disposition",
-                                   disposition (name, !wanted.download));
-    /* As for a supporting document: it may be shown in a frame of our own
-     * page, and nothing in it gets to load or run anything. */
-    response.headers.emplace_back (
-        "Content-Security-Policy",
-        "default-src 'none'; style-src 'unsafe-inline'; object-src 'self'; "
-        "frame-ancestors 'self'");
-    /* It is made anew each time, of the books as they are then. */
-    response.headers.emplace_back ("Cache-Control", "private, no-store");
-    response.heavy = true;
+    auto response {pdf_head (name, wanted.download)};
     response.later = [renderer = wanted.renderer,
                       job = gcse::pdf::Job {of.layout, json::serialize (data), now}] (
                          Response& whole)
@@ -285,17 +308,7 @@ pdf_answer (gcse::Company& company, const AsPdf& wanted, const PdfOf& of,
             whole.body = std::move (*made);
             return;
         }
-        bool slow {made.error ().trouble == gcse::pdf::Trouble::TooLong};
-        /* What Typst said can quote the books: it is for the log of the
-         * server, and not for the one who asked. */
-        log_event ({{"event", "error"},
-                    {"code", slow ? "pdf.too-slow" : "pdf.failed"},
-                    {"report", job.report},
-                    {"detail", made.error ().detail}});
-        whole = slow ? problem (503, "pdf.too-slow",
-                                "The report took too long to make. Choose a "
-                                "shorter period.")
-                     : problem (500, "pdf.failed", "The PDF could not be made.");
+        whole = pdf_problem (made.error (), job.report);
     };
     return response;
 }

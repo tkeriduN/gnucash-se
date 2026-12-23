@@ -250,6 +250,7 @@ measurement is then made again on the large book.
 | 5 | Inter, Lucide | OFL-1.1, ISC | Typeface and icons |
 | 6 | libsodium, SQLite | ISC, public domain | Passwords (argon2id), random numbers; control database |
 | 10 | Typst, libcurl | Apache-2.0, curl | PDF; e-mail (SMTP) |
+| 11 | Nayuki's QR Code generator (copied into `se/third-party`), names of countries from the CLDR | MIT, Unicode-3.0 | The code to pay an invoice with; addresses abroad |
 | 14 | OpenSSL, jwt-cpp | Apache-2.0, MIT | HTTPS client and check of ID tokens |
 | 15 | Tauri (later) | MIT/Apache-2.0 | A program window of its own |
 | Operations | Caddy or nginx | Apache-2.0, BSD | TLS in front of the server |

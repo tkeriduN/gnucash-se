@@ -1727,9 +1727,32 @@ export interface paths {
         put?: never;
         /**
          * Issue a draft
-         * @description It gets its number, is posted on a voucher of its own, and can never be changed again. The version is that of what was looked at, with the amounts and the names; if any of it is another now nothing is done (412). What is wrong is answered with the code and the field of its first hindrance.
+         * @description It gets its number, is posted on a voucher of its own, and can never be changed again. The version is that of what was looked at, with the amounts and the names; if any of it is another now nothing is done (412). What is wrong is answered with the code and the field of its first hindrance. Its PDF is made and kept before the answer is given, which takes a second or so; if that cannot be done now `file` is absent, and it is made when it is asked for.
          */
         post: operations["issueInvoice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/invoices/{invoice}/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                invoice: components["parameters"]["invoice"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The invoice as the customer gets it
+         * @description In the language of the invoice. That of an issued one is made once and kept: it is the same file ever after, and among the documents of its voucher. A draft is shown as it would be, and marked as one. Not for an invoice that another program issued.
+         */
+        get: operations["getInvoicePdf"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2433,6 +2456,8 @@ export interface components {
             added_by?: string;
             /** @description The SIE import that moved the books here with this file. It cannot be deleted. */
             import?: number;
+            /** @description The invoice that this is the PDF of. It is kept with it, on its voucher. */
+            invoice?: components["schemas"]["Id"];
             /** @description The vouchers that it is on. Empty in the inbox. */
             vouchers: components["schemas"]["DocumentVoucher"][];
             /** @description Other documents with the very same file. Absent if there are none. */
@@ -3662,7 +3687,17 @@ export interface components {
             issued_by?: string;
             /** @description Those that credit it. */
             credit_notes: components["schemas"]["InvoiceRow"][];
+            file?: components["schemas"]["InvoiceFile"];
             etag: components["schemas"]["ETagValue"];
+        };
+        /** @description The PDF of an issued invoice, once it has been made. */
+        InvoiceFile: {
+            /** @description Which of the documents it is, if the invoice has a voucher. */
+            document?: components["schemas"]["Id"];
+            sha256: string;
+            /** @description In bytes. */
+            size: number;
+            made_at: components["schemas"]["Time"];
         };
         NewExistingInvoice: {
             customer: components["schemas"]["Id"];
@@ -7335,6 +7370,42 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Invoice"];
                 };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getInvoicePdf: {
+        parameters: {
+            query?: {
+                /** @description To be saved, and not shown. */
+                download?: boolean;
+            };
+            header?: {
+                "If-None-Match"?: components["parameters"]["ifNoneMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                invoice: components["parameters"]["invoice"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The PDF. That of an issued invoice has a version. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            /** @description The client has the file already. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Problem"];
         };

@@ -2028,6 +2028,10 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         auto limits {settings.upstream};
         if (request.path.ends_with ("/sie/imports"))
             limits.answer = limits.sie_import;
+        else if (request.path.contains ("/invoices/") &&
+                 (request.path.ends_with ("/pdf") ||
+                  request.path.ends_with ("/issue")))
+            limits.answer = limits.pdf;
         else if (auto format {request.query.find ("format")};
                  format != request.query.end () && format->second == "pdf")
             limits.answer = limits.pdf;

@@ -631,6 +631,71 @@ TEST_P (InvoiceTest, what_it_lacks_is_said_and_stops_it)
     EXPECT_EQ (hindrances (content ()).front (), "voucher.date-locked@date");
 }
 
+TEST_P (InvoiceTest, the_pdf_goes_with_it_for_good)
+{
+    /* Asked for each time: opening the company again makes a new one. */
+    auto files {[&] () -> const auto& { return *m_company->document_files (); }};
+    auto draft {invoicing ().create_invoice (content ())};
+    auto shown {invoicing ().print_invoice (draft->id)};
+    ASSERT_TRUE (shown.has_value ());
+    EXPECT_EQ (shown->invoice.buyer->name, "Kund AB");
+    EXPECT_EQ (shown->invoice.seller->vat_number, "SE556000017501");
+    EXPECT_EQ (shown->invoice.your_reference, "Karin");
+    EXPECT_EQ (shown->qr, ""); /* Nobody is to pay a draft. */
+    auto file {*files ().store ("%PDF-1.7 the invoice")};
+    EXPECT_EQ (where (invoicing ().keep_invoice_file (draft->id, file, "a.pdf")),
+               "invoice.not-issued@");
+
+    auto issued {invoicing ().issue_invoice (draft->id, draft->etag)};
+    ASSERT_TRUE (issued.has_value ());
+    auto print {invoicing ().print_invoice (draft->id)};
+    EXPECT_TRUE (print->qr.starts_with ("<svg"));
+    EXPECT_EQ (print->company_currency, "SEK");
+    EXPECT_EQ (where (invoicing ().keep_invoice_file (
+                   draft->id, {std::string (64, 'a'), 5, "", false}, "a.pdf")),
+               "document.file-missing@");
+    auto kept {invoicing ().keep_invoice_file (draft->id, file, "Faktura F-001.pdf")};
+    ASSERT_TRUE (kept.has_value ()) << kept.error ().code;
+    ASSERT_TRUE (kept->file.has_value ());
+    EXPECT_EQ (kept->file->sha256, file.sha256);
+    /* A second one made at the same time is not kept. */
+    auto other {*files ().store ("%PDF-1.7 the invoice again")};
+    EXPECT_EQ (invoicing ().keep_invoice_file (draft->id, other, "b.pdf")->file->sha256,
+               file.sha256);
+    m_company->drop_file (other.sha256);
+
+    for (int again {0}; again < 2; ++again)
+    {
+        auto document {*m_company->document (kept->file->document)};
+        EXPECT_EQ (document.name, "Faktura F-001.pdf");
+        EXPECT_EQ (document.invoice, draft->id);
+        ASSERT_EQ (document.vouchers.size (), 1u);
+        EXPECT_EQ (document.vouchers[0].id, issued->voucher);
+        EXPECT_EQ (where (m_company->delete_document (document.id, document.etag)),
+                   "document.of-invoice@");
+        EXPECT_EQ (where (m_company->unlink_document (document.id, issued->voucher)),
+                   "document.of-invoice@");
+        EXPECT_EQ (where (m_company->strike_document (document.id, issued->voucher,
+                                                      "fel")),
+                   "document.of-invoice@");
+        EXPECT_EQ (m_company->document_list ()->size (), 1u);
+        m_company->drop_file (file.sha256);
+        EXPECT_GT (files ().size (file.sha256), 0);
+        open_again ();
+    }
+    expect_sound ();
+
+    /* The credit note says which one it credits, and is not paid. */
+    auto note {invoicing ().credit_invoice (draft->id)};
+    print = invoicing ().print_invoice (note->id);
+    EXPECT_EQ (print->credits, "F-001");
+    EXPECT_EQ (print->credits_date, "2026-02-10");
+    EXPECT_EQ (print->invoice.lines.at (0).text, "Rådgivning");
+    note = invoicing ().issue_invoice (note->id, note->etag);
+    ASSERT_TRUE (note.has_value ()) << note.error ().code;
+    EXPECT_EQ (invoicing ().print_invoice (note->id)->qr, "");
+}
+
 TEST_P (InvoiceTest, credited_in_parts)
 {
     auto now {*invoicing ().settings ()};

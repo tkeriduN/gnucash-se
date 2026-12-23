@@ -96,6 +96,14 @@ struct Server::Impl
     void push_all ();
     void beat ();
     void begin_stop ();
+
+    /* What is in memory is no longer what is stored: whoever started this
+     * process starts it again. */
+    void stop_broken ()
+    {
+        exit_code = 3;
+        asio::post (net, [this] { begin_stop (); });
+    }
 };
 
 /* On the network thread: everything that needs no engine is answered
@@ -210,13 +218,36 @@ Server::Impl::work (std::shared_ptr<Exchange> exchange, Prepared prepared,
                 "Server-Timing", "queue;dur=" + one_decimal (note.queue) +
                                      ", engine;dur=" + one_decimal (note.engine));
             bool broken {app->broken ()};
+            /* What turned out to be heavy only now: the PDF of an invoice may
+             * have been made already. */
+            if (response.heavy && response.later && !heavy)
+            {
+                if (pdf_requests < limits.pdf_jobs + limits.pdf_waiting)
+                {
+                    ++pdf_requests;
+                    heavy = true;
+                }
+                else if (response.whole)
+                {
+                    response.later = nullptr;
+                    response.then = nullptr;
+                }
+                else
+                {
+                    response = problem (503, "server.busy",
+                                        "Too many reports are being made right "
+                                        "now.", "", note.request_id);
+                    finish_response (response, note.request_id);
+                }
+            }
             if (response.later)
             {
                 /* A file is to be read, or a PDF made: the engine does not
                  * wait for it. */
                 bool made_slowly {response.heavy};
+                /* The engine stays for what comes of it. */
                 auto rest {[this, heavy, exchange, response = std::move (response),
-                            note] () mutable
+                            note, stay = asio::make_work_guard (engine)] () mutable
                            {
                                auto begun {Clock::now ()};
                                bool slow {response.heavy};
@@ -229,10 +260,23 @@ Server::Impl::work (std::shared_ptr<Exchange> exchange, Prepared prepared,
                                            value += ", pdf;dur=" +
                                                one_decimal (note.pdf);
                                }
-                               exchange->respond (std::move (response),
-                                                  std::move (note));
                                if (heavy)
                                    --pdf_requests;
+                               if (!response.then)
+                                   return exchange->respond (std::move (response),
+                                                             std::move (note));
+                               asio::post (
+                                   engine,
+                                   [this, exchange, response = std::move (response),
+                                    note = std::move (note)] () mutable
+                                   {
+                                       app->do_then (response, *company);
+                                       bool broken {app->broken ()};
+                                       exchange->respond (std::move (response),
+                                                          std::move (note));
+                                       if (broken)
+                                           stop_broken ();
+                                   });
                            }};
                 if (made_slowly)
                     asio::post (pdfs, std::move (rest));
@@ -246,12 +290,7 @@ Server::Impl::work (std::shared_ptr<Exchange> exchange, Prepared prepared,
                     --pdf_requests;
             }
             if (broken)
-            {
-                /* What is in memory is no longer what is stored: whoever
-                 * started this process starts it again. */
-                exit_code = 3;
-                asio::post (net, [this] { begin_stop (); });
-            }
+                stop_broken ();
         });
 }
 

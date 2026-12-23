@@ -155,7 +155,10 @@ function serverCodes(): string[] {
 		'key.created',
 		'key.revoked',
 		'mail.account-set',
-		'mail.account-removed'
+		'mail.account-removed',
+		// In the log of the book host, when the PDF of an invoice has to wait.
+		'invoice.logo-unreadable',
+		'document.file-unwritable'
 	]);
 	const pattern = new RegExp(`"((?:${families.join('|')})\\.[a-z]+(?:-[a-z]+)*)"`, 'g');
 	const codes = new Set<string>(['not-found', 'conflict', 'reload-required', ...assembled]);

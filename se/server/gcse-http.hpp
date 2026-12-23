@@ -211,6 +211,10 @@ public:
      *  thread for files. */
     void do_later (Response& response, const std::string& request_id) const;
 
+    /** And what that is to leave in the books, if anything (Response::then):
+     *  on the engine thread, after do_later(). */
+    void do_then (Response& response, gcse::Company& company);
+
     /** All of it in one: for tests and simple callers. */
     Response handle (const Request& request, gcse::Company& company);
 

@@ -50,6 +50,9 @@ public:
     /** "A 12" for a voucher that is posted, or empty. */
     virtual std::string voucher_label (const std::string& id) const = 0;
 
+    /** One of the company's vouchers, or null. */
+    virtual Transaction* transaction_with_id (const std::string& id) const = 0;
+
     /** One of the company's accounts, or null. */
     virtual ::Account* account_with_id (const std::string& id) const = 0;
     virtual ::Account* account_with_number (const std::string& number) const = 0;

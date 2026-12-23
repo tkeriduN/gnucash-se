@@ -1079,13 +1079,18 @@ struct Company::Impl final : Books
             ? nullptr : gnc_account_lookup_by_code (root (), number.c_str ());
     }
 
+    Transaction* transaction_with_id (const std::string& id) const override
+    {
+        return find_voucher (id);
+    }
+
     const DocumentFiles* document_directory () const override
     {
         return files.get ();
     }
 
     /* A file that the invoicing has, and that no document may take away. */
-    bool is_logotype (const std::string& sha256) const
+    bool is_of_invoicing (const std::string& sha256) const
     {
         auto files {invoicing->files ()};
         return std::any_of (files.begin (), files.end (),
@@ -1385,7 +1390,8 @@ struct Company::Impl final : Books
     {
         Document result {found.id, found.number, found.name, found.kind,
                          found.size, found.sha256, found.note, found.added,
-                         found.added_by, {}, {}, 0, ""};
+                         found.added_by, {}, {}, 0,
+                         invoicing->invoice_of_document (found.id), ""};
         if (auto import {files_of_imports ().find (found.id)};
             import != files_of_imports ().end ())
             result.import = import->second;
@@ -1448,6 +1454,13 @@ struct Company::Impl final : Books
         }
         return refuse ("document.not-linked", "The document is not on that "
                                               "voucher.");
+    }
+
+    static std::unexpected<Error> document_of_invoice ()
+    {
+        return refuse ("document.of-invoice",
+                       "The document is the PDF of an invoice, and is kept with "
+                       "it.");
     }
 
     /* Does something about a document on a voucher, and gives the voucher
@@ -5497,7 +5510,7 @@ Company::drop_file (const std::string& sha256)
     for (const auto& [id, document] : gnc_se_book_get_documents (m->book).documents ())
         if (document.sha256 == sha256)
             return;
-    if (!m->is_logotype (sha256))
+    if (!m->is_of_invoicing (sha256))
         m->files->remove (sha256);
 }
 
@@ -5540,6 +5553,8 @@ Company::delete_document (const std::string& id, const std::string& etag)
         return refuse ("document.of-import",
                        "The books were moved here with this file, and it is "
                        "kept with them.");
+    if (!was->invoice.empty ())
+        return Impl::document_of_invoice ();
     auto done {m->run ([&] () -> Result<void> {
         if (auto fault {gnc_se_document_remove (m->book, id)};
             fault != GncSeDocumentFault::NONE)
@@ -5548,7 +5563,8 @@ Company::delete_document (const std::string& id, const std::string& etag)
     })};
     /* The row is gone for certain; now the file, if nothing else has it.
      * One that cannot be removed is told of by the check of the files. */
-    if (done && was->same_file.empty () && !m->is_logotype (was->sha256) &&
+    if (done && was->same_file.empty () &&
+        !m->is_of_invoicing (was->sha256) &&
         !m->files->remove (was->sha256))
         g_warning ("The file of a deleted document could not be removed.");
     return done;
@@ -5564,6 +5580,8 @@ Company::link_document (const std::string& id, const std::string& voucher)
 Result<Voucher>
 Company::unlink_document (const std::string& id, const std::string& voucher)
 {
+    if (!m->broken && !m->invoicing->invoice_of_document (id).empty ())
+        return Impl::document_of_invoice ();
     return m->on_voucher (id, voucher, [&id] (Transaction* trans)
                           { return gnc_se_document_unlink (id, trans); });
 }
@@ -5572,6 +5590,8 @@ Result<Voucher>
 Company::strike_document (const std::string& id, const std::string& voucher,
                           const std::string& reason)
 {
+    if (!m->broken && !m->invoicing->invoice_of_document (id).empty ())
+        return Impl::document_of_invoice ();
     return m->on_voucher (id, voucher, [&] (Transaction* trans)
                           { return gnc_se_document_strike (id, trans, reason); });
 }

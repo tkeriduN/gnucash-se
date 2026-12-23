@@ -13,8 +13,9 @@ set (se_DATA charts.json)
 set (se_LAYOUTS report-layouts/bas-2026.json report-layouts/by-type.json)
 set (se_VAT vat/bas-2026.json)
 set (se_INVOICING invoicing/bas-2026.json)
-set (se_PDF pdf/base.typ pdf/format.typ pdf/journal.typ pdf/ledger.typ
-  pdf/statement.typ pdf/texts.json pdf/trial-balance.typ pdf/vat.typ)
+# The names of the countries are those of the CLDR (Unicode License v3).
+set (se_PDF pdf/base.typ pdf/countries.json pdf/format.typ pdf/invoice.typ
+  pdf/journal.typ pdf/ledger.typ pdf/statement.typ pdf/texts.json pdf/trial-balance.typ pdf/vat.typ)
 # Inter 4.1, as its makers publish it (github.com/rsms/inter), and Last Resort
 # 18.000 of the Unicode Consortium (github.com/unicode-org/last-resort-font),
 # which has a sign for every character that Inter lacks. Both are under the

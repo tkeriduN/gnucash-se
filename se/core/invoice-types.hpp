@@ -241,7 +241,7 @@ struct InvoiceLine
     std::string account;  ///< Empty: the one that goes with the VAT.
     /** On a credit note: which line of the invoice it credits, from 1. The
      *  price, the discount, the VAT and the account are those of that line. */
-    int credits = 0;
+    std::optional<int> credits;
     /** On a credit note: an amount of the line, and no quantity. */
     std::string amount;
     bool operator== (const InvoiceLine&) const = default;
@@ -368,6 +368,17 @@ struct InvoiceRow
     bool operator== (const InvoiceRow&) const = default;
 };
 
+/** The PDF of an invoice that has been issued: it is made once, and is what
+ *  the customer gets. */
+struct InvoiceFile
+{
+    std::string document; ///< Its id among the documents; empty if it is on
+                          ///< no voucher.
+    std::string sha256;
+    int64_t size = 0;
+    Moment made_at;
+};
+
 struct Invoice : InvoiceContent
 {
     std::string id;
@@ -383,7 +394,19 @@ struct Invoice : InvoiceContent
     Moment issued_at;
     std::string issued_by;
     std::vector<InvoiceRow> credit_notes; ///< Those that credit it.
+    std::optional<InvoiceFile> file;
     std::string etag;
+};
+
+/** What goes on the paper. A draft is as if it was issued now, but for its
+ *  number. */
+struct InvoicePrint
+{
+    Invoice invoice; ///< With the buyer and the seller, and all filled in.
+    std::string credits;      ///< The number of the invoice that it credits,
+    std::string credits_date; ///< and its date, if that is here.
+    std::string company_currency;
+    std::string qr; ///< The code to pay with, as SVG; empty if there is none.
 };
 
 /** An invoice that another program issued: to be paid here, and nothing

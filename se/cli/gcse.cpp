@@ -149,6 +149,7 @@ const char* usage_text {
     "  invoice set INVOICE [FIELD=VALUE ...] [line FIELD=VALUE ...] ...\n"
     "  invoice rm INVOICE\n"
     "  invoice issue INVOICE [--yes]\n"
+    "  invoice pdf INVOICE --output FILE\n"
     "  invoice credit INVOICE\n"
     "  invoice existing CUSTOMER FIELD=VALUE ...\n"
     "  invoicing show\n"
@@ -733,6 +734,7 @@ public:
             {"invoice set", &Program::invoice_set},
             {"invoice rm", &Program::invoice_rm},
             {"invoice issue", &Program::invoice_issue},
+            {"invoice pdf", &Program::invoice_pdf},
             {"invoice credit", &Program::invoice_credit},
             {"invoice existing", &Program::invoice_existing},
             {"invoicing show", &Program::invoicing_show},
@@ -3232,6 +3234,14 @@ private:
         confirm ("Issue it?");
         return told_invoice (call ("POST", path + "/issue", nullptr,
                                    {{"If-Match", current.header ("etag")}}));
+    }
+
+    int invoice_pdf ()
+    {
+        auto path {invoice_path (argument (0, "which invoice"))};
+        no_more (1);
+        auto where {need ("output")};
+        return write_out (call ("GET", path + "/pdf?download=true").body, where);
     }
 
     int invoice_credit ()
