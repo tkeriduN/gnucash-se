@@ -258,7 +258,9 @@ write_label (const CompanyRecord& company, const std::string& directory)
                         {"language", company.language},
                         {"timezone", company.timezone},
                         {"removed_at", gcse::http::rfc3339 (company.removed_at)},
-                        {"removed_by", company.removed_by}};
+                        {"removed_by", company.removed_by},
+                        /* If not, the books may be locked still. */
+                        {"clean_stop", company.clean_stop}};
     if (company.storage_kind == "postgres")
         label["database"] = trash_database (company);
     else
@@ -281,6 +283,20 @@ put_in_trash (const Config& config, const CompanyRecord& company)
     struct stat there {};
     if (::lstat (directory.c_str (), &there) != 0 && errno == ENOENT)
         return {};
+    auto target {trash_directory (config, company)};
+    if (::lstat (target.c_str (), &there) == 0)
+    {
+        /* It has been moved: what is here was made afterwards, by a gateway
+         * that was about to open the books. Nothing but its lock file is
+         * taken away. */
+        ::unlink ((directory + "/lock").c_str ());
+        if (::rmdir (directory.c_str ()) != 0)
+            return std::unexpected (Failure {
+                "data-dir.failed",
+                directory + " is left, though " + target + " is there: " +
+                    std::strerror (errno), ""});
+        return {};
+    }
     if (company.storage_kind == "postgres")
         if (auto renamed {rename_database (config, company)}; !renamed)
             return renamed;
@@ -289,7 +305,6 @@ put_in_trash (const Config& config, const CompanyRecord& company)
         return std::unexpected (Failure {
             "data-dir.failed", trash + " cannot be made: " + std::strerror (errno), ""});
     write_label (company, directory);
-    auto target {trash_directory (config, company)};
     if (::rename (directory.c_str (), target.c_str ()) != 0)
         return std::unexpected (Failure {
             "data-dir.failed",
@@ -649,9 +664,18 @@ adopt_company (const Config& config, Store& store, const ExistingCompany& existi
         company.storage_name = book_file;
         if (auto made {private_directory (directory)}; !made)
             return std::unexpected (made.error ());
-        if (!copy_file (existing.file, directory + "/" + book_file))
+        /* After a stop that was not in good order, SQLite has what it needs
+         * to put the book right in a file beside it. Without that file the
+         * copy would be a book that is half written. */
+        auto copied {copy_file (existing.file, directory + "/" + book_file)};
+        for (const char* suffix : {"-journal", "-wal"})
+            if (std::error_code none;
+                copied && std::filesystem::exists (existing.file + suffix, none))
+                copied = copy_file (existing.file + suffix,
+                                    directory + "/" + book_file + suffix);
+        if (!copied)
         {
-            ::rmdir (directory.c_str ());
+            undo (config, company);
             return std::unexpected (Failure {
                 "storage.failed", "The book could not be copied.", "file"});
         }

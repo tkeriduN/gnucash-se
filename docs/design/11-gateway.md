@@ -805,3 +805,25 @@ The limits are in design 05 section 7. What it has not been possible to measure 
 - Stopping book hosts that stand unused. The load time is saved per company, so that the rule can come
   later.
 - Idempotency keys that survive a restart of the book host (design 08 section 7, unchanged).
+
+## 14. Taking a company away (step 9b, `feat/remove-company`)
+
+Books that have been imported or locked cannot be emptied again, and a company that was only a try stayed in the
+list for ever. An administrator of the organisation can now take a company away.
+
+- `POST /companies/{company}/removal` with the company's name, for one who has signed in with a browser: an API
+  key does not do it, and neither does the administrator of the company. The name has to be the one in the list.
+  It is a `POST` and not a `DELETE`, since it carries the name and nothing is deleted.
+- `gcse-gateway company remove ID --confirm NAME` does the same on the server, while no gateway has the books open.
+- **Order.** The book host is stopped. The lock of the company's books is taken; if another program has it, the
+  book host is started again and nothing is done (`company.lock-held`). The control database is changed, and then the
+  files are moved to `trash/<id>-<time>/` in the data directory, with a `company.json` that says what it was. A
+  database in PostgreSQL is renamed to `gcse_trash_<id>_<time>`. If the move fails or the gateway stops in
+  between, it is done at the next start. A directory that has come back after the move, made by a gateway that was
+  about to open the books, is taken away then if it holds nothing but a lock file.
+- **In the control database** the row stays, with `removed_at` and `removed_by` (schema 3). Memberships end, the
+  API keys that were for this company alone are revoked, and its mail account with the password is forgotten.
+  The log keeps who removed it, its name and its members. The id is not given to another company.
+- **Nothing is deleted.** The trash is emptied by hand, and a company is taken back with `gcse-gateway company
+  adopt`: [`operations.md`](../operations.md) says how. There is no operation for it in the API. A SQLite book is
+  copied together with its `-journal` or `-wal`, so that one that was left half written is put right in the copy.

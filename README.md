@@ -39,7 +39,7 @@ interfaces still change, and it is not ready to keep a company's real books.
 | Built | Next, in this order |
 |---|---|
 | Fixed locks, voucher numbering, corrections, processing history and fiscal years in the engine | Customer and supplier invoices |
-| A book host per company with API v1 (94 operations) and the command-line client `gcse` | SIE export, single sign-on, installers |
+| A book host per company with API v1 (95 operations) and the command-line client `gcse` | SIE export, single sign-on, installers |
 | The web client: registration, voucher list and search, general ledger, trial balance, journal, balance and result reports, posting, corrections, history, fiscal years, settings | Bank import, tax forms (SRU), annual reports (iXBRL) |
 | The gateway: sign-in, sessions, API keys, roles per company, several companies, administration in the web client | |
 | Charts of accounts from BAS 2026 (limited companies, sole traders) and report layouts that follow the chart | |
@@ -108,10 +108,11 @@ there is a file to upload in Skatteverket's e-service. The program sends nothing
 
 ![The VAT report for the first quarter with its boxes and accounts](docs/images/vat-report.png)
 
-**Moving in from another program.** A SIE file is checked first: what is in it, what would be made of it, and
-what there is to decide. The vouchers keep the numbers that they had.
+**Moving in from another program.** A SIE file is checked first: whether its balances agree with its vouchers,
+what would be made of it, what does not come along, and what there is to decide. The vouchers keep the numbers
+that they had. Several years are chosen at once and imported one after the other.
 
-![The check of a SIE file: the file, what is read in and the choices](docs/images/sie-import.png)
+![The check of a SIE file: whether the balances agree, the file, what is read in and the choices](docs/images/sie-import.png)
 
 **Posting.** Before anything is posted the program shows what will happen: which vouchers get which numbers.
 Posting locks the period.

@@ -11,13 +11,16 @@ ends the way each test asks (fake-book-host.py); the last part against the
 real one. Only Python's standard library.
 """
 
+import contextlib
 import fcntl
 import hashlib
 import http.client
 import json
 import os
+import shutil
 import signal
 import socket
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -535,6 +538,58 @@ class WithTheBookHost(unittest.TestCase):
         gateway.wait_state(company["id"], "ready", timeout=120)
         self.assertEqual(self.call(company, "GET", "").json["name"], "Gamla bolaget AB")
         self.assertEqual(gateway.stop(), 0)
+
+    def test_a_book_that_was_left_half_written_is_put_right(self):
+        gateway = self.gateway
+        book = os.path.join(gateway.directory, "whole.gnucash")
+        made = subprocess.run(
+            [BOOK_HOST, "create", "--name", "Avbrutna bolaget AB", "--language", LANGUAGE],
+            env={**gateway.environment(), "GCSE_STORAGE_URI": "sqlite3://" + book},
+            capture_output=True, text=True, timeout=120)
+        self.assertEqual(made.returncode, 0, made.stderr)
+        # What a program that is killed in the middle of a change leaves: a
+        # book with some of it, and beside it what takes that away again.
+        half = os.path.join(gateway.directory, "half.gnucash")
+        changing = sqlite3.connect(book, isolation_level=None)
+        self.addCleanup(changing.close)
+        changing.execute("PRAGMA cache_size = 1")
+        changing.execute("BEGIN")
+        changing.execute("DELETE FROM slots")
+        changing.execute("CREATE TABLE much (text TEXT)")
+        changing.executemany("INSERT INTO much VALUES (?)", [("x" * 1000,)] * 500)
+        shutil.copyfile(book, half)
+        shutil.copyfile(book + "-journal", half + "-journal")
+        self.assertGreater(os.path.getsize(half + "-journal"), 0)
+        changing.execute("ROLLBACK")
+        before = open(half, "rb").read()
+        self.assertNotEqual(before, open(book, "rb").read())
+
+        company = gateway.json("company", "adopt", "--file", half, "--language", LANGUAGE)
+        self.assertEqual((company["id"], company["name"]), (json.loads(made.stdout)["id"], "Avbrutna bolaget AB"))
+        self.assertEqual(open(half, "rb").read(), before)
+        with contextlib.closing(sqlite3.connect(
+                os.path.join(gateway.company_directory(company), "book.gnucash"))) as copy:
+            self.assertEqual(copy.execute("SELECT name FROM sqlite_master WHERE name = 'much'").fetchall(), [])
+
+    def test_a_directory_that_was_made_after_the_move_to_the_trash_is_taken_away(self):
+        gateway = self.gateway
+        company = gateway.json("company", "add", "--name", "Sena bolaget AB", "--language", LANGUAGE)
+        directory = gateway.company_directory(company)
+        gone = gateway.json("company", "remove", company["id"], "--confirm", "Sena bolaget AB")
+        os.mkdir(directory, 0o700)
+        with open(os.path.join(directory, "lock"), "w"):
+            pass
+        gateway.start()
+        self.assertEqual(gateway.stop(), 0)
+        self.assertFalse(os.path.exists(directory))
+        self.assertTrue(os.path.isfile(os.path.join(gone["trash"], "book.gnucash")))
+        # What holds anything else is left as it is.
+        os.mkdir(directory, 0o700)
+        with open(os.path.join(directory, "note"), "w"):
+            pass
+        gateway.start()
+        self.assertEqual(gateway.stop(), 0)
+        self.assertTrue(os.path.exists(os.path.join(directory, "note")))
 
     def test_the_supporting_documents_come_along_with_the_books(self):
         gateway = self.gateway

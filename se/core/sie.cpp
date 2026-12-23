@@ -26,7 +26,7 @@ constexpr size_t MOST_LABEL {40};
 constexpr size_t MOST_FINDINGS {5000};
 constexpr int MOST_OF_A_KIND {1000}; /* Findings with the same code. */
 constexpr size_t MOST_SAMPLES {8};
-constexpr size_t MOST_UNREAD {50};  /* Kinds of records. */
+constexpr int MOST_UNREAD {50};     /* Kinds of records that are unknown. */
 
 /* --- Character sets --------------------------------------------------- */
 
@@ -530,7 +530,9 @@ public:
                                 { return it.what == what && it.record == record; })};
         if (one != list.end ())
             ++one->count;
-        else if (list.size () < MOST_UNREAD)
+        /* There is an end to the other kinds, and the file has its say about
+         * its budget after any number of records that nobody knows. */
+        else if (what != Unread::RECORD || m_kinds_unread++ < MOST_UNREAD)
             list.push_back ({what, record, 1});
     }
 
@@ -541,6 +543,7 @@ private:
     bool m_inside = false;   /* Between "{" and "}". */
     bool m_summing = false;  /* Between the two #KSUMMA. */
     bool m_budget = false;
+    int m_kinds_unread = 0;
     Crc m_crc, m_crc_437;
     std::map<std::string, size_t> m_accounts;
     std::map<std::string, char> m_types;

@@ -294,7 +294,7 @@ class Users(unittest.TestCase):
         self.assertEqual(with_key("GET", "/users", "narrow").status, 403)
         self.assertEqual(with_key("GET", "/session", "narrow").json["permissions"], [])
         self.assertEqual(with_key("GET", "/session", "anna").json["permissions"],
-                         ["users.manage", "companies.create", "companies.remove", "audit.read", "mail.manage"])
+                         ["users.manage", "companies.create", "audit.read", "mail.manage"])
         self.assertEqual(with_key("GET", "/users", "anna").status, 200)
         self.assertIsNone(GATEWAY.json("user", "list")["items"][-1].get("mallory"))
         self.assertNotIn("mallory", [user["username"] for user in GATEWAY.json("user", "list")["items"]])
@@ -629,8 +629,8 @@ class RemovedCompanies(unittest.TestCase):
         kept = os.path.join(trash, kept[0])
         with open(os.path.join(kept, "company.json")) as file:
             label = json.load(file)
-        self.assertEqual((label["id"], label["name"], label["file"], label["removed_by"]),
-                         (company["id"], "Provet AB", "book.gnucash", "anna"))
+        self.assertEqual((label["id"], label["name"], label["file"], label["removed_by"], label["clean_stop"]),
+                         (company["id"], "Provet AB", "book.gnucash", "anna", True))
         rows = audit_rows(GATEWAY, "company.removed")
         self.assertEqual([(row[1], row[2], row[4]) for row in rows], [("anna", company["id"], "browser")])
         self.assertEqual(json.loads(rows[0][3])["members"], {"anna": "administrator", "bob": "administrator"})

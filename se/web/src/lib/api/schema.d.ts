@@ -1744,7 +1744,7 @@ export interface components {
              * @enum {unknown}
              */
             login: "gateway" | "token" | "browser";
-            /** @description What the caller may do that belongs to no company: `mail.manage`, `users.manage`, `companies.create`, `companies.remove`, `audit.read`. Nothing, on a book host that is run on its own. For a client to show the right things; the server decides for itself with every request. */
+            /** @description What the caller may do that belongs to no company: `mail.manage`, `users.manage`, `companies.create`, `companies.remove`, `audit.read`. Nothing, on a book host that is run on its own. `companies.remove` is only for one who has signed in with a browser. For a client to show the right things; the server decides for itself with every request. */
             permissions: string[];
             /** @description Only with a browser session: the value to send in `X-GCSE-CSRF` with every request that changes something. */
             csrf_token?: string;

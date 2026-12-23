@@ -403,6 +403,10 @@ TEST (SieTest, many_mistakes_are_not_all_listed)
     /* All of them are counted, though. */
     EXPECT_EQ ((remarks.counts.at ({"sie.unknown-record", Weight::REMARK})), 1800);
     EXPECT_EQ (remarks.not_read.size (), 50u);
+    /* What is known of is not lost among what is not. */
+    auto budget {read_after (rest + "#PBUDGET 0 202601 3001 {} -5\n")};
+    ASSERT_EQ (budget.not_read.size (), 51u);
+    EXPECT_EQ (budget.not_read.back ().what, Unread::BUDGET);
     std::string accounts;
     for (int i = 0; i < 300; ++i)
         accounts += "#KTYP " + std::to_string (i) + " X\n";

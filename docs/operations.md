@@ -92,13 +92,13 @@ a book host on its own keeps them. The command reads the files through and says 
 what they were.
 
 **Removing a company.** An administrator of the organisation removes a company in the web client, under
-Administration → Companies, and types its name to confirm it. When no gateway runs,
+*All companies* → *Members*, and types its name to confirm it. When no gateway runs,
 `gcse-gateway company remove ID --confirm NAME` does the same. Everybody's role in the company ends, API keys
 that were for it alone are revoked, and its mail account is forgotten. **Nothing of the books is deleted:**
 
 - The company's directory, with the supporting documents and, with SQLite, the book, is moved to
-  `trash/<id>-<time>/` in the data directory. `company.json` in it says which company it was, and who removed
-  it and when.
+  `trash/<id>-<time>/` in the data directory. `company.json` in it says which company it was, who removed it
+  and when, and whether its books were last closed in good order (`clean_stop`).
 - A PostgreSQL database is given the name `gcse_trash_<id>_<time>`.
 
 If the move cannot be made (the database server does not answer, for example), the company is removed all the
@@ -121,6 +121,14 @@ gcse-gateway company adopt --file /var/lib/gcse/trash/<id>-<time>/book.gnucash \
 # with PostgreSQL:
 gcse-gateway company adopt --database gcse_trash_<id>_<time> \
   --documents /var/lib/gcse/trash/<id>-<time>/documents --administrator anna
+```
+
+If `clean_stop` is `false` in `company.json`, the books may still be locked, and `company adopt` says so. Open
+them once and close them again, which takes the lock away, and then adopt them:
+
+```sh
+GCSE_STORAGE_URI=sqlite3:///var/lib/gcse/trash/<id>-<time>/book.gnucash \
+  gcse-server serve --listen unix:/tmp/gcse-once.sock --break-lock     # end it with Ctrl+C
 ```
 
 It is the same company with the same history. The members it had are in the gateway's log, in the entry about
@@ -284,17 +292,19 @@ in [design 14](design/14-sie-import.md).
 2. **Make the company without a chart of accounts** (*Companies* in the web client, or
    `gcse-gateway company add`). Its accounts come from the files. The organisation number should be the one in
    the files.
-3. **Import the oldest year first**, on the page *SIE import*, as an accountant or administrator of the company.
-   The file is checked before anything is done. Look at the number of vouchers, at the texts (they show if the
-   character set is right) and at what the page wants an answer to. Then go on with the next year.
-4. **Choose how far the books are posted.** The vouchers keep their numbers and are posted at once, which cannot
-   be undone. For a year that is not closed yet, choose an earlier day in *Posted through*, so that the rest of
-   the year can be entered here.
+3. **Choose all the files at once**, on the page *SIE import*, as an accountant or administrator of the company.
+   They are checked and imported one at a time, the oldest year first, and each one is confirmed. The page says
+   first whether the balances of the file agree with its vouchers. If they do not, look at the accounts that it
+   lists in the old program before going on: the books here get what the vouchers come to.
+4. **Choose how far the books are locked.** The vouchers keep their numbers and are posted at once, which cannot
+   be undone. For a year that is not closed yet, choose an earlier day in *Lock the books through*, so that the
+   rest of the year can be entered here.
 5. **Compare** the trial balance with the old program, and have the books checked under *Processing history*.
 6. **Look at the VAT boxes** under *Chart of accounts*. A SIE file does not have them, so they are suggested from the
    account numbers.
 
-To try it first, do it in a company of its own: one that has been made cannot be emptied again.
+To try it first, do it in a company of its own. A company cannot be emptied again, but an administrator of the
+organisation can take it away as a whole (section 3).
 
 The same from the command line, with a key to the company:
 

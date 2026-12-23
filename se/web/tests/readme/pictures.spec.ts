@@ -245,7 +245,14 @@ test('the pictures of the README', async ({ browser }) => {
 
 		// A company that moves in: the file is checked, and not imported yet.
 		const file = join(tmpdir(), 'books 2025.se');
-		expect(spawnSync('../../util/se/example-sie', [file]).status).toBe(0);
+		expect(
+			spawnSync('../../util/se/example-sie', [
+				file,
+				'--empty-vouchers=4',
+				'--changed-rows=12',
+				'--full-chart'
+			]).status
+		).toBe(0);
 		await page.goto(`/c/${moving.id}/sie`);
 		await page.locator('input[type=file]').setInputFiles(file);
 		await expect(page.getByRole('heading', { name: 'Check of books 2025.se' })).toBeVisible();
