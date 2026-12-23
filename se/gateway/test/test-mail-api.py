@@ -46,6 +46,7 @@ SECRETS = set(PASSWORDS.values()) | {MAIL_PASSWORD}
 GATEWAY = None
 PORT = 0
 A = None
+B = None
 C = None
 KEYS = {}
 DIRECTORY = None
@@ -86,7 +87,7 @@ def parsed(envelope):
 
 
 def setUpModule():
-    global GATEWAY, PORT, A, C, DIRECTORY, CERT, SINK, PDF
+    global GATEWAY, PORT, A, B, C, DIRECTORY, CERT, SINK, PDF
     DIRECTORY = tempfile.mkdtemp(prefix="gcse-mail-api-")
     CERT, key = certificate(DIRECTORY, "sink")
     SINK = Sink(DIRECTORY, "--starttls", CERT, key, "--login", "bolaget", MAIL_PASSWORD,
@@ -103,6 +104,7 @@ def setUpModule():
     for name in ("bob", "cia"):
         links[name] = gateway.json("user", "add", name)["link"]
     A = gateway.json("company", "add", "--name", "Alfa AB", "--administrator", "anna", "--language", LANGUAGE)
+    B = gateway.json("company", "add", "--name", "Beta AB", "--administrator", "bob", "--language", LANGUAGE)
     C = gateway.json("company", "add", "--name", "Gamma AB", "--administrator", "anna", "--language", LANGUAGE)
     gateway.json("member", "set", A["id"], "bob", "accountant")
     gateway.json("member", "set", A["id"], "cia", "reader")
@@ -113,7 +115,7 @@ def setUpModule():
     SECRETS.update(KEYS.values())
     ready = gateway.start()
     PORT = int(ready["url"].rsplit(":", 1)[1])
-    for company in (A, C):
+    for company in (A, B, C):
         gateway.wait_state(company["id"], "ready", timeout=120)
     for name, link in links.items():
         token = token_of(link)
@@ -268,7 +270,9 @@ class Sending(unittest.TestCase):
                         "/reports/balance?format=json", "/reports/balance?format=pdf&format=pdf",
                         "/reports/%2e%2e/x?format=pdf", "reports/balance?format=pdf",
                         f"/../../companies/{C['id']}/reports/balance?format=pdf", "/reports/balance?format=pdf#x",
-                        "/reports/balance?format=pdf&form%61t=json"):
+                        "/reports/balance?format=pdf&form%61t=json", "/invoices//pdf", "/invoices/../pdf",
+                        "/invoices/%2e/pdf", "/invoices/a/b/pdf", "/invoices/x/pdf?download=true", "/customers/x/pdf",
+                        "/reminders/x/pdf/", "/reminders/x"):
             refused = self.send(bob, {**body, "attachments": [address]}, "fel-bilaga-0001")
             self.assertEqual((refused.status, refused.code, refused.json.get("field")),
                              (400, "mail.attachment-invalid", "attachments[0]"), address)
@@ -437,6 +441,74 @@ class Invitations(unittest.TestCase):
         self.assertEqual(anna.call("PATCH", "/users/nils", {"email": "inte en adress"}).code, "user.email-invalid")
         self.assertNotIn("email", anna.call("PATCH", "/users/nils", {"email": ""}).json)
         self.assertEqual(signed_in("bob").call("GET", "/mail").status, 403)
+
+
+class WhatWasSentIsNoted(unittest.TestCase):
+    """An invoice and a reminder that are mailed are sent, without anybody
+    having to say so."""
+
+    def setUp(self):
+        if not PDF:
+            self.skipTest("the book hosts make no PDFs here")
+
+    def test_an_invoice_and_its_reminder(self):
+        bob = signed_in("bob")
+
+        def call(method, path, body=None, expect=201, headers=None):
+            if method == "POST":
+                headers = {"Idempotency-Key": os.urandom(8).hex(), **(headers or {})}
+            answer = bob.call(method, base(B) + path, body, headers=headers)
+            self.assertEqual(answer.status, expect, answer)
+            return answer
+
+        call("PUT", "/mail-account", account(from_address="info@beta.se"), 200)
+        for number, name, kind in (("1510", "Kundfordringar", "receivable"), ("3001", "Försäljning", "income"),
+                                   ("2611", "Utgående moms", "liability")):
+            call("POST", "/accounts", {"number": number, "name": name, "type": kind})
+        now = call("GET", "/invoice-settings", expect=200)
+        call("PUT", "/invoice-settings", {
+            "address": {"street": "Storgatan 1", "postal_code": "111 22", "city": "Stockholm"},
+            "vat_number": "SE556000017501", "seat": "Stockholm", "pay_to": {"bankgiro": "5555-5551"},
+            "invoice_numbers": {"format": "F-{nr:3}", "first": 1}}, 200, {"If-Match": now.headers["etag"]})
+        who = call("GET", "", expect=200)
+        call("PATCH", "", {"organisation_number": "556000-0175"}, 200, {"If-Match": who.headers["etag"]})
+        customer = call("POST", "/customers", {"name": "Köparen AB", "address": {
+            "street": "Gatan 1", "postal_code": "222 22", "city": "Lund"}}).json["id"]
+        draft = call("POST", "/invoices", {"customer": customer, "date": "2026-05-04", "lines": [
+            {"text": "Rådgivning", "quantity": "1", "price": "1000", "vat": "25"}]})
+        path = f"/invoices/{draft.json['id']}"
+
+        def send(address, to="kund@exempel.se", expect=201):
+            before = len(SINK.messages())
+            sent = call("POST", "/mail", {"to": [to], "subject": "Faktura", "attachments": [address]}, expect)
+            for envelope in SINK.messages()[before:]:
+                (attachment,) = list(parsed(envelope).iter_attachments())
+                return sent.json, attachment.get_content()
+            return sent.json, None
+
+        # A draft can be shown to somebody, and has not been sent for that.
+        send(path + "/pdf")
+        self.assertEqual(call("GET", path, expect=200).json["deliveries"], [])
+        issued = call("POST", path + "/issue", None, 200, {"If-Match": draft.headers["etag"]}).json
+        # What the mail server refuses has not been sent.
+        self.assertIsNone(send(path + "/pdf", "nej@exempel.se", 502)[1])
+        self.assertEqual(call("GET", path, expect=200).json["deliveries"], [])
+        sent, content = send(path + "/pdf")
+        # It is the file that was made when the invoice was issued.
+        self.assertEqual(hashlib.sha256(content).hexdigest(), issued["file"]["sha256"])
+        (noted,) = call("GET", path, expect=200).json["deliveries"]
+        self.assertEqual((noted["way"], noted["to"], noted["made_by"], noted.get("reminder")),
+                         ("mail", ["kund@exempel.se"], "bob", None))
+        self.assertTrue(noted["message_id"])
+        reminder = call("POST", path + "/reminders", {"date": "2026-07-03"}).json
+        self.assertFalse(reminder["sent"])
+        sent, content = send(f"/reminders/{reminder['id']}/pdf")
+        self.assertTrue(content.startswith(b"%PDF-"))
+        now = call("GET", path, expect=200).json
+        self.assertEqual([one.get("reminder") for one in now["deliveries"]], [None, reminder["id"]])
+        self.assertTrue(now["reminders"][0]["sent"])
+        send(f"/reminders/{issued['id']}/pdf", expect=404)
+        self.assertNotIn("not noted as sent", json.dumps(GATEWAY.log))
 
 
 class WithoutSecrets(unittest.TestCase):

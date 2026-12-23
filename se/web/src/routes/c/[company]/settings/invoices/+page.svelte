@@ -6,12 +6,15 @@ What the invoices say of the company, how it is paid, how numbers are
 written, and which accounts are posted on.
 -->
 <script lang="ts">
+	import PlusIcon from '@lucide/svelte/icons/plus';
+	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import { tick, untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { resolve } from '$app/paths';
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
 	import AccountCombobox from '#lib/components/app/account-combobox.svelte';
+	import DateField from '#lib/components/app/date-field.svelte';
 	import InvoiceLogo from '#lib/components/app/invoice-logo.svelte';
 	import NativeSelect from '#lib/components/app/native-select.svelte';
 	import NumberFormatField from '#lib/components/app/number-format-field.svelte';
@@ -23,6 +26,7 @@ written, and which accounts are posted on.
 	import { company } from '#lib/company.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import { choosable, loadInvoicing, type Invoicing } from '#lib/invoices/books.js';
+	import { formatApi } from '#lib/money.js';
 	import { settingsForm, toNewSettings, type SettingsForm } from '#lib/invoices/settings-form.js';
 	import type { PageProps } from './$types';
 
@@ -56,7 +60,7 @@ written, and which accounts are posted on.
 			invoicing = read;
 			settings = read.settings;
 			series = codes.items.map((one) => one.code);
-			form = settingsForm(read.settings, keysOf(read));
+			form = settingsForm(read.settings, keysOf(read), i18n.language);
 			failure = '';
 			conflict = false;
 			wrong = { field: '', message: '' };
@@ -91,7 +95,7 @@ written, and which accounts are posted on.
 		if ('field' in read)
 			return show(
 				read.field,
-				read.field === 'payment_days' ? i18n.error('payment-days.invalid') : t.invoices.notANumber
+				read.field.endsWith('_days') ? i18n.error('payment-days.invalid') : t.invoices.notANumber
 			);
 		saving = true;
 		try {
@@ -104,7 +108,7 @@ written, and which accounts are posted on.
 					body: read
 				})
 			);
-			form = settingsForm(settings, invoicing ? keysOf(invoicing) : []);
+			form = settingsForm(settings, invoicing ? keysOf(invoicing) : [], i18n.language);
 			toast.success(s.saved);
 		} catch (error) {
 			const said = describeFailure(error);
@@ -115,6 +119,16 @@ written, and which accounts are posted on.
 			saving = false;
 		}
 	}
+
+	/** The last ones that the program knows, or the company has added. */
+	const known = $derived(
+		(invoicing?.rules.reference_rates ?? [])
+			.slice(-3)
+			.map(
+				(one) => `${one.from}: ${formatApi(one.rate, { language: i18n.language, decimals: 0 })} %`
+			)
+			.join(', ')
+	);
 
 	const invoicePresets = ['F-{nr:3}', '{nr}', '{år}{nr:4}', '{år2}{nr:4}', '{typ}{år}-{nr:4}'];
 	const registerPresets = ['{nr}', '{nr:4}', 'K{nr:4}'];
@@ -132,6 +146,7 @@ written, and which accounts are posted on.
 		| 'f_tax'
 		| 'round_total'
 		| 'accounts'
+		| 'reference_rates'
 		| 'invoice_numbers'
 		| 'customer_numbers'
 		| 'supplier_numbers'
@@ -269,6 +284,88 @@ written, and which accounts are posted on.
 						<Label for="settings-text">{s.text}</Label>
 						<Textarea id="settings-text" rows={2} maxlength={1000} bind:value={form.text} />
 					</div>
+				</section>
+
+				<section class="flex flex-col gap-4 rounded-lg border p-4" aria-labelledby="set-late">
+					<h2 id="set-late" class="font-medium">{s.lateTitle}</h2>
+					<p class="text-sm text-muted-foreground">{s.lateHelp}</p>
+					<div class="grid gap-4 sm:grid-cols-2">
+						<div class="flex flex-col gap-1.5">
+							<Label for="settings-late_interest">{s.lateInterest}</Label>
+							<NativeSelect id="settings-late_interest" bind:value={form.late_interest}>
+								<option value="law">{s.lateWays.law}</option>
+								<option value="agreed">{s.lateWays.agreed}</option>
+								<option value="none">{s.lateWays.none}</option>
+							</NativeSelect>
+						</div>
+						{#if form.late_interest === 'agreed'}
+							{@render field('late_interest_rate', s.lateRate, {
+								inputmode: 'decimal',
+								inputClass: 'amount',
+								required: true
+							})}
+						{/if}
+						{@render field('reminder_fee', s.reminderFee(company.info?.currency ?? ''), {
+							inputmode: 'decimal',
+							inputClass: 'amount',
+							help: s.reminderFeeHelp
+						})}
+						{@render field('reminder_days', s.reminderDays, {
+							maxlength: 3,
+							inputmode: 'numeric'
+						})}
+					</div>
+					<fieldset class="flex flex-col gap-3">
+						<legend class="mb-1 text-sm font-medium">{s.rates}</legend>
+						<p class="text-sm text-muted-foreground">{s.ratesHelp(known)}</p>
+						{#each form.reference_rates as rate, index (rate)}
+							{@const at = `reference_rates[${index}]`}
+							<div class="flex flex-wrap items-start gap-3">
+								<DateField
+									id="settings-rate-from-{index}"
+									class="w-40"
+									label={s.rateFrom}
+									problem={problem(`${at}.from`)}
+									bind:value={rate.from}
+								/>
+								<TextField
+									id="settings-rate-{index}"
+									class="w-32"
+									label={s.rate}
+									inputmode="decimal"
+									inputClass="amount"
+									problem={problem(`${at}.rate`)}
+									bind:value={rate.rate}
+								/>
+								<Button
+									type="button"
+									variant="ghost"
+									size="icon"
+									class="mt-5"
+									aria-label={s.rateRemove(rate.from)}
+									onclick={() => form?.reference_rates.splice(index, 1)}
+								>
+									<Trash2Icon aria-hidden="true" />
+								</Button>
+							</div>
+						{/each}
+						{#if problem('reference_rates')}
+							<p class="text-xs text-destructive" role="alert">{problem('reference_rates')}</p>
+						{/if}
+						{#if mayWrite}
+							<div>
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									onclick={() => form?.reference_rates.push({ from: '', rate: '' })}
+								>
+									<PlusIcon aria-hidden="true" />
+									{s.rateAdd}
+								</Button>
+							</div>
+						{/if}
+					</fieldset>
 				</section>
 
 				<section class="flex flex-col gap-4 rounded-lg border p-4" aria-labelledby="set-numbers">

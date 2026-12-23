@@ -554,8 +554,8 @@ export interface paths {
         get: operations["listSentMail"];
         put?: never;
         /**
-         * Send a message, with reports of the company as PDFs
-         * @description For those who may send (`mail.send`), with the company's mail account. Each attachment is the address of a report as a PDF in the same company, which is made as the caller asks for it and with the caller's role. What the book host refuses a report with is what the message is refused with, at `attachments[N]`. The answer comes when the mail server has taken the message, or refused it: then with `502` and the code of what went wrong, and what the server said in `detail`. `Idempotency-Key` is needed: asked again with a key that a message was sent with, the answer is that message, with `Idempotent-Replay: true`, and nothing is sent; a message that was not sent can be tried again with the same key. `429 mail.limit` when the company has sent as many as it may in an hour.
+         * Send a message, with PDFs of the company
+         * @description For those who may send (`mail.send`), with the company's mail account. Each attachment is the address of a report, an invoice or a reminder as a PDF in the same company, which is made as the caller asks for it and with the caller's role. What the book host refuses a report with is what the message is refused with, at `attachments[N]`. The answer comes when the mail server has taken the message, or refused it: then with `502` and the code of what went wrong, and what the server said in `detail`. An invoice or a reminder that has been mailed is noted as sent. `Idempotency-Key` is needed: asked again with a key that a message was sent with, the answer is that message, with `Idempotent-Replay: true`, and nothing is sent; a message that was not sent can be tried again with the same key. `429 mail.limit` when the company has sent as many as it may in an hour.
          */
         post: operations["sendMail"];
         delete?: never;
@@ -1776,6 +1776,122 @@ export interface paths {
          * @description A draft of one for all that is left to credit, which is then changed and issued as any other draft.
          */
         post: operations["createCreditNote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/invoices/{invoice}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                invoice: components["parameters"]["invoice"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say that an invoice, or a reminder of it, was sent
+         * @description The gateway says it when it has mailed the PDF of the one or the other; anybody who may issue can say that it was sent by post or in another way. The same `message_id` is one delivery, however many times it is said. An invoice that another program issued was sent by that; its reminders are sent from here.
+         */
+        post: operations["addInvoiceDelivery"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/invoices/{invoice}/reminder-calculation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                invoice: components["parameters"]["invoice"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What a reminder would ask for
+         * @description Nothing is made. See `createReminder`.
+         */
+        post: operations["calculateReminder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/invoices/{invoice}/reminders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                invoice: components["parameters"]["invoice"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask for an invoice again that was not paid in time
+         * @description It asks for what is open, with interest from the day after the due date up to the date of the reminder, and a fee. Both go by what the invoice said when it was issued. The fee is at most 60 kronor, and suggested only on the first reminder. Nothing is posted: interest and fee are posted when they are paid.
+         */
+        post: operations["createReminder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/reminders/{reminder}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                reminder: components["parameters"]["reminder"];
+            };
+            cookie?: never;
+        };
+        /** One reminder */
+        get: operations["getReminder"];
+        put?: never;
+        post?: never;
+        /**
+         * Take a reminder away
+         * @description Only the last one of its invoice, and only if it has not been sent.
+         */
+        delete: operations["deleteReminder"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/reminders/{reminder}/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                reminder: components["parameters"]["reminder"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The reminder as the customer gets it
+         * @description In the language of the invoice, and always from what was kept when the reminder was made.
+         */
+        get: operations["getReminderPdf"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3469,6 +3585,19 @@ export interface components {
             text?: string;
             /** @description The total is rounded to whole kronor. */
             round_total?: boolean;
+            /**
+             * @description On what is paid too late: the reference rate and 8 percent more, the rate below, or none. It stands on the invoices, and holds for those issued from then on.
+             * @enum {unknown}
+             */
+            late_interest?: "law" | "agreed" | "none";
+            /** @description Percent a year, if it is agreed. */
+            late_interest_rate?: string;
+            /** @description At most 60 kronor. Absent: none. It has to be agreed on, and stands on the invoices. */
+            reminder_fee?: string;
+            /** @description To pay when one has been reminded; 10 if it is not chosen. */
+            reminder_days?: number;
+            /** @description Those that the program does not know, or other ones; see `reference_rates` of the rules. */
+            reference_rates?: components["schemas"]["ReferenceRate"][];
             invoice_series?: components["schemas"]["SeriesCode"];
             payment_series?: components["schemas"]["SeriesCode"];
             supplier_invoice_series?: components["schemas"]["SeriesCode"];
@@ -3503,6 +3632,19 @@ export interface components {
             text?: string;
             /** @description The total is rounded to whole kronor. */
             round_total: boolean;
+            /**
+             * @description On what is paid too late: the reference rate and 8 percent more, the rate below, or none. It stands on the invoices, and holds for those issued from then on.
+             * @enum {unknown}
+             */
+            late_interest: "law" | "agreed" | "none";
+            /** @description Percent a year, if it is agreed. */
+            late_interest_rate?: string;
+            /** @description At most 60 kronor. Absent: none. It has to be agreed on, and stands on the invoices. */
+            reminder_fee?: string;
+            /** @description To pay when one has been reminded; 10 if it is not chosen. */
+            reminder_days: number;
+            /** @description Those that the program does not know, or other ones; see `reference_rates` of the rules. */
+            reference_rates: components["schemas"]["ReferenceRate"][];
             invoice_series?: components["schemas"]["SeriesCode"];
             payment_series?: components["schemas"]["SeriesCode"];
             supplier_invoice_series?: components["schemas"]["SeriesCode"];
@@ -3556,6 +3698,8 @@ export interface components {
                 /** @description The VAT number of the buyer is needed. */
                 buyer_vat: boolean;
             }[];
+            /** @description Those that hold here, with those of the settings; one for each half year. */
+            reference_rates: components["schemas"]["ReferenceRate"][];
             /** @description The ways that a line of an invoice from a supplier can be taxed. */
             purchases: {
                 code: string;
@@ -3893,6 +4037,10 @@ export interface components {
             website?: string;
             pay_to: components["schemas"]["PaymentMeans"];
             text?: string;
+            /** @enum {unknown} */
+            late_interest?: "law" | "agreed" | "none";
+            late_interest_rate?: string;
+            reminder_fee?: string;
             /** @description The SHA-256 of the file. */
             logo?: string;
             logo_size?: number;
@@ -3918,6 +4066,18 @@ export interface components {
             credits?: components["schemas"]["Id"];
             /** @description What is left to pay, once it is issued; of a credit note to pay back. Less than nothing: too much was paid. */
             open?: components["schemas"]["Amount"];
+            /**
+             * Format: date
+             * @description The day that it was sent, the last time.
+             */
+            sent?: string;
+            /** @description How many times it has been asked for again. */
+            reminders: number;
+            /**
+             * Format: date
+             * @description The day of the last reminder.
+             */
+            reminded?: string;
         };
         InvoicePage: {
             items: components["schemas"]["InvoiceRow"][];
@@ -4003,6 +4163,14 @@ export interface components {
             open_value?: components["schemas"]["Amount"];
             /** @description What has settled it, by date. */
             settled: components["schemas"]["InvoiceSettled"][];
+            /** @description When it was sent, and its reminders. */
+            deliveries: components["schemas"]["InvoiceDelivery"][];
+            reminders: components["schemas"]["Reminder"][];
+            /** @description What the reminders have asked for besides the invoice, and that is not paid. */
+            claimed?: {
+                interest?: components["schemas"]["Amount"];
+                fee?: components["schemas"]["Amount"];
+            };
             etag: components["schemas"]["ETagValue"];
         };
         InvoiceSettled: {
@@ -4082,6 +4250,8 @@ export interface components {
             charge?: string;
             /** @description What was paid of interest besides the invoices. */
             interest?: string;
+            /** @description What was paid for having been reminded. */
+            fee?: string;
             /** @description Of a linked one. */
             voucher?: components["schemas"]["Id"];
             note?: string;
@@ -4131,6 +4301,7 @@ export interface components {
             amount?: components["schemas"]["Amount"];
             charge?: components["schemas"]["Amount"];
             interest?: components["schemas"]["Amount"];
+            fee?: components["schemas"]["Amount"];
             rounding?: components["schemas"]["Amount"];
             exchange?: components["schemas"]["Amount"];
             note?: string;
@@ -4442,6 +4613,126 @@ export interface components {
             /** @description What that is in the books, if it is in another currency. */
             value?: string;
         };
+        NewInvoiceDelivery: {
+            /** @enum {unknown} */
+            way?: "mail" | "post" | "other";
+            /**
+             * Format: date
+             * @description Absent: today.
+             */
+            date?: string;
+            /** @description The addresses that it was mailed to. */
+            to?: string[];
+            /** @description Of the message. */
+            message_id?: string;
+            /** @description It was this reminder that was sent, and not the invoice. */
+            reminder?: components["schemas"]["Id"];
+        };
+        InvoiceDelivery: {
+            /** @enum {unknown} */
+            way: "mail" | "post" | "other";
+            /** Format: date */
+            date: string;
+            /** @description The addresses that it was mailed to. */
+            to?: string[];
+            /** @description Of the message. */
+            message_id?: string;
+            /** @description It was this reminder that was sent, and not the invoice. */
+            reminder?: components["schemas"]["Id"];
+            id: components["schemas"]["Id"];
+            made_at: components["schemas"]["Time"];
+            made_by?: string;
+        };
+        NewReminder: {
+            /**
+             * Format: date
+             * @description Absent: today.
+             */
+            date?: string;
+            /**
+             * Format: date
+             * @description Absent: by the days in the settings.
+             */
+            due?: string;
+            /** @description Absent: what the invoice says, on the first reminder. Empty: none. */
+            fee?: string;
+            /** @description Absent: if the invoice asks for it. */
+            interest?: boolean;
+            /** @description Absent: a standing one. */
+            text?: string;
+        };
+        /** @description Days with the same rate and the same amount that is not paid. */
+        InterestPeriod: {
+            from: components["schemas"]["Date"];
+            to: components["schemas"]["Date"];
+            days: number;
+            /** @description What was not paid on those days. */
+            amount: components["schemas"]["Amount"];
+            /** @description Percent a year. */
+            rate: string;
+            interest: components["schemas"]["Amount"];
+        };
+        ReminderWorkedOut: {
+            /** @description The how many-th of the invoice. */
+            ordinal: number;
+            date: components["schemas"]["Date"];
+            due: components["schemas"]["Date"];
+            currency: string;
+            /** @description What is left to pay of the invoice. */
+            open: components["schemas"]["Amount"];
+            /** @description How the interest is worked out; none if there is none. */
+            periods: components["schemas"]["InterestPeriod"][];
+            /** @description Less what has been paid of it already. */
+            interest?: components["schemas"]["Amount"];
+            interest_paid?: components["schemas"]["Amount"];
+            fee?: components["schemas"]["Amount"];
+            /** @description Of the reminders before, and not paid. */
+            earlier_fees?: components["schemas"]["Amount"];
+            total: components["schemas"]["Amount"];
+            /** @description Codes for what may be wrong but does not stop it: `reference-rate.unknown`, `reminder.fee-again`, `reminder.fee-not-agreed`, `reminder.invoice-not-sent`. */
+            remarks: string[];
+        };
+        Reminder: {
+            /** @description The how many-th of the invoice. */
+            ordinal: number;
+            date: components["schemas"]["Date"];
+            due: components["schemas"]["Date"];
+            currency: string;
+            /** @description What is left to pay of the invoice. */
+            open: components["schemas"]["Amount"];
+            /** @description How the interest is worked out; none if there is none. */
+            periods: components["schemas"]["InterestPeriod"][];
+            /** @description Less what has been paid of it already. */
+            interest?: components["schemas"]["Amount"];
+            interest_paid?: components["schemas"]["Amount"];
+            fee?: components["schemas"]["Amount"];
+            /** @description Of the reminders before, and not paid. */
+            earlier_fees?: components["schemas"]["Amount"];
+            total: components["schemas"]["Amount"];
+            /** @description Codes for what may be wrong but does not stop it: `reference-rate.unknown`, `reminder.fee-again`, `reminder.fee-not-agreed`, `reminder.invoice-not-sent`. */
+            remarks: string[];
+            id: components["schemas"]["Id"];
+            invoice: components["schemas"]["Id"];
+            /** @description Of the invoice. */
+            number: string;
+            text?: string;
+            /** @enum {unknown} */
+            language: "sv" | "en";
+            sent: boolean;
+            made_at: components["schemas"]["Time"];
+            made_by?: string;
+            etag: components["schemas"]["ETagValue"];
+        };
+        /** @description The reference rate of the central bank for half a year (räntelagen § 9). */
+        ReferenceRate: {
+            /**
+             * Format: date
+             * @description The first of January or July.
+             */
+            from: string;
+            /** @description Percent. */
+            rate: string;
+        };
     };
     responses: {
         /** @description Why the request was refused. */
@@ -4512,6 +4803,7 @@ export interface components {
         registerHidden: boolean;
         invoice: components["schemas"]["Id"];
         payment: components["schemas"]["Id"];
+        reminder: components["schemas"]["Id"];
     };
     requestBodies: never;
     headers: {
@@ -8153,6 +8445,184 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Invoice"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    addInvoiceDelivery: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                invoice: components["parameters"]["invoice"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewInvoiceDelivery"];
+            };
+        };
+        responses: {
+            /** @description What was noted. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceDelivery"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    calculateReminder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                invoice: components["parameters"]["invoice"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewReminder"];
+            };
+        };
+        responses: {
+            /** @description What it comes to. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReminderWorkedOut"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createReminder: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                invoice: components["parameters"]["invoice"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewReminder"];
+            };
+        };
+        responses: {
+            /** @description The reminder. */
+            201: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Reminder"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getReminder: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-None-Match"?: components["parameters"]["ifNoneMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                reminder: components["parameters"]["reminder"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description As it was made. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Reminder"];
+                };
+            };
+            /** @description It is as the client has it. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteReminder: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` of the resource as the client last read it. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                reminder: components["parameters"]["reminder"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getReminderPdf: {
+        parameters: {
+            query?: {
+                /** @description To be saved, and not shown. */
+                download?: boolean;
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                reminder: components["parameters"]["reminder"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The PDF. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
                 };
             };
             default: components["responses"]["Problem"];

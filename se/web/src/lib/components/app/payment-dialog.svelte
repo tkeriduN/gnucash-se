@@ -82,6 +82,8 @@ server while it is written.
 		worked = null;
 		wrong = { field: '', message: '' };
 		failure = '';
+		claimed = null;
+		moreOpen = false;
 		open = true;
 		try {
 			const path = { company: companyId };
@@ -130,6 +132,45 @@ server while it is written.
 		const rule = invoicing.rules.accounts.find((one) => one.key === 'bank');
 		return (rule?.account && invoicing.accounts.get(rule.account)?.number) || rule?.number || '';
 	});
+	/** What the reminders have asked for besides the invoice, when it is one
+	 *  invoice that is paid: it is offered, and not taken for granted. */
+	let claimed = $state.raw<{ of: string; interest: string; fee: string } | null>(null);
+	let moreOpen = $state(false);
+	const remindedOf = $derived.by(() => {
+		if (kind !== 'customer' || form.type !== 'payment' || chosenRows.length !== 1) return '';
+		const [row] = chosenRows;
+		return 'reminders' in row && row.reminders > 0 && row.currency === invoicing.currency
+			? row.id
+			: '';
+	});
+	$effect(() => {
+		const id = remindedOf;
+		if (!id) {
+			claimed = null;
+			return;
+		}
+		void unwrap(
+			api.GET('/companies/{company}/invoices/{invoice}', {
+				params: { path: { company: companyId, invoice: id } }
+			})
+		).then(
+			({ claimed: left }) => {
+				if (id !== remindedOf) return;
+				claimed =
+					left?.interest || left?.fee
+						? { of: id, interest: left.interest ?? '', fee: left.fee ?? '' }
+						: null;
+			},
+			() => {}
+		);
+	});
+	function takeClaimed() {
+		if (!claimed) return;
+		form.interest = claimed.interest ? show(claimed.interest) : '';
+		form.fee = claimed.fee ? show(claimed.fee) : '';
+		moreOpen = true;
+	}
+
 	const accountOf = (line: Schemas['PaymentLine']) => `${line.number} ${line.name}`.trim();
 
 	/* --- What would be posted ------------------------------------------- */
@@ -408,7 +449,20 @@ server while it is written.
 			</div>
 
 			{#if form.type === 'payment'}
-				<details class="rounded-lg border px-3 py-2">
+				{#if claimed}
+					<div class="flex flex-wrap items-center gap-3 rounded-lg border px-3 py-2 text-sm">
+						<p class="mr-auto">
+							{y.claimed(
+								claimed.interest ? show(claimed.interest) : '',
+								claimed.fee ? show(claimed.fee) : ''
+							)}
+						</p>
+						<Button type="button" variant="outline" size="sm" onclick={takeClaimed}>
+							{y.takeClaimed}
+						</Button>
+					</div>
+				{/if}
+				<details class="rounded-lg border px-3 py-2" bind:open={moreOpen}>
 					<summary class="cursor-pointer text-sm font-medium">{y.more}</summary>
 					<div class="grid gap-4 py-3 sm:grid-cols-2">
 						<TextField
@@ -430,6 +484,16 @@ server while it is written.
 							problem={problem('interest')}
 							data-field="interest"
 							bind:value={form.interest}
+						/>
+						<TextField
+							id="payment-fee"
+							label={y.fee}
+							help={k.feeHelp}
+							inputClass="amount"
+							inputmode="decimal"
+							problem={problem('fee')}
+							data-field="fee"
+							bind:value={form.fee}
 						/>
 					</div>
 				</details>

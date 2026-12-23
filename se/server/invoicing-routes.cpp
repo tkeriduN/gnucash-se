@@ -87,31 +87,16 @@ invoice_file_name (const gcse::Invoice& invoice)
     return name + ".pdf";
 }
 
-/* On the thread for PDFs. */
+/* With the logotype of the seller, on the thread for PDFs. */
 std::expected<std::string, gcse::pdf::Failure>
-render_invoice (const gcse::pdf::Renderer& renderer, const gcse::DocumentFiles* files,
-                const gcse::InvoicePrint& print)
+render_letter (const gcse::pdf::Renderer& renderer, const gcse::DocumentFiles* files,
+               gcse::pdf::Job job, const gcse::InvoiceSeller& seller)
 {
-    const auto& invoice {print.invoice};
-    json::object data {{"language", invoice.language},
-                       {"program", std::string {"GnuCash SE "} + GCSE_VERSION},
-                       {"company_currency", print.company_currency},
-                       {"credits", print.credits},
-                       {"credits_date", print.credits_date},
-                       {"qr", print.qr},
-                       {"invoice", gcse::to_told (invoice)}};
-    /* As of the day that it was issued: the same invoice is the same file. */
-    gcse::pdf::Job job {"invoice", json::serialize (data),
-                        invoice.issued_at.seconds
-                            ? invoice.issued_at.seconds
-                            : static_cast<int64_t> (std::time (nullptr)),
-                        "", ""};
-    if (files && !invoice.seller->logo.empty ())
-        if (auto bytes {files->read (invoice.seller->logo)})
+    if (files && !seller.logo.empty ())
+        if (auto bytes {files->read (seller.logo)})
         {
             job.picture = std::move (*bytes);
-            job.picture_kind =
-                invoice.seller->logo_kind == "image/png" ? "png" : "jpg";
+            job.picture_kind = seller.logo_kind == "image/png" ? "png" : "jpg";
         }
     auto made {renderer.render (job)};
     if (made || job.picture.empty () ||
@@ -125,6 +110,28 @@ render_invoice (const gcse::pdf::Renderer& renderer, const gcse::DocumentFiles* 
     job.picture.clear ();
     job.picture_kind.clear ();
     return renderer.render (job);
+}
+
+std::expected<std::string, gcse::pdf::Failure>
+render_invoice (const gcse::pdf::Renderer& renderer, const gcse::DocumentFiles* files,
+                const gcse::InvoicePrint& print)
+{
+    const auto& invoice {print.invoice};
+    json::object data {{"language", invoice.language},
+                       {"program", std::string {"GnuCash SE "} + GCSE_VERSION},
+                       {"company_currency", print.company_currency},
+                       {"credits", print.credits},
+                       {"credits_date", print.credits_date},
+                       {"qr", print.qr},
+                       {"invoice", gcse::to_told (invoice)}};
+    /* As of the day that it was issued: the same invoice is the same file. */
+    return render_letter (renderer, files,
+                          {"invoice", json::serialize (data),
+                           invoice.issued_at.seconds
+                               ? invoice.issued_at.seconds
+                               : static_cast<int64_t> (std::time (nullptr)),
+                           "", ""},
+                          *invoice.seller);
 }
 
 /* The PDF of an issued invoice, put among the documents. The later part of
@@ -216,6 +223,59 @@ invoice_pdf (const Context& context)
             else
                 whole.then = nullptr;
             whole.body = std::move (*made);
+        };
+        return response;
+    };
+}
+
+/* The PDF of a reminder. It is not kept: the reminder is, and the same one
+ * gives the same page. */
+Made
+reminder_pdf (const Context& context)
+{
+    auto download {yes_or_no (context, "download")};
+    if (!download)
+        return bad_query ("download", "true or false is expected.");
+    return [id = context.params[1], download = download->value_or (false),
+            renderer = context.config.pdf,
+            files = context.config.documents] (gcse::Company& company)
+    {
+        auto print {company.invoicing ().print_reminder (id)};
+        if (!print)
+            return problem (print.error ());
+        if (!renderer)
+            return problem (501, "pdf.unavailable",
+                            "This server makes no PDFs: Typst is not installed "
+                            "with it.");
+        const auto& reminder {print->reminder};
+        std::string name {reminder.language == "sv" ? "Påminnelse" : "Reminder"};
+        if (reminder.ordinal > 1)
+            name += " " + std::to_string (reminder.ordinal);
+        if (auto number {name_part (reminder.number)}; !number.empty ())
+            name += " " + number;
+        auto response {pdf_head (name + ".pdf", download)};
+        response.later = [print = std::move (*print), renderer,
+                          files] (Response& whole)
+        {
+            json::array earlier;
+            for (const auto& one : print.earlier)
+                earlier.push_back (gcse::to_told (one));
+            json::object data {{"language", print.reminder.language},
+                               {"company_currency", print.company_currency},
+                               {"qr", print.qr},
+                               {"reminder", gcse::to_told (print.reminder)},
+                               {"invoice", gcse::to_told (print.invoice)},
+                               {"buyer", gcse::to_told (print.buyer)},
+                               {"seller", gcse::to_told (print.seller)},
+                               {"earlier", std::move (earlier)}};
+            auto made {render_letter (*renderer, files.get (),
+                                      {"reminder", json::serialize (data),
+                                       print.reminder.made_at.seconds, "", ""},
+                                      print.seller)};
+            if (made)
+                whole.body = std::move (*made);
+            else
+                whole = pdf_problem (made.error (), "reminder");
         };
         return response;
     };
@@ -437,6 +497,41 @@ make_invoice (const Context& context)
         return refuse (wanted.error ());
     return [wanted = *wanted, base = context.company] (gcse::Company& company)
     { return made_at ((company.invoicing ().*make) (wanted), base, "invoices"); };
+}
+
+/* --- Sent, and asked for again ----------------------------------------- */
+
+Made
+add_delivery (const Context& context)
+{
+    auto wanted {gcse::from_request<gcse::NewDelivery> (context.request.body)};
+    if (!wanted)
+        return refuse (wanted.error ());
+    return [wanted = *wanted, id = context.params[1]] (gcse::Company& company)
+    {
+        auto made {company.invoicing ().add_delivery (id, wanted)};
+        if (!made)
+            return problem (made.error ());
+        return changing (json_response (201, gcse::to_told (*made)),
+                         {"invoices", "invoices/" + id, "history"});
+    };
+}
+
+Made
+create_reminder (const Context& context)
+{
+    auto wanted {gcse::from_request<gcse::NewReminder> (context.request.body)};
+    if (!wanted)
+        return refuse (wanted.error ());
+    return [wanted = *wanted, id = context.params[1],
+            base = context.company] (gcse::Company& company)
+    {
+        auto made {company.invoicing ().create_reminder (id, wanted)};
+        auto response {made_at (made, base, "reminders")};
+        if (made)
+            response.changed = {"invoices", "invoices/" + id, "history"};
+        return response;
+    };
 }
 
 /* --- Payments --------------------------------------------------------- */
@@ -853,6 +948,43 @@ const Route table[] {
                              "invoices");
          };
      }},
+    {"POST", "/companies/{company}/invoices/{invoice}/deliveries",
+     "addInvoiceDelivery", Permission::InvoicesIssue, false, true, true,
+     add_delivery},
+    {"POST", "/companies/{company}/invoices/{invoice}/reminder-calculation",
+     "calculateReminder", Permission::InvoicesRead, false, false, true,
+     [] (const Context& context) -> Made
+     {
+         auto wanted {gcse::from_request<gcse::NewReminder> (context.request.body)};
+         if (!wanted)
+             return refuse (wanted.error ());
+         return [wanted = *wanted, id = context.params[1]] (gcse::Company& company)
+         { return answer (company.invoicing ().work_out (id, wanted)); };
+     }},
+    {"POST", "/companies/{company}/invoices/{invoice}/reminders", "createReminder",
+     Permission::InvoicesIssue, false, true, true, create_reminder},
+    {"GET", "/companies/{company}/reminders/{reminder}", "getReminder",
+     Permission::InvoicesRead, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         return [id = context.params[1]] (gcse::Company& company)
+         { return answer_with_etag (company.invoicing ().reminder (id)); };
+     }},
+    {"DELETE", "/companies/{company}/reminders/{reminder}", "deleteReminder",
+     Permission::InvoicesIssue, true, false, false,
+     [] (const Context& context) -> Made
+     {
+         return [id = context.params[1], etag = context.etag] (gcse::Company& company)
+         {
+             auto before {company.invoicing ().reminder (id)};
+             return changing (
+                 no_content (company.invoicing ().delete_reminder (id, etag)),
+                 {"invoices", before ? "invoices/" + before->invoice : "invoices",
+                  "history"});
+         };
+     }},
+    {"GET", "/companies/{company}/reminders/{reminder}/pdf", "getReminderPdf",
+     Permission::InvoicesRead, false, false, false, reminder_pdf},
     /* What is open on one of these is what will be paid: not for everyone. */
     {"POST", "/companies/{company}/existing-invoices", "createExistingInvoice",
      Permission::InvoicesIssue, false, true, true,

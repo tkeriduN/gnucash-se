@@ -2,8 +2,8 @@
 SPDX-License-Identifier: AGPL-3.0-or-later
 SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
-Sends a report as PDF from the company's own mail account: to whom, the
-subject and the message, filled in to begin with. The gateway fetches the
+Sends a PDF, of a report or an invoice, from the company's own mail account:
+to whom, the subject and the message, filled in to begin with. The gateway fetches the
 PDF itself, as the user, and answers when the mail server has taken the
 message or refused it. A message that got no answer is sent again with the
 same key, and is not sent twice.
@@ -23,14 +23,17 @@ same key, and is not sent twice.
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import type { Letter } from '#lib/invoices/letter.js';
 	import { splitRecipients } from '#lib/mail/recipients.js';
 
 	let {
 		companyId,
-		address,
-		title,
-		period
-	}: { companyId: string; address: string; title: string; period: string } = $props();
+		onsent
+	}: {
+		companyId: string;
+		/** The mail server has taken it. */
+		onsent?: () => void | Promise<void>;
+	} = $props();
 
 	const t = $derived(i18n.t);
 	const m = $derived(t.mail);
@@ -38,6 +41,9 @@ same key, and is not sent twice.
 	type Field = 'to' | 'subject' | 'text';
 
 	let open = $state(false);
+	let address = $state('');
+	/** What is attached, as it is called here. */
+	let title = $state('');
 	let to = $state('');
 	let subject = $state('');
 	let text = $state('');
@@ -50,10 +56,8 @@ same key, and is not sent twice.
 	 *  answer does not send it twice; a changed message has a new one. */
 	let key = '';
 
-	export function openWith() {
-		to = '';
-		subject = m.defaultSubject(title, period, company.info?.name ?? '');
-		text = m.defaultText(title, period);
+	export function openWith(letter: Letter) {
+		({ address, title, to, subject, text } = letter);
 		problems = {};
 		failure = '';
 		key = idempotencyKey();
@@ -103,6 +107,7 @@ same key, and is not sent twice.
 			);
 			open = false;
 			toast.success(m.sent(recipients.join(', ')));
+			await onsent?.();
 		} catch (error) {
 			const problem = describeFailure(error);
 			const field = problem.field.replace(/\[\d+\]$/, '');
@@ -198,7 +203,7 @@ same key, and is not sent twice.
 				<p class="flex items-center gap-2 text-sm">
 					<span class="text-muted-foreground">{m.attachment}:</span>
 					<FileTextIcon class="size-4" aria-hidden="true" />
-					<span>{title}, {period} (PDF)</span>
+					<span>{title} (PDF)</span>
 				</p>
 				{#if failure}
 					<Alert.Root variant="destructive">

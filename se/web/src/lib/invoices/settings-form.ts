@@ -2,7 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 import type { Schemas } from '#lib/api/client.js';
+import { formatApi } from '#lib/money.js';
 import { daysOf } from './party-form';
+import { numbers as reading } from './typed';
 
 type Numbers = { format: string; first: string };
 
@@ -27,6 +29,12 @@ export type SettingsForm = {
 	language: string;
 	text: string;
 	round_total: boolean;
+	late_interest: string;
+	late_interest_rate: string;
+	reminder_fee: string;
+	reminder_days: string;
+	/** Those of the company's own. */
+	reference_rates: { from: string; rate: string }[];
 	invoice_series: string;
 	payment_series: string;
 	supplier_invoice_series: string;
@@ -44,7 +52,13 @@ const typed = (numbers: Schemas['NumberSeries']): Numbers => ({
 });
 
 /** With a place for each account that the rules (by their keys) name. */
-export function settingsForm(settings: Schemas['InvoiceSettings'], keys: string[]): SettingsForm {
+export function settingsForm(
+	settings: Schemas['InvoiceSettings'],
+	keys: string[],
+	language: 'sv' | 'en'
+): SettingsForm {
+	const shown = (text: string | undefined, decimals: number) =>
+		text ? formatApi(text, { language, decimals }) : '';
 	return {
 		'address.street': settings.address.street ?? '',
 		'address.postal_code': settings.address.postal_code ?? '',
@@ -64,6 +78,14 @@ export function settingsForm(settings: Schemas['InvoiceSettings'], keys: string[
 		language: settings.language,
 		text: settings.text ?? '',
 		round_total: settings.round_total,
+		late_interest: settings.late_interest,
+		late_interest_rate: shown(settings.late_interest_rate, 0),
+		reminder_fee: shown(settings.reminder_fee, 2),
+		reminder_days: String(settings.reminder_days),
+		reference_rates: settings.reference_rates.map(({ from, rate }) => ({
+			from,
+			rate: shown(rate, 0)
+		})),
 		invoice_series: settings.invoice_series ?? '',
 		payment_series: settings.payment_series ?? '',
 		supplier_invoice_series: settings.supplier_invoice_series ?? '',
@@ -82,6 +104,18 @@ export function toNewSettings(
 	const word = (text: string) => text.trim() || undefined;
 	const days = daysOf(form.payment_days);
 	if (days === null) return { field: 'payment_days' };
+	const reminderDays = daysOf(form.reminder_days);
+	if (reminderDays === null) return { field: 'reminder_days' };
+	const wrong: string[] = [];
+	const number = reading((field) => wrong.push(field));
+	const agreed = form.late_interest === 'agreed';
+	const rate = agreed ? number(form.late_interest_rate, 'late_interest_rate') : undefined;
+	const fee = number(form.reminder_fee, 'reminder_fee');
+	const rates = form.reference_rates.map((one, index) => ({
+		from: one.from.trim(),
+		rate: number(one.rate, `reference_rates[${index}].rate`) ?? ''
+	}));
+	if (wrong.length > 0) return { field: wrong[0] };
 	const numbers: Partial<Record<string, Schemas['NumberSeries']>> = {};
 	for (const name of [
 		'invoice_numbers',
@@ -116,6 +150,12 @@ export function toNewSettings(
 		language: form.language === 'en' ? 'en' : 'sv',
 		text: word(form.text),
 		round_total: form.round_total,
+		late_interest: agreed ? 'agreed' : form.late_interest === 'none' ? 'none' : 'law',
+		late_interest_rate: rate,
+		reminder_fee: fee,
+		reminder_days: reminderDays,
+		// One without anything in it was only added.
+		reference_rates: rates.filter((one) => one.from || one.rate),
 		invoice_series: word(form.invoice_series),
 		payment_series: word(form.payment_series),
 		supplier_invoice_series: word(form.supplier_invoice_series),

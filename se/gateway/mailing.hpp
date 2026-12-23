@@ -55,7 +55,8 @@ struct NewMail
     std::string subject;
     std::string text;
     /** Addresses of PDFs in the same company, below its own address:
-     *  "/reports/balance?from=2026-01-01&to=2026-12-31&format=pdf". */
+     *  "/reports/balance?from=2026-01-01&to=2026-12-31&format=pdf" or
+     *  "/invoices/0123456789abcdef0123456789abcdef/pdf". */
     std::vector<std::string> attachments;
 };
 
@@ -76,6 +77,17 @@ Result<std::string> read_test_mail (const std::string& body);
  *  Nothing if the address is not that. */
 std::optional<std::string> attachment_target (const std::string& company,
                                               const std::string& address);
+
+/** What is noted as sent when it has been mailed. */
+struct Letter
+{
+    bool reminder = false; ///< And not an invoice.
+    std::string id;
+};
+
+/** The invoice or the reminder that the address of an attachment is the PDF
+ *  of; nothing if it is of something else. */
+std::optional<Letter> letter_of (const std::string& address);
 
 /** The name of the file that a Content-Disposition gives, as UTF-8;
  *  empty if it gives none. */

@@ -14,6 +14,8 @@
 #ifndef GCSE_INVOICE_TYPES_HPP
 #define GCSE_INVOICE_TYPES_HPP
 
+#include "reminder-types.hpp"
+
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -22,13 +24,6 @@
 
 namespace gcse
 {
-
-/** A moment: kept as seconds since 1970, and told as RFC 3339 in UTC. */
-struct Moment
-{
-    int64_t seconds = 0;
-    bool operator== (const Moment&) const = default;
-};
 
 /** A text by language: "sv" and "en". */
 using TextIn = std::map<std::string, std::string>;
@@ -43,6 +38,20 @@ struct Address
 };
 
 /* --- Rules ------------------------------------------------------------ */
+
+/** The reference rate of the central bank, in percent, from a day on. */
+struct ReferenceRate
+{
+    std::string from; ///< The first of January or July.
+    std::string rate;
+    bool operator== (const ReferenceRate&) const = default;
+};
+
+/** The file with those that the program knows. */
+struct ReferenceRates
+{
+    std::vector<ReferenceRate> rates;
+};
 
 /** What belongs to a chart of accounts and not to the program: which
  *  accounts invoices are posted on, and the ways that VAT is charged
@@ -97,6 +106,8 @@ struct InvoicingRules
     std::vector<Account> accounts;
     std::vector<Sale> sales;
     std::vector<Purchase> purchases;
+    /** Not of the chart, and in a file of their own; in order. */
+    std::vector<ReferenceRate> reference_rates;
 
     const Account* account (const std::string& key) const;
     const Sale* sale (const std::string& code) const;
@@ -137,6 +148,7 @@ struct InvoicingRulesTold
     std::vector<Account> accounts;
     std::vector<Sale> sales;
     std::vector<Purchase> purchases;
+    std::vector<ReferenceRate> reference_rates; ///< With those of the settings.
 };
 
 /* --- The settings ----------------------------------------------------- */
@@ -173,6 +185,14 @@ struct InvoiceSettingsContent
     std::string language = "sv"; ///< Of the invoices, unless the customer has one.
     std::string text;       ///< On every invoice, below the lines.
     bool round_total = false; ///< To whole kronor.
+    /** What is asked for when an invoice is paid too late: "law", "agreed"
+     *  at the rate below, or "none". */
+    std::string late_interest = "law";
+    std::string late_interest_rate; ///< Percent a year.
+    std::string reminder_fee; ///< Empty: none. It takes an agreement.
+    int reminder_days = 10;   ///< To pay when one has been reminded.
+    /** Those that the program does not know, or other ones. */
+    std::vector<ReferenceRate> reference_rates;
     std::string invoice_series; ///< Of vouchers. Empty: the default one.
     std::string payment_series;
     std::string supplier_invoice_series;
@@ -375,6 +395,9 @@ struct InvoiceSeller
     std::string website;
     PaymentMeans pay_to;
     std::string text;
+    std::string late_interest; ///< As in the settings; empty: nothing is said.
+    std::string late_interest_rate;
+    std::string reminder_fee;
     std::string logo;      ///< The SHA-256 of its file,
     int64_t logo_size = 0;
     std::string logo_kind; ///< and what it is.
@@ -399,6 +422,9 @@ struct InvoiceRow
     /** What is left to pay; of a credit note what is left to give back. Less
      *  than nothing when too much has been paid. Empty for a draft. */
     std::string open;
+    std::string sent;     ///< The day that it was sent, at last.
+    int reminders = 0;
+    std::string reminded; ///< The day of the last reminder.
     bool operator== (const InvoiceRow&) const = default;
 };
 
@@ -441,6 +467,9 @@ struct Invoice : InvoiceContent
     std::string open;       ///< As in InvoiceRow.
     std::string open_value; ///< In the books, if it is in another currency.
     std::vector<InvoiceSettled> settled;
+    std::vector<Delivery> deliveries; ///< Of it and of its reminders.
+    std::vector<Reminder> reminders;
+    std::optional<Claimed> claimed;   ///< By the reminders.
     std::string etag;
 };
 
@@ -453,6 +482,18 @@ struct InvoicePrint
     std::string credits_date; ///< and its date, if that is here.
     std::string company_currency;
     std::string qr; ///< The code to pay with, as SVG; empty if there is none.
+};
+
+/** What goes on the paper of a reminder. */
+struct ReminderPrint
+{
+    Reminder reminder;
+    Invoice invoice;
+    InvoiceBuyer buyer; ///< As they were when it was made.
+    InvoiceSeller seller;
+    std::vector<Reminder> earlier;
+    std::string company_currency;
+    std::string qr;
 };
 
 /** An invoice that another program issued: to be paid here, and nothing

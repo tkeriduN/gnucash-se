@@ -29,6 +29,10 @@ waiting past its time limit or in the inbox, and the ways to what is done most.
 	let empty = $state(false);
 	/** The VAT period to take care of next. */
 	let vatPeriod = $state<VatPeriod | undefined>();
+	/** What customers have not paid in time, and what has not been paid to
+	 *  suppliers: "3", or "100+". */
+	let late = $state('');
+	let toPay = $state('');
 	const overdue = $derived(status ? status.overdue.cash + status.overdue.other : 0);
 
 	/* Read once for the company shown; without it the page is still whole. */
@@ -53,6 +57,23 @@ waiting past its time limit or in the inbox, and the ways to what is done most.
 				(read) => (vatPeriod = nextPeriod(read.items)),
 				() => {}
 			);
+		late = '';
+		toPay = '';
+		if (company.can('invoices.read')) {
+			const asked = { params: { path: { company: id }, query: { overdue: true, limit: 100 } } };
+			const count = (read: { items: { credit: boolean }[]; next?: string }) => {
+				const many = read.items.filter((one) => !one.credit).length;
+				return many > 0 ? `${many}${read.next ? '+' : ''}` : '';
+			};
+			unwrap(api.GET('/companies/{company}/invoices', asked)).then(
+				(read) => (late = count(read)),
+				() => {}
+			);
+			unwrap(api.GET('/companies/{company}/supplier-invoices', asked)).then(
+				(read) => (toPay = count(read)),
+				() => {}
+			);
+		}
 		waiting = '';
 		empty = false;
 		if (company.can('posting.lock') && company.can('accounts.write'))
@@ -113,6 +134,30 @@ waiting past its time limit or in the inbox, and the ways to what is done most.
 								href={resolve('/c/[company]/vat/[period]', { ...to, period: vatPeriod.key })}
 							>
 								{t.vat.nextOpen(periodName(vatPeriod, i18n.language), vatPeriod.due ?? '')}
+							</a>
+						</dd>
+					{/if}
+					{#if late}
+						<dt class="text-muted-foreground">{t.invoices.reminders.overview}</dt>
+						<dd>
+							<a
+								class="text-primary underline underline-offset-4"
+								href={resolve('/c/[company]/reminders', to)}
+								aria-label="{t.invoices.reminders.overview}: {late}"
+							>
+								{late}
+							</a>
+						</dd>
+					{/if}
+					{#if toPay}
+						<dt class="text-muted-foreground">{t.supplierInvoices.overview}</dt>
+						<dd>
+							<a
+								class="text-primary underline underline-offset-4"
+								href={resolve('/c/[company]/to-pay', to)}
+								aria-label="{t.supplierInvoices.overview}: {toPay}"
+							>
+								{toPay}
 							</a>
 						</dd>
 					{/if}

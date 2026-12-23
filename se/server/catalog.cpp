@@ -266,6 +266,33 @@ read_vat (const std::string& path)
     return entry;
 }
 
+/* The reference rates, one for each half year without a gap. */
+std::expected<std::vector<gcse::ReferenceRate>, std::string>
+read_rates (const std::string& path)
+{
+    std::ifstream in {path};
+    /* As for the rest of the catalog, the file does not have to be there. */
+    if (!in)
+        return {};
+    std::stringstream content;
+    content << in.rdbuf ();
+    auto read {gcse::from_kept<gcse::ReferenceRates> (content.str ())};
+    if (!in || !read || read->rates.empty ())
+        return std::unexpected ("it cannot be read");
+    const auto& rates {read->rates};
+    for (size_t i {1}; i < rates.size (); ++i)
+    {
+        const auto& before {rates[i - 1].from};
+        auto next {before.substr (5) == "01-01"
+                       ? before.substr (0, 5) + "07-01"
+                       : std::to_string (std::stoi (before.substr (0, 4)) + 1) +
+                             "-01-01"};
+        if (rates[i].from != next || rates[i].rate.empty ())
+            return std::unexpected ("after " + before + " comes " + next);
+    }
+    return std::move (read->rates);
+}
+
 /* What the invoicing posts on, and that what it names is there. */
 std::expected<gcse::InvoicingRules, std::string>
 read_invoicing (const std::string& path)
@@ -343,6 +370,11 @@ Catalog::load (const std::string& directory)
                                     "name of the file");
         catalog->m_invoicing.push_back (std::move (*rules));
     }
+    auto rates {read_rates (directory + "/reference-rates.json")};
+    if (!rates)
+        return std::unexpected (directory + "/reference-rates.json: " + rates.error ());
+    for (auto& rules : catalog->m_invoicing)
+        rules.reference_rates = *rates;
     /* The charts of accounts to start from; there may be none. */
     auto read_charts {[&] () -> std::expected<void, std::string> {
         auto path {directory + "/charts.json"};

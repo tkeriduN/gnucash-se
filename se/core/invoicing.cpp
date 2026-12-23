@@ -219,6 +219,7 @@ Invoicing::Impl::refresh () const
         articles.erase (id);
         invoices.forget (id);
         invoices.forget_payment (id);
+        invoices.forget_happened (id);
         auto record {records ().record (id)};
         if (!record)
             continue;
@@ -236,6 +237,8 @@ Invoicing::Impl::refresh () const
             invoices.take_file (*record);
         else if (record->kind == kinds::settlement)
             invoices.take_payment (*record);
+        else if (record->kind == kinds::delivery || record->kind == kinds::reminder)
+            invoices.take_happened (*record);
     }
     /* As for the registers of the books (gcse-core.cpp): in the tests what
      * is remembered is held against what is stored, every time. */
@@ -250,6 +253,9 @@ Invoicing::Impl::refresh () const
             fresh.take_file (*record);
         for (auto record : records ().of_kind (kinds::settlement))
             fresh.take_payment (*record);
+        for (auto kind : {kinds::delivery, kinds::reminder})
+            for (auto record : records ().of_kind (kind))
+                fresh.take_happened (*record);
         if (!(fresh == invoices))
             g_error ("The invoices that are remembered are not those that are "
                      "stored.");
@@ -475,6 +481,7 @@ Invoicing::rules_told (const std::string& language) const
                                    one.rate, !one.owed.empty (), one.taxed,
                                    bought ? xaccAccountGetCode (bought) : ""});
     }
+    told.reference_rates = m->reference_rates (settings);
     return told;
 }
 
@@ -507,6 +514,32 @@ Invoicing::update_settings (const InvoiceSettingsContent& content,
             return std::unexpected (*wrong);
     if (!is_language (wanted.language))
         return refused ("language.invalid", "sv or en is expected.", "language");
+    if (wanted.late_interest != "law" && wanted.late_interest != "agreed" &&
+        wanted.late_interest != "none")
+        return refused ("request.invalid", "law, agreed or none is expected.",
+                        "late_interest");
+    for (auto wrong : {tidy_number (wanted.late_interest_rate, 2, 0,
+                                    "late_interest_rate"),
+                       tidy_number (wanted.reminder_fee, 2, 2, "reminder_fee"),
+                       Impl::tidy (wanted.reference_rates)})
+        if (wrong)
+            return std::unexpected (*wrong);
+    if (auto rate {from_money (wanted.late_interest_rate)};
+        wanted.late_interest == "agreed" ? rate <= 0 || rate > 100'00
+                                         : !wanted.late_interest_rate.empty ())
+        return refused ("late-interest.rate-invalid",
+                        "The rate that was agreed is more than 0 and at most 100 "
+                        "percent, and is there when one was agreed.",
+                        "late_interest_rate");
+    if (auto fee {from_money (wanted.reminder_fee)}; fee < 0 || fee > highest_fee)
+        return refused ("reminder.fee-too-high", "The law sets the fee for a reminder "
+                                                 "to at most 60 kronor.",
+                        "reminder_fee");
+    if (wanted.reminder_fee == "0.00")
+        wanted.reminder_fee.clear ();
+    if (wanted.reminder_days < 1 || wanted.reminder_days > 365)
+        return refused ("payment-days.invalid", "From 1 to 365 days are expected.",
+                        "reminder_days");
     auto series {gnc_se_book_get_series (book)};
     for (auto [name, code] :
          {std::pair {"invoice_series", &wanted.invoice_series},

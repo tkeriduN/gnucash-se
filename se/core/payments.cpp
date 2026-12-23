@@ -67,7 +67,8 @@ Invoicing::Impl::Held_invoices::take_payment (const GncSeRecord& record)
     }
     HeldPayment held {kept->type, record.owner, kept->date, record.made,
                       kept->type == "linked" ? record.trans : std::string {},
-                      kept->undoes, {}};
+                      kept->undoes, {}, from_money (kept->interest),
+                      from_money (kept->fee)};
     for (const auto& part : kept->parts)
     {
         Settled one {kept->date, record.id, from_money (part.amount),
@@ -155,10 +156,11 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
     kept.note = trimmed (wanted.note);
 
     auto amount {wanted.amount}, charge {wanted.charge}, interest {wanted.interest},
-        account_amount {wanted.account_amount};
+        fee {wanted.fee}, account_amount {wanted.account_amount};
     for (auto wrong : {tidy_number (amount, 2, 2, "amount"),
                        tidy_number (charge, 2, 2, "charge"),
                        tidy_number (interest, 2, 2, "interest"),
+                       tidy_number (fee, 2, 2, "fee"),
                        tidy_number (account_amount, 2, 2, "account_amount")})
         if (wrong)
             return std::unexpected (*wrong);
@@ -166,14 +168,15 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
         for (auto [text, field] :
              std::initializer_list<std::pair<const std::string*, const char*>> {
                  {&amount, "amount"}, {&charge, "charge"}, {&interest, "interest"},
-                 {&account_amount, "account_amount"}, {&wanted.account, "account"}})
+                 {&fee, "fee"}, {&account_amount, "account_amount"}, {&wanted.account, "account"}})
             if (!text->empty ())
                 return refused ("request.invalid", "This goes with money that is "
                                                    "paid.", field);
-    auto charged {from_money (charge)}, earned {from_money (interest)};
-    if (charged < 0 || earned < 0)
+    auto charged {from_money (charge)}, earned {from_money (interest)},
+        reminded {from_money (fee)};
+    if (charged < 0 || earned < 0 || reminded < 0)
         return refused ("amount.invalid", "It is less than nothing.",
-                        charged < 0 ? "charge" : "interest");
+                        charged < 0 ? "charge" : earned < 0 ? "interest" : "fee");
     /* What is paid to a supplier is said as more than nothing. Below, more
      * than nothing is always money that comes in. */
     bool supplier {false};
@@ -227,6 +230,7 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
     }
     way = supplier ? -1 : 1;
     earned *= way;
+    reminded *= way;
 
     /* One against another: as much as there is of both. */
     std::optional<int64_t> both;
@@ -241,7 +245,7 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
     if (payment && !foreign && parts.size () == 1 && !amount.empty ())
     {
         auto got {sign_of (*parts[0].held) *
-                  (way * from_money (amount) - earned + charged)};
+                  (way * from_money (amount) - earned - reminded + charged)};
         if (std::abs (got - parts[0].open.amount) >= largest_rounding)
             came_in = got;
     }
@@ -339,7 +343,7 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
         }
         if (auto wrong {wrong_account (kept.account, "account")})
             return std::unexpected (*wrong);
-        auto expected {owed + earned - charged};
+        auto expected {owed + earned + reminded - charged};
         if (amount.empty () && foreign)
             return refused ("payment.amount-missing",
                             "How much was paid is needed, in the currency of the "
@@ -352,12 +356,13 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
         auto over {money_in - expected};
         if (!foreign && std::abs (over) >= largest_rounding)
             return refused ("payment.difference",
-                            "The invoices, the interest and the charge come to " +
+                            "The invoices, the interest, the fee and the charge come to " +
                                 money (way * expected) + " and not to " +
                                 money (way * money_in) + ".", "amount");
         kept.amount = money (way * money_in);
         kept.charge = unless_nothing (charged);
         kept.interest = unless_nothing (way * earned);
+        kept.fee = unless_nothing (way * reminded);
         if (foreign)
             kept.exchange = unless_nothing (over);
         else
@@ -366,6 +371,8 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
         for (auto wrong : {differs ("bank-charge", charged),
                            differs (supplier ? "interest-expense"
                                              : "interest-income", -earned),
+                           differs (supplier ? "reminder-expense"
+                                             : "reminder-fee", -reminded),
                            differs (!foreign ? "rounding"
                                              : over > 0 ? "exchange-gain"
                                                         : "exchange-loss", -over)})
@@ -557,6 +564,7 @@ Invoicing::Impl::told_payment (const GncSeRecord& record) const
     told.amount = kept.amount;
     told.charge = kept.charge;
     told.interest = kept.interest;
+    told.fee = kept.fee;
     told.rounding = kept.rounding;
     told.exchange = kept.exchange;
     told.note = kept.note;
@@ -822,6 +830,7 @@ Invoicing::undo_payment (const std::string& id, const UndoPayment& how,
     back.amount = other_way (kept->amount);
     back.charge = other_way (kept->charge);
     back.interest = other_way (kept->interest);
+    back.fee = other_way (kept->fee);
     back.rounding = other_way (kept->rounding);
     back.exchange = other_way (kept->exchange);
     for (const auto& part : kept->parts)

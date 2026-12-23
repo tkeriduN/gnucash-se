@@ -16,6 +16,7 @@ export type PaymentForm = {
 	amount: string;
 	charge: string;
 	interest: string;
+	fee: string;
 	voucher: string;
 	note: string;
 	/** Of the invoices that can be chosen: whether it is, and how much. */
@@ -30,6 +31,7 @@ export function emptyPayment(type: Way, invoices: readonly string[]): PaymentFor
 		amount: '',
 		charge: '',
 		interest: '',
+		fee: '',
 		voucher: '',
 		note: '',
 		parts: invoices.map((invoice) => ({ invoice, chosen: true, amount: '' }))
@@ -55,6 +57,7 @@ export function toNewPayment(form: PaymentForm): {
 		amount: money ? number(form.amount, 'amount') : undefined,
 		charge: money ? number(form.charge, 'charge') : undefined,
 		interest: money ? number(form.interest, 'interest') : undefined,
+		fee: money ? number(form.fee, 'fee') : undefined,
 		voucher: form.type === 'linked' ? word(form.voucher) : undefined,
 		note: word(form.note),
 		parts: parts.map((index) => ({

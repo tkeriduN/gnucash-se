@@ -12,6 +12,8 @@ import { defineConfig, devices } from '@playwright/test';
 // The book hosts check their registers against the books at every answer,
 // and end if the two differ (se/core/gcse-core.cpp).
 process.env.GCSE_CHECK_REGISTERS ??= '1';
+// What the tests call today is what it is in the browser and at the server.
+process.env.TZ = 'Europe/Stockholm';
 
 export default defineConfig({
 	testDir: 'tests/e2e',

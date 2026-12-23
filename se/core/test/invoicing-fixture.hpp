@@ -41,6 +41,10 @@ protected:
         content << in.rdbuf ();
         auto rules {from_request<InvoicingRules> (content.str ())};
         ASSERT_TRUE (rules.has_value ()) << rules.error ().field;
+        std::ifstream file {data_directory () + "/se/reference-rates.json"};
+        std::stringstream rates;
+        rates << file.rdbuf ();
+        rules->reference_rates = from_kept<ReferenceRates> (rates.str ())->rates;
         m_company->invoicing ().set_rules (*rules);
     }
 

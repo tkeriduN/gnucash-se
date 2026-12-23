@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 import BanknoteIcon from '@lucide/svelte/icons/banknote';
+import BellRingIcon from '@lucide/svelte/icons/bell-ring';
 import BookOpenIcon from '@lucide/svelte/icons/book-open';
 import BookTextIcon from '@lucide/svelte/icons/book-text';
 import CalendarRangeIcon from '@lucide/svelte/icons/calendar-range';
@@ -120,6 +121,14 @@ export function destinations(company: string): Destination[] {
 			label: (t) => t.nav.payments,
 			href: resolve('/c/[company]/payments', { company }),
 			icon: BanknoteIcon,
+			permission: 'invoices.read'
+		},
+		{
+			id: 'reminders',
+			group: 'sales',
+			label: (t) => t.nav.reminders,
+			href: resolve('/c/[company]/reminders', { company }),
+			icon: BellRingIcon,
 			permission: 'invoices.read'
 		},
 		{

@@ -11,6 +11,7 @@
 
 #include "invoice-types.hpp"
 #include "json-fields.hpp"
+#include "reminder-fields.hpp"
 
 namespace gcse
 {
@@ -95,7 +96,8 @@ template <> struct Fields<InvoicingRulesTold>
     static constexpr auto list = std::make_tuple (
         told ("accounts", &InvoicingRulesTold::accounts),
         told ("sales", &InvoicingRulesTold::sales),
-        told ("purchases", &InvoicingRulesTold::purchases));
+        told ("purchases", &InvoicingRulesTold::purchases),
+        told ("reference_rates", &InvoicingRulesTold::reference_rates));
 };
 
 template <> struct Fields<NumberSeries>
@@ -114,6 +116,19 @@ template <> struct Fields<PaymentMeans>
         field ("bic", &PaymentMeans::bic, 20));
 };
 
+template <> struct Fields<ReferenceRate>
+{
+    using T = ReferenceRate;
+    static constexpr auto list = std::make_tuple (
+        field ("from", &T::from, 10), field ("rate", &T::rate, 10));
+};
+
+template <> struct Fields<ReferenceRates>
+{
+    static constexpr auto list = std::make_tuple (
+        field ("rates", &ReferenceRates::rates));
+};
+
 template <> struct Fields<InvoiceSettingsContent>
 {
     using T = InvoiceSettingsContent;
@@ -125,6 +140,11 @@ template <> struct Fields<InvoiceSettingsContent>
         field ("payment_days", &T::payment_days),
         field ("language", &T::language, 2), field ("text", &T::text, 1000),
         field ("round_total", &T::round_total),
+        field ("late_interest", &T::late_interest, 10),
+        field ("late_interest_rate", &T::late_interest_rate, 10),
+        field ("reminder_fee", &T::reminder_fee, 10),
+        field ("reminder_days", &T::reminder_days),
+        field ("reference_rates", &T::reference_rates, 100),
         field ("invoice_series", &T::invoice_series, 8),
         field ("payment_series", &T::payment_series, 8),
         field ("supplier_invoice_series", &T::supplier_invoice_series, 8),
@@ -281,7 +301,10 @@ template <> struct Fields<InvoiceSeller>
         told ("vat_number", &T::vat_number), told ("f_tax", &T::f_tax),
         told ("email", &T::email), told ("phone", &T::phone),
         told ("website", &T::website), told ("pay_to", &T::pay_to),
-        told ("text", &T::text), told ("logo", &T::logo),
+        told ("text", &T::text),
+        told ("late_interest", &T::late_interest),
+        told ("late_interest_rate", &T::late_interest_rate),
+        told ("reminder_fee", &T::reminder_fee), told ("logo", &T::logo),
         told ("logo_size", &T::logo_size), told ("logo_kind", &T::logo_kind));
 };
 
@@ -294,7 +317,9 @@ template <> struct Fields<InvoiceRow>
         told ("number", &T::number), told ("customer", &T::customer),
         told ("name", &T::name), told ("date", &T::date), told ("due", &T::due),
         told ("currency", &T::currency), told ("total", &T::total),
-        told ("credits", &T::credits), told ("open", &T::open));
+        told ("credits", &T::credits), told ("open", &T::open),
+        told ("sent", &T::sent), told ("reminders", &T::reminders),
+        told ("reminded", &T::reminded));
 };
 
 template <> struct Fields<InvoiceSettled>
@@ -332,6 +357,9 @@ template <> struct Fields<Invoice>
                          told ("file", &T::file), told ("open", &T::open),
                          told ("open_value", &T::open_value),
                          told ("settled", &T::settled),
+                         told ("deliveries", &T::deliveries),
+                         told ("reminders", &T::reminders),
+                         told ("claimed", &T::claimed),
                          told ("etag", &T::etag)));
 };
 
