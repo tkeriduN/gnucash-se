@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+"""How long the invoicing takes in a company with many invoices.
+
+Run INSIDE the build container, from a build directory with an optimised
+build (see util/se/k1-measure):
+
+  cd .build/release
+  FUTURE_BUILD=release ../../util/se/future-env ../../util/se/pg-env \\
+      ../../util/se/invoice-measure [--storages "sqlite postgres"]
+          [--invoices 20000] [--vouchers 12000] [--years 5] [--method invoice|cash]
+          [--seconds 120] [--calls 50] [--out invoices]
+
+For each storage a gateway is made with one company, and through its API the
+company gets --vouchers ordinary vouchers and --invoices invoices, nine of ten
+to customers and the others from suppliers, a month at a time as in real books:
+what was invoiced is paid the month after, all but one in ten, and
+the month is posted. The PDFs of these invoices are not made, for that would take
+hours; the ones that are issued afterwards get theirs.
+
+Then the gateway is started again and measured: the time to load the company, the
+memory, --calls of each question and each command by one user alone, and
+twenty users at work on vouchers and invoices for --seconds
+(se/tools/gcse-load.py --invoices).
+
+The result is written as text on standard out and as JSON in --out.
+Design: docs/design/16-invoices.md section 17.
+"""
+
+import argparse
+import datetime
+import importlib.machinery
+import importlib.util
+import json
+import os
+import random
+import subprocess
+import sys
+import time
+import uuid
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+LOAD = os.path.join(HERE, "..", "..", "se", "tools", "gcse-load.py")
+
+
+def module(name, path):
+    """A script beside this one, whose name says nothing of Python."""
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    made = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(made)
+    return made
+
+
+sys.dont_write_bytecode = True
+k1 = module("k1", os.path.join(HERE, "k1-measure"))
+load = module("load", LOAD)
+
+
+class Company:
+    def __init__(self, gateway, company):
+        self.caller = load.Caller(gateway.url, gateway.admin)
+        self.path = f"/companies/{company}"
+
+    def call(self, method, path, body=None, etag=None):
+        """(what was answered, seconds, {name: milliseconds})."""
+        headers = {"If-Match": etag} if etag else {}
+        if method == "POST":
+            headers["Idempotency-Key"] = uuid.uuid4().hex
+        status, parsed, spent, timing = self.caller.call(method, self.path + path, body, headers)
+        if not 200 <= status < 300:
+            raise RuntimeError(f"{method} {path}: {status} {json.dumps(parsed, ensure_ascii=False)}")
+        return parsed, spent, timing
+
+    def __getitem__(self, path):
+        return self.call("GET", path)[0]
+
+    def post(self, path, body=None, etag=None):
+        return self.call("POST", path, body, etag)[0]
+
+
+def pages(company, path):
+    after, items = "", []
+    while True:
+        page = company[f"{path}{'&' if '?' in path else '?'}limit=500{after}"]
+        items += page["items"]
+        if not page.get("next"):
+            return items
+        after = "&after=" + page["next"]
+
+
+def fill(company, arguments, first_year):
+    """The company's years, a month at a time."""
+    chance = random.Random(20261223)
+    accounts = {account["number"]: account["id"] for account in pages(company, "/accounts") if account.get("number")}
+    years = [first_year + number for number in range(arguments.years)]
+    for year in years:
+        company.post("/fiscal-years", {"start": f"{year}-01-01", "end": f"{year}-12-31"})
+    settings = company["/invoice-settings"]
+    content = {"address": {"street": "Storgatan 1", "postal_code": "111 22", "city": "Stockholm"},
+               "seat": "Stockholm", "vat_number": "SE556000000101", "pay_to": {"bankgiro": "991-2346"}}
+    if arguments.method == "cash":
+        content["methods"] = [{"from": f"{first_year}-01-01", "method": "cash"}]
+    company.call("PUT", "/invoice-settings", content, settings["etag"])
+    customers = [company.post("/customers", {
+        "name": f"Kund {number} AB", "address": {"street": f"Gatan {number}", "postal_code": "222 33", "city": "Lund"}})["id"]
+        for number in range(1, 501)]
+    suppliers = [company.post("/suppliers", {"name": f"Leverantör {number} AB"})["id"] for number in range(1, 101)]
+
+    months = [(year, month) for year in years for month in range(1, 13)]
+    unpaid = []
+    for place, (year, month) in enumerate(months):
+        def part(whole):
+            return whole * (place + 1) // len(months) - whole * place // len(months)
+
+        def day():
+            return f"{year}-{month:02}-{chance.randint(1, 28):02}"
+        for number in range(part(arguments.vouchers)):
+            amount = f"{chance.randint(100, 500000) / 100:.2f}"
+            company.post("/vouchers", {"date": day(), "text": f"Verifikation {number}", "lines": [
+                {"account": accounts["6110"], "amount": amount}, {"account": accounts["1930"], "amount": "-" + amount}]})
+        due, unpaid = unpaid, []
+        for kind, invoice in due:
+            if chance.random() < 0.9:
+                body = {"date": day(), "account": accounts["1930"], "parts": [{"invoice": invoice}]}
+                company.post("/payments", body)
+        # By their dates, so that the numbers follow them.
+        for date in sorted(day() for _ in range(part(arguments.invoices))):
+            if chance.random() < 0.9:
+                draft = company.post("/invoices", new_invoice(chance, chance.choice(customers), date))
+                unpaid.append(("customer", company.post(f"/invoices/{draft['id']}/issue", etag=draft["etag"])["id"]))
+            else:
+                bill = company.post("/supplier-invoices", new_bill(chance, chance.choice(suppliers), accounts, date))
+                unpaid.append(("supplier", bill["id"]))
+        # The latest month is left open, as it is where somebody is at work.
+        if place + 1 == len(months):
+            break
+        if arguments.method == "cash" and month == 12:
+            plan = company[f"/cash-closing?date={year}-12-31"]
+            company.post("/cash-closing", {"date": plan["date"], "plan_etag": plan["etag"]})
+        last = (datetime.date(year + month // 12, month % 12 + 1, 1) - datetime.timedelta(days=1)).isoformat()
+        plan = company[f"/lock/plan?date={last}"]
+        company.post("/lock", {"date": last, "plan_etag": plan["etag"]})
+        if month == 12:
+            print(f"  {year} is made and posted", flush=True)
+    return accounts, customers, suppliers
+
+
+def new_invoice(chance, customer, date):
+    lines = [{"text": f"Rådgivning {number}", "quantity": str(chance.randint(1, 40)), "unit": "tim",
+              "price": str(chance.randint(400, 1500)), "vat": chance.choice(["25", "25", "25", "12"])}
+             for number in range(1, chance.randint(1, 4) + 1)]
+    return {"customer": customer, "date": date, "lines": lines}
+
+
+def new_bill(chance, supplier, accounts, date):
+    return {"supplier": supplier, "number": uuid.uuid4().hex[:10], "date": date, "total": str(chance.randint(100, 20000)),
+            "lines": [{"account": accounts["5410"], "text": "Material", "vat": "25"}]}
+
+
+def alone(company, arguments, accounts, customers, suppliers, year):
+    """Each question and each command by itself: the engine's part, and all of it."""
+    chance = random.Random(1)
+    rows = []
+
+    def timed(name, method, path, body=None, etag=None):
+        def value(what):
+            return what() if callable(what) else what
+        spent = []
+        for _ in range(arguments.calls):
+            answer, seconds, timing = company.call(method, value(path), value(body), value(etag))
+            spent.append((timing.get("engine", 0.0), seconds * 1000))
+        engine, whole = sorted(one[0] for one in spent), sorted(one[1] for one in spent)
+        rows.append({"name": name, "engine_p50": engine[len(engine) // 2], "engine_max": engine[-1],
+                     "whole_p50": whole[len(whole) // 2], "whole_max": whole[-1]})
+        return answer
+
+    last = f"{year}-12-31"
+    latest = company["/invoices?limit=50"]["items"]
+    timed("invoices, the latest 50", "GET", "/invoices?limit=50")
+    timed("invoices, not paid", "GET", "/invoices?limit=50&open=true")
+    timed("invoices, searched by name", "GET", "/invoices?limit=50&text=Kund+77")
+    timed("one invoice", "GET", lambda: f"/invoices/{chance.choice(latest)['id']}")
+    timed("invoices from suppliers, the latest 50", "GET", "/supplier-invoices?limit=50")
+    timed("payments, the latest 50", "GET", "/payments?limit=50")
+    timed("customers, the first 50", "GET", "/customers?limit=50")
+    timed("what customers owe today", "GET", f"/reports/receivables?date={last}")
+    timed("what customers owed two years ago", "GET", f"/reports/receivables?date={year - 2}-06-30")
+    timed("what is owed to suppliers", "GET", f"/reports/payables?date={last}")
+    timed("sales to the EU, a year", "GET", f"/reports/eu-sales?from={year}-01-01&to={last}")
+    timed("vouchers, the latest 50", "GET", "/vouchers?limit=50&order=desc")
+    timed("trial balance, the year", "GET", f"/reports/trial-balance?from={year}-01-01&to={last}")
+    timed("work out an invoice", "POST", "/invoice-calculation",
+          lambda: new_invoice(chance, chance.choice(customers), f"{year}-12-28"))
+
+    drafts = []
+
+    def draft():
+        drafts.append(company.post("/invoices", new_invoice(chance, chance.choice(customers), f"{year}-12-28")))
+        return drafts[-1]
+    timed("new draft", "POST", "/invoices", lambda: new_invoice(chance, chance.choice(customers), f"{year}-12-28"))
+    issued = []
+
+    def issue():
+        issued.append(draft()["id"])
+        return f"/invoices/{issued[-1]}/issue"
+    timed("issue an invoice", "POST", issue, etag=lambda: drafts[-1]["etag"])
+    timed("a payment", "POST", "/payments",
+          lambda: {"date": f"{year}-12-29", "account": accounts["1930"], "parts": [{"invoice": issued.pop()}]})
+    timed("an invoice from a supplier", "POST", "/supplier-invoices",
+          lambda: new_bill(chance, chance.choice(suppliers), accounts, f"{year}-12-28"))
+    checked, seconds, timing = company.call("POST", "/verify")
+    rows.append({"name": "the check of the books, once", "engine_p50": timing.get("engine", 0.0),
+                 "engine_max": timing.get("engine", 0.0), "whole_p50": seconds * 1000, "whole_max": seconds * 1000})
+    print(f"\nthe check of the books: {json.dumps(checked, ensure_ascii=False)[:300]}")
+
+    print(f"\n| One user alone, {arguments.calls} of each, ms | engine, median | engine, longest | all of it, median | "
+          "all of it, longest |\n|---|---|---|---|---|")
+    for row in rows:
+        print(f"| {row['name']} | {row['engine_p50']:.1f} | {row['engine_max']:.1f} | {row['whole_p50']:.1f} | "
+              f"{row['whole_max']:.1f} |", flush=True)
+    return rows
+
+
+def measure(storage, arguments, build):
+    gateway = k1.Gateway(build, storage)
+    try:
+        # No PDF while the company is filled.
+        with open(gateway.config, encoding="utf-8") as file:
+            plain = file.read()
+        with open(gateway.config, "a", encoding="utf-8") as file:
+            file.write("[pdf]\ntypst = /nonexistent/typst\n")
+        company = gateway.command("company", "add", "--name", "Mätbolaget AB", "--organisation-number", "556000-0001",
+                                  "--chart", "bas-2026-ab-k2", "--administrator", "k1admin")
+        for number in range(k1.USERS + 1):
+            gateway.command("member", "set", company["id"], f"load{number:02}", "accountant")
+        gateway.start()
+        year = datetime.date.today().year
+        began = time.monotonic()
+        print(f"\n## {storage}: {arguments.invoices} invoices and {arguments.vouchers} other vouchers", flush=True)
+        accounts, customers, suppliers = fill(Company(gateway, company["id"]), arguments, year - arguments.years + 1)
+        print(f"made in {time.monotonic() - began:.0f} s", flush=True)
+        gateway.stop()
+        with open(gateway.config, "w", encoding="utf-8") as file:
+            file.write(plain)
+
+        gateway.start()
+        loaded = gateway.load_times().get(company["id"])
+        memory = gateway.memory(company)[0]
+        print(f"loaded in {loaded} ms, memory {memory} MB (Rss)", flush=True)
+        result = {"load_ms": loaded, "rss_mb": memory}
+        result["alone"] = alone(Company(gateway, company["id"]), arguments, accounts, customers, suppliers, year)
+
+        print("\n### Twenty users at work\n", flush=True)
+        target = os.path.join(arguments.out, f"{storage}-{arguments.method}-users.json")
+        subprocess.run([sys.executable, LOAD, "--url", gateway.url, "--company", company["id"], "--keys", gateway.keys,
+                        "--users", str(k1.USERS), "--seconds", str(arguments.seconds), "--think", "2", "--invoices",
+                        "--json", target], check=False)
+        with open(target, encoding="utf-8") as file:
+            result["users"] = json.load(file)
+        result["rss_mb_after"], result["peak_mb"] = gateway.memory(company)[0], gateway.peak_memory(company)
+        print(f"\nmemory of the book host afterwards: {result['rss_mb_after']} MB (Rss), "
+              f"at most {result['peak_mb']} MB since it was started", flush=True)
+        return result
+    finally:
+        gateway.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="How long the invoicing takes with many invoices.")
+    parser.add_argument("--storages", default="sqlite postgres")
+    parser.add_argument("--invoices", type=int, default=20000)
+    parser.add_argument("--vouchers", type=int, default=12000, help="other than those of the invoices")
+    parser.add_argument("--years", type=int, default=5)
+    parser.add_argument("--method", choices=["invoice", "cash"], default="invoice")
+    parser.add_argument("--seconds", type=float, default=120)
+    parser.add_argument("--calls", type=int, default=50)
+    parser.add_argument("--out", default="invoices")
+    arguments = parser.parse_args()
+    build = os.getcwd()
+    if not os.path.exists(os.path.join(build, "bin", "gcse-gateway")):
+        print("invoice-measure: bin/gcse-gateway is missing; run from the build directory", file=sys.stderr)
+        return 1
+    os.makedirs(arguments.out, exist_ok=True)
+    results = {}
+    for storage in arguments.storages.split():
+        if storage == "postgres" and not os.environ.get("GCSE_PG_URL"):
+            print("invoice-measure: GCSE_PG_URL is not set; run through pg-env", file=sys.stderr)
+            return 1
+        results[storage] = measure(storage, arguments, build)
+        with open(os.path.join(arguments.out, f"{arguments.method}.json"), "w", encoding="utf-8") as file:
+            json.dump(results, file, indent=1, ensure_ascii=False)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

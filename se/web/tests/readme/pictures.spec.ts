@@ -87,6 +87,92 @@ async function books(gateway: Gateway, company: Company) {
 	return ids;
 }
 
+/** Invoices of a trading company: paid, open, late, and from suppliers. */
+async function invoicing(gateway: Gateway, company: Company) {
+	const base = `/companies/${company.id}`;
+	type Made = { id: string; etag: string };
+	const post = (path: string, body: unknown) => gateway.api<Made>('POST', base + path, body);
+	const send = (method: string, path: string, body: unknown, etag: string) =>
+		gateway.api<Made>(method, base + path, body, etag);
+	const accounts = await gateway.api<{ items: Account[] }>('GET', `${base}/accounts`);
+	const ids = new Map(accounts.items.map((account) => [account.number ?? '', account.id]));
+	const settings = await gateway.api<Made>('GET', `${base}/invoice-settings`);
+	await send(
+		'PUT',
+		'/invoice-settings',
+		{
+			address: { street: 'Hamngatan 14', postal_code: '411 14', city: 'Göteborg' },
+			seat: 'Göteborg',
+			vat_number: 'SE556000000101',
+			f_tax: true,
+			email: 'faktura@fjallvind.example',
+			pay_to: { bankgiro: '991-2346' },
+			invoice_numbers: { format: 'F-{nr:3}' }
+		},
+		settings.etag
+	);
+	const customer = (name: string, street: string, postal_code: string, city: string) =>
+		post('/customers', { name, language: 'en', address: { street, postal_code, city } });
+	const marine = await customer('Havsvik Marin AB', 'Kajen 12', '826 50', 'Söderhamn');
+	const build = await customer('Lindqvist Bygg AB', 'Almvägen 3', '753 20', 'Uppsala');
+	const cafe = await customer('Bryggan Café HB', 'Torget 1', '222 33', 'Lund');
+	const issue = async (body: object) => {
+		const draft = await post('/invoices', body);
+		return send('POST', `/invoices/${draft.id}/issue`, undefined, draft.etag);
+	};
+	const pay = (date: string, invoice: Made, amount?: string) =>
+		post('/payments', { date, account: ids.get('1930'), parts: [{ invoice: invoice.id, amount }] });
+	const goods = (text: string, quantity: string, price: string, more = {}) => ({
+		text,
+		quantity,
+		unit: 'pcs',
+		price,
+		vat: '25',
+		...more
+	});
+	await issue({
+		customer: cafe.id,
+		date: '2026-01-20',
+		lines: [goods('Coffee table', '4', '1890')]
+	});
+	const second = await issue({
+		customer: build.id,
+		date: '2026-02-24',
+		lines: [goods('Work lamp, LED', '12', '640')]
+	});
+	await pay('2026-03-20', second);
+	await issue({ customer: build.id, date: '2026-03-09', lines: [goods('Ladder', '3', '2150')] });
+	const shown = await issue({
+		customer: marine.id,
+		date: '2026-04-14',
+		your_reference: 'Karin Alm',
+		our_reference: 'Anna Lindberg',
+		lines: [
+			goods('Deck chair, teak', '16', '1450', { discount: '10' }),
+			goods('Parasol, 3 m', '4', '2390'),
+			goods('Handbook on teak care', '16', '95', { vat: '6' })
+		]
+	});
+	await pay('2026-04-24', shown, '10000');
+	const supplier = async (name: string, bankgiro: string) =>
+		(await post('/suppliers', { name, pay_to: { bankgiro } })).id;
+	const wood = await supplier('Nordiska Trämöbler AB', '5555-5551');
+	const harbour = await supplier('Hamnfastigheter AB', '991-2346');
+	const bill = (from: string, number: string, date: string, due: string, total: string) =>
+		post('/supplier-invoices', {
+			supplier: from,
+			number,
+			date,
+			due,
+			total,
+			lines: [{ account: ids.get(from === wood ? '4010' : '5010'), vat: '25' }]
+		});
+	await bill(wood, '20418', '2026-03-28', '2026-04-27', '46250');
+	await bill(harbour, '2026-204', '2026-04-15', '2026-05-15', '15000');
+	await bill(wood, '20466', '2026-04-20', '2026-05-20', '18125');
+	return shown.id;
+}
+
 /** A receipt as somebody would photograph it: a shop, its rows and a sum. */
 async function receipt(browser: Browser, shop: string, rows: [string, string][], total: string) {
 	const page = await browser.newPage({
@@ -160,6 +246,7 @@ test('the pictures of the README', async ({ browser }) => {
 		await gateway.choosePassword('anna', annas, password);
 		await gateway.choosePassword('eric', erics, password);
 		const ids = await books(gateway, company);
+		const invoice = await invoicing(gateway, other);
 
 		const context = await browser.newContext({ baseURL: gateway.url });
 		await context.addInitScript(() => localStorage.setItem('gcse-language', 'en'));
@@ -201,21 +288,26 @@ test('the pictures of the README', async ({ browser }) => {
 		await picture(page, 'balance-report');
 
 		// The same report as the PDF that the server makes, its first page.
-		const pdf = await page.request.get(
-			`/api/v1/companies/${company.id}/reports/balance?from=2026-01-01&to=2026-03-31&format=pdf&language=en`
+		const draw = async (page: Page, address: string, name: string) => {
+			const pdf = await page.request.get(address);
+			expect(pdf.headers()['content-type']).toBe('application/pdf');
+			const file = join(gateway.directory, `${name}.pdf`);
+			writeFileSync(file, await pdf.body());
+			const drawn = spawnSync('pdftoppm', [
+				'-png',
+				'-r',
+				'110',
+				'-singlefile',
+				file,
+				`${out}/${name}`
+			]);
+			expect(drawn.status).toBe(0);
+		};
+		await draw(
+			page,
+			`/api/v1/companies/${company.id}/reports/balance?from=2026-01-01&to=2026-03-31&format=pdf&language=en`,
+			'balance-report-pdf'
 		);
-		expect(pdf.headers()['content-type']).toBe('application/pdf');
-		const pdfFile = join(gateway.directory, 'balance-report.pdf');
-		writeFileSync(pdfFile, await pdf.body());
-		const drawn = spawnSync('pdftoppm', [
-			'-png',
-			'-r',
-			'110',
-			'-singlefile',
-			pdfFile,
-			`${out}/balance-report-pdf`
-		]);
-		expect(drawn.status).toBe(0);
 
 		// Sent by mail from the company's own account, to the SMTP server of
 		// the script.
@@ -232,6 +324,21 @@ test('the pictures of the README', async ({ browser }) => {
 		await send.getByRole('button', { name: 'Send', exact: true }).click();
 		await expect(page.getByText('Sent to auditor@revision.example.')).toBeVisible();
 		await expect(send).toBeHidden();
+
+		// Invoices: one that is issued and paid in part, its PDF, and what is owed.
+		await page.setViewportSize({ width: 1280, height: 1100 });
+		await page.goto(`/c/${other.id}/invoices/${invoice}`);
+		await expect(page.getByRole('heading', { level: 1, name: /F-004/ })).toBeVisible();
+		await table();
+		await picture(page, 'invoice');
+		await page.setViewportSize({ width: 1280, height: 800 });
+		await draw(page, `/api/v1/companies/${other.id}/invoices/${invoice}/pdf`, 'invoice-pdf');
+		await page.goto(`/c/${other.id}/reports/receivables?date=2026-04-30`);
+		await table();
+		await picture(page, 'receivables');
+		await page.goto(`/c/${other.id}/to-pay`);
+		await table();
+		await picture(page, 'to-pay');
 
 		// VAT is reported by the quarter. The chart has come with the boxes.
 		await page.goto(`${at}/settings`);
