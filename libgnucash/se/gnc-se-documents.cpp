@@ -27,17 +27,18 @@
 #include <glib/gi18n.h>
 
 #include <algorithm>
-#include <cstdarg>
-#include <string_view>
 #include <utility>
 
 #include "gnc-se-documents.hpp"
+#include "gnc-se-text.hpp"
 
 #include <gnc-date.h>
 #include <guid.h>
 #include <kvp-frame.hpp>
 #include <qofbook.h>
 #include <qofinstance-p.h>
+
+using namespace gnc_se_text;
 
 static const char* STORE_KEY = "gnc-se-document-store";
 
@@ -55,44 +56,6 @@ static const std::string NEXT_SLOT {"se-document-next"};
 static const char* EVENT_ADDED = "document";
 static const char* EVENT_REMOVED = "document-removed";
 static const char* EVENT_OTHER = "document-link";
-
-static std::string
-text_printf (const char* format, ...) G_GNUC_PRINTF (1, 2);
-
-static std::string
-text_printf (const char* format, ...)
-{
-    va_list args;
-    va_start (args, format);
-    auto text {g_strdup_vprintf (format, args)};
-    va_end (args);
-    std::string result {text};
-    g_free (text);
-    return result;
-}
-
-static std::string
-trimmed (const std::string& text)
-{
-    auto copy {g_strdup (text.c_str ())};
-    std::string result {g_strstrip (copy)};
-    g_free (copy);
-    return result;
-}
-
-static std::string
-id_of (const GncGUID* guid)
-{
-    char buffer[GUID_ENCODING_LENGTH + 1];
-    guid_to_string_buff (guid, buffer);
-    return buffer;
-}
-
-static std::string
-id_of (const Transaction* trans)
-{
-    return id_of (xaccTransGetGUID (trans));
-}
 
 /* ------------------------------------------------------------------ */
 /* The store                                                          */
@@ -229,44 +192,6 @@ GncSeDocumentStore::next_link () const
 
 /* ------------------------------------------------------------------ */
 /* The slots of the book                                              */
-
-/* A field, as its length and itself, so that nothing in it is taken for
- * the end of it. */
-static void
-put_field (std::string& out, const std::string& field)
-{
-    out += std::to_string (field.size ()) + ":" + field;
-}
-
-/* The fields again; fewer than were asked for if the text is not one of
- * ours. */
-static std::vector<std::string>
-fields_of (std::string_view text)
-{
-    std::vector<std::string> fields;
-    while (!text.empty ())
-    {
-        auto mark {text.find (':')};
-        if (mark == std::string_view::npos || mark == 0 || mark > 10 ||
-            text.substr (0, mark).find_first_not_of ("0123456789") !=
-                std::string_view::npos)
-            return {};
-        auto length {static_cast<size_t> (
-            std::stoull (std::string {text.substr (0, mark)}))};
-        text.remove_prefix (mark + 1);
-        if (length > text.size ())
-            return {};
-        fields.emplace_back (text.substr (0, length));
-        text.remove_prefix (length);
-    }
-    return fields;
-}
-
-static int64_t
-number_of (const std::string& text)
-{
-    return g_ascii_strtoll (text.c_str (), nullptr, 10);
-}
 
 static QofInstance*
 inst (const QofBook* book)

@@ -431,6 +431,9 @@ issue_code (GncSeIssueType type)
     case GncSeIssueType::DOCUMENT_FILE_CHANGED: return "document-file-changed";
     case GncSeIssueType::VAT_RETURN_CHANGED: return "vat-return-changed";
     case GncSeIssueType::IMPORT_CHANGED: return "import-changed";
+    case GncSeIssueType::RECORD_CHANGED: return "record-changed";
+    case GncSeIssueType::RECORD_GAP: return "record-gap";
+    case GncSeIssueType::RECORD_VOUCHER_BROKEN: return "record-voucher-broken";
     }
     return "unknown";
 }

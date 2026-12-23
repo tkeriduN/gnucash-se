@@ -1,0 +1,172 @@
+# Design 16 – invoices (step 11)
+
+Status: plan approved 2026-12-23 (step 11 in [the roadmap](../roadmap.md)); built branch by branch. What has
+been built is under "As built" in each section, and where that differs from the plan above it, "As built" is
+what holds. Builds on [design 07](07-command-layer.md), [design 12](12-supporting-documents.md) (documents, and
+the tables beside the books), [design 13](13-vat.md) (the boxes of the VAT return) and
+[design 15](15-pdf-and-mail.md) (PDF and e-mail).
+
+## 1. What the step builds
+
+Customers, suppliers and articles; customer invoices from draft to paid; supplier invoices from the inbox to
+paid; what is owed in both directions on any day; reminders and interest; tax reductions for work in homes
+(ROT and RUT); and the cash method for the smallest companies.
+
+Isak's decisions 2026-12-23: all of it in one go; the cash method last; a register of articles, reminders with
+interest, a QR code for payment, and ROT and RUT are part of it.
+
+Not in the step: e-invoices (Peppol), payment files and matching against the bank (step 18), quotes, orders,
+recurring invoices, stock, approval by several people, import of a customer register, the periodic statement
+(periodisk sammanställning) as a file, reminders sent by themselves, debt collection, self-billing, margin
+schemes, and the tax reduction for green technology. Exchange rates are typed in.
+
+## 2. Our own invoices, not the engine's
+
+The engine has invoices (`gncInvoice`, `gncOwner`, `gncTaxTable`), and they are not used:
+
+- Neither they nor their customers are in the processing history or in any hash, and a posted one can be
+  changed.
+- Paying one invoice with a credit note makes an extra transaction, which would take a voucher number.
+- An invoice in euro is posted in euro, while everything here adds the values of the lines up as kronor.
+- Reverse charge, rounding to whole kronor and VAT stated in kronor on an invoice in another currency are not
+  there.
+
+An invoice here is a record beside the books, and what it does to the books is an ordinary voucher. The price
+is that GnuCash itself sees the vouchers and not the invoices, which is enough for an audit of the books.
+
+## 3. Business records
+
+`libgnucash/se/gnc-se-records.hpp`; table `se_records`, with a fallback in KVP for XML, as for the documents.
+A record has an id, a kind, a number, the record it belongs to, the voucher it goes with, and a body that the
+engine does not read. The command layer writes JSON there, always with the fields in the same order.
+
+| | Open | Sealed |
+|---|---|---|
+| Changed, removed | yes | no |
+| In the processing history | if there is something to say: customers, suppliers and articles, but not drafts | always, with the SHA-256 of all of it |
+| Number | may have one | the next one of its kind, taken in the same database transaction |
+| Voucher | none | one that says so (`se-record`), or one that it only refers to |
+
+- **What is sealed never changes.** What happens to an invoice afterwards is records of its own: a payment, a
+  delivery, a reminder, its file. What is still owed is worked out from them.
+- **Withdrawing.** A sealed record without a number, whose voucher is not posted, can be taken back together
+  with the voucher: a payment that was entered by mistake a minute ago. The history keeps that it was there.
+  Once the voucher is posted, a correcting voucher and a record about it are what is left.
+- **The mark on the voucher** is protected once the voucher is posted, and is hashed only when it is there, so
+  that no voucher in an older book gets another hash. While the voucher is preliminary the command layer refuses
+  to change, delete or correct it by itself (`voucher.of-invoice`).
+- **The check** (`gnc_se_verify()`) finds a record that was changed or is gone (`record-changed`), a number that
+  is missing (`record-gap`) and a record and a voucher that do not both say that they go together
+  (`record-voucher-broken`).
+
+| Kind | What | Sealed | Number | Voucher |
+|---|---|---|---|---|
+| `customer`, `supplier`, `article` | The registers | no | yes, or the user's own | – |
+| `logo` | The file of a logotype | no | – | – |
+| `seller` | What the company said of itself on an invoice | yes | – | – |
+| `invoice` | A customer invoice or credit note; open while it is a draft | when issued | yes | yes, except with the cash method |
+| `supplier-invoice` | Likewise, from a supplier | when entered in the books | yes | yes, likewise |
+| `settlement` | A payment, or something else that makes what is owed less or more | yes | – | mostly |
+| `delivery`, `reminder` | That an invoice was sent, or asked for again | yes | – | – |
+| `invoice-file` | Which document is the PDF of an invoice | yes | – | – |
+| `claim` | A request to Skatteverket for ROT or RUT | yes | – | – |
+| `cash-closing` | What was unpaid at the end of a year, with the cash method | yes | – | yes |
+
+## 4. Numbers
+
+An invoice needs "a unique serial number based on one or more series" (ML ch. 17 § 24). The number is a
+running number that never starts again, written the way a format says:
+
+| Variable | Is | Example |
+|---|---|---|
+| `{nr}`, `{nr:4}` | the running number, filled up with zeros to that length | 7, 0007 |
+| `{år}`, `{år2}` | the year of the invoice date | 2027, 27 |
+| `{månad}`, `{dag}`, `{vecka}`, `{kvartal}` | likewise; two digits, and one for the quarter | 03, 09, 10, 1 |
+| `{datum}` | the date | 2027-03-09 |
+| `{räkenskapsår}` | the fiscal year as its series are named | 2027 |
+| `{typ}` | F for an invoice, K for a credit note | F |
+| `{kund}` | the number of the customer or the supplier | 1001 |
+
+Each has an English name too (`year`, `yy`, `month`, `day`, `week`, `quarter`, `date`, `fiscal-year`, `type`,
+`party`). Exactly one `{nr}` is needed. Registers use the variables that do not need a date or a party. The
+running number can be chosen once, before the first one is taken, by a company that goes on from another
+program. Credit notes are in the same series as invoices.
+
+## 5. What an invoice comes to
+
+Whole öre, never floating point. Quantities and prices have at most four decimals, discounts two and exchange
+rates six.
+
+1. A line is quantity × price, less the discount in percent, rounded to öre.
+2. The lines are added up per VAT code. VAT is worked out on that sum and rounded to öre, not line by line and
+   not to whole kronor.
+3. With prices that include VAT (private customers only: an invoice to a company has to state the price
+   without) VAT is the part of the sum that it is.
+4. The total can be rounded to whole kronor. The difference is outside the VAT and goes to account 3740.
+5. In another currency each sum is translated on its own with the rate of the invoice, and what is owed is the
+   sum of them.
+
+**A credit note** is what the invoice comes to with everything that has been credited so far, less what it came
+to before. Credited in parts, the parts therefore are exactly the invoice, whatever is rounded in between.
+
+### VAT codes
+
+`se/data/invoicing/bas-2026.json`: what is on the invoice, which accounts, and what else is asked for.
+
+| Code | Rate | Sales | VAT | The invoice says |
+|---|---|---|---|---|
+| `25`, `12`, `6` | 25, 12, 6 % | 3001, 3002, 3003 | 2611, 2621, 2631 | |
+| `exempt` | – | 3004 | – | why it is exempt; the text can be changed |
+| `construction` | – | 3231 | – | "Omvänd betalningsskyldighet" and the VAT number of the buyer |
+| `eu-goods`, `eu-services` | – | 3108, 3308 | – | likewise |
+| `export-goods`, `export-services` | – | 3105, 3305 | – | that it is an export, or that the service is supplied abroad |
+
+The code of a line follows from how the customer is taxed and what the article is, and can be changed. The
+account can too; its box in the VAT return comes from the account, as for everything else that is posted.
+Which account is used for what can be changed per company in the settings of the invoices.
+
+### What an invoice says
+
+ML (2023:200) ch. 17 § 24 (date, number, VAT numbers, names and addresses, quantity and kind, day of delivery if
+it is another, amounts per rate, unit prices without VAT, rates, VAT, and the reference when no VAT is
+charged), § 22 (a credit note refers to its invoice), § 29 (VAT in kronor when the invoice is in another currency),
+and for a limited company its name, seat and organisation number (Aktiebolagslagen ch. 28 § 5, read
+2026-12-23). "Godkänd för F-skatt" is not asked for by the law as far as could be found; a payer may rely on it
+when it stands in a document about the work (SFL ch. 10 § 12), and Skatteverket lists it for ROT and RUT. It is a
+setting. An invoice that lacks something it has to have is not issued; the answer says what.
+
+## 6. The life of a customer invoice
+
+**Draft** → **issued** → paid, credited or lost. Issuing, in one command:
+
+1. what the customer and the company are called and where they are is written into the invoice;
+2. the number is taken and the record sealed;
+3. the voucher is made, dated as the invoice, in the series chosen for invoices. It is preliminary until the
+   period is posted, like any other;
+4. the PDF is made after that, by the thread that makes PDFs, and is kept as a supporting document of the voucher.
+   If that is interrupted it is made again from what was sealed. An invoice without its file is not sent.
+
+An invoice that another program has issued can be brought in: its number, dates and amounts, and no voucher,
+since what is owed is in the opening balances. From then on it is paid like the others.
+
+## 7. What is owed
+
+A settlement has a date, and says how much of which invoices it settles, in the currency of the invoice and in
+kronor as they stood in the books.
+
+| Kind | Voucher |
+|---|---|
+| `payment` | Bank against 1510 or 2440. Differences: öre 3740, exchange rates 3960 and 7960, bank charges 6570, interest 8313, fees 3540; too much paid is kept as an advance on the account |
+| `linked` | None of its own: the payment is in the books already |
+| `offset` | None: a credit note against an invoice of the same customer and currency |
+| `loss` | 6351 and the VAT against 1510 |
+| `house-work` | What Skatteverket pays, against 1513; what it refuses goes over to the customer on 1510 |
+
+The list of what is owed on a day is worked out from the invoices and the settlements up to then, by age, and is
+held against the balance of the accounts. If they differ, for example since somebody posted directly on 1510,
+the difference is shown.
+
+## 8. Sections to come
+
+Payment references and the QR code, supplier invoices, sending and reminders, ROT and RUT, and the cash method
+are described here as they are built.

@@ -30,6 +30,7 @@
 
 #include <gnc-se.hpp>
 #include <gnc-se-documents.hpp>
+#include <gnc-se-records.hpp>
 #include <qof.h>
 
 #include "gnc-se-sql.h"
@@ -46,6 +47,7 @@ static const char* EVENTS_TABLE = "se_events";
 static const char* WATCHED_TABLE = "se_watched";
 static const char* DOCUMENTS_TABLE = "se_documents";
 static const char* LINKS_TABLE = "se_document_links";
+static const char* RECORDS_TABLE = "se_records";
 static const int TABLE_VERSION = 1;
 
 /* The tables are created with plain SQL: they need a column without a
@@ -89,6 +91,17 @@ static const char* CREATE_LINKS =
     "l_struck BIGINT NOT NULL, "
     "l_struck_by TEXT, "
     "l_reason TEXT)";
+static const char* CREATE_RECORDS =
+    "CREATE TABLE IF NOT EXISTS se_records ("
+    "r_id VARCHAR(32) PRIMARY KEY NOT NULL, "
+    "r_kind VARCHAR(32) NOT NULL, "
+    "r_number BIGINT NOT NULL, "
+    "r_owner VARCHAR(32), "
+    "r_trans VARCHAR(32), "
+    "r_body TEXT NOT NULL, "
+    "r_sealed BIGINT NOT NULL, "
+    "r_made BIGINT NOT NULL, "
+    "r_made_by TEXT)";
 
 /* The tables, in the order they are made. */
 static const std::pair<const char*, const char*> TABLES[] {
@@ -96,6 +109,7 @@ static const std::pair<const char*, const char*> TABLES[] {
     {WATCHED_TABLE, CREATE_WATCHED},
     {DOCUMENTS_TABLE, CREATE_DOCUMENTS},
     {LINKS_TABLE, CREATE_LINKS},
+    {RECORDS_TABLE, CREATE_RECORDS},
 };
 
 static const EntryVec no_columns;
@@ -103,7 +117,7 @@ static const EntryVec no_columns;
 namespace
 {
 
-/* What the two stores below have in common: the database, for as long
+/* What the stores below have in common: the database, for as long
  * as the backend is there. */
 class SqlTables
 {
@@ -426,6 +440,69 @@ private:
     }
 };
 
+/* The same for the business records. */
+class SqlRecordStore : public GncSeRecordStore, public SqlTables
+{
+public:
+    using SqlTables::SqlTables;
+
+    bool read_all ()
+    {
+        empty ();
+        auto rows {select (std::string {"SELECT * FROM "} + RECORDS_TABLE)};
+        if (!rows)
+            return false;
+        auto text {[] (GncSqlRow& row, const char* column)
+                   { return row.get_string_at_col (column).value_or (""); }};
+        auto number {[] (GncSqlRow& row, const char* column)
+                     { return row.get_int_at_col (column).value_or (0); }};
+        for (auto row : *rows)
+            fill (GncSeRecord {
+                text (row, "r_id"), text (row, "r_kind"), number (row, "r_number"),
+                text (row, "r_owner"), text (row, "r_trans"),
+                text (row, "r_body"), number (row, "r_sealed") != 0,
+                number (row, "r_made"), text (row, "r_made_by")});
+        return true;
+    }
+
+    bool write_all ()
+    {
+        bool ok {execute (std::string {"DELETE FROM "} + RECORDS_TABLE)};
+        for (const auto& [id, record] : records ())
+            ok = ok && insert (record);
+        return ok;
+    }
+
+private:
+    void save (const GncSeRecord& record, bool is_new) override
+    {
+        if (!m_writing)
+            return;
+        if (!is_new)
+            drop (record);
+        insert (record);
+    }
+    void drop (const GncSeRecord& record) override
+    {
+        if (m_writing)
+            execute (std::string {"DELETE FROM "} + RECORDS_TABLE +
+                     " WHERE r_id = " + quote (record.id));
+    }
+
+    bool insert (const GncSeRecord& r) const
+    {
+        return m_sql_be &&
+            execute (std::string {"INSERT INTO "} + RECORDS_TABLE +
+                     " (r_id, r_kind, r_number, r_owner, r_trans, r_body, "
+                     "r_sealed, r_made, r_made_by) VALUES (" +
+                     quote (r.id) + ", " + quote (r.kind) + ", " +
+                     std::to_string (r.number) + ", " + quote (r.owner) + ", " +
+                     quote (r.trans) + ", " + quote (r.body) + ", " +
+                     (r.sealed ? "1" : "0") + ", " + std::to_string (r.made) +
+                     ", " + quote (r.made_by) + ")");
+    }
+};
+
 /* The book's store, if it is one of ours and belongs to this backend. */
 std::shared_ptr<SqlHistoryStore>
 our_store (GncSqlBackend* sql_be, QofBook* book)
@@ -444,6 +521,16 @@ our_documents (GncSqlBackend* sql_be, QofBook* book)
         return nullptr;
     auto store {std::dynamic_pointer_cast<SqlDocumentStore> (
         gnc_se_book_get_document_store (book))};
+    return store && store->backend () == sql_be ? store : nullptr;
+}
+
+std::shared_ptr<SqlRecordStore>
+our_records (GncSqlBackend* sql_be, QofBook* book)
+{
+    if (!book)
+        return nullptr;
+    auto store {std::dynamic_pointer_cast<SqlRecordStore> (
+        gnc_se_book_get_record_store (book))};
     return store && store->backend () == sql_be ? store : nullptr;
 }
 
@@ -470,6 +557,8 @@ GncSqlSeHistoryBackend::~GncSqlSeHistoryBackend ()
     if (auto store {std::dynamic_pointer_cast<SqlHistoryStore> (m_store.lock ())})
         store->detach ();
     if (auto store {std::dynamic_pointer_cast<SqlDocumentStore> (m_documents.lock ())})
+        store->detach ();
+    if (auto store {std::dynamic_pointer_cast<SqlRecordStore> (m_records.lock ())})
         store->detach ();
 }
 
@@ -524,12 +613,18 @@ GncSqlSeHistoryBackend::load_all (GncSqlBackend* sql_be)
     auto documents {std::make_shared<SqlDocumentStore> (sql_be)};
     if (!documents->read_all ())
         return;
+    auto records {std::make_shared<SqlRecordStore> (sql_be)};
+    if (!records->read_all ())
+        return;
     store->set_writing (true);
     remember (sql_be, store);
     gnc_se_book_set_history_store (book, store);
     documents->set_writing (true);
     remember (sql_be, documents);
     gnc_se_book_set_document_store (book, documents);
+    records->set_writing (true);
+    remember (sql_be, records);
+    gnc_se_book_set_record_store (book, records);
 }
 
 bool
@@ -545,6 +640,12 @@ GncSqlSeHistoryBackend::write (GncSqlBackend* sql_be)
     {
         auto written {documents->write_all ()};
         documents->set_writing (written);
+        ok = ok && written;
+    }
+    if (auto records {our_records (sql_be, sql_be->book ())})
+    {
+        auto written {records->write_all ()};
+        records->set_writing (written);
         ok = ok && written;
     }
     return ok;
@@ -572,7 +673,16 @@ gnc_sql_se_before_sync (GncSqlBackend* sql_be, QofBook* book)
         remember (sql_be, documents);
         gnc_se_book_set_document_store (book, documents);
     }
+    auto records {our_records (sql_be, book)};
+    if (!records)
+    {
+        gnc_se_records_to_book (book);
+        records = std::make_shared<SqlRecordStore> (sql_be);
+        remember (sql_be, records);
+        gnc_se_book_set_record_store (book, records);
+    }
     /* Nothing is written until write() has the new tables to write to. */
     store->set_writing (false);
     documents->set_writing (false);
+    records->set_writing (false);
 }
