@@ -540,8 +540,9 @@ books found nothing.
   its place it looks through all the lines of the account to see that they are in order (design 05 section 7.3), and each comparison
   reads the transactions' key-value data, about 2.5 microseconds for each line. An invoice enters lines on three accounts that have
   tens of thousands of lines each, and a payment on two. The cost grows with the accounts: the first year was filled in 7 minutes and
-  the third in 15, 80 minutes in all. What is to be done about it is not decided here; it is in the engine, and this step adds no
-  hooks there.
+  the third in 15, 80 minutes in all. **The account now keeps track of whether its lines are in order** (design 05 section
+  7.4), and with that issuing an invoice takes the engine 50 ms, a payment 25 ms, and the queue wait with twenty users is 57 ms
+  (36 ms with PostgreSQL): all pass.
 - **Half of what issuing an invoice takes is its PDF**, which is made after the invoice is in the books and outside the engine thread,
   so that nobody else waits for it.
 - **The queue wait follows from the two commands:** a fifth of a second each on the one engine thread, with the others waiting.
