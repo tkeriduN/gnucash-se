@@ -11,6 +11,7 @@
 
 #include "books.hpp"
 #include "invoice-fields.hpp"
+#include "invoice-math.hpp"
 #include "invoicing.hpp"
 #include "number-format.hpp"
 #include "vat.hpp"
@@ -25,7 +26,9 @@
 #include <chrono>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
+#include <tuple>
 
 namespace gcse
 {
@@ -39,6 +42,10 @@ refused (std::string code, std::string message, std::string field = "")
 
 std::string trimmed (const std::string& text);
 std::string folded_text (const std::string& text);
+/** Without line breaks and what is around it. */
+std::string one_line (std::string text);
+bool is_language (const std::string& language);
+std::optional<Error> wrong_days (int days);
 /** The first @a digits of the SHA-256 of a text. */
 std::string checksum_of (const std::string& text, size_t digits = 64);
 std::string in_language (const TextIn& texts, const std::string& language);
@@ -95,7 +102,36 @@ inline constexpr const char* customer {"customer"};
 inline constexpr const char* supplier {"supplier"};
 inline constexpr const char* article {"article"};
 inline constexpr const char* invoice {"invoice"};
+inline constexpr const char* seller {"seller"};
 } // namespace kinds
+
+/** The body of an invoice that has been issued. */
+struct KeptInvoice
+{
+    InvoiceContent content; ///< With what was left out filled in.
+    std::string number;
+    std::string reference;
+    bool existing = false;
+    InvoiceBuyer buyer;
+    std::string seller;     ///< The record with what the company said of itself.
+    bool round_total = false;
+    InvoiceAmounts amounts;
+    /** Of one from another program: what was left to pay when it was
+     *  entered, and what that was in the books. */
+    std::string open;
+    std::string open_value;
+};
+
+template <> struct Fields<KeptInvoice>
+{
+    using T = KeptInvoice;
+    static constexpr auto list = std::make_tuple (
+        field ("content", &T::content), field ("number", &T::number),
+        field ("reference", &T::reference), field ("existing", &T::existing),
+        field ("buyer", &T::buyer), field ("seller", &T::seller),
+        field ("round_total", &T::round_total), field ("amounts", &T::amounts),
+        field ("open", &T::open), field ("open_value", &T::open_value));
+};
 
 struct Invoicing::Impl
 {
@@ -109,6 +145,30 @@ struct Invoicing::Impl
     mutable std::map<std::string, Party> customers;
     mutable std::map<std::string, Party> suppliers;
     mutable std::map<std::string, Article> articles;
+
+    /* What the lists of invoices need of each. An invoice is read from its
+     * record when it is asked for: a big company has many. */
+    struct Held
+    {
+        InvoiceRow row;    ///< Of a draft only its id and state.
+        std::string reference;
+        bool operator== (const Held&) const = default;
+    };
+    /* The drafts last, by when they were made; the others by date and
+     * number. The lists begin at the end. */
+    using Place = std::tuple<bool, std::string, int64_t, std::string>;
+    struct Held_invoices
+    {
+        std::map<std::string, Held> all;
+        std::map<std::string, Place> places;
+        std::set<Place> order;
+        std::map<std::string, std::set<std::string>> credited_by;
+        std::set<std::string> drafts;
+        bool operator== (const Held_invoices&) const = default;
+        void forget (const std::string& id);
+        void take (const GncSeRecord& record);
+    };
+    mutable Held_invoices invoices;
 
     const GncSeRecordStore& records () const;
     void refresh () const;
@@ -138,6 +198,35 @@ struct Invoicing::Impl
                                 const std::string& id) const;
     Result<ArticleContent> check (const ArticleContent& content,
                                   const std::string& id) const;
+
+    /* --- Customer invoices: invoices.cpp --- */
+
+    struct Worked
+    {
+        InvoiceWorkedOut told;
+        InvoiceContent filled; ///< The content with what was left out.
+        const Party* customer {nullptr};
+        bool round_total {false};
+        reckon::Sums sums;     ///< Of a credit note too: more is more credit.
+    };
+    /** What has been credited of a line. */
+    struct Credited
+    {
+        int64_t quantity {0};  ///< Four decimals.
+        int64_t by_amount {0}; ///< Of the amount, what was not by quantity.
+        int64_t amount {0};
+    };
+
+    std::optional<KeptInvoice> kept_invoice (const std::string& id) const;
+    Result<InvoiceContent> check (const InvoiceContent& content) const;
+    Worked work_out (const InvoiceContent& content) const;
+    std::vector<Credited> credited (const std::string& id,
+                                    const KeptInvoice& invoice) const;
+    InvoiceSeller seller_now (const InvoiceSettings& chosen) const;
+    Invoice told (const GncSeRecord& record) const;
+    InvoiceRow row_of (const std::string& id) const;
+    bool number_is_taken (const std::string& number) const;
+    std::vector<VoucherLine> posting_of (const Worked& worked) const;
 
     std::chrono::year_month_day today () const;
     numbering::About about (std::chrono::year_month_day date, bool credit,

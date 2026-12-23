@@ -9,6 +9,7 @@
 
 #include <invoice-fields.hpp>
 #include <invoicing.hpp>
+#include <payment-reference.hpp>
 
 #include <gnc-se-records.hpp>
 
@@ -386,3 +387,452 @@ TEST (ImageSizeTest, is_read_from_the_first_bytes)
 }
 
 INSTANTIATE_TEST_SUITE_P (Storage, InvoicingTest, ::testing::ValuesIn (storages ()));
+
+/* --- Customer invoices ------------------------------------------------ */
+
+class InvoiceTest : public InvoicingTest
+{
+protected:
+    void SetUp () override
+    {
+        ASSERT_NO_FATAL_FAILURE (InvoicingTest::SetUp ());
+        for (const auto& [number, name] :
+             {std::pair {"3003", "Försäljning 6 %"}, {"3004", "Momsfritt"},
+              {"3231", "Omvänd moms"}, {"3308", "Tjänster EU"}})
+            add_account (number, name, "income");
+        add_account ("2631", "Utgående moms 6 %", "liability");
+        InvoiceSettingsContent settings;
+        settings.address = {"Storgatan 1", "111 22", "Stockholm", ""};
+        settings.seat = "Stockholm";
+        settings.vat_number = "SE556000017501";
+        settings.pay_to.bankgiro = "5555-5551";
+        settings.invoice_numbers.format = "F-{nr:3}";
+        settings.customer_numbers.first = 1001;
+        ASSERT_TRUE (invoicing ().update_settings (
+            settings, invoicing ().settings ()->etag));
+        ASSERT_TRUE (m_company->update_company (
+            {.organisation_number = "556000-0175"}, m_company->info ()->etag));
+        PartyContent buyer;
+        buyer.name = "Kund AB";
+        buyer.contact = "Karin";
+        buyer.address = {"Lilla gatan 2", "222 22", "Lund", ""};
+        m_buyer = *invoicing ().create_party (PartyKind::Customer, buyer);
+    }
+
+    /* An invoice of 1 000.00 with 25 % and 99.99 with 6 %: VAT 250.00 and
+     * 6.00, together 1 355.99. */
+    InvoiceContent content () const
+    {
+        InvoiceContent made;
+        made.customer = m_buyer.id;
+        made.date = "2026-02-10";
+        made.lines = {{.text = "Rådgivning", .quantity = "10", .unit = "tim",
+                       .price = "100", .vat = "25"},
+                      {.text = "En rad med bara text"},
+                      {.text = "Bok", .quantity = "3", .price = "33.33",
+                       .vat = "6"}};
+        return made;
+    }
+
+    Result<Invoice> issued (const InvoiceContent& content)
+    {
+        auto draft {invoicing ().create_invoice (content)};
+        if (!draft)
+            return draft;
+        return invoicing ().issue_invoice (draft->id, draft->etag);
+    }
+
+    /* What stops it, and where. */
+    std::vector<std::string> hindrances (const InvoiceContent& content)
+    {
+        std::vector<std::string> all;
+        auto worked {invoicing ().work_out (content)};
+        if (!worked)
+            return {where (worked)};
+        for (const auto& one : worked->hindrances)
+            all.push_back (one.code + "@" + one.field);
+        return all;
+    }
+
+    /* The voucher as "1510 1355.99, 2611 -250.00, ...", by number. */
+    std::string posting (const std::string& voucher)
+    {
+        std::map<std::string, std::string> lines;
+        for (const auto& line : m_company->voucher (voucher)->lines)
+            lines[line.account_number] = line.amount;
+        std::string all;
+        for (const auto& [number, amount] : lines)
+            all += (all.empty () ? "" : ", ") + number + " " + amount;
+        return all;
+    }
+
+    void expect_sound ()
+    {
+        auto issues {m_company->verify ()};
+        ASSERT_TRUE (issues.has_value ());
+        for (const auto& issue : *issues)
+            ADD_FAILURE () << issue.code;
+    }
+
+    Party m_buyer;
+};
+
+TEST_P (InvoiceTest, a_draft_is_changed_and_an_issued_one_is_not)
+{
+    auto draft {invoicing ().create_invoice (content ())};
+    ASSERT_TRUE (draft.has_value ()) << where (draft);
+    EXPECT_EQ (draft->state, "draft");
+    EXPECT_EQ (draft->number, "");
+    EXPECT_EQ (draft->worked_out.amounts.total, "1355.99");
+    EXPECT_EQ (draft->worked_out.due, "2026-03-12");
+    EXPECT_TRUE (draft->worked_out.hindrances.empty ());
+    EXPECT_EQ (draft->lines[0].price, "100.00");
+    /* A draft keeps its customer. */
+    EXPECT_EQ (where (invoicing ().delete_party (PartyKind::Customer, m_buyer.id,
+                                                 invoicing ().party (
+                                                     PartyKind::Customer,
+                                                     m_buyer.id)->etag)),
+               "customer.in-use@");
+
+    auto other {content ()};
+    other.payment_days = 10;
+    auto changed {invoicing ().update_invoice (draft->id, other, draft->etag)};
+    ASSERT_TRUE (changed.has_value ()) << where (changed);
+    EXPECT_EQ (changed->worked_out.due, "2026-02-20");
+    EXPECT_EQ (where (invoicing ().issue_invoice (draft->id, draft->etag)),
+               "conflict@");
+
+    auto issued {invoicing ().issue_invoice (draft->id, changed->etag)};
+    ASSERT_TRUE (issued.has_value ()) << where (issued);
+    EXPECT_EQ (issued->state, "issued");
+    EXPECT_EQ (issued->number, "F-001");
+    EXPECT_EQ (issued->reference, reference::ocr (1));
+    EXPECT_EQ (issued->due, "2026-02-20");
+    EXPECT_EQ (issued->your_reference, "Karin");
+    EXPECT_EQ (issued->issued_by, "anna");
+    EXPECT_EQ (issued->buyer->name, "Kund AB");
+    EXPECT_EQ (issued->seller->pay_to.bankgiro, "5555-5551");
+    EXPECT_EQ (posting (issued->voucher),
+               "1510 1355.99, 2611 -250.00, 2631 -6.00, 3001 -1000.00, 3003 -99.99");
+    auto voucher {*m_company->voucher (issued->voucher)};
+    EXPECT_EQ (voucher.of->kind, "invoice");
+    EXPECT_EQ (voucher.of->id, issued->id);
+    EXPECT_EQ (voucher.of->number, "F-001");
+    EXPECT_NE (voucher.text.find ("F-001, Kund AB"), std::string::npos);
+
+    /* The voucher stays as the invoice says, and so does the invoice. */
+    EXPECT_EQ (where (m_company->delete_voucher (voucher.id, voucher.etag)),
+               "voucher.of-invoice@");
+    EXPECT_EQ (where (m_company->update_voucher (
+                   voucher.id, {voucher.date, "Annat", "", voucher.lines},
+                   voucher.etag)),
+               "voucher.of-invoice@");
+    EXPECT_EQ (where (invoicing ().update_invoice (issued->id, other, issued->etag)),
+               "invoice.issued@");
+    EXPECT_EQ (where (invoicing ().delete_invoice (issued->id, issued->etag)),
+               "invoice.issued@");
+    EXPECT_EQ (where (invoicing ().issue_invoice (issued->id, issued->etag)),
+               "invoice.issued@");
+
+    /* What is changed afterwards does not change it. */
+    auto now {*invoicing ().party (PartyKind::Customer, m_buyer.id)};
+    PartyContent renamed {now};
+    renamed.name = "Köparen AB";
+    ASSERT_TRUE (invoicing ().update_party (PartyKind::Customer, m_buyer.id,
+                                            renamed, now.etag));
+    ASSERT_TRUE (lock ("2026-02-28"));
+    EXPECT_EQ (where (m_company->correct (voucher.id, {"2026-03-01", "fel", false})),
+               "voucher.of-invoice@");
+    open_again ();
+    auto kept {invoicing ().invoice (issued->id)};
+    EXPECT_EQ (kept->buyer->name, "Kund AB");
+    EXPECT_EQ (kept->voucher_label, "A 1");
+    EXPECT_EQ (kept->worked_out.amounts.total, "1355.99");
+    expect_sound ();
+}
+
+TEST_P (InvoiceTest, what_it_lacks_is_said_and_stops_it)
+{
+    InvoiceContent empty;
+    auto draft {invoicing ().create_invoice (empty)};
+    ASSERT_TRUE (draft.has_value ());
+    ASSERT_EQ (draft->worked_out.hindrances.size (), 2u);
+    EXPECT_EQ (draft->worked_out.hindrances[0].code, "invoice.customer-missing");
+    EXPECT_EQ (draft->worked_out.hindrances[1].code, "invoice.no-lines");
+    EXPECT_EQ (where (invoicing ().issue_invoice (draft->id, draft->etag)),
+               "invoice.customer-missing@customer");
+    EXPECT_TRUE (invoicing ().delete_invoice (draft->id, draft->etag));
+    EXPECT_EQ (where (invoicing ().invoice (draft->id)), "invoice.not-found@");
+
+    using List = std::vector<std::string>;
+    EXPECT_EQ (hindrances (content ()), List {});
+    auto with {[&] (auto change)
+               {
+                   auto made {content ()};
+                   change (made);
+                   return hindrances (made);
+               }};
+    using C = InvoiceContent;
+    EXPECT_EQ (with ([] (C& c) { c.lines[0].text = " "; }),
+               List {"invoice.text-missing@lines[0].text"});
+    EXPECT_EQ (with ([] (C& c) { c.lines[0].vat = ""; }),
+               List {"invoice.vat-missing@lines[0].vat"});
+    EXPECT_EQ (with ([] (C& c) { c.lines[0].price = ""; }),
+               List {"invoice.price-missing@lines[0].price"});
+    EXPECT_EQ (with ([] (C& c) { c.lines[1].price = "5"; }),
+               List {"invoice.quantity-missing@lines[1].quantity"});
+    EXPECT_EQ (with ([] (C& c) { c.lines[0].quantity = "-10"; }),
+               List {"invoice.total-negative@lines"});
+    EXPECT_EQ (with ([] (C& c) { c.due = "2026-02-01"; }),
+               List {"invoice.due-before-date@due"});
+    EXPECT_EQ (with ([] (C& c) { c.delivered_from = "2026-02-01"; }),
+               List {"invoice.delivery-invalid@delivered"});
+    EXPECT_EQ (with ([] (C& c) { c.prices_with_vat = true; }),
+               List {"invoice.prices-with-vat@prices_with_vat"});
+    EXPECT_EQ (with ([] (C& c) { c.currency = "EUR"; }),
+               List {"invoice.rate-missing@rate"});
+    EXPECT_EQ (with ([] (C& c) { c.credit = true; }),
+               List {"invoice.credits-missing@credits"});
+    EXPECT_EQ (with ([] (C& c) { c.lines[0].vat = "12"; }),
+               List {}); /* 3002 and 2621 are there. */
+    EXPECT_EQ (with ([] (C& c) { c.lines[0].vat = "export-services"; }),
+               List {"invoice.account-missing@sales-export-services"});
+    EXPECT_EQ (with ([] (C& c) { c.lines[0].vat = "construction"; }),
+               List {"invoice.buyer-vat-missing@customer"});
+    /* What cannot be read is refused at once. */
+    EXPECT_EQ (with ([] (C& c) { c.lines[0].price = "1,5"; }),
+               List {"amount.invalid@lines[0].price"});
+    EXPECT_EQ (with ([] (C& c) { c.lines[0].discount = "101"; }),
+               List {"invoice.discount-invalid@lines[0].discount"});
+    EXPECT_EQ (with ([] (C& c) { c.lines[0].vat = "17"; }),
+               List {"vat-code.unknown@lines[0].vat"});
+    EXPECT_EQ (with ([] (C& c) { c.lines[0].amount = "17"; }),
+               List {"request.invalid@lines[0].amount"});
+    EXPECT_EQ (with ([] (C& c) { c.date = "2026-02-30"; }), List {"date.invalid@date"});
+    EXPECT_EQ (with ([] (C& c) { c.customer = "none"; }),
+               List {"customer.not-found@customer"});
+    EXPECT_EQ (with ([] (C& c) { c.lines[0].quantity = "9999999999";
+                                 c.lines[0].price = "9999999999"; }),
+               List {"invoice.too-large@lines[0].price"});
+
+    /* The law asks for more of what the company says of itself. */
+    auto now {*invoicing ().settings ()};
+    InvoiceSettingsContent bare {now};
+    bare.seat = bare.vat_number = "";
+    bare.address = {};
+    ASSERT_TRUE (invoicing ().update_settings (bare, now.etag));
+    EXPECT_EQ (hindrances (content ()),
+               (List {"invoice.seller-address-missing@settings.address",
+                      "invoice.seller-vat-missing@settings.vat_number",
+                      "invoice.seat-missing@settings.seat"}));
+    /* The period that is posted takes no more. */
+    ASSERT_TRUE (enter ("2026-02-01", "Hyra", "1.00", "5010", "1930"));
+    ASSERT_TRUE (lock ("2026-02-28"));
+    EXPECT_EQ (hindrances (content ()).front (), "voucher.date-locked@date");
+}
+
+TEST_P (InvoiceTest, credited_in_parts)
+{
+    auto now {*invoicing ().settings ()};
+    InvoiceSettingsContent rounding {now};
+    rounding.round_total = true;
+    ASSERT_TRUE (invoicing ().update_settings (rounding, now.etag));
+    auto invoice {issued (content ())};
+    ASSERT_TRUE (invoice.has_value ()) << where (invoice);
+    EXPECT_EQ (invoice->worked_out.amounts.rounding, "0.01");
+    EXPECT_EQ (posting (invoice->voucher),
+               "1510 1356.00, 2611 -250.00, 2631 -6.00, 3001 -1000.00, "
+               "3003 -99.99, 3740 -0.01");
+
+    auto note {invoicing ().credit_invoice (invoice->id)};
+    ASSERT_TRUE (note.has_value ()) << where (note);
+    ASSERT_EQ (note->lines.size (), 2u);
+    EXPECT_EQ (note->worked_out.amounts.total, "1356.00");
+    EXPECT_EQ (note->worked_out.due, "");
+
+    /* Two of the three books, and an amount of the hours. */
+    InvoiceContent part {*note};
+    part.date = "2026-02-11";
+    part.lines[0].quantity = "";
+    part.lines[0].amount = "100";
+    part.lines[1].quantity = "2";
+    part.lines[1].price = "1"; /* Which is that of the invoice. */
+    auto first {invoicing ().update_invoice (note->id, part, note->etag)};
+    ASSERT_TRUE (first.has_value ()) << where (first);
+    EXPECT_EQ (first->lines[1].price, "33.33");
+    first = invoicing ().issue_invoice (first->id, first->etag);
+    ASSERT_TRUE (first.has_value ()) << where (first);
+    EXPECT_EQ (first->number, "F-002");
+    EXPECT_EQ (first->reference, "");
+    EXPECT_EQ (posting (first->voucher),
+               "1510 -195.66, 2611 25.00, 2631 4.00, 3001 100.00, 3003 66.66");
+    EXPECT_EQ (invoicing ().invoice (invoice->id)->credit_notes.size (), 1u);
+
+    /* The rest, which is exactly the rest. */
+    auto rest {invoicing ().credit_invoice (invoice->id)};
+    ASSERT_TRUE (rest.has_value ()) << where (rest);
+    EXPECT_EQ (rest->lines[0].amount, "900.00");
+    EXPECT_EQ (rest->lines[1].quantity, "1");
+    EXPECT_EQ (rest->worked_out.amounts.total, "1160.34");
+    InvoiceContent more {*rest};
+    more.date = "2026-02-12";
+    more.lines[1].quantity = "2";
+    EXPECT_EQ (hindrances (more),
+               std::vector<std::string> {"invoice.credited-too-much@lines[1].quantity"});
+    more.lines[1].quantity = "1";
+    rest = invoicing ().update_invoice (rest->id, more, rest->etag);
+    ASSERT_TRUE (rest.has_value ()) << where (rest);
+    rest = invoicing ().issue_invoice (rest->id, rest->etag);
+    ASSERT_TRUE (rest.has_value ()) << where (rest);
+    EXPECT_EQ (posting (rest->voucher),
+               "1510 -1160.34, 2611 225.00, 2631 2.00, 3001 900.00, 3003 33.33, "
+               "3740 0.01");
+    EXPECT_EQ (where (invoicing ().credit_invoice (invoice->id)),
+               "invoice.nothing-left@");
+    EXPECT_EQ (where (invoicing ().credit_invoice (rest->id)), "invoice.is-credit@");
+    auto balance {m_company->trial_balance ("2026-01-01", "2026-12-31")};
+    for (const auto& row : balance->rows)
+        EXPECT_EQ (row.closing, "0.00") << row.number;
+    expect_sound ();
+}
+
+TEST_P (InvoiceTest, abroad_and_in_another_currency)
+{
+    PartyContent buyer;
+    buyer.name = "Käufer GmbH";
+    buyer.address = {"Hauptstrasse 1", "10115", "Berlin", "DE"};
+    buyer.vat = "eu";
+    buyer.currency = "EUR";
+    buyer.language = "en";
+    auto made {invoicing ().create_party (PartyKind::Customer, buyer)};
+    auto wanted {content ()};
+    wanted.customer = made->id;
+    wanted.rate = "11.2345";
+    wanted.lines = {{.text = "Consulting", .quantity = "1.5", .price = "99.99",
+                     .vat = "eu-services"}};
+    EXPECT_EQ (hindrances (wanted),
+               std::vector<std::string> {"invoice.buyer-vat-missing@customer"});
+    buyer.vat_number = "DE123456789";
+    ASSERT_TRUE (invoicing ().update_party (PartyKind::Customer, made->id, buyer,
+                                            made->etag));
+    auto invoice {issued (wanted)};
+    ASSERT_TRUE (invoice.has_value ()) << where (invoice);
+    EXPECT_EQ (invoice->currency, "EUR");
+    EXPECT_EQ (invoice->language, "en");
+    /* 1.5 times 99.99 is 149.985, and 149.99 euro are 1 685.06 kronor. */
+    EXPECT_EQ (invoice->worked_out.amounts.total, "149.99");
+    EXPECT_EQ (invoice->worked_out.amounts.total_value, "1685.06");
+    EXPECT_EQ (invoice->worked_out.amounts.vat[0].note, "Reverse charge");
+    EXPECT_EQ (posting (invoice->voucher), "1510 1685.06, 3308 -1685.06");
+
+    auto note {invoicing ().credit_invoice (invoice->id)};
+    InvoiceContent half {*note};
+    half.date = "2026-02-15";
+    half.rate = "9"; /* The rate is that of the invoice. */
+    half.lines[0].quantity = "0.5";
+    note = invoicing ().update_invoice (note->id, half, note->etag);
+    ASSERT_TRUE (note.has_value ()) << where (note);
+    EXPECT_EQ (note->rate, "11.2345");
+    EXPECT_EQ (note->worked_out.amounts.total, "50.00");
+    EXPECT_EQ (note->worked_out.amounts.total_value, "561.73");
+    /* Swedish VAT to a customer in Germany may be right, and is remarked on. */
+    wanted.lines[0].vat = "25";
+    EXPECT_EQ (invoicing ().work_out (wanted)->remarks,
+               std::vector<std::string> {"invoice.vat-unusual"});
+    expect_sound ();
+}
+
+TEST_P (InvoiceTest, one_from_another_program)
+{
+    ExistingInvoice what;
+    what.customer = m_buyer.id;
+    what.number = "4711";
+    what.date = "2025-12-10";
+    what.due = "2026-01-09";
+    what.total = "1000";
+    what.open = "400";
+    auto entered {invoicing ().enter_existing (what)};
+    ASSERT_TRUE (entered.has_value ()) << where (entered);
+    EXPECT_TRUE (entered->existing);
+    EXPECT_EQ (entered->voucher, "");
+    EXPECT_EQ (entered->worked_out.amounts.total, "1000.00");
+    EXPECT_EQ (where (invoicing ().enter_existing (what)),
+               "invoice.number-taken@number");
+    what.number = "4712";
+    what.open = "1000.01";
+    EXPECT_EQ (where (invoicing ().enter_existing (what)), "invoice.open-invalid@open");
+    what.open = "";
+    what.currency = "EUR";
+    EXPECT_EQ (where (invoicing ().enter_existing (what)),
+               "invoice.value-missing@value");
+    what.currency = "";
+    what.due = "";
+    auto wrong {invoicing ().enter_existing (what)};
+    ASSERT_TRUE (wrong.has_value ()) << where (wrong);
+    EXPECT_EQ (wrong->due, "2026-01-09");
+    EXPECT_TRUE (invoicing ().delete_invoice (wrong->id, wrong->etag));
+
+    /* Its lines are not here, so a credit note has lines of its own. */
+    auto note {invoicing ().credit_invoice (entered->id)};
+    ASSERT_TRUE (note.has_value ()) << where (note);
+    InvoiceContent back {*note};
+    back.date = "2026-02-10";
+    back.lines = {{.text = "Rabatt", .quantity = "1", .price = "80", .vat = "25"}};
+    note = invoicing ().update_invoice (note->id, back, note->etag);
+    ASSERT_TRUE (note.has_value ()) << where (note);
+    note = invoicing ().issue_invoice (note->id, note->etag);
+    ASSERT_TRUE (note.has_value ()) << where (note);
+    EXPECT_EQ (posting (note->voucher), "1510 -100.00, 2611 20.00, 3001 80.00");
+    EXPECT_EQ (where (invoicing ().delete_invoice (
+                   entered->id, invoicing ().invoice (entered->id)->etag)),
+               "invoice.issued@");
+    expect_sound ();
+}
+
+TEST_P (InvoiceTest, the_list_is_newest_first_and_drafts_before)
+{
+    std::vector<std::string> ids;
+    for (auto date : {"2026-02-10", "2026-02-12", "2026-02-10"})
+    {
+        auto one {content ()};
+        one.date = date;
+        ids.push_back (issued (one)->id);
+    }
+    auto draft {*invoicing ().create_invoice (content ())};
+    auto listed {[&] (const InvoiceQuery& query)
+                 {
+                     std::string all;
+                     auto page {invoicing ().invoices (query)};
+                     if (!page)
+                         return where (page);
+                     for (const auto& row : page->items)
+                         all += (all.empty () ? "" : " ") +
+                             (row.number.empty () ? row.state : row.number);
+                     return all + (page->next.empty () ? "" : " ...");
+                 }};
+    for (int again {0}; again < 2; ++again)
+    {
+        EXPECT_EQ (listed ({}), "draft F-002 F-003 F-001");
+        open_again ();
+    }
+    EXPECT_EQ (listed ({.limit = 2}), "draft F-002 ...");
+    EXPECT_EQ (listed ({.limit = 2, .after = ids[1]}), "F-003 F-001");
+    EXPECT_EQ (listed ({.limit = 1, .after = ids[1]}), "F-003 ...");
+    EXPECT_EQ (listed ({.after = "none"}), "cursor.invalid@after");
+    EXPECT_EQ (listed ({.state = "issued"}), "F-002 F-003 F-001");
+    EXPECT_EQ (listed ({.state = "lost"}), "request.invalid@state");
+    EXPECT_EQ (listed ({.text = "f-00", .from = "2026-02-11"}), "F-002");
+    EXPECT_EQ (listed ({.text = "KUND"}), "draft F-002 F-003 F-001");
+    EXPECT_EQ (listed ({.customer = "another"}), "");
+    EXPECT_EQ (invoicing ().invoices ({.state = "draft"})->items[0].total, "1355.99");
+    /* The numbers go on where they were, whatever the format says. */
+    auto now {*invoicing ().settings ()};
+    InvoiceSettingsContent settings {now};
+    settings.invoice_numbers.format = "{typ}{år2}{nr}/{kund}";
+    ASSERT_TRUE (invoicing ().update_settings (settings, now.etag));
+    EXPECT_EQ (invoicing ().issue_invoice (draft.id, draft.etag)->number,
+               "F264/1001");
+    expect_sound ();
+}
+
+INSTANTIATE_TEST_SUITE_P (Storage, InvoiceTest, ::testing::ValuesIn (storages ()));

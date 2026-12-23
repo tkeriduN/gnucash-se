@@ -2575,6 +2575,210 @@ paths:
         "204": { description: It is gone. }
         default: { $ref: "#/components/responses/Problem" }
 
+  /companies/{company}/invoices:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [invoices]
+      operationId: listInvoices
+      summary: The customer invoices, drafts first and then the newest first
+      parameters:
+        - { name: text, in: query, description: "Those that have it in their number, the name of the customer or the reference.", schema: { type: string, maxLength: 200 } }
+        - { name: state, in: query, schema: { enum: [draft, issued] } }
+        - { name: customer, in: query, schema: { $ref: "#/components/schemas/Id" } }
+        - { name: from, in: query, description: The first date., schema: { $ref: "#/components/schemas/Date" } }
+        - { name: to, in: query, description: The last date., schema: { $ref: "#/components/schemas/Date" } }
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/after"
+      responses:
+        "200":
+          description: A page of them.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InvoicePage" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [invoices]
+      operationId: createInvoice
+      summary: Save a draft
+      description: >
+        Nothing is posted, and it has no number. What it lacks to be issued is
+        in `worked_out.hindrances`; only what cannot be read is refused.
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewInvoice" }
+      responses:
+        "201":
+          description: What was made.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Location: { $ref: "#/components/headers/Location" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Invoice" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/invoices/{invoice}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/invoice"
+    get:
+      tags: [invoices]
+      operationId: getInvoice
+      summary: One invoice
+      description: >
+        What a draft comes to is worked out anew each time. An invoice that is
+        issued is as it was then.
+      parameters:
+        - $ref: "#/components/parameters/ifNoneMatch"
+      responses:
+        "200":
+          description: As it is now.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Invoice" }
+        "304": { description: It is as the client has it. }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [invoices]
+      operationId: replaceInvoice
+      summary: Change a draft
+      description: >
+        What is not in the request is empty afterwards. One that is issued is
+        never changed (409 `invoice.issued`), it is credited.
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewInvoice" }
+      responses:
+        "200":
+          description: As it is now.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Invoice" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [invoices]
+      operationId: deleteInvoice
+      summary: Remove a draft
+      description: >
+        Also an invoice from another program that nothing has been done with
+        here.
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      responses:
+        "204": { description: It is gone. }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/invoice-calculation:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    post:
+      tags: [invoices]
+      operationId: calculateInvoice
+      summary: What an invoice comes to, before it is saved
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewInvoice" }
+      responses:
+        "200":
+          description: The amounts, and what is wrong.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InvoiceWorkedOut" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/invoices/{invoice}/issue:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/invoice"
+    post:
+      tags: [invoices]
+      operationId: issueInvoice
+      summary: Issue a draft
+      description: >
+        It gets its number, is posted on a voucher of its own, and can never be
+        changed again. The version is that of what was looked at, with the
+        amounts and the names; if any of it is another now nothing is done
+        (412). What is wrong is answered with the code and the field of its
+        first hindrance.
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      responses:
+        "200":
+          description: The invoice.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Invoice" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/invoices/{invoice}/credit-note:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/invoice"
+    post:
+      tags: [invoices]
+      operationId: createCreditNote
+      summary: Begin a credit note
+      description: >
+        A draft of one for all that is left to credit, which is then changed and
+        issued as any other draft.
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      responses:
+        "201":
+          description: The draft.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Location: { $ref: "#/components/headers/Location" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Invoice" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/existing-invoices:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    post:
+      tags: [invoices]
+      operationId: createExistingInvoice
+      summary: Enter an invoice that another program issued
+      description: >
+        It can be paid, reminded of and credited here. It is not posted: the
+        opening balances have it.
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewExistingInvoice" }
+      responses:
+        "201":
+          description: What was made.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Location: { $ref: "#/components/headers/Location" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Invoice" }
+        default: { $ref: "#/components/responses/Problem" }
+
   /companies/{company}/events:
     parameters:
       - $ref: "#/components/parameters/company"
@@ -2783,6 +2987,8 @@ components:
     article: { name: article, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
     registerText: { name: text, in: query, description: "Those that have it in their number, name, or another field to know them by.", schema: { type: string, maxLength: 200 } }
     registerHidden: { name: hidden, in: query, description: Those that are hidden too., schema: { type: boolean } }
+
+    invoice: { name: invoice, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
 
   headers:
     Content-Disposition:
@@ -3677,6 +3883,7 @@ components:
           $ref: "#/components/schemas/VatPeriodKey"
           description: The VAT period whose VAT the voucher moves to the settlement account.
         origin: { $ref: "#/components/schemas/VoucherOrigin" }
+        of: { $ref: "#/components/schemas/VoucherOf" }
         documents:
           type: array
           description: The supporting documents, in the order they were put there. Absent if there are none.
@@ -5082,3 +5289,263 @@ components:
           type: array
           items: { $ref: "#/components/schemas/Article" }
         next: { type: string, description: For `after`; absent on the last page. }
+
+    InvoiceLine:
+      type: object
+      additionalProperties: false
+      properties:
+        article:
+          $ref: "#/components/schemas/Id"
+          description: The article that it was filled in from.
+        text: { type: string, maxLength: 1000, description: May have several lines. }
+        quantity: { type: string, maxLength: 24, description: "At most four decimals. Without one the line is a text and nothing else." }
+        unit: { type: string, maxLength: 20 }
+        price: { type: string, maxLength: 24, description: "Of one; at most four decimals." }
+        discount: { type: string, maxLength: 10, description: "Percent; at most two decimals." }
+        vat: { type: string, maxLength: 20, description: "The `code` of a sale in the rules: `25`." }
+        account:
+          $ref: "#/components/schemas/Id"
+          description: Another account than the one that goes with the VAT.
+        credits: { type: integer, minimum: 0, description: "On a credit note: which line of the invoice it credits, from 1. Its price, discount, VAT and account are those of that line." }
+        amount: { type: string, maxLength: 24, description: "On a credit note: an amount of the line that it credits, instead of a quantity." }
+
+    NewInvoice:
+      type: object
+      additionalProperties: false
+      properties:
+        customer: { $ref: "#/components/schemas/Id" }
+        credit: { type: boolean, description: It is a credit note. Its amounts are positive all the same. }
+        credits:
+          $ref: "#/components/schemas/Id"
+          description: The invoice that the credit note credits.
+        credits_text: { type: string, maxLength: 200, description: "Which one, if it is not here." }
+        date: { type: string, format: date, description: "Absent: the day that it is issued." }
+        delivered_from: { type: string, format: date, description: The first day of a delivery over several. }
+        delivered: { type: string, format: date, description: "The day of delivery, if it is another than that of the invoice." }
+        due: { type: string, format: date, description: "Absent: by the terms." }
+        payment_days: { type: integer, minimum: 0, maximum: 365, description: "Absent: those of the customer." }
+        language: { enum: [sv, en], description: "Absent: that of the customer." }
+        currency: { type: string, pattern: "^[A-Z]{3}$", description: "Absent: that of the customer." }
+        rate: { type: string, maxLength: 20, description: What one of another currency is worth in that of the company. }
+        prices_with_vat: { type: boolean, description: "The prices have VAT in them. Only for private persons." }
+        your_reference: { type: string, maxLength: 200, description: "Absent: the contact of the customer." }
+        our_reference: { type: string, maxLength: 200 }
+        order: { type: string, maxLength: 200, description: The order number or mark of the customer. }
+        text: { type: string, maxLength: 2000, description: Above the lines. }
+        exempt_note: { type: string, maxLength: 500, description: "Why there is no VAT, if it is not for the reason in the rules." }
+        lines:
+          type: array
+          maxItems: 500
+          items: { $ref: "#/components/schemas/InvoiceLine" }
+
+    InvoiceVat:
+      type: object
+      required: [code, title, rate, net, vat]
+      additionalProperties: false
+      properties:
+        code: { type: string }
+        title: { type: string }
+        rate: { type: integer, description: Percent. }
+        net: { $ref: "#/components/schemas/Amount" }
+        vat: { $ref: "#/components/schemas/Amount" }
+        net_value: { $ref: "#/components/schemas/Amount", description: "In the currency of the company, if the invoice has another." }
+        vat_value: { $ref: "#/components/schemas/Amount", description: Likewise. }
+        note: { type: string, description: What the invoice has to say about it. }
+
+    InvoiceAmounts:
+      type: object
+      required: [lines, vat, total]
+      additionalProperties: false
+      properties:
+        lines:
+          type: array
+          description: "Of each line, in the same order; empty for one that is only a text."
+          items: { type: string }
+        vat:
+          type: array
+          items: { $ref: "#/components/schemas/InvoiceVat" }
+        net: { $ref: "#/components/schemas/Amount" }
+        vat_total: { $ref: "#/components/schemas/Amount" }
+        rounding: { $ref: "#/components/schemas/Amount", description: "To whole kronor, if there is any. It is no part of what VAT is reckoned on." }
+        total: { $ref: "#/components/schemas/Amount" }
+        vat_value: { $ref: "#/components/schemas/Amount", description: "In the currency of the company, if the invoice has another." }
+        total_value: { $ref: "#/components/schemas/Amount", description: Likewise. }
+
+    Hindrance:
+      type: object
+      required: [code, detail]
+      additionalProperties: false
+      properties:
+        code: { type: string, description: As in a problem. }
+        detail: { type: string }
+        field: { type: string, description: "Where in the request it is; or in the settings: `settings.address`." }
+
+    InvoiceWorkedOut:
+      type: object
+      description: >
+        An invoice as it would be if it was issued now.
+      required: [amounts, hindrances, remarks]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        due: { type: string, format: date, description: Absent for a credit note. }
+        language: { type: string }
+        currency: { type: string }
+        amounts: { $ref: "#/components/schemas/InvoiceAmounts" }
+        hindrances:
+          type: array
+          description: "What keeps it from being issued, the first thing first."
+          items: { $ref: "#/components/schemas/Hindrance" }
+        remarks:
+          type: array
+          description: Codes for what may be wrong but does not stop it.
+          items: { type: string }
+
+    InvoiceBuyer:
+      type: object
+      required: [name, person, address]
+      additionalProperties: false
+      properties:
+        number: { type: string }
+        name: { type: string }
+        person: { type: boolean }
+        organisation_number: { type: string }
+        vat_number: { type: string }
+        address: { $ref: "#/components/schemas/Address" }
+        email: { type: string }
+
+    InvoiceSeller:
+      type: object
+      required: [name, address, f_tax, pay_to]
+      additionalProperties: false
+      properties:
+        name: { type: string }
+        organisation_number: { type: string }
+        address: { $ref: "#/components/schemas/Address" }
+        seat: { type: string }
+        vat_number: { type: string }
+        f_tax: { type: boolean }
+        email: { type: string }
+        phone: { type: string }
+        website: { type: string }
+        pay_to: { $ref: "#/components/schemas/PaymentMeans" }
+        text: { type: string }
+        logo: { type: string, description: The SHA-256 of the file. }
+        logo_size: { type: integer }
+        logo_kind: { type: string }
+
+    InvoiceRow:
+      type: object
+      required: [id, state, credit, existing]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        state: { enum: [draft, issued] }
+        credit: { type: boolean }
+        existing: { type: boolean, description: Another program issued it. }
+        number: { type: string, description: "Once it is issued: `F-0007`." }
+        customer: { $ref: "#/components/schemas/Id" }
+        name: { type: string, description: The customer as the invoice calls it. }
+        date: { $ref: "#/components/schemas/Date" }
+        due: { $ref: "#/components/schemas/Date" }
+        currency: { type: string }
+        total: { $ref: "#/components/schemas/Amount" }
+        credits:
+          $ref: "#/components/schemas/Id"
+          description: The invoice that it credits.
+
+    InvoicePage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/InvoiceRow" }
+        next: { type: string, description: For `after`; absent on the last page. }
+
+    Invoice:
+      type: object
+      required:
+        - id
+        - state
+        - credit
+        - existing
+        - prices_with_vat
+        - lines
+        - worked_out
+        - credit_notes
+        - etag
+      additionalProperties: false
+      properties:
+        customer: { $ref: "#/components/schemas/Id" }
+        credit: { type: boolean, description: It is a credit note. Its amounts are positive all the same. }
+        credits:
+          $ref: "#/components/schemas/Id"
+          description: The invoice that the credit note credits.
+        credits_text: { type: string, maxLength: 200, description: "Which one, if it is not here." }
+        date: { type: string, format: date, description: "Absent: the day that it is issued." }
+        delivered_from: { type: string, format: date, description: The first day of a delivery over several. }
+        delivered: { type: string, format: date, description: "The day of delivery, if it is another than that of the invoice." }
+        due: { type: string, format: date, description: "Absent: by the terms." }
+        payment_days: { type: integer, minimum: 0, maximum: 365, description: "Absent: those of the customer." }
+        language: { enum: [sv, en], description: "Absent: that of the customer." }
+        currency: { type: string, pattern: "^[A-Z]{3}$", description: "Absent: that of the customer." }
+        rate: { type: string, maxLength: 20, description: What one of another currency is worth in that of the company. }
+        prices_with_vat: { type: boolean, description: "The prices have VAT in them. Only for private persons." }
+        your_reference: { type: string, maxLength: 200, description: "Absent: the contact of the customer." }
+        our_reference: { type: string, maxLength: 200 }
+        order: { type: string, maxLength: 200, description: The order number or mark of the customer. }
+        text: { type: string, maxLength: 2000, description: Above the lines. }
+        exempt_note: { type: string, maxLength: 500, description: "Why there is no VAT, if it is not for the reason in the rules." }
+        lines:
+          type: array
+          maxItems: 500
+          items: { $ref: "#/components/schemas/InvoiceLine" }
+        id: { $ref: "#/components/schemas/Id" }
+        state: { enum: [draft, issued] }
+        existing: { type: boolean, description: "Another program issued it, and its lines are not here." }
+        number: { type: string }
+        reference: { type: string, description: What it is paid with; an OCR number. }
+        worked_out: { $ref: "#/components/schemas/InvoiceWorkedOut" }
+        buyer: { $ref: "#/components/schemas/InvoiceBuyer", description: "The customer as it was then, once issued." }
+        seller: { $ref: "#/components/schemas/InvoiceSeller", description: "The company as it was then, once issued." }
+        voucher:
+          $ref: "#/components/schemas/Id"
+          description: The voucher that it is posted on.
+        voucher_label: { type: string, description: "`A 12`, once that is posted." }
+        issued_at: { $ref: "#/components/schemas/Time" }
+        issued_by: { type: string }
+        credit_notes:
+          type: array
+          description: Those that credit it.
+          items: { $ref: "#/components/schemas/InvoiceRow" }
+        etag: { $ref: "#/components/schemas/ETagValue" }
+
+    NewExistingInvoice:
+      type: object
+      required: [customer, number, date, total]
+      additionalProperties: false
+      properties:
+        customer: { $ref: "#/components/schemas/Id" }
+        credit: { type: boolean, description: It is a credit note. }
+        number: { type: string, maxLength: 40 }
+        date: { $ref: "#/components/schemas/Date" }
+        due: { type: string, format: date, description: "Absent: by the terms of the customer." }
+        reference: { type: string, maxLength: 40, description: What it is paid with. }
+        currency: { type: string, pattern: "^[A-Z]{3}$", description: "Absent: that of the company." }
+        total: { type: string, maxLength: 24 }
+        open: { type: string, maxLength: 24, description: "What is left to pay of it. Absent: all of it." }
+        value: { type: string, maxLength: 24, description: "What that is in the books, if it is in another currency." }
+
+    VoucherOf:
+      type: object
+      description: >
+        What a voucher was made for. It is not changed, deleted or corrected by
+        itself (409 `voucher.of-invoice`).
+      required: [kind, id, number]
+      additionalProperties: false
+      properties:
+        kind: { enum: [invoice] }
+        id: { $ref: "#/components/schemas/Id" }
+        number: { type: string, description: "As it is written: `F-0007`." }

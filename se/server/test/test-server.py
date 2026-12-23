@@ -1138,7 +1138,7 @@ class HowItStartsAndEnds(unittest.TestCase):
         code, out, _ = self.host.run("routes", "--json")
         self.assertEqual(code, 0)
         routes = json.loads(out)
-        self.assertEqual(len(routes), 88)
+        self.assertEqual(len(routes), 97)
         self.assertIn(
             {
                 "method": "POST",

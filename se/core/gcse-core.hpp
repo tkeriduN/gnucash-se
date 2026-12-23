@@ -354,6 +354,14 @@ struct VoucherDocument
     std::string reason;
 };
 
+/** What a voucher of the invoicing was made for (docs/design/16-invoices.md). */
+struct VoucherOf
+{
+    std::string kind;        ///< "invoice".
+    std::string id;
+    std::string number;      ///< Of the invoice.
+};
+
 struct Voucher
 {
     std::string id;
@@ -380,6 +388,9 @@ struct Voucher
     /** The VAT period whose VAT the voucher moves to the settlement
      *  account, if it was made for that. */
     std::string vat_transfer;
+    /** What of the invoicing made it, if anything did: it goes with that,
+     *  and is not changed or corrected by itself. */
+    std::optional<VoucherOf> of;
     std::optional<VoucherOrigin> origin; ///< If it was imported.
     std::string etag;
 };

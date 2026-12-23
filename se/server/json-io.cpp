@@ -330,6 +330,10 @@ to_json (const gcse::Voucher& voucher)
         put (origin, "signature", voucher.origin->signature);
         object["origin"] = std::move (origin);
     }
+    if (voucher.of)
+        object["of"] = json::object {{"kind", voucher.of->kind},
+                                     {"id", voucher.of->id},
+                                     {"number", voucher.of->number}};
     if (!voucher.documents.empty ())
     {
         json::array documents;

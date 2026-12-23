@@ -23,6 +23,13 @@
 namespace gcse
 {
 
+/** A moment: kept as seconds since 1970, and told as RFC 3339 in UTC. */
+struct Moment
+{
+    int64_t seconds = 0;
+    bool operator== (const Moment&) const = default;
+};
+
 /** A text by language: "sv" and "en". */
 using TextIn = std::map<std::string, std::string>;
 
@@ -215,6 +222,195 @@ struct Article : ArticleContent
 {
     std::string id;
     std::string etag;
+};
+
+/* --- Customer invoices ------------------------------------------------ */
+
+/** A line of an invoice. */
+struct InvoiceLine
+{
+    std::string article;  ///< The id of the one it was filled in from.
+    std::string text;     ///< What is sold. May have several lines.
+    /** At most four decimals. Without one the line is a text and nothing
+     *  else. */
+    std::string quantity;
+    std::string unit;
+    std::string price;    ///< Of one, in the currency of the invoice.
+    std::string discount; ///< Percent, at most two decimals.
+    std::string vat;      ///< The code of a sale in the rules.
+    std::string account;  ///< Empty: the one that goes with the VAT.
+    /** On a credit note: which line of the invoice it credits, from 1. The
+     *  price, the discount, the VAT and the account are those of that line. */
+    int credits = 0;
+    /** On a credit note: an amount of the line, and no quantity. */
+    std::string amount;
+    bool operator== (const InvoiceLine&) const = default;
+};
+
+struct InvoiceContent
+{
+    std::string customer;     ///< An id.
+    bool credit = false;      ///< A credit note.
+    std::string credits;      ///< The id of the invoice that it credits, or
+    std::string credits_text; ///< which one it is, if it is not here.
+    std::string date;         ///< Empty: the day that it is issued.
+    std::string delivered_from; ///< When delivery was over several days.
+    std::string delivered;    ///< The day of delivery, if it is another one.
+    std::string due;          ///< Empty: by the terms.
+    std::optional<int> payment_days; ///< None: the customer's.
+    std::string language;     ///< Empty: the customer's.
+    std::string currency;     ///< Empty: the customer's.
+    std::string rate;         ///< What one of the currency is worth here.
+    bool prices_with_vat = false; ///< Only for private persons.
+    std::string your_reference;   ///< Empty: the customer's contact.
+    std::string our_reference;
+    std::string order;        ///< The customer's order number or mark.
+    std::string text;         ///< Above the lines.
+    std::string exempt_note;  ///< Why there is no VAT, if not as in the rules.
+    std::vector<InvoiceLine> lines;
+    bool operator== (const InvoiceContent&) const = default;
+};
+
+/** What is said of the VAT with one code. Amounts are in the currency of
+ *  the invoice; the values in that of the company, if it is another one. */
+struct InvoiceVat
+{
+    std::string code;
+    std::string title;
+    int rate = 0;
+    std::string net;
+    std::string vat;
+    std::string net_value;
+    std::string vat_value;
+    std::string note; ///< What the invoice has to say about it.
+};
+
+struct InvoiceAmounts
+{
+    std::vector<std::string> lines; ///< Of each line; empty for a text.
+    std::vector<InvoiceVat> vat;
+    std::string net;
+    std::string vat_total;
+    std::string rounding;
+    std::string total;
+    std::string vat_value;   ///< In the company's currency, if another one.
+    std::string total_value;
+};
+
+/** What is wrong with something that is not refused for it yet. */
+struct Hindrance
+{
+    std::string code;
+    std::string detail;
+    std::string field;
+};
+
+/** An invoice as it would be if it was issued now. */
+struct InvoiceWorkedOut
+{
+    std::string date;
+    std::string due;
+    std::string language;
+    std::string currency;
+    InvoiceAmounts amounts;
+    std::vector<Hindrance> hindrances; ///< It cannot be issued for these.
+    std::vector<std::string> remarks;  ///< Codes; may still be right.
+};
+
+/** Who an invoice is to, as it was when the invoice was issued. */
+struct InvoiceBuyer
+{
+    std::string number;
+    std::string name;
+    bool person = false;
+    std::string organisation_number;
+    std::string vat_number;
+    Address address;
+    std::string email;
+};
+
+/** Who an invoice is from, as it was then. Kept once for all the invoices
+ *  that say the same. */
+struct InvoiceSeller
+{
+    std::string name;
+    std::string organisation_number;
+    Address address;
+    std::string seat;
+    std::string vat_number;
+    bool f_tax = false;
+    std::string email;
+    std::string phone;
+    std::string website;
+    PaymentMeans pay_to;
+    std::string text;
+    std::string logo;      ///< The SHA-256 of its file,
+    int64_t logo_size = 0;
+    std::string logo_kind; ///< and what it is.
+    bool operator== (const InvoiceSeller&) const = default;
+};
+
+/** An invoice in a list. */
+struct InvoiceRow
+{
+    std::string id;
+    std::string state;    ///< "draft" or "issued".
+    bool credit = false;
+    bool existing = false; ///< Issued by another program.
+    std::string number;
+    std::string customer; ///< The id,
+    std::string name;     ///< and what it is called on the invoice.
+    std::string date;
+    std::string due;
+    std::string currency;
+    std::string total;
+    std::string credits;  ///< The invoice that it credits, if it is here.
+    bool operator== (const InvoiceRow&) const = default;
+};
+
+struct Invoice : InvoiceContent
+{
+    std::string id;
+    std::string state;
+    bool existing = false;
+    std::string number;    ///< As it is written: "F-0007".
+    std::string reference; ///< The OCR number to pay with.
+    InvoiceWorkedOut worked_out;
+    std::optional<InvoiceBuyer> buyer;   ///< Once it is issued.
+    std::optional<InvoiceSeller> seller; ///< Likewise.
+    std::string voucher;       ///< The id of its voucher, if it has one,
+    std::string voucher_label; ///< and "A 12" once that is posted.
+    Moment issued_at;
+    std::string issued_by;
+    std::vector<InvoiceRow> credit_notes; ///< Those that credit it.
+    std::string etag;
+};
+
+/** An invoice that another program issued: to be paid here, and nothing
+ *  else. It is in the opening balances and is not posted again. */
+struct ExistingInvoice
+{
+    std::string customer;
+    bool credit = false;
+    std::string number;
+    std::string date;
+    std::string due;
+    std::string reference;
+    std::string currency;  ///< Empty: that of the company.
+    std::string total;
+    std::string open;      ///< What is left to pay of it.
+    std::string value;     ///< What that is in the books, if in another currency.
+};
+
+struct InvoiceQuery
+{
+    std::string text;      ///< In the number, the name and the reference.
+    std::string state;     ///< "draft" or "issued"; empty for both.
+    std::string customer;
+    std::string from;      ///< The first and the last date.
+    std::string to;
+    int limit = 100;
+    std::string after;
 };
 
 struct RegisterQuery

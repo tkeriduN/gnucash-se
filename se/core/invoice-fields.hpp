@@ -168,6 +168,143 @@ template <> struct Fields<Article>
         std::make_tuple (told ("id", &T::id), told ("etag", &T::etag)));
 };
 
+template <> struct Fields<InvoiceLine>
+{
+    using T = InvoiceLine;
+    static constexpr auto list = std::make_tuple (
+        field ("article", &T::article, 64), field ("text", &T::text, 1000),
+        field ("quantity", &T::quantity, 24), field ("unit", &T::unit, 20),
+        field ("price", &T::price, 24), field ("discount", &T::discount, 10),
+        field ("vat", &T::vat, 20), field ("account", &T::account, 64),
+        field ("credits", &T::credits), field ("amount", &T::amount, 24));
+};
+
+template <> struct Fields<InvoiceContent>
+{
+    using T = InvoiceContent;
+    static constexpr auto list = std::make_tuple (
+        field ("customer", &T::customer, 64), field ("credit", &T::credit),
+        field ("credits", &T::credits, 64),
+        field ("credits_text", &T::credits_text, 200),
+        field ("date", &T::date, 10),
+        field ("delivered_from", &T::delivered_from, 10),
+        field ("delivered", &T::delivered, 10), field ("due", &T::due, 10),
+        field ("payment_days", &T::payment_days),
+        field ("language", &T::language, 2),
+        field ("currency", &T::currency, 3), field ("rate", &T::rate, 20),
+        field ("prices_with_vat", &T::prices_with_vat),
+        field ("your_reference", &T::your_reference, 200),
+        field ("our_reference", &T::our_reference, 200),
+        field ("order", &T::order, 200), field ("text", &T::text, 2000),
+        field ("exempt_note", &T::exempt_note, 500),
+        field ("lines", &T::lines, 500));
+};
+
+template <> struct Fields<InvoiceVat>
+{
+    using T = InvoiceVat;
+    static constexpr auto list = std::make_tuple (
+        told ("code", &T::code), told ("title", &T::title),
+        told ("rate", &T::rate), told ("net", &T::net), told ("vat", &T::vat),
+        told ("net_value", &T::net_value), told ("vat_value", &T::vat_value),
+        told ("note", &T::note));
+};
+
+template <> struct Fields<InvoiceAmounts>
+{
+    using T = InvoiceAmounts;
+    static constexpr auto list = std::make_tuple (
+        told ("lines", &T::lines), told ("vat", &T::vat), told ("net", &T::net),
+        told ("vat_total", &T::vat_total), told ("rounding", &T::rounding),
+        told ("total", &T::total), told ("vat_value", &T::vat_value),
+        told ("total_value", &T::total_value));
+};
+
+template <> struct Fields<Hindrance>
+{
+    using T = Hindrance;
+    static constexpr auto list = std::make_tuple (
+        told ("code", &T::code), told ("detail", &T::detail),
+        told ("field", &T::field));
+};
+
+template <> struct Fields<InvoiceWorkedOut>
+{
+    using T = InvoiceWorkedOut;
+    static constexpr auto list = std::make_tuple (
+        told ("date", &T::date), told ("due", &T::due),
+        told ("language", &T::language), told ("currency", &T::currency),
+        told ("amounts", &T::amounts), told ("hindrances", &T::hindrances),
+        told ("remarks", &T::remarks));
+};
+
+template <> struct Fields<InvoiceBuyer>
+{
+    using T = InvoiceBuyer;
+    static constexpr auto list = std::make_tuple (
+        told ("number", &T::number), told ("name", &T::name),
+        told ("person", &T::person),
+        told ("organisation_number", &T::organisation_number),
+        told ("vat_number", &T::vat_number), told ("address", &T::address),
+        told ("email", &T::email));
+};
+
+template <> struct Fields<InvoiceSeller>
+{
+    using T = InvoiceSeller;
+    static constexpr auto list = std::make_tuple (
+        told ("name", &T::name),
+        told ("organisation_number", &T::organisation_number),
+        told ("address", &T::address), told ("seat", &T::seat),
+        told ("vat_number", &T::vat_number), told ("f_tax", &T::f_tax),
+        told ("email", &T::email), told ("phone", &T::phone),
+        told ("website", &T::website), told ("pay_to", &T::pay_to),
+        told ("text", &T::text), told ("logo", &T::logo),
+        told ("logo_size", &T::logo_size), told ("logo_kind", &T::logo_kind));
+};
+
+template <> struct Fields<InvoiceRow>
+{
+    using T = InvoiceRow;
+    static constexpr auto list = std::make_tuple (
+        told ("id", &T::id), told ("state", &T::state),
+        told ("credit", &T::credit), told ("existing", &T::existing),
+        told ("number", &T::number), told ("customer", &T::customer),
+        told ("name", &T::name), told ("date", &T::date), told ("due", &T::due),
+        told ("currency", &T::currency), told ("total", &T::total),
+        told ("credits", &T::credits));
+};
+
+template <> struct Fields<Invoice>
+{
+    using T = Invoice;
+    static constexpr auto list = std::tuple_cat (
+        Fields<InvoiceContent>::list,
+        std::make_tuple (told ("id", &T::id), told ("state", &T::state),
+                         told ("existing", &T::existing),
+                         told ("number", &T::number),
+                         told ("reference", &T::reference),
+                         told ("worked_out", &T::worked_out),
+                         told ("buyer", &T::buyer), told ("seller", &T::seller),
+                         told ("voucher", &T::voucher),
+                         told ("voucher_label", &T::voucher_label),
+                         told ("issued_at", &T::issued_at),
+                         told ("issued_by", &T::issued_by),
+                         told ("credit_notes", &T::credit_notes),
+                         told ("etag", &T::etag)));
+};
+
+template <> struct Fields<ExistingInvoice>
+{
+    using T = ExistingInvoice;
+    static constexpr auto list = std::make_tuple (
+        field ("customer", &T::customer, 64), field ("credit", &T::credit),
+        field ("number", &T::number, 40), field ("date", &T::date, 10),
+        field ("due", &T::due, 10), field ("reference", &T::reference, 40),
+        field ("currency", &T::currency, 3), field ("total", &T::total, 24),
+        field ("open", &T::open, 24), field ("value", &T::value, 24));
+};
+
 } // namespace gcse
 
 #endif /* GCSE_INVOICE_FIELDS_HPP */

@@ -19,6 +19,7 @@
 
 #include <gnc-se.hpp>
 #include <gnc-se-documents.hpp>
+#include <gnc-se-records.hpp>
 
 #include <Account.h>
 #include <Account.hpp>
@@ -1059,6 +1060,14 @@ struct Company::Impl final : Books
         });
     }
 
+    Result<std::unique_ptr<Ready>> ready (const NewVoucher& voucher) const override;
+    Transaction* enter (const Ready& voucher) override;
+    std::string voucher_label (const std::string& id) const override
+    {
+        auto trans {find_voucher (id)};
+        return trans ? gnc_se_trans_get_voucher (trans) : "";
+    }
+
     ::Account* account_with_id (const std::string& id) const override
     {
         return find_account (id);
@@ -1337,6 +1346,8 @@ struct Company::Impl final : Books
         result.reason = gnc_se_trans_get_reason (trans);
         result.vat_period = gnc_se_trans_get_vat_period (trans);
         result.vat_transfer = gnc_se_trans_get_vat_transfer (trans);
+        if (auto record {gnc_se_trans_get_record (trans)}; !record.empty ())
+            result.of = invoicing->voucher_of (record);
         const auto& documents {gnc_se_book_get_documents (book)};
         for (auto link : documents.links_of_trans (result.id))
             if (auto document {documents.document (link->document)})
@@ -1515,6 +1526,17 @@ struct Company::Impl final : Books
                                   "has been reported. It is posted as it is; a "
                                   "posted one can be corrected.", ""};
         return std::nullopt;
+    }
+
+    /* Why a voucher is not to be changed, deleted or corrected by itself:
+     * the invoicing made it, and would no longer agree with the books. */
+    std::optional<Error> goes_with_invoicing (const Transaction* trans) const
+    {
+        if (gnc_se_trans_get_record (trans).empty ())
+            return std::nullopt;
+        return Error {"voucher.of-invoice",
+                      "The voucher goes with an invoice. An invoice is put "
+                      "right with a credit note.", ""};
     }
 
     /* The objects of a line as they are kept; nothing if they cannot be. */
@@ -5021,25 +5043,52 @@ Company::accept_vat_boxes (const VatSuggestions& from,
 
 /* --- Vouchers --------------------------------------------------------- */
 
+namespace
+{
+
+/* What Books::ready() hands out, for Books::enter() to take back. */
+template <typename Checked> struct ReadyVoucher final : Books::Ready
+{
+    explicit ReadyVoucher (Checked from) : checked {std::move (from)} {}
+    Checked checked;
+};
+
+} // namespace
+
+Result<std::unique_ptr<Books::Ready>>
+Company::Impl::ready (const NewVoucher& voucher) const
+{
+    auto checked {check (voucher)};
+    if (!checked)
+        return std::unexpected (checked.error ());
+    return std::make_unique<ReadyVoucher<Checked>> (std::move (*checked));
+}
+
+Transaction*
+Company::Impl::enter (const Ready& voucher)
+{
+    const auto& checked {
+        static_cast<const ReadyVoucher<Checked>&> (voucher).checked};
+    auto trans {xaccMallocTransaction (book)};
+    xaccTransBeginEdit (trans);
+    xaccTransSetDateEnteredSecs (trans, gnc_time (nullptr));
+    write_lines (trans, checked);
+    xaccTransCommitEdit (trans);
+    if (!checked.series.empty ())
+        gnc_se_trans_set_series (trans, checked.series);
+    return trans;
+}
+
 Result<Voucher>
 Company::create_voucher (const NewVoucher& voucher)
 {
     if (m->broken)
         return Impl::reload ();
-    auto checked {m->check (voucher)};
-    if (!checked)
-        return std::unexpected (checked.error ());
-
-    return m->run ([&] () -> Result<Voucher> {
-        auto trans {xaccMallocTransaction (m->book)};
-        xaccTransBeginEdit (trans);
-        xaccTransSetDateEnteredSecs (trans, gnc_time (nullptr));
-        m->write_lines (trans, *checked);
-        xaccTransCommitEdit (trans);
-        if (!checked->series.empty ())
-            gnc_se_trans_set_series (trans, checked->series);
-        return m->to_voucher (trans);
-    });
+    auto ready {m->ready (voucher)};
+    if (!ready)
+        return std::unexpected (ready.error ());
+    return m->run ([&] () -> Result<Voucher>
+                   { return m->to_voucher (m->enter (**ready)); });
 }
 
 Result<Voucher>
@@ -5269,6 +5318,8 @@ Company::update_voucher (const std::string& id, const NewVoucher& voucher,
                                    "else.");
     if (auto kept {m->goes_with_vat_return (found)})
         return std::unexpected (*kept);
+    if (auto kept {m->goes_with_invoicing (found)})
+        return std::unexpected (*kept);
     auto checked {m->check (voucher)};
     if (!checked)
         return std::unexpected (checked.error ());
@@ -5312,6 +5363,8 @@ Company::delete_voucher (const std::string& id, const std::string& etag)
         return refuse ("conflict", "The voucher has been changed by someone "
                                    "else.");
     if (auto kept {m->goes_with_vat_return (found)})
+        return std::unexpected (*kept);
+    if (auto kept {m->goes_with_invoicing (found)})
         return std::unexpected (*kept);
 
     return m->run ([&] () -> Result<void> {
@@ -5733,6 +5786,8 @@ Company::correct (const std::string& id, const CorrectionRequest& request)
     if (gnc_se_trans_get_correction (found))
         return refuse ("voucher.already-corrected",
                        "The voucher already has a correcting entry.");
+    if (auto kept {m->goes_with_invoicing (found)})
+        return std::unexpected (*kept);
     if (gnc_se_date_is_locked (m->book, *date))
         return refuse ("voucher.date-locked",
                        "The date is in a period that is posted.", "date");

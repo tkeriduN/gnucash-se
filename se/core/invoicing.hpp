@@ -69,7 +69,30 @@ public:
                                     const std::string& etag);
     Result<void> delete_article (const std::string& id, const std::string& etag);
 
-    /** Whether the settings or a register names the account. */
+    /* Customer invoices, in invoices.cpp. A draft can be anything that can
+     * be read; what it lacks to be issued is in InvoiceWorkedOut. */
+    Result<Page<InvoiceRow>> invoices (const InvoiceQuery& query) const;
+    Result<Invoice> invoice (const std::string& id) const;
+    /** What an invoice comes to and what it lacks, before it is saved. */
+    Result<InvoiceWorkedOut> work_out (const InvoiceContent& content) const;
+    Result<Invoice> create_invoice (const InvoiceContent& content);
+    Result<Invoice> update_invoice (const std::string& id,
+                                    const InvoiceContent& content,
+                                    const std::string& etag);
+    /** A draft; or one from another program that nothing has been done
+     *  with here. */
+    Result<void> delete_invoice (const std::string& id, const std::string& etag);
+    /** Give it its number, post it and close it for good. The etag is of
+     *  what was looked at, with the amounts and the names. */
+    Result<Invoice> issue_invoice (const std::string& id, const std::string& etag);
+    /** A draft of a credit note for all that is left to credit. */
+    Result<Invoice> credit_invoice (const std::string& id);
+    Result<Invoice> enter_existing (const ExistingInvoice& what);
+
+    /** What a voucher with the mark of a record was made for. */
+    std::optional<VoucherOf> voucher_of (const std::string& record) const;
+
+    /** Whether the settings, a register or a draft names the account. */
     bool uses_account (const std::string& id) const;
     /** The files that the invoicing has among those of the documents. */
     std::vector<StoredFile> files () const;

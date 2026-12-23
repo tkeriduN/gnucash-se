@@ -200,7 +200,39 @@ As built in `feat/parties-and-articles`.
 - The command line has `customer`, `supplier`, `article` and `invoicing`, with the fields of the API as
   `FIELD=VALUE`.
 
-## 9. Sections to come
+## 9. Customer invoices
+
+As built in `feat/customer-invoices`.
+
+- **A draft can be anything that can be read.** Saving refuses only what makes no sense (an amount that is no
+  number, a customer that is not there). What the draft lacks to be issued is told with it, as `hindrances`
+  with a code and a field, and issuing refuses with the first of them. The same reckoning answers
+  `calculateInvoice`, so that a form shows what the server would do and reckons nothing itself.
+- **The version of a draft covers all that is told of it**, with the amounts, the names and the terms. If the
+  customer, the settings or the rate have changed since somebody looked, issuing answers 412.
+- **Issuing** is one command: the record is sealed with its number, the voucher is entered with its mark, and
+  the seller's details are kept once for all the invoices that say the same. The number is taken inside the
+  command, so that one that fails leaves no gap.
+- **What is kept of an issued invoice** is the request with all that was left empty filled in, the buyer, a
+  reference to the seller, and the amounts. Nothing is worked out again when it is shown.
+- **The voucher** belongs to the invoice (`Voucher.of`). It is preliminary until its period is posted, as all
+  others, but cannot be changed, deleted or corrected by itself (`voucher.of-invoice`): the invoice says what
+  it says.
+- **A credit note** is an invoice with `credit`, and its amounts are positive. Each line names the line it
+  credits and gives a quantity or an amount; price, discount, VAT, account and rate are those of the invoice.
+  Its sums are what the invoice comes to with all that is credited, less what was credited before. Several
+  credit notes therefore come to exactly the invoice, with its roundings.
+- **Another currency.** The sums are reckoned in the currency of the invoice, then in kronor by the rate for each
+  VAT code; the receivable is the sum of those, so that the voucher always balances.
+- **Invoices from another program** are entered with their number, total and what is left to pay. They are in the
+  opening balances and are not posted. One that nothing has been done with can be taken away again.
+- **The list is a register in memory**, one row an invoice, drafts first and then the newest. It is kept up to
+  date from what the engine says has changed. With `GCSE_CHECK_REGISTERS` every change is compared with a
+  register made anew.
+- **Remarks**, which stop nothing: VAT that is unusual for the customer, an address in an unusual country, no
+  address on a simplified invoice (up to 4 000 kronor), and that the company has not said where it is paid.
+
+## 10. Sections to come
 
 Payment references and the QR code, supplier invoices, sending and reminders, ROT and RUT, and the cash method
 are described here as they are built.

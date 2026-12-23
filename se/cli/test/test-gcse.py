@@ -126,6 +126,40 @@ class TheRegisters(Cli):
         self.assertIn("changed", self.ok("invoicing", "logo", picture))
         self.assertIn("removed", self.ok("invoicing", "logo", "--remove"))
 
+    def test_an_invoice_is_written_issued_and_credited(self):
+        self.add_accounts()
+        for number, name, kind in (("1510", "Kundfordringar", "receivable"), ("2611", "Utgående moms 25 %", "liability")):
+            self.ok("account", "add", "--name", name, "--number", number, "--type", kind)
+        self.ok("company", "set", "--organisation-number", "556000-0175")
+        self.ok("invoicing", "set", "seat=Lund", "address.street=Gatan 1", "address.city=Lund",
+                "vat_number=SE556000017501", "invoice_numbers.format=F{nr:3}")
+        self.ok("customer", "add", "Kund AB", "number=7", "address.street=Vägen 2", "address.city=Malmö")
+        self.ok("article", "add", "Timme", "number=T", "price=1000", "unit=tim", "kind=service")
+        draft = self.json("Invoice", "invoice", "add", "7", "date=2026-03-02", "our_reference=Anna",
+                          "line", "article=T", "quantity=1.5", "line", "text=Resa", "quantity=1", "price=100",
+                          "line", "text=Tack!")
+        self.assertEqual(draft["worked_out"]["amounts"]["total"], "2000.00", draft)
+        self.assertEqual((draft["lines"][0]["text"], draft["lines"][0]["vat"]), ("Timme", "25"))
+        shown = self.ok("invoice", "set", draft["id"], "line", "quantity=1", "price=80")
+        self.assertIn("invoice.text-missing", shown)
+        self.assertEqual(self.gcse("invoice", "issue", draft["id"], "--yes")[0], 1)
+        self.ok("invoice", "set", draft["id"], "line", "article=T", "quantity=2")
+        self.assertEqual(self.gcse("invoice", "issue", draft["id"])[0], 2)
+        issued = self.json("Invoice", "invoice", "issue", draft["id"], "--yes")
+        self.assertEqual(issued["number"], "F001")
+        self.assertIn("2500.00 SEK", self.ok("invoice", "show", "F001"))
+        self.assertIn("invoice F001", self.ok("voucher", "show", issued["voucher"]))
+        note = self.json("Invoice", "invoice", "credit", "F001")
+        self.ok("invoice", "set", note["id"], "date=2026-03-03", "line", "credits=1", "quantity=1")
+        self.assertIn("F002", self.ok("invoice", "issue", note["id"], "--yes"))
+        self.assertIn("4711", self.ok("invoice", "existing", "7", "number=4711", "date=2025-12-01", "total=500"))
+        listed = self.json("InvoicePage", "invoice", "list", "--customer", "7", "--state", "issued")
+        self.assertEqual([one["number"] for one in listed["items"]], ["F002", "F001", "4711"])
+        self.assertIn("credit", self.ok("invoice", "list", "--from", "2026-03-01", "--all", "--limit", "1"))
+        self.assertIn("removed", self.ok("invoice", "rm", "4711"))
+        self.assertEqual(self.gcse("invoice", "rm", "F001")[0], 5)
+        self.assertEqual(self.gcse("invoice", "show", "F009")[0], 1)
+
 
 class TheDocuments(Cli):
     def file(self, name, content):
