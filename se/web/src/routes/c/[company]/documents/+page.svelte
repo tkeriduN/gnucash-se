@@ -3,8 +3,8 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 The inbox of supporting documents: files are added in a pile, and then
-taken one after another with the document on one side and the voucher on
-the other. When a voucher is saved its document is put on it and the next
+taken one after another with the document on one side and the voucher, or
+the invoice from a supplier, on the other. When a voucher is saved its document is put on it and the next
 one is shown. All documents can be looked up here too.
 -->
 <script lang="ts">
@@ -19,6 +19,7 @@ one is shown. All documents can be looked up here too.
 	import DocumentDialog from '#lib/components/app/document-dialog.svelte';
 	import DocumentsPanel from '#lib/components/app/documents-panel.svelte';
 	import NativeSelect from '#lib/components/app/native-select.svelte';
+	import SupplierInvoiceEditor from '#lib/components/app/supplier-invoice-editor.svelte';
 	import VoucherFinder from '#lib/components/app/voucher-finder.svelte';
 	import VoucherWriter from '#lib/components/app/voucher-writer.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
@@ -34,6 +35,7 @@ one is shown. All documents can be looked up here too.
 	import { sameFiles, type SameFile } from '#lib/documents/same-file.js';
 	import { Uploads } from '#lib/documents/uploads.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { loadInvoicing, type Invoicing } from '#lib/invoices/books.js';
 	import { loadBooks, type Books } from '#lib/vouchers/books.js';
 	import type { PageProps } from './$types';
 
@@ -136,18 +138,33 @@ one is shown. All documents can be looked up here too.
 			);
 	});
 
+	let invoicing = $state.raw<Invoicing | null>(null);
+	const mayInvoice = $derived(company.can('invoices.write'));
+	$effect(() => {
+		if (company.info && mayInvoice && way === 'supplier-invoice' && !invoicing)
+			void loadInvoicing(company.info).then(
+				(read) => (invoicing = read),
+				(error) => (failure = describeFailure(error).message)
+			);
+	});
+
 	async function putOn(voucher: Schemas['Voucher'], told = false) {
 		if (!shown) return;
 		const companyId = params.company;
-		const at = documents.findIndex((one) => one.id === selected);
 		const done: string[] = [];
 		for (const document of [shown, ...others])
 			if (await putOnVoucher(companyId, voucher.id, document)) {
 				done.push(document.id);
-				together.delete(document.id);
 				// A voucher that was just written says for itself that it is saved.
 				if (told) toast.success(d.linked(document.name, voucher.voucher ?? d.unposted));
 			}
+		await wentOn(done);
+	}
+
+	/** These have a voucher now: on to the next of those that have none. */
+	async function wentOn(done: readonly string[]) {
+		const at = documents.findIndex((one) => one.id === selected);
+		done.forEach((id) => together.delete(id));
 		++version;
 		if (view === 'inbox') {
 			// The next of those that are left: the one that comes after it.
@@ -349,6 +366,11 @@ one is shown. All documents can be looked up here too.
 							<Tabs.Root bind:value={way}>
 								<Tabs.List>
 									<Tabs.Trigger value="register">{d.register}</Tabs.Trigger>
+									{#if mayInvoice}
+										<Tabs.Trigger value="supplier-invoice">
+											{t.supplierInvoices.one}
+										</Tabs.Trigger>
+									{/if}
 									<Tabs.Trigger value="existing">{d.existing}</Tabs.Trigger>
 								</Tabs.List>
 								<Tabs.Content value="register" class="pt-2">
@@ -359,6 +381,19 @@ one is shown. All documents can be looked up here too.
 										startInDate={false}
 										onsaved={(voucher: Schemas['Voucher']) => putOn(voucher)}
 									/>
+								</Tabs.Content>
+								<Tabs.Content value="supplier-invoice" class="pt-2">
+									{#if invoicing}
+										<SupplierInvoiceEditor
+											companyId={params.company}
+											{invoicing}
+											documents={[shown, ...others].map((one) => one.id)}
+											heading={t.supplierInvoices.newTitle}
+											onsaved={() => wentOn([shown, ...others].map((one) => one.id))}
+										/>
+									{:else}
+										<p class="text-sm text-muted-foreground" role="status">{t.app.loading}</p>
+									{/if}
 								</Tabs.Content>
 								<Tabs.Content value="existing" class="pt-2">
 									<VoucherFinder

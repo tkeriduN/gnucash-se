@@ -163,6 +163,14 @@ InvoicingRules::sale (const std::string& code) const
     return found == sales.end () ? nullptr : &*found;
 }
 
+const InvoicingRules::Purchase*
+InvoicingRules::purchase (const std::string& code) const
+{
+    auto found {std::find_if (purchases.begin (), purchases.end (),
+                              [&] (const Purchase& one) { return one.code == code; })};
+    return found == purchases.end () ? nullptr : &*found;
+}
+
 /* --- What is remembered ----------------------------------------------- */
 
 Invoicing::Invoicing (Books& books) : m {std::make_unique<Impl> (books)} {}
@@ -222,6 +230,8 @@ Invoicing::Impl::refresh () const
             take (articles, *record);
         else if (record->kind == kinds::invoice)
             invoices.take (*record);
+        else if (record->kind == kinds::supplier_invoice)
+            invoices.take_bill (*record);
         else if (record->kind == kinds::invoice_file)
             invoices.take_file (*record);
         else if (record->kind == kinds::settlement)
@@ -234,6 +244,8 @@ Invoicing::Impl::refresh () const
         Held_invoices fresh;
         for (auto record : records ().of_kind (kinds::invoice))
             fresh.take (*record);
+        for (auto record : records ().of_kind (kinds::supplier_invoice))
+            fresh.take_bill (*record);
         for (auto record : records ().of_kind (kinds::invoice_file))
             fresh.take_file (*record);
         for (auto record : records ().of_kind (kinds::settlement))
@@ -450,11 +462,19 @@ Invoicing::rules_told (const std::string& language) const
     for (const auto& one : m->rules.accounts)
         told.accounts.push_back ({one.key, in_language (one.title, language),
                                   one.number, m->account_for (one.key, settings),
-                                  settings.accounts.contains (one.key)});
+                                  settings.accounts.contains (one.key),
+                                  one.optional});
     for (const auto& one : m->rules.sales)
         told.sales.push_back ({one.code, in_language (one.title, language),
                                one.rate, one.taxed, one.kind,
                                in_language (one.note, language), one.buyer_vat});
+    for (const auto& one : m->rules.purchases)
+    {
+        auto bought {m->books.account_with_id (m->account_for (one.bought, settings))};
+        told.purchases.push_back ({one.code, in_language (one.title, language),
+                                   one.rate, !one.owed.empty (), one.taxed,
+                                   bought ? xaccAccountGetCode (bought) : ""});
+    }
     return told;
 }
 
@@ -490,7 +510,8 @@ Invoicing::update_settings (const InvoiceSettingsContent& content,
     auto series {gnc_se_book_get_series (book)};
     for (auto [name, code] :
          {std::pair {"invoice_series", &wanted.invoice_series},
-          std::pair {"payment_series", &wanted.payment_series}})
+          std::pair {"payment_series", &wanted.payment_series},
+          std::pair {"supplier_invoice_series", &wanted.supplier_invoice_series}})
         if (!code->empty () && *code != gnc_se_book_get_default_series (book) &&
             std::none_of (series.begin (), series.end (),
                           [&] (const GncSeSeries& one) { return one.code == *code; }))

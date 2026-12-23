@@ -1562,6 +1562,10 @@ struct Company::Impl final : Books
             return Error {"voucher.of-payment",
                           "The voucher goes with a payment. Take the payment "
                           "back instead.", ""};
+        else if (of && of->kind == "supplier-invoice")
+            return Error {"voucher.of-supplier-invoice",
+                          "The voucher goes with an invoice from a supplier. "
+                          "Change the invoice, or take it back, instead.", ""};
         return Error {"voucher.of-invoice",
                       "The voucher goes with an invoice. An invoice is put "
                       "right with a credit note.", ""};

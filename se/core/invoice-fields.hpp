@@ -29,7 +29,17 @@ template <> struct Fields<InvoicingRules::Account>
     using T = InvoicingRules::Account;
     static constexpr auto list = std::make_tuple (
         field ("key", &T::key), field ("number", &T::number),
-        field ("title", &T::title));
+        field ("title", &T::title), field ("optional", &T::optional));
+};
+
+template <> struct Fields<InvoicingRules::Purchase>
+{
+    using T = InvoicingRules::Purchase;
+    static constexpr auto list = std::make_tuple (
+        field ("code", &T::code), field ("title", &T::title),
+        field ("rate", &T::rate), field ("vat", &T::vat),
+        field ("owed", &T::owed), field ("bought", &T::bought),
+        field ("taxed", &T::taxed));
 };
 
 template <> struct Fields<InvoicingRules::Sale>
@@ -48,7 +58,8 @@ template <> struct Fields<InvoicingRules>
     static constexpr auto list = std::make_tuple (
         field ("id", &InvoicingRules::id), field ("title", &InvoicingRules::title),
         field ("accounts", &InvoicingRules::accounts),
-        field ("sales", &InvoicingRules::sales));
+        field ("sales", &InvoicingRules::sales),
+        field ("purchases", &InvoicingRules::purchases));
 };
 
 template <> struct Fields<InvoicingRulesTold::Account>
@@ -57,7 +68,16 @@ template <> struct Fields<InvoicingRulesTold::Account>
     static constexpr auto list = std::make_tuple (
         told ("key", &T::key), told ("title", &T::title),
         told ("number", &T::number), told ("account", &T::account),
-        told ("chosen", &T::chosen));
+        told ("chosen", &T::chosen), told ("optional", &T::optional));
+};
+
+template <> struct Fields<InvoicingRulesTold::Purchase>
+{
+    using T = InvoicingRulesTold::Purchase;
+    static constexpr auto list = std::make_tuple (
+        told ("code", &T::code), told ("title", &T::title),
+        told ("rate", &T::rate), told ("reverse", &T::reverse),
+        told ("taxed", &T::taxed), told ("bought", &T::bought));
 };
 
 template <> struct Fields<InvoicingRulesTold::Sale>
@@ -74,7 +94,8 @@ template <> struct Fields<InvoicingRulesTold>
 {
     static constexpr auto list = std::make_tuple (
         told ("accounts", &InvoicingRulesTold::accounts),
-        told ("sales", &InvoicingRulesTold::sales));
+        told ("sales", &InvoicingRulesTold::sales),
+        told ("purchases", &InvoicingRulesTold::purchases));
 };
 
 template <> struct Fields<NumberSeries>
@@ -106,6 +127,7 @@ template <> struct Fields<InvoiceSettingsContent>
         field ("round_total", &T::round_total),
         field ("invoice_series", &T::invoice_series, 8),
         field ("payment_series", &T::payment_series, 8),
+        field ("supplier_invoice_series", &T::supplier_invoice_series, 8),
         field ("invoice_numbers", &T::invoice_numbers),
         field ("customer_numbers", &T::customer_numbers),
         field ("supplier_numbers", &T::supplier_numbers),

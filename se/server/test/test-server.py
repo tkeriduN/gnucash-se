@@ -911,6 +911,23 @@ class ThePdfs(unittest.TestCase):
             for part in expected:
                 self.assertIn(part, text)
 
+        # And what the company owes itself.
+        for number, name, kind in (("2440", "Leverantörsskulder", "payable"), ("2641", "Ingående moms", "asset")):
+            self.assertEqual(host.post("/accounts", {"number": number, "name": name, "type": kind}).status, 201)
+        cost = host.post("/accounts", {"number": "5010", "name": "Lokalhyra", "type": "expense"}).json["id"]
+        supplier = host.post("/suppliers", {"name": "Hyresvärden AB"}).json["id"]
+        made = host.post("/supplier-invoices", {"supplier": supplier, "number": "A-17", "date": "2026-05-10",
+                                                "total": "1250", "lines": [{"account": cost, "vat": "25"}]})
+        self.assertEqual(made.status, 201, made)
+        for language, expected in (
+                ("sv", ("Leverantörsreskontra", "1 Hyresvärden AB", "A-17", "1 250,00", "2440", "0,00")),
+                ("en", ("Accounts payable", "1 Hyresvärden AB", "1,250.00", "Difference"))):
+            answer = host.get(f"/reports/payables?date=2026-12-31&format=pdf&language={language}")
+            self.assertEqual(answer.status, 200, answer.body[:300])
+            text = text_of(answer.body)
+            for part in expected:
+                self.assertIn(part, text)
+
     def test_a_report_with_too_many_lines(self):
         host = self.host
         marker = os.path.join(host.directory, "ran")
@@ -1248,7 +1265,7 @@ class HowItStartsAndEnds(unittest.TestCase):
         code, out, _ = self.host.run("routes", "--json")
         self.assertEqual(code, 0)
         routes = json.loads(out)
-        self.assertEqual(len(routes), 105)
+        self.assertEqual(len(routes), 113)
         self.assertIn(
             {
                 "method": "POST",

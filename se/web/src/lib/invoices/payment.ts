@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 import type { Schemas } from '#lib/api/client.js';
-import { parseAmount, toApi } from '#lib/money.js';
+import { numbers, word } from './typed';
 
 /** What can settle an invoice, as it is chosen in the dialog. */
 export const ways = ['payment', 'linked', 'offset', 'loss'] as const;
@@ -45,16 +45,7 @@ export function toNewPayment(form: PaymentForm): {
 	problems: string[];
 } {
 	const problems: string[] = [];
-	const number = (text: string, field: string): string | undefined => {
-		if (text.trim() === '') return undefined;
-		const amount = parseAmount(text);
-		if (amount === null) {
-			problems.push(field);
-			return undefined;
-		}
-		return toApi(amount);
-	};
-	const word = (text: string) => text.trim() || undefined;
+	const number = numbers((field) => problems.push(field));
 	const money = form.type === 'payment';
 	const parts = form.parts.flatMap((part, index) => (part.chosen ? [index] : []));
 	const payment: Schemas['NewPayment'] = {

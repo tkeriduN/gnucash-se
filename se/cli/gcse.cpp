@@ -128,6 +128,7 @@ const char* usage_text {
     "  report general-ledger FROM TO [--posted]\n"
     "  report journal [--from DATE] [--to DATE] [--posted]\n"
     "  report receivables [--date DATE] [--customer CUSTOMER]\n"
+    "  report payables [--date DATE] [--supplier SUPPLIER]\n"
     "  report eu-sales FROM TO\n"
     "  vat periods\n"
     "  vat report PERIOD [--posted]\n"
@@ -155,10 +156,21 @@ const char* usage_text {
     "  invoice pdf INVOICE --output FILE\n"
     "  invoice credit INVOICE\n"
     "  invoice existing CUSTOMER FIELD=VALUE ...\n"
-    "  payment list [--customer CUSTOMER] [--invoice INVOICE] [--from DATE]\n"
-    "               [--to DATE] [--limit N] [--all]\n"
+    "  supplier-invoice list [--text TEXT] [--supplier SUPPLIER] [--from DATE]\n"
+    "                 [--to DATE] [--open] [--overdue] [--by-due] [--limit N]\n"
+    "                 [--all]\n"
+    "  supplier-invoice show SERIAL\n"
+    "  supplier-invoice add SUPPLIER [FIELD=VALUE ...] [document=DOCUMENT ...]\n"
+    "                 [line FIELD=VALUE ...] ... [--check]\n"
+    "  supplier-invoice replace SERIAL [FIELD=VALUE ...] [line ...] ...\n"
+    "  supplier-invoice rm SERIAL [--date DATE] [--reason TEXT] [--yes]\n"
+    "  supplier-invoice existing SUPPLIER FIELD=VALUE ...\n"
+    "  payment list [--customer CUSTOMER | --supplier SUPPLIER | --suppliers]\n"
+    "               [--invoice INVOICE] [--from DATE] [--to DATE] [--limit N]\n"
+    "               [--all]\n"
     "  payment show ID\n"
-    "  payment add INVOICE[:AMOUNT] ... [FIELD=VALUE ...] [--check]\n"
+    "  payment add INVOICE[:AMOUNT] ... [FIELD=VALUE ...] [--suppliers]\n"
+    "              [--check]\n"
     "  payment undo ID [--date DATE] [--reason TEXT] [--yes]\n"
     "  invoicing show\n"
     "  invoicing set FIELD=VALUE ...\n"
@@ -226,8 +238,18 @@ const char* usage_text {
     "take the place of all there were. \"invoice credit\" makes a draft of a\n"
     "credit note, which is then changed and issued as an invoice is.\n"
     "\n"
-    "\"payment add\" settles invoices of one customer: all that is open of\n"
-    "each, or the AMOUNT. The fields are date, amount (what came in), account,\n"
+    "A SERIAL is the number that an invoice from a supplier has here, or its\n"
+    "id. The fields are number, date, total and what else there is; a line has\n"
+    "account, vat (a code of \"invoicing rules\"), text, amount and vat_amount.\n"
+    "One line without an amount takes what is left of the total:\n"
+    "supplier-invoice add 7 number=A-17 date=2026-03-01 total=1250 line\n"
+    "account=5010 vat=25. With --check it is only worked out. \"replace\" enters\n"
+    "one again while its voucher is preliminary, and \"rm\" takes one away, or\n"
+    "takes it back with a correcting voucher if it is posted.\n"
+    "\n"
+    "\"payment add\" settles invoices of one customer, or with --suppliers of\n"
+    "one supplier and then an INVOICE is a SERIAL: all that is open of\n"
+    "each, or the AMOUNT. The fields are date, amount (what was paid), account,\n"
     "charge, interest, note and account_amount; type=offset sets a credit note\n"
     "off against an invoice, type=loss writes off what will not be paid, and\n"
     "type=linked voucher=ID goes with a voucher that is there already. With\n"
@@ -723,6 +745,7 @@ public:
             {"report result", &Program::report_result},
             {"report journal", &Program::report_journal},
             {"report receivables", &Program::report_receivables},
+            {"report payables", &Program::report_payables},
             {"report eu-sales", &Program::report_eu_sales},
             {"vat periods", &Program::vat_periods},
             {"vat report", &Program::vat_report},
@@ -756,6 +779,12 @@ public:
             {"invoice pdf", &Program::invoice_pdf},
             {"invoice credit", &Program::invoice_credit},
             {"invoice existing", &Program::invoice_existing},
+            {"supplier-invoice list", &Program::bill_list},
+            {"supplier-invoice show", &Program::bill_show},
+            {"supplier-invoice add", &Program::bill_add},
+            {"supplier-invoice replace", &Program::bill_replace},
+            {"supplier-invoice rm", &Program::bill_rm},
+            {"supplier-invoice existing", &Program::bill_existing},
             {"payment list", &Program::payment_list},
             {"payment show", &Program::payment_show},
             {"payment add", &Program::payment_add},
@@ -3299,6 +3328,250 @@ private:
                                    {{"Idempotency-Key", random_key ()}}));
     }
 
+    /* --- Invoices from suppliers --- */
+
+    /* The one with this number here, or with this id. */
+    std::string bill_id (const std::string& reference)
+    {
+        if (reference.size () == 32 &&
+            reference.find_first_not_of ("0123456789abcdef") == std::string::npos)
+            return reference;
+        std::string after;
+        do
+        {
+            auto page {call ("GET", base () + "/supplier-invoices?limit=1000&text=" +
+                                        encoded (reference) +
+                                        (after.empty () ? "" : "&after=" + after))};
+            for (const auto& one : list (page.json, "items"))
+                if (text (one, "serial") == reference)
+                    return text (one, "id");
+            after = text (page.json, "next");
+        } while (!after.empty ());
+        throw Failure {exit_refused, "There is no invoice " + reference +
+                                         " from a supplier."};
+    }
+
+    std::string bill_path (const std::string& reference)
+    {
+        return base () + "/supplier-invoices/" + bill_id (reference);
+    }
+
+    void set_bill (json::object& wanted, size_t from)
+    {
+        json::array lines, documents;
+        for (size_t i = from; i < arguments ();)
+        {
+            auto word {argument (i++, "")};
+            if (word.starts_with ("document="))
+            {
+                auto path {document_path (word.substr (9))};
+                documents.emplace_back (path.substr (path.rfind ('/') + 1));
+            }
+            else if (word != "line")
+                set_field (wanted, word);
+            else
+            {
+                json::object line;
+                for (; i < arguments () && argument (i, "") != "line" &&
+                       !argument (i, "").starts_with ("document="); ++i)
+                    set_field (line, argument (i, ""));
+                lines.push_back (std::move (line));
+            }
+        }
+        if (!lines.empty ())
+            wanted["lines"] = std::move (lines);
+        if (!documents.empty ())
+            wanted["documents"] = std::move (documents);
+    }
+
+    /* What it comes to: of one that has been entered or that would be. */
+    void show_bill_sums (const json::value& bill, const json::value& worked)
+    {
+        const auto& amounts {worked.as_object ().at ("amounts")};
+        const auto& sums {list (amounts, "lines")};
+        std::vector<std::vector<std::string>> rows;
+        size_t number {0};
+        for (const auto& line : list (bill, "lines"))
+        {
+            if (number >= sums.size ())
+                break;
+            const auto& sum {sums[number++]};
+            rows.push_back ({std::to_string (number), text (line, "text"),
+                             text (line, "vat"), text (sum, "net"), text (sum, "vat")});
+        }
+        if (!rows.empty ())
+        {
+            table ({"Line>", "Text", "Code", "Net>", "VAT>"}, rows);
+            std::cout << "\n";
+        }
+        pairs ({{"Net", text (amounts, "net")},
+                {"VAT", text (amounts, "vat")},
+                {"Rounding", text (amounts, "rounding")},
+                {"Total", text (amounts, "total") + " " + text (worked, "currency")},
+                {"In the books", text (amounts, "total_value")}});
+        rows.clear ();
+        for (const auto& line : list (worked, "posting"))
+            rows.push_back ({text (line, "number"), text (line, "name"),
+                             text (line, "amount")});
+        if (!rows.empty ())
+        {
+            std::cout << "\n";
+            table ({"Account", "Name", "Amount>"}, rows);
+        }
+        rows.clear ();
+        for (const auto& one : list (worked, "hindrances"))
+            rows.push_back ({text (one, "code"), text (one, "field"),
+                             text (one, "detail")});
+        for (const auto& one : list (worked, "remarks"))
+            rows.push_back ({std::string {one.as_string ()}, "", "(a remark)"});
+        if (!rows.empty ())
+        {
+            std::cout << "\n";
+            table ({"What", "Where", "About"}, rows);
+        }
+    }
+
+    int told_bill (const Reply& answer)
+    {
+        if (raw (answer))
+            return exit_ok;
+        const auto& bill {answer.json};
+        auto currency {text (bill, "currency")};
+        pairs ({{text (bill, "credit") == "yes" ? "Credit note" : "Invoice",
+                 text (bill, "number")},
+                {"Serial", text (bill, "serial")},
+                {"Id", text (bill, "id")},
+                {"Supplier", text (bill, "name")},
+                {"Date", text (bill, "date")},
+                {"Due", text (bill, "due")},
+                {"Reference", text (bill, "reference")},
+                {"Voucher", text (bill, "voucher_label").empty ()
+                                ? text (bill, "voucher")
+                                : text (bill, "voucher_label")},
+                {"Taken back", text (bill, "voided") == "yes" ? "yes" : ""},
+                {"Open", text (bill, "open") + " " + currency}});
+        std::cout << "\n";
+        show_bill_sums (bill, bill.as_object ().at ("worked_out"));
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& one : list (bill, "settled"))
+            rows.push_back ({text (one, "date"), text (one, "type"),
+                             text (one, "amount"), text (one, "id")});
+        if (!rows.empty ())
+        {
+            std::cout << "\n";
+            table ({"Date", "Settled by", "Amount>", "Payment"}, rows);
+        }
+        return exit_ok;
+    }
+
+    int bill_list ()
+    {
+        no_more (0);
+        std::string query {"?limit=" + (has ("limit") ? encoded (option ("limit"))
+                                                      : std::string {"100"})};
+        for (auto name : {"text", "from", "to"})
+            if (has (name))
+                query += std::string {"&"} + name + "=" + encoded (option (name));
+        for (auto name : {"open", "overdue"})
+            if (has (name) && yes_no (name))
+                query += std::string {"&"} + name + "=true";
+        if (has ("by-due"))
+            query += "&order=due";
+        if (has ("supplier"))
+            query += "&supplier=" + register_id (Register::Suppliers, option ("supplier"));
+        std::vector<std::vector<std::string>> rows;
+        std::string after;
+        do
+        {
+            auto page {call ("GET", base () + "/supplier-invoices" + query +
+                                        (after.empty () ? "" : "&after=" + after))};
+            raw (page);
+            for (const auto& one : list (page.json, "items"))
+                rows.push_back ({text (one, "serial"), text (one, "number"),
+                                 text (one, "voided") == "yes" ? "taken back"
+                                 : text (one, "credit") == "yes" ? "credit" : "",
+                                 text (one, "name"), text (one, "date"),
+                                 text (one, "due"), text (one, "total"),
+                                 text (one, "open"), text (one, "currency")});
+            after = text (page.json, "next");
+        } while (!after.empty () && has ("all"));
+        if (m_json)
+            return exit_ok;
+        table ({"Serial>", "Number", "", "Supplier", "Date", "Due", "Total>", "Open>",
+                ""}, rows);
+        if (!after.empty ())
+            std::cout << "(There are more; --all shows every one.)\n";
+        return exit_ok;
+    }
+
+    int bill_show ()
+    {
+        auto path {bill_path (argument (0, "which invoice"))};
+        no_more (1);
+        return told_bill (call ("GET", path));
+    }
+
+    int bill_add ()
+    {
+        json::object wanted {{"supplier", register_id (Register::Suppliers,
+                                                       argument (0, "which supplier"))}};
+        set_bill (wanted, 1);
+        if (!has ("check"))
+            return told_bill (call ("POST", base () + "/supplier-invoices", wanted,
+                                    {{"Idempotency-Key", random_key ()}}));
+        wanted.erase ("documents");
+        auto worked {call ("POST", base () + "/supplier-invoice-calculation", wanted)};
+        if (!raw (worked))
+            show_bill_sums (wanted, worked.json);
+        return exit_ok;
+    }
+
+    int bill_replace ()
+    {
+        auto path {bill_path (argument (0, "which invoice"))};
+        argument (1, "what to change");
+        auto current {call ("GET", path)};
+        json::object wanted {current.json.as_object ()};
+        for (auto name : {"id", "serial", "existing", "voided", "name", "pay_to",
+                          "worked_out", "voucher", "voucher_label", "made_at",
+                          "made_by", "credit_notes", "open", "open_value", "settled",
+                          "etag"})
+            wanted.erase (name);
+        set_bill (wanted, 1);
+        return told_bill (call ("POST", path + "/replacement", wanted,
+                                {{"If-Match", current.header ("etag")}}));
+    }
+
+    int bill_rm ()
+    {
+        auto path {bill_path (argument (0, "which invoice"))};
+        no_more (1);
+        auto current {call ("GET", path)};
+        json::object wanted;
+        for (auto name : {"date", "reason"})
+            if (has (name))
+                wanted[name] = option (name);
+        confirm ("Take it back?");
+        auto left {call ("POST", path + "/withdrawal", wanted,
+                         {{"If-Match", current.header ("etag")}})};
+        if (raw (left))
+            return exit_ok;
+        std::cout << (left.json.as_object ().contains ("supplier_invoice")
+                          ? "The invoice is taken back, with a correcting voucher.\n"
+                          : "The invoice is taken away.\n");
+        return exit_ok;
+    }
+
+    int bill_existing ()
+    {
+        json::object wanted {{"supplier", register_id (Register::Suppliers,
+                                                       argument (0, "which supplier"))}};
+        for (size_t i = 1; i < arguments (); ++i)
+            set_field (wanted, argument (i, ""));
+        return told_bill (call ("POST", base () + "/existing-supplier-invoices", wanted,
+                                {{"Idempotency-Key", random_key ()}}));
+    }
+
     /* --- Payments --- */
 
     void show_payment (const json::value& payment)
@@ -3306,7 +3579,8 @@ private:
         pairs ({{"Payment", text (payment, "id")},
                 {"Type", text (payment, "type")},
                 {"Date", text (payment, "date")},
-                {"Customer", text (payment, "name")},
+                {text (payment, "supplier") == "yes" ? "Supplier" : "Customer",
+                 text (payment, "name")},
                 {"Amount", text (payment, "amount")},
                 {"Charge", text (payment, "charge")},
                 {"Interest", text (payment, "interest")},
@@ -3351,8 +3625,14 @@ private:
                 query += std::string {"&"} + name + "=" + encoded (option (name));
         if (has ("customer"))
             query += "&customer=" + register_id (Register::Customers, option ("customer"));
+        if (has ("supplier"))
+            query += "&supplier=" + register_id (Register::Suppliers, option ("supplier"));
+        if (has ("suppliers"))
+            query += "&of=suppliers";
         if (has ("invoice"))
-            query += "&invoice=" + invoice_id (option ("invoice"));
+            query += "&invoice=" + (has ("suppliers") || has ("supplier")
+                                        ? bill_id (option ("invoice"))
+                                        : invoice_id (option ("invoice")));
         std::vector<std::vector<std::string>> rows;
         std::string after;
         do
@@ -3373,7 +3653,7 @@ private:
         } while (!after.empty () && has ("all"));
         if (m_json)
             return exit_ok;
-        table ({"Date", "Type", "Customer", "Invoices", "Amount>", "Voucher", "Id"},
+        table ({"Date", "Type", "Name", "Invoices", "Amount>", "Voucher", "Id"},
                rows);
         if (!after.empty ())
             std::cout << "(There are more; --all shows every one.)\n";
@@ -3404,7 +3684,9 @@ private:
                 continue;
             }
             auto colon {word.rfind (':')};
-            json::object part {{"invoice", invoice_id (word.substr (0, colon))}};
+            auto which {word.substr (0, colon)};
+            json::object part {{"invoice", has ("suppliers") ? bill_id (which)
+                                                             : invoice_id (which)}};
             if (colon != std::string::npos)
                 part["amount"] = word.substr (colon + 1);
             parts.push_back (std::move (part));
@@ -3440,15 +3722,19 @@ private:
         return exit_ok;
     }
 
-    int report_receivables ()
+    int report_receivables () { return report_open_items (Register::Customers); }
+    int report_payables () { return report_open_items (Register::Suppliers); }
+
+    int report_open_items (Register of)
     {
         no_more (0);
-        auto address {base () + "/reports/receivables"};
+        bool owed {of == Register::Customers};
+        auto address {base () + (owed ? "/reports/receivables" : "/reports/payables")};
         std::string query;
         if (has ("date"))
             query += "&date=" + encoded (option ("date"));
-        if (has ("customer"))
-            query += "&customer=" + register_id (Register::Customers, option ("customer"));
+        if (auto one {owed ? "customer" : "supplier"}; has (one))
+            query += std::string {"&"} + one + "=" + register_id (of, option (one));
         if (!query.empty ())
             address += "?" + query.substr (1);
         if (auto written {as_pdf (address)})
@@ -3456,7 +3742,7 @@ private:
         auto report {call ("GET", address)};
         if (raw (report))
             return exit_ok;
-        std::cout << "Accounts receivable " << text (report.json, "date") << ", "
+        std::cout << (owed ? "Accounts receivable " : "Accounts payable ") << text (report.json, "date") << ", "
                   << text (report.json, "currency") << "\n\n";
         std::vector<std::vector<std::string>> rows;
         auto ages {[] (std::vector<std::string> row, const json::value& of,
@@ -3471,7 +3757,7 @@ private:
             rows.push_back (ages ({text (party, "number"), text (party, "name")}, party,
                                   "value"));
         rows.push_back (ages ({"", ""}, report.json, "total"));
-        table ({"Customer", "Name", "Not due>", "1-30>", "31-60>", "61-90>", "Over 90>",
+        table ({owed ? "Customer" : "Supplier", "Name", "Not due>", "1-30>", "31-60>", "61-90>", "Over 90>",
                 "Total>"}, rows);
         if (auto difference {text (report.json, "difference")}; !difference.empty ())
             std::cout << "\nThe accounts have " << text (report.json, "ledger")
@@ -3555,10 +3841,17 @@ private:
         table ({"Code", "VAT", "Rate>", "For"}, rows);
         std::cout << "\n";
         rows.clear ();
+        for (const auto& one : list (rules.json, "purchases"))
+            rows.push_back ({text (one, "code"), text (one, "title"),
+                             text (one, "rate") + " %", text (one, "taxed")});
+        table ({"Code", "VAT of purchases", "Rate>", "From"}, rows);
+        std::cout << "\n";
+        rows.clear ();
         for (const auto& one : list (rules.json, "accounts"))
             rows.push_back ({text (one, "key"), text (one, "title"),
                              text (one, "number"),
-                             text (one, "account").empty () ? "missing"
+                             text (one, "account").empty ()
+                                 ? (text (one, "optional") == "yes" ? "none" : "missing")
                                  : text (one, "chosen") == "yes" ? "chosen" : ""});
         table ({"Key", "Used for", "Account", ""}, rows);
         return exit_ok;
@@ -3865,6 +4158,7 @@ main (int argc, char** argv)
         ("posted", value ()->implicit_value ("yes"), "")
         ("date", value (), "")("text", value (), "")("series", value (), "")
         ("state", value (), "")("customer", value (), "")("invoice", value (), "")
+        ("supplier", value (), "")("suppliers", "")("by-due", "")
         ("open", value ()->implicit_value ("yes"), "")
         ("overdue", value ()->implicit_value ("yes"), "")("check", "")
         ("from", value (), "")("to", value (), "")("account", value (), "")

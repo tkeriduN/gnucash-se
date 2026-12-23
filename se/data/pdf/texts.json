@@ -132,10 +132,12 @@
     },
     "open-items": {
       "titles": {
-        "receivables": "Kundreskontra"
+        "receivables": "Kundreskontra",
+        "payables": "Leverantörsreskontra"
       },
       "parties": {
-        "receivables": "Kund"
+        "receivables": "Kund",
+        "payables": "Leverantör"
       },
       "ages": [
         "Ej förfallet",
@@ -294,10 +296,12 @@
     },
     "open-items": {
       "titles": {
-        "receivables": "Accounts receivable"
+        "receivables": "Accounts receivable",
+        "payables": "Accounts payable"
       },
       "parties": {
-        "receivables": "Customer"
+        "receivables": "Customer",
+        "payables": "Supplier"
       },
       "ages": [
         "Not due",

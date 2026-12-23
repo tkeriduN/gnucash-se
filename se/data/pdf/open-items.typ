@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 //
-// The open invoices of a day: by customer, by how long they are overdue, and
+// The open invoices of a day: by customer or supplier, by how long they are overdue, and
 // held against the accounts that they are posted on.
 
 #import "base.typ": report, texts-of, figures, day, rule, faint, quiet
@@ -11,7 +11,7 @@
 #let t = texts-of(data.language)
 #let r = data.report
 #let o = t.open-items
-#let kind = data.options.kind // "receivables"
+#let kind = data.options.kind // "receivables", "payables"
 #let money(value) = figures(amount(value, data.language))
 #let ages = o.ages
 

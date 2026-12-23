@@ -29,6 +29,10 @@ export const en: Messages = {
 		customers: 'Customers',
 		articles: 'Articles',
 		receivables: 'Accounts receivable',
+		supplierInvoices: 'Invoices from suppliers',
+		toPay: 'To pay',
+		suppliers: 'Suppliers',
+		payables: 'Accounts payable',
 		ledger: 'General ledger',
 		trialBalance: 'Trial balance',
 		balanceReport: 'Balance report',
@@ -42,6 +46,7 @@ export const en: Messages = {
 		groups: {
 			books: 'Bookkeeping',
 			sales: 'Sales',
+			purchases: 'Purchases',
 			reports: 'Reports',
 			registers: 'Registers',
 			system: 'System'
@@ -234,10 +239,12 @@ export const en: Messages = {
 		posted: 'Posted',
 		draft: 'Draft',
 		postedNote: 'A posted voucher cannot be changed, only corrected.',
-		of: { invoice: 'Invoice', payment: 'Payment' },
+		of: { invoice: 'Invoice', 'supplier-invoice': 'Invoice from a supplier', payment: 'Payment' },
 		ofNote: {
 			invoice:
 				'The voucher belongs to an invoice and is not changed by itself. An issued invoice is corrected with a credit note.',
+			'supplier-invoice':
+				'The voucher belongs to an invoice from a supplier and is not changed by itself. Change or remove the invoice instead.',
 			payment:
 				'The voucher belongs to a payment and is not changed by itself. Undo the payment instead.'
 		},
@@ -1671,6 +1678,76 @@ export const en: Messages = {
 			removeBody: 'It is removed from here. The books do not change.'
 		}
 	},
+	supplierInvoices: {
+		title: 'Invoices from suppliers',
+		one: 'Invoice from a supplier',
+		newTitle: 'New invoice from a supplier',
+		caption: 'Invoices from suppliers, the latest first',
+		empty: 'There are no invoices from suppliers yet.',
+		searchPlaceholder: 'Number, supplier or reference',
+		allSuppliers: 'All suppliers',
+		supplier: 'Supplier',
+		serialShort: 'No.',
+		serial: (serial: number) => `Its number here: ${serial}`,
+		changeSupplier: 'Change the supplier',
+		noPayTo: 'Bankgiro, plusgiro or IBAN is missing',
+		total: (currency: string) => `Amount of the invoice, ${currency}`,
+		totalHelp: 'With VAT, as it stands on the invoice.',
+		creditsNone: 'None that is here',
+		lines: 'What it is posted on',
+		net: 'Without VAT',
+		vatAmount: 'VAT amount',
+		linesHelp:
+			'Leave the amount of one line empty, and it gets what is left. The VAT is worked out; enter it only if the invoice says something else, or if not all of it may be deducted.',
+		more: 'Date in the books, currency and note',
+		booked: 'In the books on',
+		bookedHelp: 'Empty: the date of the invoice, or the first day that is not posted.',
+		enter: 'Enter',
+		entered: (serial: number) => `Invoice ${serial} from a supplier is entered`,
+		before: 'Before it can be entered:',
+		problemsTitle: 'The invoice could not be entered',
+		leaveBody: 'The invoice is not entered. What is written will be lost.',
+		correct: 'Change',
+		correctTitle: (number: string) => `Change invoice ${number}`,
+		saveCorrection: 'Save the change',
+		corrected: 'The invoice is changed',
+		enteredBy: 'Entered',
+		withdrawn: 'The invoice is removed',
+		voided: 'The invoice is withdrawn and its voucher corrected',
+		withdrawPreliminary:
+			'The voucher is preliminary and is removed too. The documents go back to the inbox.',
+		withdrawPosted: (voucher: string) =>
+			`Voucher ${voucher} is posted and is corrected with a new one. The invoice stays as withdrawn.`,
+		voidBadge: 'Withdrawn',
+		voidNote: 'The invoice is withdrawn and is not to be paid.',
+		existingHelp:
+			'An unpaid invoice that was posted before you started here. It is in the opening balances and is not entered in the books again, but its payment can be entered here.',
+		remarks: {
+			'supplier-invoice.number-used':
+				'Another invoice from the supplier has the same number. Check that it is not the same invoice.',
+			'supplier-invoice.booked-later':
+				'The date of the invoice is posted already, so it is put on the first day that is not.',
+			'supplier-invoice.reference-check-digit': 'The check digit of the reference is not right.',
+			'supplier-invoice.no-payment-means': 'The supplier has no bankgiro, plusgiro or IBAN here.',
+			'supplier-invoice.vat-unusual': 'The VAT of a line is unusual for this supplier.',
+			'supplier-invoice.no-vat-box':
+				'The account of a line with reverse charge is not in the right box of the VAT return. Choose an account for such purchases, or set the contra accounts in the invoice settings.'
+		},
+		toPay: 'To pay',
+		toPayHelp:
+			'Pay at the bank, and then enter here what has been paid. Each invoice gets a voucher of its own.',
+		nothingToPay: 'There is nothing to pay.',
+		chooseAll: 'Choose all',
+		paidOn: 'Paid on',
+		paidFrom: 'From the account',
+		picked: (count: number, amount: string) =>
+			count === 1 ? `1 chosen, ${amount}` : `${count} chosen, ${amount}`,
+		registerPaid: 'Enter as paid',
+		paid: (count: number) =>
+			count === 1 ? 'The payment is entered' : `${count} payments are entered`,
+		otherwise: 'Other …',
+		otherwiseOne: (number: string) => `Other … ${number}: pay a part, set off or link`
+	},
 	payments: {
 		title: 'Payments',
 		empty: 'No payments are entered yet. They are entered from the invoice.',
@@ -1682,9 +1759,31 @@ export const en: Messages = {
 			loss: 'Bad debt',
 			undone: 'Undone'
 		},
+		party: 'Customer or supplier',
+		ofAll: 'All',
+		/** What is said in one way of a customer and in another of a supplier. */
+		customer: {
+			of: 'From customers',
+			party: 'Customer',
+			payment: 'Payment',
+			happened: 'Money has come in',
+			amountForeignHelp: 'What came in on the account.',
+			nothingOpen: 'The customer owes nothing.',
+			chargeHelp: 'What the bank took from the payment.',
+			interestHelp: 'What the customer paid in interest.'
+		},
+		supplier: {
+			of: 'To suppliers',
+			party: 'Supplier',
+			payment: 'Payment out',
+			happened: 'Money has been paid out',
+			amountForeignHelp: 'What was taken from the account.',
+			nothingOpen: 'Nothing is owed to the supplier.',
+			chargeHelp: 'What the bank took besides the payment.',
+			interestHelp: 'What was paid in interest.'
+		},
 		what: 'What has happened?',
 		ways: {
-			payment: 'Money has come in',
 			linked: 'The payment is already in the books',
 			offset: 'Set off against a credit note',
 			loss: 'The customer does not pay'
@@ -1718,7 +1817,6 @@ export const en: Messages = {
 		voucherMissing: 'Choose a voucher.',
 		amount: (currency: string) => `Amount in ${currency}`,
 		amountHelp: 'Empty: all that is left.',
-		amountForeignHelp: 'What came in on the account.',
 		account: 'Account',
 		accountHelp: (number: string) => `Empty: ${number}.`,
 		invoices: 'Invoices',
@@ -1726,18 +1824,17 @@ export const en: Messages = {
 		chooseOne: (number: string) => `Choose ${number}`,
 		part: 'Paid of it',
 		allOfIt: 'All',
-		nothingOpen: 'The customer owes nothing.',
 		more: 'Bank charge and interest',
 		charge: 'Bank charge',
-		chargeHelp: 'What the bank took from the payment.',
 		interest: 'Interest',
-		interestHelp: 'What the customer paid in interest.',
 		note: 'Note',
 		posted: 'In the books',
 		notPosted: 'Nothing is entered in the books.',
 		remarks: {
 			'payment.overpaid':
 				'The customer has paid too much. What is too much stays on the invoice, and can be paid back or set off.',
+			'payment.overpaid-supplier':
+				'More is paid than the invoice is for. What is too much stays on the invoice, and can be paid back or set off.',
 			'payment.loss-without-vat':
 				'The invoice is from another program, so its VAT is not known. The whole amount is entered as a loss.'
 		},
@@ -1754,6 +1851,7 @@ export const en: Messages = {
 	},
 	openItems: {
 		receivables: 'Accounts receivable',
+		payables: 'Accounts payable',
 		date: 'On',
 		byAge: 'By age',
 		ages: ['Not due', '1–30 days', '31–60', '61–90', 'Over 90'],
@@ -1812,6 +1910,7 @@ export const en: Messages = {
 		accountsHelp: 'Leave an account empty for the one in brackets.',
 		invoiceSeries: 'Series for invoices',
 		paymentSeries: 'Series for payments',
+		supplierInvoiceSeries: 'Series for invoices from suppliers',
 		logo: 'Logotype',
 		logoAlt: 'The logotype on the invoices',
 		logoHelp: 'PNG or JPEG of 1 MB at most. It is saved at once.',
@@ -2254,7 +2353,7 @@ export const en: Messages = {
 		'invoice.value-missing': 'Say what the amount is in the books, in kronor.',
 		'invoice.vat-missing': 'Choose the VAT of the line.',
 		'voucher.of-invoice': 'The voucher goes with an invoice. Make a credit note instead.',
-		'payment.amount-missing': 'Enter how much came in, in the currency of the company.',
+		'payment.amount-missing': 'Enter how much was paid, in the currency of the company.',
 		'payment.amount-zero': 'Nothing is paid. A credit note is offset against an invoice.',
 		'payment.difference':
 			'The amount does not agree with the invoices, the interest and the charge.',
@@ -2268,13 +2367,16 @@ export const en: Messages = {
 		'payment.part-invalid': 'No more can be given back than was paid too much.',
 		'payment.part-too-large': 'That is more than what is open of the invoice.',
 		'payment.several-currencies': 'What is offset has to be in one currency.',
-		'payment.several-customers': 'The invoices are of different customers.',
+		'payment.several-customers': 'The invoices are of different customers or suppliers.',
 		'payment.undone': 'The payment has been taken back already.',
 		'payment.voucher-differs':
-			'What the voucher has on the receivables does not agree with the invoices.',
+			'What the voucher has on the account of receivables or payables does not agree with the invoices.',
 		'payment.voucher-of-invoice': 'The voucher goes with an invoice already.',
 		'invoice.settled': 'The invoice has payments. Take them back first.',
 		'voucher.linked': 'The voucher is linked to an invoice. Take the link away first.',
+		'payment.loss-of-supplier': 'Only a claim on a customer can be written off.',
+		'voucher.of-supplier-invoice':
+			'The voucher goes with an invoice from a supplier. Change or remove the invoice instead.',
 		'voucher.of-payment': 'The voucher goes with a payment. Take the payment back instead.',
 		'invoicing.failed': 'It could not be saved. Nothing is changed.',
 		'language.invalid': 'The language is Swedish or English.',
@@ -2296,6 +2398,24 @@ export const en: Messages = {
 		'payment.bic-invalid': 'The BIC is not right. It has 8 or 11 characters.',
 		'payment.iban-invalid': 'The IBAN is not right. Check its digits.',
 		'payment.plusgiro-invalid': 'That is not a plusgiro number.',
+		'supplier-invoice.account-missing': 'Choose the account of the line.',
+		'supplier-invoice.amount-missing': 'Only one line can be without an amount.',
+		'supplier-invoice.credited': 'The invoice has a credit note. Remove that first.',
+		'supplier-invoice.date-missing': 'Enter the date of the invoice.',
+		'supplier-invoice.difference':
+			'The lines and the VAT do not come to the amount of the invoice.',
+		'supplier-invoice.no-lines': 'The invoice needs a line with an account.',
+		'supplier-invoice.no-vat-there': 'There is no VAT to enter with the VAT that is chosen.',
+		'supplier-invoice.nothing-left': 'Nothing is left of the amount for the line that has none.',
+		'supplier-invoice.number-missing': 'Enter the number of the invoice.',
+		'supplier-invoice.other-currency': 'The invoice that is credited is in another currency.',
+		'supplier-invoice.other-supplier': 'The invoice that is credited is from another supplier.',
+		'supplier-invoice.posted':
+			'The invoice is posted and cannot be changed. Remove it and enter it anew.',
+		'supplier-invoice.supplier-missing': 'Choose a supplier.',
+		'supplier-invoice.total-missing': 'Enter the amount of the invoice.',
+		'supplier-invoice.vat-missing': 'Choose the VAT of the line.',
+		'supplier-invoice.voided': 'The invoice is withdrawn.',
 		'supplier.in-use': 'The supplier has invoices and cannot be removed. Hide it instead.',
 		'supplier.name-missing': 'The supplier needs a name.',
 		'supplier.not-found': 'There is no such supplier.',

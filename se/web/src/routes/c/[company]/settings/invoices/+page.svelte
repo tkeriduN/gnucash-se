@@ -300,7 +300,7 @@ written, and which accounts are posted on.
 					<summary class="cursor-pointer font-medium">{s.accountsTitle}</summary>
 					<div class="flex flex-col gap-4 pt-4">
 						<div class="grid gap-4 sm:grid-cols-2">
-							{#each [['invoice_series', s.invoiceSeries], ['payment_series', s.paymentSeries]] as const as [name, label] (name)}
+							{#each [['invoice_series', s.invoiceSeries], ['payment_series', s.paymentSeries], ['supplier_invoice_series', s.supplierInvoiceSeries]] as const as [name, label] (name)}
 								<div class="flex flex-col gap-1.5">
 									<Label for="settings-{name}">{label}</Label>
 									<NativeSelect

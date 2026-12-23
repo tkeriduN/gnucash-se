@@ -14,6 +14,7 @@
 #include "gcse-core.hpp"
 #include "invoice-types.hpp"
 #include "payment-types.hpp"
+#include "supplier-invoice-types.hpp"
 
 #include <memory>
 #include <string>
@@ -115,9 +116,33 @@ public:
     /** What the customers owe on a day; an empty one is today. */
     Result<OpenItemsReport> receivables (const std::string& date,
                                          const std::string& customer) const;
+    /** What is owed to the suppliers, more than nothing when it is owed. */
+    Result<OpenItemsReport> payables (const std::string& date,
+                                      const std::string& supplier) const;
     /** By the dates of the invoices. */
     Result<EuSalesReport> eu_sales (const std::string& from,
                                     const std::string& to) const;
+
+    /* Invoices from suppliers, in supplier-invoices.cpp. There are no drafts:
+     * one is posted when it is entered, by a voucher that is preliminary
+     * like any other. */
+    Result<Page<BillRow>> bills (const BillQuery& query) const;
+    Result<Bill> bill (const std::string& id) const;
+    /** @a replaces is the one that it would be entered instead of. */
+    Result<BillWorkedOut> work_out (const BillContent& content,
+                                    const std::string& replaces) const;
+    Result<Bill> create_bill (const NewBill& bill);
+    /** Another in its place, with its number here and its documents; only
+     *  while its voucher is preliminary and nothing has been paid. The new
+     *  one has an id of its own. */
+    Result<Bill> replace_bill (const std::string& id, const NewBill& bill,
+                               const std::string& etag);
+    /** Away with it, or if its voucher is posted: voided, with a correcting
+     *  voucher, and then what it is afterwards is returned. */
+    Result<std::optional<Bill>> withdraw_bill (const std::string& id,
+                                               const UndoPayment& how,
+                                               const std::string& etag);
+    Result<Bill> enter_existing (const ExistingBill& what);
 
     /** What a voucher with the mark of a record was made for. */
     std::optional<VoucherOf> voucher_of (const std::string& record) const;

@@ -55,6 +55,8 @@ struct InvoicingRules
         std::string key; ///< "receivable", "sales-25".
         std::string number;
         TextIn title;
+        /** Nothing is wrong when there is none. */
+        bool optional = false;
     };
 
     /** How a line of a customer invoice is taxed. */
@@ -75,13 +77,30 @@ struct InvoicingRules
         bool buyer_vat = false;
     };
 
+    /** How a line of a supplier's invoice is taxed. */
+    struct Purchase
+    {
+        std::string code; ///< "25", "eu-services".
+        TextIn title;
+        int rate = 0;       ///< Percent.
+        std::string vat;    ///< The key of the account of the input VAT.
+        /** With reverse charge the VAT is not on the invoice, and is owed to
+         *  the state as well: the key of that account, */
+        std::string owed;
+        /** and of one whose sum goes in the right box of the VAT return. */
+        std::string bought;
+        std::string taxed;  ///< The suppliers that it is for.
+    };
+
     std::string id;
     TextIn title;
     std::vector<Account> accounts;
     std::vector<Sale> sales;
+    std::vector<Purchase> purchases;
 
     const Account* account (const std::string& key) const;
     const Sale* sale (const std::string& code) const;
+    const Purchase* purchase (const std::string& code) const;
 };
 
 /** The rules as they are for the company, in one language. */
@@ -94,6 +113,7 @@ struct InvoicingRulesTold
         std::string number;  ///< In the chart that the rules are for.
         std::string account; ///< The id of the one that is used, if any is.
         bool chosen = false; ///< In the settings, and not by its number.
+        bool optional = false;
     };
     struct Sale
     {
@@ -105,8 +125,18 @@ struct InvoicingRulesTold
         std::string note;
         bool buyer_vat = false;
     };
+    struct Purchase
+    {
+        std::string code;
+        std::string title;
+        int rate = 0;
+        bool reverse = false;
+        std::string taxed;
+        std::string bought; ///< The number of the account that goes with it.
+    };
     std::vector<Account> accounts;
     std::vector<Sale> sales;
+    std::vector<Purchase> purchases;
 };
 
 /* --- The settings ----------------------------------------------------- */
@@ -145,6 +175,7 @@ struct InvoiceSettingsContent
     bool round_total = false; ///< To whole kronor.
     std::string invoice_series; ///< Of vouchers. Empty: the default one.
     std::string payment_series;
+    std::string supplier_invoice_series;
     NumberSeries invoice_numbers {"{nr}", 1};
     NumberSeries customer_numbers {"{nr}", 1};
     NumberSeries supplier_numbers {"{nr}", 1};

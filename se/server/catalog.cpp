@@ -290,6 +290,16 @@ read_invoicing (const std::string& path)
             !keys.contains (one.sales) || (one.rate != 0) != keys.contains (one.vat))
             return std::unexpected ("the VAT code " + one.code + " is there twice, "
                                     "or names an account that is not there");
+    std::set<std::string> ways;
+    for (const auto& one : rules->purchases)
+        if (one.title.empty () || !ways.insert (one.code).second ||
+            (one.rate != 0) != keys.contains (one.vat) ||
+            one.owed.empty () != one.bought.empty () ||
+            (!one.owed.empty () &&
+             (!keys.contains (one.owed) || !keys.contains (one.bought))))
+            return std::unexpected ("the VAT code " + one.code + " of purchases is "
+                                    "there twice, or names an account that is not "
+                                    "there");
     return std::move (*rules);
 }
 

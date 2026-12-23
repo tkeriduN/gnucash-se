@@ -37,11 +37,13 @@ are_opposite (int64_t one, int64_t other)
     return (one < 0) != (other < 0);
 }
 
-/* What is open of a credit note takes away from what the customer owes. */
+/* Whether what is owed on it is a claim of the company or on it: what is open
+ * of a credit note takes away from what the customer owes, and an invoice from
+ * a supplier is the other way around. */
 int64_t
-sign_of (const InvoiceRow& row)
+sign_of (const auto& held)
 {
-    return row.credit ? -1 : 1;
+    return held.supplier == held.row.credit ? 1 : -1;
 }
 
 std::string
@@ -73,8 +75,11 @@ Invoicing::Impl::Held_invoices::take_payment (const GncSeRecord& record)
         auto& all {settled[part.invoice]};
         all.insert (std::upper_bound (all.begin (), all.end (), one), one);
         held.invoices.push_back (part.invoice);
+        if (held.type == voided)
+            voids.insert (part.invoice);
     }
-    payment_order.insert ({held.date, held.made, record.id});
+    if (held.type != voided)
+        payment_order.insert ({held.date, held.made, record.id});
     if (!held.linked.empty ())
         linked[held.linked].insert (record.id);
     if (!held.undoes.empty ())
@@ -90,6 +95,9 @@ Invoicing::Impl::Held_invoices::forget_payment (const std::string& id)
         return;
     const auto& held {found->second};
     for (const auto& invoice : held.invoices)
+    {
+        if (held.type == voided)
+            voids.erase (invoice);
         if (auto of {settled.find (invoice)}; of != settled.end ())
         {
             std::erase_if (of->second,
@@ -97,6 +105,7 @@ Invoicing::Impl::Held_invoices::forget_payment (const std::string& id)
             if (of->second.empty ())
                 settled.erase (of);
         }
+    }
     payment_order.erase ({held.date, held.made, id});
     if (auto by {linked.find (held.linked)};
         by != linked.end () && by->second.erase (id) && by->second.empty ())
@@ -165,6 +174,10 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
     if (charged < 0 || earned < 0)
         return refused ("amount.invalid", "It is less than nothing.",
                         charged < 0 ? "charge" : "interest");
+    /* What is paid to a supplier is said as more than nothing. Below, more
+     * than nothing is always money that comes in. */
+    bool supplier {false};
+    int64_t way {1};
 
     /* The invoices. */
     if (wanted.parts.empty ())
@@ -200,20 +213,26 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
                                                          "twice.", at ("invoice"));
             if (other.held->row.customer != held.row.customer)
                 return refused ("payment.several-customers",
-                                "The invoices are of different customers.",
-                                at ("invoice"));
+                                "The invoices are of different customers or "
+                                "suppliers.", at ("invoice"));
         }
+        if (held.supplier && loss)
+            return refused ("payment.loss-of-supplier",
+                            "Only what a customer owes is written off.", "type");
         parts.push_back ({&held, open_of (part.invoice), 0, 0,
                           held.row.currency != company_currency});
         foreign = foreign || parts.back ().foreign;
         worked.party = held.row.customer;
+        supplier = held.supplier;
     }
+    way = supplier ? -1 : 1;
+    earned *= way;
 
     /* One against another: as much as there is of both. */
     std::optional<int64_t> both;
     if (offset && parts.size () == 2 &&
-        are_opposite (sign_of (parts[0].held->row) * parts[0].open.amount,
-                      sign_of (parts[1].held->row) * parts[1].open.amount))
+        are_opposite (sign_of (*parts[0].held) * parts[0].open.amount,
+                      sign_of (*parts[1].held) * parts[1].open.amount))
         both = std::min (std::abs (parts[0].open.amount),
                          std::abs (parts[1].open.amount));
     /* What came in for a single invoice is what is settled of it, when it is
@@ -221,8 +240,8 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
     std::optional<int64_t> came_in;
     if (payment && !foreign && parts.size () == 1 && !amount.empty ())
     {
-        auto got {sign_of (parts[0].held->row) *
-                  (from_money (amount) - earned + charged)};
+        auto got {sign_of (*parts[0].held) *
+                  (way * from_money (amount) - earned + charged)};
         if (std::abs (got - parts[0].open.amount) >= largest_rounding)
             came_in = got;
     }
@@ -274,7 +293,7 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
                      receivables.clear ();
                      for (const auto& part : parts)
                      {
-                         auto value {sign_of (part.held->row) * part.value};
+                         auto value {sign_of (*part.held) * part.value};
                          owed += value;
                          receivables[part.held->receivable] += value;
                      }
@@ -323,9 +342,9 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
         auto expected {owed + earned - charged};
         if (amount.empty () && foreign)
             return refused ("payment.amount-missing",
-                            "How much came in is needed, in the currency of the "
+                            "How much was paid is needed, in the currency of the "
                             "company.", "amount");
-        auto money_in {amount.empty () ? expected : from_money (amount)};
+        auto money_in {amount.empty () ? expected : way * from_money (amount)};
         if (money_in == 0)
             return refused ("payment.amount-zero", "Nothing is paid. A credit note "
                                                    "is offset against an invoice.",
@@ -334,15 +353,19 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
         if (!foreign && std::abs (over) >= largest_rounding)
             return refused ("payment.difference",
                             "The invoices, the interest and the charge come to " +
-                                money (expected) + " and not to " + money (money_in) +
-                                ".", "amount");
-        kept.amount = money (money_in);
+                                money (way * expected) + " and not to " +
+                                money (way * money_in) + ".", "amount");
+        kept.amount = money (way * money_in);
         kept.charge = unless_nothing (charged);
-        kept.interest = unless_nothing (earned);
-        (foreign ? kept.exchange : kept.rounding) = unless_nothing (over);
+        kept.interest = unless_nothing (way * earned);
+        if (foreign)
+            kept.exchange = unless_nothing (over);
+        else
+            kept.rounding = unless_nothing (way * over);
         posted.emplace_back (kept.account, money_in);
         for (auto wrong : {differs ("bank-charge", charged),
-                           differs ("interest-income", -earned),
+                           differs (supplier ? "interest-expense"
+                                             : "interest-income", -earned),
                            differs (!foreign ? "rounding"
                                              : over > 0 ? "exchange-gain"
                                                         : "exchange-loss", -over)})
@@ -354,7 +377,7 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
         int64_t left {0};
         for (const auto& part : parts)
         {
-            left += sign_of (part.held->row) * part.amount;
+            left += sign_of (*part.held) * part.amount;
             if (part.held->row.currency != parts.front ().held->row.currency)
                 return refused ("payment.several-currencies",
                                 "What is offset is in one currency.", "parts");
@@ -423,13 +446,13 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
                 for (const auto& invoice : held.invoices)
                     for (const auto& one : invoices.settled.at (invoice))
                         if (one.payment == id)
-                            credited -= sign_of (invoices.all.at (invoice).row) *
+                            credited -= sign_of (invoices.all.at (invoice)) *
                                 one.value;
         if (foreign && parts.size () == 1 && credited &&
             !are_opposite (owed, credited))
         {
             /* How the rate had changed is in the voucher. */
-            parts[0].value = sign_of (parts[0].held->row) * credited;
+            parts[0].value = sign_of (*parts[0].held) * credited;
             add_up ();
         }
         if (owed == 0 || are_opposite (owed, credited) ||
@@ -449,8 +472,9 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
     for (const auto& [account, value] : posted)
     {
         VoucherLine line {account, money (value), "", "", "", ""};
-        if (payment && account == kept.account && value == from_money (kept.amount))
-            line.foreign_amount = account_amount;
+        if (payment && account == kept.account &&
+            value == way * from_money (kept.amount) && !account_amount.empty ())
+            line.foreign_amount = money (way * from_money (account_amount));
         worked.lines.push_back (std::move (line));
         auto of {books.account_with_id (account)};
         if (!of)
@@ -469,7 +493,8 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
                                       money (part.amount), money (part.value),
                                       money (part.open.amount - part.amount)});
         if (part.amount > part.open.amount && !row.credit)
-            worked.told.remarks.push_back ("payment.overpaid");
+            worked.told.remarks.push_back (supplier ? "payment.overpaid-supplier"
+                                                    : "payment.overpaid");
     }
     std::sort (worked.told.remarks.begin (), worked.told.remarks.end ());
     worked.told.remarks.erase (std::unique (worked.told.remarks.begin (),
@@ -483,17 +508,16 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
 }
 
 std::optional<Invoicing::Impl::WorkedPayment>
-Invoicing::Impl::settled_by_credit (const Worked& note, const std::string& id,
-                                    const std::string& number) const
+Invoicing::Impl::settled_by_credit (const CreditNote& note) const
 {
-    const auto& credits {note.filled.credits};
-    if (!note.filled.credit || credits.empty ())
+    const auto& [credits, date, total, total_value, id, number] {note};
+    if (credits.empty ())
         return std::nullopt;
     auto open {open_of (credits)};
-    auto amount {std::min (open.amount, note.sums.total)};
+    auto amount {std::min (open.amount, total)};
     if (amount <= 0)
         return std::nullopt;
-    auto value {reckon::part_of (note.sums.total_value, amount, note.sums.total)};
+    auto value {reckon::part_of (total_value, amount, total)};
     /* What is left in the books when all is settled takes a voucher. */
     if (amount == open.amount && value != open.value)
         return std::nullopt;
@@ -501,7 +525,7 @@ Invoicing::Impl::settled_by_credit (const Worked& note, const std::string& id,
     const auto& of {invoices.all.at (credits).row};
     worked.party = of.customer;
     worked.kept.type = "offset";
-    worked.kept.date = note.filled.date;
+    worked.kept.date = date;
     worked.kept.parts = {{credits, money (amount), money (value)},
                          {id, money (amount), money (value)}};
     worked.told.parts = {{credits, of.number, false, of.currency, money (amount),
@@ -524,6 +548,11 @@ Invoicing::Impl::told_payment (const GncSeRecord& record) const
     told.party = record.owner;
     if (auto found {customers.find (record.owner)}; found != customers.end ())
         told.name = found->second.name;
+    else if (auto one {suppliers.find (record.owner)}; one != suppliers.end ())
+    {
+        told.supplier = true;
+        told.name = one->second.name;
+    }
     told.account = kept.account;
     told.amount = kept.amount;
     told.charge = kept.charge;
@@ -577,12 +606,17 @@ Invoicing::payments (const PaymentQuery& query) const
         at = std::make_reverse_iterator (held.payment_order.find (
             {last->second.date, last->second.made, query.after}));
     }
+    if (!query.of.empty () && query.of != "customers" && query.of != "suppliers")
+        return refused ("request.invalid", "customers or suppliers is expected.",
+                        "of");
     Page<Payment> page;
     for (; at != held.payment_order.rend (); ++at)
     {
         const auto& [date, made, id] {*at};
         const auto& one {held.payments.at (id)};
-        if ((!query.party.empty () && one.party != query.party) ||
+        if ((!query.of.empty () &&
+             (query.of == "suppliers") != m->suppliers.contains (one.party)) ||
+            (!query.party.empty () && one.party != query.party) ||
             (!from.empty () && date < from) || (!to.empty () && date > to) ||
             (!query.invoice.empty () &&
              std::find (one.invoices.begin (), one.invoices.end (), query.invoice) ==
@@ -605,7 +639,9 @@ Invoicing::payment (const std::string& id) const
         return std::unexpected (usable.error ());
     m->refresh ();
     auto record {m->records ().record (id)};
-    if (!record || record->kind != kinds::settlement)
+    if (auto held {m->invoices.payments.find (id)};
+        !record || held == m->invoices.payments.end () ||
+        held->second.type == voided)
         return refused ("payment.not-found", no_such_payment);
     return m->told_payment (*record);
 }
@@ -692,11 +728,14 @@ Invoicing::create_payment (const NewPayment& payment)
                 numbers += (numbers.empty () ? "" : ", ") + part.number;
             else if (!numbers.ends_with ("…"))
                 numbers += ", …";
-        auto customer {m->customers.find (worked->party)};
-        auto name {customer == m->customers.end () ? std::string {}
-                                                   : customer->second.name};
+        std::string name;
+        if (auto one {m->customers.find (worked->party)}; one != m->customers.end ())
+            name = one->second.name;
+        else if (auto other {m->suppliers.find (worked->party)};
+                 other != m->suppliers.end ())
+            name = other->second.name;
         /* Translators: the text of a voucher: the numbers of the invoices, and
-         * the name of the customer. */
+         * the name of the customer or the supplier. */
         auto text {said (payment.type == "loss" ? _("Written off %s, %s")
                          : payment.type == "offset" ? _("Offset %s, %s")
                                                     : _("Payment %s, %s"),
@@ -819,16 +858,35 @@ Invoicing::receivables (const std::string& date, const std::string& customer) co
     if (auto usable {m->books.usable ()}; !usable)
         return std::unexpected (usable.error ());
     m->refresh ();
+    return m->open_items (PartyKind::Customer, date, customer);
+}
+
+Result<OpenItemsReport>
+Invoicing::payables (const std::string& date, const std::string& supplier) const
+{
+    if (auto usable {m->books.usable ()}; !usable)
+        return std::unexpected (usable.error ());
+    m->refresh ();
+    return m->open_items (PartyKind::Supplier, date, supplier);
+}
+
+Result<OpenItemsReport>
+Invoicing::Impl::open_items (PartyKind kind, const std::string& date,
+                             const std::string& party_id) const
+{
+    bool of_customers {kind == PartyKind::Customer};
+    const auto& register_of_them {register_of (kind)};
     OpenItemsReport report;
     report.date = date;
     if (auto wrong {tidy_date (report.date, "date")})
         return std::unexpected (*wrong);
     if (report.date.empty ())
-        report.date = vat::format_date (m->today ());
-    if (!customer.empty () && !m->customers.contains (customer))
-        return refused ("customer.not-found", "There is no such customer.",
-                        "customer");
-    report.currency = gnc_se_book_get_setting (m->books.engine_book (), "currency");
+        report.date = vat::format_date (today ());
+    if (!party_id.empty () && !register_of_them.contains (party_id))
+        return of_customers
+            ? refused ("customer.not-found", "There is no such customer.", "customer")
+            : refused ("supplier.not-found", "There is no such supplier.", "supplier");
+    report.currency = gnc_se_book_get_setting (books.engine_book (), "currency");
     std::chrono::sys_days day {*vat::parse_date (report.date)};
 
     constexpr size_t all_ages {5};
@@ -851,17 +909,17 @@ Invoicing::receivables (const std::string& date, const std::string& customer) co
     };
     std::map<std::string, std::pair<OpenParty, Sums>> parties;
     std::set<std::string> accounts;
-    if (auto now {m->account_for ("receivable", m->settings ())}; !now.empty ())
+    if (auto now {account_for (of_customers ? "receivable" : "payable", settings ())}; !now.empty ())
         accounts.insert (now);
     Sums sums;
-    for (const auto& place : m->invoices.order)
+    for (const auto& place : of_customers ? invoices.order : invoices.bills)
     {
-        const auto& held {m->invoices.all.at (std::get<3> (place))};
+        const auto& held {invoices.all.at (std::get<3> (place))};
         const auto& row {held.row};
         if (row.state != "issued")
             continue;
-        auto open {m->open_of (row.id, report.date)};
-        if (row.date > report.date)
+        auto open {open_of (row.id, report.date)};
+        if (held.booked > report.date)
         {
             /* Of one that comes later there is what was paid in advance. */
             open.amount -= held.total;
@@ -870,11 +928,11 @@ Invoicing::receivables (const std::string& date, const std::string& customer) co
                 continue;
         }
         accounts.insert (held.receivable);
-        if (!customer.empty () && row.customer != customer)
+        if (!party_id.empty () && row.customer != party_id)
             continue;
         if (!open.amount && !open.value)
             continue;
-        auto sign {sign_of (row)};
+        int64_t sign {row.credit ? -1 : 1};
         OpenItem item {row.id, row.number, row.credit, row.date, row.due, 0,
                        row.currency, money (held.total), money (open.amount),
                        money (sign * open.value)};
@@ -894,7 +952,7 @@ Invoicing::receivables (const std::string& date, const std::string& customer) co
     {
         auto& [party, own] {one};
         party.id = id;
-        if (auto found {m->customers.find (id)}; found != m->customers.end ())
+        if (auto found {register_of_them.find (id)}; found != register_of_them.end ())
         {
             party.number = found->second.number;
             party.name = found->second.name;
@@ -911,14 +969,15 @@ Invoicing::receivables (const std::string& date, const std::string& customer) co
                });
     report.ages = sums.told ();
     report.total = money (sums.value);
-    /* Of one customer there is nothing in the books to hold it against. */
-    if (!customer.empty ())
+    /* Of one of them there is nothing in the books to hold it against. */
+    if (!party_id.empty ())
         return report;
     int64_t ledger {0};
     for (const auto& id : accounts)
-        if (auto account {m->books.account_with_id (id)})
+        if (auto account {books.account_with_id (id)})
         {
-            auto balance {m->books.balance_on (id, report.date)};
+            auto balance {books.balance_on (id, report.date) *
+                          (of_customers ? 1 : -1)};
             ledger += balance;
             report.accounts.push_back ({id, xaccAccountGetCode (account),
                                         xaccAccountGetName (account),
@@ -970,7 +1029,7 @@ Invoicing::eu_sales (const std::string& from, const std::string& to) const
             auto sale {m->rules.sale (one.code)};
             if (!sale || sale->taxed != "eu")
                 continue;
-            auto net {sign_of (row) *
+            auto net {(row.credit ? -1 : 1) *
                       from_money (one.net_value.empty () ? one.net : one.net_value)};
             auto& sold {buyers[kept->buyer.vat_number]};
             sold.name = kept->buyer.name; /* The latest. */

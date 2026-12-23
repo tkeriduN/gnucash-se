@@ -29,6 +29,7 @@ export type SettingsForm = {
 	round_total: boolean;
 	invoice_series: string;
 	payment_series: string;
+	supplier_invoice_series: string;
 	invoice_numbers: Numbers;
 	customer_numbers: Numbers;
 	supplier_numbers: Numbers;
@@ -65,6 +66,7 @@ export function settingsForm(settings: Schemas['InvoiceSettings'], keys: string[
 		round_total: settings.round_total,
 		invoice_series: settings.invoice_series ?? '',
 		payment_series: settings.payment_series ?? '',
+		supplier_invoice_series: settings.supplier_invoice_series ?? '',
 		invoice_numbers: typed(settings.invoice_numbers),
 		customer_numbers: typed(settings.customer_numbers),
 		supplier_numbers: typed(settings.supplier_numbers),
@@ -116,6 +118,7 @@ export function toNewSettings(
 		round_total: form.round_total,
 		invoice_series: word(form.invoice_series),
 		payment_series: word(form.payment_series),
+		supplier_invoice_series: word(form.supplier_invoice_series),
 		...numbers,
 		accounts: Object.fromEntries(
 			Object.entries(form.accounts).filter(([, account]) => account !== '')
