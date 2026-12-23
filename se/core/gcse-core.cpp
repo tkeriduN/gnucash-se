@@ -9,6 +9,8 @@
 #include <config.h>
 
 #include "gcse-core.hpp"
+#include "books.hpp"
+#include "invoicing.hpp"
 #include "sie-import.hpp"
 #include "vat.hpp"
 
@@ -1016,7 +1018,7 @@ registers_differ (const char* what)
 
 /* --- The company ------------------------------------------------------ */
 
-struct Company::Impl
+struct Company::Impl final : Books
 {
     QofSession* session {};
     QofBook* book {};
@@ -1035,8 +1037,54 @@ struct Company::Impl
      * environment. Looked up when the registers are brought up to date,
      * which every answer begins with. */
     mutable bool checking {false};
+    std::unique_ptr<Invoicing> invoicing {std::make_unique<Invoicing> (*this)};
 
-    ~Impl ()
+    /* --- For the parts that are in files of their own (books.hpp) --- */
+
+    QofBook* engine_book () const override { return book; }
+
+    Result<void> usable () const override
+    {
+        if (broken)
+            return reload ();
+        return {};
+    }
+
+    Result<void> command (const std::function<Result<void> ()>& work) override
+    {
+        return run ([&] () -> Result<void> {
+            auto done {work ()};
+            broken = broken || !done;
+            return done;
+        });
+    }
+
+    ::Account* account_with_id (const std::string& id) const override
+    {
+        return find_account (id);
+    }
+
+    ::Account* account_with_number (const std::string& number) const override
+    {
+        return number.empty ()
+            ? nullptr : gnc_account_lookup_by_code (root (), number.c_str ());
+    }
+
+    const DocumentFiles* document_directory () const override
+    {
+        return files.get ();
+    }
+
+    /* A file that the invoicing has, and that no document may take away. */
+    bool is_logotype (const std::string& sha256) const
+    {
+        auto files {invoicing->files ()};
+        return std::any_of (files.begin (), files.end (),
+                            [&] (const StoredFile& file)
+                            { return file.sha256 == sha256; });
+    }
+
+    ~Impl () override
     {
         if (!session)
             return;
@@ -4877,6 +4925,10 @@ Company::delete_account (const std::string& id, const std::string& etag)
     if (m->in_template (found))
         return refuse ("account.in-template",
                        "A voucher template uses the account.");
+    if (m->invoicing->uses_account (id))
+        return refuse ("account.in-invoicing",
+                       "The settings of the invoices or one of their registers "
+                       "uses the account.");
 
     return m->run ([&] () -> Result<void> {
         xaccAccountBeginEdit (found);
@@ -5392,7 +5444,8 @@ Company::drop_file (const std::string& sha256)
     for (const auto& [id, document] : gnc_se_book_get_documents (m->book).documents ())
         if (document.sha256 == sha256)
             return;
-    m->files->remove (sha256);
+    if (!m->is_logotype (sha256))
+        m->files->remove (sha256);
 }
 
 Result<Document>
@@ -5442,7 +5495,8 @@ Company::delete_document (const std::string& id, const std::string& etag)
     })};
     /* The row is gone for certain; now the file, if nothing else has it.
      * One that cannot be removed is told of by the check of the files. */
-    if (done && was->same_file.empty () && !m->files->remove (was->sha256))
+    if (done && was->same_file.empty () && !m->is_logotype (was->sha256) &&
+        !m->files->remove (was->sha256))
         g_warning ("The file of a deleted document could not be removed.");
     return done;
 }
@@ -5481,10 +5535,21 @@ Company::document_list () const
         file.file = {document.sha256, document.size, document.kind};
         file.documents.push_back (id);
     }
+    /* The logotypes of the invoices are there too, on no document. */
+    for (const auto& file : m->invoicing->files ())
+        files[file.sha256].file = file;
     std::vector<DocumentFile> result;
     for (auto& [sha256, file] : files)
         result.push_back (std::move (file));
     return result;
+}
+
+/* --- Invoicing -------------------------------------------------------- */
+
+Invoicing&
+Company::invoicing ()
+{
+    return *m->invoicing;
 }
 
 /* --- Voucher templates ------------------------------------------------ */

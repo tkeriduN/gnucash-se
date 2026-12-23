@@ -46,6 +46,10 @@ describe('the languages', () => {
 function serverCodes(): string[] {
 	const sources = [
 		'../core/gcse-core.cpp',
+		'../core/invoicing.cpp',
+		'../core/number-format.cpp',
+		'../server/invoicing-routes.cpp',
+		'../server/routes.cpp',
 		'../server/app.cpp',
 		'../server/json-io.cpp',
 		'../server/server.cpp',
@@ -95,8 +99,44 @@ function serverCodes(): string[] {
 		'user',
 		'key',
 		'member',
-		'mail'
+		'mail',
+		'address',
+		'article',
+		'customer',
+		'supplier',
+		'email',
+		'invoicing',
+		'language',
+		'logo',
+		'number-format',
+		'payment-days',
+		'payment',
+		'vat-code',
+		'vat-number'
 	];
+	// Put together from two parts where they are given.
+	const assembled = [
+		...['customer', 'supplier'].flatMap((party) =>
+			['in-use', 'name-missing', 'not-found', 'number-taken'].map((code) => `${party}.${code}`)
+		),
+		...[
+			'brace',
+			'character',
+			'empty',
+			'no-number',
+			'not-here',
+			'too-long',
+			'two-numbers',
+			'unknown-variable'
+		].map((code) => `number-format.${code}`)
+	];
+	// What is remarked on and not refused (texts of their own), and a field.
+	const remarks = new Set([
+		'vat-number.missing',
+		'organisation-number.check-digit',
+		'plusgiro.check-digit',
+		'address.country'
+	]);
 	const logged = new Set([
 		'user.created',
 		'user.changed',
@@ -113,7 +153,7 @@ function serverCodes(): string[] {
 		'mail.account-removed'
 	]);
 	const pattern = new RegExp(`"((?:${families.join('|')})\\.[a-z]+(?:-[a-z]+)*)"`, 'g');
-	const codes = new Set<string>(['not-found', 'conflict', 'reload-required']);
+	const codes = new Set<string>(['not-found', 'conflict', 'reload-required', ...assembled]);
 	for (const source of sources)
 		for (const match of readFileSync(
 			new URL(`../../../${source}`, import.meta.url),
@@ -121,7 +161,11 @@ function serverCodes(): string[] {
 		).matchAll(pattern))
 			// The same families name permissions ("company.read"), files, and
 			// what is written in the gateway's log ("user.created").
-			if (!/\.(read|write|hpp|manage|send)$/.test(match[1]) && !logged.has(match[1]))
+			if (
+				!/\.(read|write|hpp|manage|send|png|jpg|issue)$/.test(match[1]) &&
+				!logged.has(match[1]) &&
+				!remarks.has(match[1])
+			)
 				codes.add(match[1]);
 	return [...codes].sort();
 }

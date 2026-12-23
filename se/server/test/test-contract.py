@@ -615,7 +615,66 @@ def books(host, client):
 
     vat(client, accounts)
     pdfs(client, accounts)
+    invoicing(client, accounts)
     sie(client)
+
+
+PNG = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x40\x00\x00\x00\x20\x08\x02\x00\x00\x00" + b"\x00" * 40)
+
+
+def invoicing(client, accounts):
+    """The registers that invoices are made from, and what is on every one."""
+    get, post, call = client.get, client.post, client.call
+
+    def match(answer):
+        return {"If-Match": answer.headers["etag"]}
+
+    rules = get("/invoice-rules").json
+    assert {one["code"] for one in rules["sales"]} >= {"25", "exempt", "eu-services"}, rules
+    settings = get("/invoice-settings")
+    content = {name: value for name, value in settings.json.items()
+               if name not in ("etag", "logo", "remarks", "numbers_begun")}
+    content |= {"address": {"street": "Storgatan 1", "postal_code": "222 22", "city": "Lund"}, "seat": "Lund",
+                "vat_number": "SE556036079301", "f_tax": True, "pay_to": {"bankgiro": "991-2346"},
+                "accounts": {"receivable": accounts["1930"]},
+                "customer_numbers": {"format": "K{nr:3}", "first": 1}}
+    settings = call("PUT", "/invoice-settings", content, headers=match(settings), expect=200)
+    assert settings.json["pay_to"]["bankgiro"] == "991-2346", settings.json
+    get("/invoice-settings", expect=304, headers={"If-None-Match": settings.headers["etag"]})
+    call("PUT", "/invoice-settings", content | {"pay_to": {"bankgiro": "991-2345"}},
+         headers=match(settings), expect=422)
+    get("/invoice-settings/logo", expect=404)
+    logo = call("PUT", "/invoice-settings/logo", PNG, expect=200,
+                headers={"Content-Type": "application/octet-stream"})
+    assert logo.json["logo"], logo.json
+    assert get("/invoice-settings/logo").body == PNG
+    call("PUT", "/invoice-settings/logo", b"GIF89a", expect=422,
+         headers={"Content-Type": "application/octet-stream"})
+    assert "logo" not in call("DELETE", "/invoice-settings/logo", expect=200).json
+    assert get("/number-example?format=F-%7Bnr%3A3%7D&number=7&use=invoice").json["example"] == "F-007"
+    get("/number-example?format=F&number=7&use=register", expect=422)
+
+    for kind, one in (
+        ("customers", {"name": "Kund AB", "organisation_number": "556036-0793", "vat": "domestic",
+                       "address": {"street": "Lilla gatan 2", "city": "Malmö"}, "payment_days": 10,
+                       "email": "kund@example.se", "language": "en"}),
+        ("suppliers", {"name": "Leverantören", "pay_to": {"iban": "SE45 5000 0000 0583 9825 7466", "bic": "ESSESESS"},
+                       "account": accounts["5010"], "note": "Avtal"}),
+        ("articles", {"name": "Konsulttimme", "unit": "tim", "price": "950.50", "vat": "25", "kind": "service"}),
+    ):
+        made = post(f"/{kind}", one, headers={"Idempotency-Key": f"{kind}-0001"})
+        other = post(f"/{kind}", {"name": "En till"})
+        post(f"/{kind}", {"name": "Samma nummer", "number": made.json["number"]}, expect=409)
+        path = f"/{kind}/{made.json['id']}"
+        got = get(path)
+        assert {name: got.json[name] for name in ("name",)} == {"name": one["name"]}
+        call("PUT", path, one | {"number": made.json["number"], "hidden": True}, headers=match(got), expect=200)
+        assert [item["id"] for item in get(f"/{kind}?text=till").json["items"]] == [other.json["id"]]
+        listed = get(f"/{kind}?hidden=true&limit=1")
+        assert get(f"/{kind}?hidden=true&limit=1&after={listed.json['next']}").json["items"], kind
+        call("DELETE", path, headers=match(got), expect=412)
+        call("DELETE", path, headers=match(get(path)), expect=204)
+        get(path, expect=404)
 
 
 def pdfs(client, accounts):
@@ -877,6 +936,7 @@ def main():
             client.get("/accounts")
             client.post("/accounts", {"name": "Kassa", "type": "cash"}, expect=403)
             client.post("/documents?name=a.pdf", b"%PDF-1", expect=403)
+            client.post("/customers", {"name": "Kund"}, expect=403)
             assert host.stop() == 0
         finally:
             log = host.read_log() if os.path.exists(host.log_file) else ""

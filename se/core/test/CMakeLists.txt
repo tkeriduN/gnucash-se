@@ -13,7 +13,11 @@ set (test_gcse_core_LIBS gcse-core gnc-engine PkgConfig::GLIB2 gtest)
 # The tests go through gcse::Company, against books in SQLite and XML. One of
 # them also changes the books with the engine, to see that it is found out.
 if (WITH_SQL)
-  gnc_add_test (test-gcse-core test-gcse-core.cpp
+  gnc_add_test (test-gcse-core "test-gcse-core.cpp;core-fixture.hpp"
+    test_gcse_core_INCLUDES test_gcse_core_LIBS)
+  # The invoicing has a program of its own: see core-fixture.hpp for what
+  # the two share.
+  gnc_add_test (test-gcse-invoicing "test-gcse-invoicing.cpp;core-fixture.hpp"
     test_gcse_core_INCLUDES test_gcse_core_LIBS)
 endif()
 
@@ -25,6 +29,9 @@ gnc_add_test (test-gcse-vat test-gcse-vat.cpp
 gnc_add_test (test-gcse-sie test-gcse-sie.cpp
   test_gcse_core_INCLUDES test_gcse_rules_LIBS)
 gnc_add_test (test-gcse-sie-import test-gcse-sie-import.cpp
+  test_gcse_core_INCLUDES test_gcse_rules_LIBS)
+# Numbers, references and amounts of invoices, without the engine.
+gnc_add_test (test-gcse-invoice-rules test-gcse-invoice-rules.cpp
   test_gcse_core_INCLUDES test_gcse_rules_LIBS)
 # It reads the codes of findings in the sources.
 target_compile_definitions (test-gcse-sie-import PRIVATE

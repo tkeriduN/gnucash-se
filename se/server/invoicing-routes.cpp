@@ -1,0 +1,332 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+/** @file invoicing-routes.cpp
+ *  @brief The routes of the invoicing. Design: docs/design/16-invoices.md.
+ */
+
+#include "routes.hpp"
+
+#include "catalog.hpp"
+
+#include <invoicing.hpp>
+
+#include <charconv>
+
+namespace json = boost::json;
+
+namespace gcse::http
+{
+
+namespace
+{
+
+using gcse::PartyKind;
+
+/* What an answer changes, when it is one: the clients are told. */
+Response
+changing (Response response, std::vector<std::string> changed)
+{
+    if (response.status < 300)
+        response.changed = std::move (changed);
+    return response;
+}
+
+/* An answer to a request that made something, with where it is. */
+template <typename T>
+Response
+made_at (const gcse::Result<T>& made, const std::string& base,
+         const std::string& list)
+{
+    auto response {answer_with_etag (made, 201)};
+    if (made)
+    {
+        response.headers.emplace_back ("Location",
+                                       base + "/" + list + "/" + made->id);
+        response.changed = {list, list + "/" + made->id, "history"};
+    }
+    return response;
+}
+
+/* Another logotype, or none. The file of the one before is dropped, unless
+ * something else has it. */
+template <typename Change>
+Response
+with_logo (gcse::Company& company, Change change)
+{
+    auto before {company.invoicing ().settings ()};
+    auto after {change ()};
+    if (before && after && !before->logo.empty () && before->logo != after->logo)
+        company.drop_file (before->logo);
+    return changing (answer_with_etag (after), {"invoice-settings", "history"});
+}
+
+/* The query of a register: "text", "hidden", "limit" and "after". */
+std::expected<gcse::RegisterQuery, Response>
+register_query (const Context& context)
+{
+    gcse::RegisterQuery wanted;
+    wanted.text = query (context, "text");
+    wanted.after = query (context, "after");
+    auto hidden {yes_or_no (context, "hidden")};
+    if (!hidden)
+        return bad_query ("hidden", "true or false is expected.");
+    wanted.hidden = hidden->value_or (false);
+    auto limit {limit_of (context, 100)};
+    if (!limit)
+        return bad_query ("limit", "A number from 1 to 1000 is expected.");
+    wanted.limit = *limit;
+    return wanted;
+}
+
+/* --- Customers, suppliers and articles, which are all handled alike --- */
+
+struct Articles
+{
+    using Content = gcse::ArticleContent;
+    static constexpr const char* list {"articles"};
+    static auto page (gcse::Invoicing& in, const gcse::RegisterQuery& query)
+    { return in.articles (query); }
+    static auto get (gcse::Invoicing& in, const std::string& id)
+    { return in.article (id); }
+    static auto create (gcse::Invoicing& in, const Content& content)
+    { return in.create_article (content); }
+    static auto update (gcse::Invoicing& in, const std::string& id,
+                        const Content& content, const std::string& etag)
+    { return in.update_article (id, content, etag); }
+    static auto remove (gcse::Invoicing& in, const std::string& id,
+                        const std::string& etag)
+    { return in.delete_article (id, etag); }
+};
+
+template <PartyKind kind> struct Parties
+{
+    using Content = gcse::PartyContent;
+    static constexpr const char* list {
+        kind == PartyKind::Customer ? "customers" : "suppliers"};
+    static auto page (gcse::Invoicing& in, const gcse::RegisterQuery& query)
+    { return in.parties (kind, query); }
+    static auto get (gcse::Invoicing& in, const std::string& id)
+    { return in.party (kind, id); }
+    static auto create (gcse::Invoicing& in, const Content& content)
+    { return in.create_party (kind, content); }
+    static auto update (gcse::Invoicing& in, const std::string& id,
+                        const Content& content, const std::string& etag)
+    { return in.update_party (kind, id, content, etag); }
+    static auto remove (gcse::Invoicing& in, const std::string& id,
+                        const std::string& etag)
+    { return in.delete_party (kind, id, etag); }
+};
+
+template <typename Register>
+Made
+list_of (const Context& context)
+{
+    auto wanted {register_query (context)};
+    if (!wanted)
+        return std::unexpected (wanted.error ());
+    return [wanted = *wanted] (gcse::Company& company)
+    {
+        auto page {Register::page (company.invoicing (), wanted)};
+        return page ? json_response (200, list_json (page->items, page->next))
+                    : problem (page.error ());
+    };
+}
+
+template <typename Register>
+Made
+one_of (const Context& context)
+{
+    return [id = context.params[1]] (gcse::Company& company)
+    { return answer_with_etag (Register::get (company.invoicing (), id)); };
+}
+
+template <typename Register>
+Made
+create_in (const Context& context)
+{
+    auto wanted {
+        gcse::from_request<typename Register::Content> (context.request.body)};
+    if (!wanted)
+        return refuse (wanted.error ());
+    return [wanted = *wanted, base = context.company] (gcse::Company& company)
+    {
+        return made_at (Register::create (company.invoicing (), wanted), base,
+                        Register::list);
+    };
+}
+
+template <typename Register>
+Made
+replace_in (const Context& context)
+{
+    auto wanted {
+        gcse::from_request<typename Register::Content> (context.request.body)};
+    if (!wanted)
+        return refuse (wanted.error ());
+    return [wanted = *wanted, id = context.params[1],
+            etag = context.etag] (gcse::Company& company)
+    {
+        std::string list {Register::list};
+        return changing (answer_with_etag (Register::update (company.invoicing (),
+                                                             id, wanted, etag)),
+                         {list, list + "/" + id, "history"});
+    };
+}
+
+template <typename Register>
+Made
+delete_in (const Context& context)
+{
+    return [id = context.params[1], etag = context.etag] (gcse::Company& company)
+    {
+        std::string list {Register::list};
+        return changing (no_content (Register::remove (company.invoicing (), id,
+                                                       etag)),
+                         {list, list + "/" + id, "history"});
+    };
+}
+
+using Customers = Parties<PartyKind::Customer>;
+using Suppliers = Parties<PartyKind::Supplier>;
+
+const Route table[] {
+    {"GET", "/companies/{company}/invoice-settings", "getInvoiceSettings",
+     Permission::InvoicesRead, false, false, false,
+     [] (const Context&) -> Made
+     {
+         return [] (gcse::Company& company)
+         { return answer_with_etag (company.invoicing ().settings ()); };
+     }},
+    /* Where the company is paid to is on every invoice: not for everyone to
+     * change. */
+    {"PUT", "/companies/{company}/invoice-settings", "replaceInvoiceSettings",
+     Permission::CompanyWrite, true, false, true,
+     [] (const Context& context) -> Made
+     {
+         auto wanted {gcse::from_request<gcse::InvoiceSettingsContent> (
+             context.request.body)};
+         if (!wanted)
+             return refuse (wanted.error ());
+         return [wanted = *wanted, etag = context.etag] (gcse::Company& company)
+         {
+             return changing (answer_with_etag (
+                                  company.invoicing ().update_settings (wanted, etag)),
+                              {"invoice-settings", "history"});
+         };
+     }},
+    {"GET", "/companies/{company}/invoice-settings/logo", "getInvoiceLogo",
+     Permission::InvoicesRead, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         return [files = context.config.documents] (gcse::Company& company)
+         {
+             auto settings {company.invoicing ().settings ()};
+             if (!settings)
+                 return problem (settings.error ());
+             for (const auto& file : company.invoicing ().files ())
+                 if (files && file.sha256 == settings->logo)
+                     return file_answer (
+                         file, file.kind == "image/png" ? "logo.png" : "logo.jpg",
+                         false, files);
+             return problem (gcse::Error {"logo.not-found",
+                                          "There is no logotype.", ""});
+         };
+     }},
+    {"PUT", "/companies/{company}/invoice-settings/logo", "setInvoiceLogo",
+     Permission::CompanyWrite, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         if (!context.config.documents)
+             return refuse ({"documents.unavailable",
+                             "The company has no directory for documents.", ""});
+         return [file = context.file] (gcse::Company& company)
+         {
+             return with_logo (company, [&]
+                               { return company.invoicing ().set_logo (*file); });
+         };
+     }, true},
+    {"DELETE", "/companies/{company}/invoice-settings/logo", "deleteInvoiceLogo",
+     Permission::CompanyWrite, false, false, false,
+     [] (const Context&) -> Made
+     {
+         return [] (gcse::Company& company)
+         {
+             return with_logo (company, [&]
+                               { return company.invoicing ().remove_logo (); });
+         };
+     }},
+    {"GET", "/companies/{company}/invoice-rules", "getInvoiceRules",
+     Permission::InvoicesRead, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         return [language = context.config.language] (gcse::Company& company)
+         { return answer (company.invoicing ().rules_told (language)); };
+     }},
+    {"GET", "/companies/{company}/number-example", "getNumberExample",
+     Permission::InvoicesRead, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         auto use {query (context, "use")};
+         if (use != "invoice" && use != "register")
+             return bad_query ("use", "invoice or register is expected.");
+         auto text {query (context, "number")};
+         int64_t number {0};
+         auto end {text.data () + text.size ()};
+         if (auto read {std::from_chars (text.data (), end, number)};
+             read.ptr != end || read.ec != std::errc {})
+             return bad_query ("number", "A number is expected.");
+         return [use, number, format = query (context, "format")] (
+                    gcse::Company& company)
+         {
+             auto example {
+                 company.invoicing ().number_example (format, number, use)};
+             if (!example)
+                 return problem (example.error ());
+             return json_response (200, json::object {{"example", *example}});
+         };
+     }},
+
+    {"GET", "/companies/{company}/customers", "listCustomers",
+     Permission::InvoicesRead, false, false, false, list_of<Customers>},
+    {"POST", "/companies/{company}/customers", "createCustomer",
+     Permission::InvoicesWrite, false, true, true, create_in<Customers>},
+    {"GET", "/companies/{company}/customers/{customer}", "getCustomer",
+     Permission::InvoicesRead, false, false, false, one_of<Customers>},
+    {"PUT", "/companies/{company}/customers/{customer}", "replaceCustomer",
+     Permission::InvoicesWrite, true, false, true, replace_in<Customers>},
+    {"DELETE", "/companies/{company}/customers/{customer}", "deleteCustomer",
+     Permission::InvoicesWrite, true, false, false, delete_in<Customers>},
+
+    {"GET", "/companies/{company}/suppliers", "listSuppliers",
+     Permission::InvoicesRead, false, false, false, list_of<Suppliers>},
+    {"POST", "/companies/{company}/suppliers", "createSupplier",
+     Permission::InvoicesWrite, false, true, true, create_in<Suppliers>},
+    {"GET", "/companies/{company}/suppliers/{supplier}", "getSupplier",
+     Permission::InvoicesRead, false, false, false, one_of<Suppliers>},
+    {"PUT", "/companies/{company}/suppliers/{supplier}", "replaceSupplier",
+     Permission::InvoicesWrite, true, false, true, replace_in<Suppliers>},
+    {"DELETE", "/companies/{company}/suppliers/{supplier}", "deleteSupplier",
+     Permission::InvoicesWrite, true, false, false, delete_in<Suppliers>},
+
+    {"GET", "/companies/{company}/articles", "listArticles",
+     Permission::InvoicesRead, false, false, false, list_of<Articles>},
+    {"POST", "/companies/{company}/articles", "createArticle",
+     Permission::InvoicesWrite, false, true, true, create_in<Articles>},
+    {"GET", "/companies/{company}/articles/{article}", "getArticle",
+     Permission::InvoicesRead, false, false, false, one_of<Articles>},
+    {"PUT", "/companies/{company}/articles/{article}", "replaceArticle",
+     Permission::InvoicesWrite, true, false, true, replace_in<Articles>},
+    {"DELETE", "/companies/{company}/articles/{article}", "deleteArticle",
+     Permission::InvoicesWrite, true, false, false, delete_in<Articles>},
+};
+
+} // namespace
+
+std::span<const Route>
+invoicing_routes ()
+{
+    return table;
+}
+
+} // namespace gcse::http

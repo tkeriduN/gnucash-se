@@ -1405,6 +1405,241 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/companies/{company}/invoice-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /** What the company says of itself on invoices, and how they are numbered and posted */
+        get: operations["getInvoiceSettings"];
+        /**
+         * Change the settings of the invoices
+         * @description What is not in the request is as if it had never been chosen.
+         */
+        put: operations["replaceInvoiceSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/invoice-settings/logo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /** The logotype of the invoices */
+        get: operations["getInvoiceLogo"];
+        /**
+         * Choose the logotype
+         * @description The body is the file itself: a PNG or JPEG of at most 1 MB and 4000 times 4000 pixels. Invoices that have been issued keep the one that they had.
+         */
+        put: operations["setInvoiceLogo"];
+        post?: never;
+        /** Have no logotype */
+        delete: operations["deleteInvoiceLogo"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/invoice-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The accounts that invoices are posted on, and the ways to charge VAT
+         * @description They belong to the chart of accounts. Texts are in the language of the company.
+         */
+        get: operations["getInvoiceRules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/number-example": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * How a number would be written
+         * @description For the one who chooses a format. The variables are `{nr}` or `{nr:4}` for the running number, which there has to be one of, and for invoices also `{year}`, `{yy}`, `{month}`, `{day}`, `{week}`, `{quarter}`, `{date}`, `{fiscal-year}`, `{type}` (F or K) and `{party}`; or `{år}`, `{år2}`, `{månad}`, `{dag}`, `{vecka}`, `{kvartal}`, `{datum}`, `{räkenskapsår}`, `{typ}` and `{kund}`.
+         */
+        get: operations["getNumberExample"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/customers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /** The customers, by name */
+        get: operations["listCustomers"];
+        put?: never;
+        /**
+         * Add a customer
+         * @description Without a number it gets the next one.
+         */
+        post: operations["createCustomer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/customers/{customer}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                customer: components["parameters"]["customer"];
+            };
+            cookie?: never;
+        };
+        /** One customer */
+        get: operations["getCustomer"];
+        /**
+         * Change a customer
+         * @description What is not in the request is empty afterwards; the number alone stays as it was.
+         */
+        put: operations["replaceCustomer"];
+        post?: never;
+        /** Remove a customer */
+        delete: operations["deleteCustomer"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/suppliers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /** The suppliers, by name */
+        get: operations["listSuppliers"];
+        put?: never;
+        /**
+         * Add a supplier
+         * @description Without a number it gets the next one.
+         */
+        post: operations["createSupplier"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/suppliers/{supplier}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                supplier: components["parameters"]["supplier"];
+            };
+            cookie?: never;
+        };
+        /** One supplier */
+        get: operations["getSupplier"];
+        /**
+         * Change a supplier
+         * @description What is not in the request is empty afterwards; the number alone stays as it was.
+         */
+        put: operations["replaceSupplier"];
+        post?: never;
+        /** Remove a supplier */
+        delete: operations["deleteSupplier"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/articles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /** The articles, by name */
+        get: operations["listArticles"];
+        put?: never;
+        /**
+         * Add an article
+         * @description Without a number it gets the next one.
+         */
+        post: operations["createArticle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/articles/{article}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                article: components["parameters"]["article"];
+            };
+            cookie?: never;
+        };
+        /** One article */
+        get: operations["getArticle"];
+        /**
+         * Change an article
+         * @description What is not in the request is empty afterwards; the number alone stays as it was.
+         */
+        put: operations["replaceArticle"];
+        post?: never;
+        /** Remove an article */
+        delete: operations["deleteArticle"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/companies/{company}/events": {
         parameters: {
             query?: never;
@@ -2090,7 +2325,9 @@ export interface components {
             /** @description How many files were read. */
             files: number;
             faults: {
-                document: components["schemas"]["Id"];
+                document?: components["schemas"]["Id"];
+                /** @description The SHA-256 of a file that is no document, a logotype of the invoices, instead of `document`. */
+                file?: string;
                 /** @enum {unknown} */
                 fault: "missing" | "changed" | "unreadable";
             }[];
@@ -2736,6 +2973,306 @@ export interface components {
             accounts: components["schemas"]["LedgerSection"][];
             next?: string;
         };
+        Address: {
+            /** @description May have several lines. */
+            street?: string;
+            postal_code?: string;
+            city?: string;
+            /** @description Two letters. Absent for Sweden. */
+            country?: string;
+        };
+        PaymentMeans: {
+            bankgiro?: string;
+            plusgiro?: string;
+            iban?: string;
+            bic?: string;
+        };
+        /** @description How numbers are written; see `getNumberExample`. A register goes on from the highest number that is written so. */
+        NumberSeries: {
+            format: string;
+            /** @description The number that the series begins with. */
+            first: number;
+        };
+        NewInvoiceSettings: {
+            address?: components["schemas"]["Address"];
+            /** @description Where the board has its seat. */
+            seat?: string;
+            vat_number?: string;
+            /** @description The invoices say that the company is approved for F-tax. */
+            f_tax?: boolean;
+            email?: string;
+            phone?: string;
+            website?: string;
+            pay_to?: components["schemas"]["PaymentMeans"];
+            /** @description 30 if it is not chosen. */
+            payment_days?: number;
+            /**
+             * @description Of the invoices to customers that have no other.
+             * @enum {unknown}
+             */
+            language?: "sv" | "en";
+            /** @description On every invoice, below its lines. */
+            text?: string;
+            /** @description The total is rounded to whole kronor. */
+            round_total?: boolean;
+            invoice_series?: components["schemas"]["SeriesCode"];
+            payment_series?: components["schemas"]["SeriesCode"];
+            invoice_numbers?: components["schemas"]["NumberSeries"];
+            customer_numbers?: components["schemas"]["NumberSeries"];
+            supplier_numbers?: components["schemas"]["NumberSeries"];
+            article_numbers?: components["schemas"]["NumberSeries"];
+            /** @description Other accounts than those of the rules, by `key`. */
+            accounts?: {
+                [key: string]: components["schemas"]["Id"];
+            };
+        };
+        InvoiceSettings: {
+            address: components["schemas"]["Address"];
+            /** @description Where the board has its seat. */
+            seat?: string;
+            vat_number?: string;
+            /** @description The invoices say that the company is approved for F-tax. */
+            f_tax: boolean;
+            email?: string;
+            phone?: string;
+            website?: string;
+            pay_to: components["schemas"]["PaymentMeans"];
+            /** @description 30 if it is not chosen. */
+            payment_days: number;
+            /**
+             * @description Of the invoices to customers that have no other.
+             * @enum {unknown}
+             */
+            language: "sv" | "en";
+            /** @description On every invoice, below its lines. */
+            text?: string;
+            /** @description The total is rounded to whole kronor. */
+            round_total: boolean;
+            invoice_series?: components["schemas"]["SeriesCode"];
+            payment_series?: components["schemas"]["SeriesCode"];
+            invoice_numbers: components["schemas"]["NumberSeries"];
+            customer_numbers: components["schemas"]["NumberSeries"];
+            supplier_numbers: components["schemas"]["NumberSeries"];
+            article_numbers: components["schemas"]["NumberSeries"];
+            /** @description Other accounts than those of the rules, by `key`. */
+            accounts: {
+                [key: string]: components["schemas"]["Id"];
+            };
+            /** @description The SHA-256 of the file. */
+            logo?: string;
+            /** @description An invoice has a number, and the first one can no longer be chosen. */
+            numbers_begun: boolean;
+            /** @description Codes for what may be wrong but was not refused. */
+            remarks: string[];
+            etag: components["schemas"]["ETagValue"];
+        };
+        InvoiceRules: {
+            accounts: {
+                /** @description What it is used for: `receivable`. */
+                key: string;
+                title: string;
+                /** @description Its number in the chart that the rules are for. */
+                number: string;
+                account?: components["schemas"]["Id"];
+                /** @description In the settings and not by its number. */
+                chosen: boolean;
+            }[];
+            /** @description The ways that a line of a customer invoice can be taxed. */
+            sales: {
+                code: string;
+                title: string;
+                /** @description Percent. */
+                rate: number;
+                /**
+                 * @description The `vat` of the customers that it is for.
+                 * @enum {unknown}
+                 */
+                taxed: "domestic" | "construction" | "eu" | "export";
+                /**
+                 * @description What it is for; absent if it is for both.
+                 * @enum {unknown}
+                 */
+                kind?: "goods" | "service";
+                /** @description What the invoice says about it. */
+                note?: string;
+                /** @description The VAT number of the buyer is needed. */
+                buyer_vat: boolean;
+            }[];
+        };
+        NumberExample: {
+            example: string;
+        };
+        NewCustomer: {
+            number?: string;
+            name: string;
+            /** @description A private person, and no business. */
+            person?: boolean;
+            /** @description Of a person the personal identity number. */
+            organisation_number?: string;
+            vat_number?: string;
+            address?: components["schemas"]["Address"];
+            contact?: string;
+            email?: string;
+            phone?: string;
+            /** @enum {unknown} */
+            language?: "sv" | "en";
+            currency?: string;
+            /**
+             * @description How sales between the two are taxed. With `construction` the buyer reports the VAT.
+             * @enum {unknown}
+             */
+            vat?: "domestic" | "construction" | "eu" | "export";
+            /** @description Those of the settings if it is absent. */
+            payment_days?: number;
+            pay_to?: components["schemas"]["PaymentMeans"];
+            account?: components["schemas"]["Id"];
+            /** @description For the company itself; never on an invoice. */
+            note?: string;
+            hidden?: boolean;
+        };
+        Customer: {
+            id: components["schemas"]["Id"];
+            number: string;
+            name: string;
+            /** @description A private person, and no business. */
+            person: boolean;
+            /** @description Of a person the personal identity number. */
+            organisation_number?: string;
+            vat_number?: string;
+            address: components["schemas"]["Address"];
+            contact?: string;
+            email?: string;
+            phone?: string;
+            /** @enum {unknown} */
+            language?: "sv" | "en";
+            currency?: string;
+            /**
+             * @description How sales between the two are taxed. With `construction` the buyer reports the VAT.
+             * @enum {unknown}
+             */
+            vat: "domestic" | "construction" | "eu" | "export";
+            /** @description Those of the settings if it is absent. */
+            payment_days?: number;
+            pay_to: components["schemas"]["PaymentMeans"];
+            account?: components["schemas"]["Id"];
+            /** @description For the company itself; never on an invoice. */
+            note?: string;
+            hidden: boolean;
+            /** @description It has invoices, and cannot be removed. */
+            in_use: boolean;
+            /** @description Codes for what may be wrong but was not refused. */
+            remarks: string[];
+            etag: components["schemas"]["ETagValue"];
+        };
+        CustomerPage: {
+            items: components["schemas"]["Customer"][];
+            /** @description For `after`; absent on the last page. */
+            next?: string;
+        };
+        NewSupplier: {
+            number?: string;
+            name: string;
+            /** @description A private person, and no business. */
+            person?: boolean;
+            /** @description Of a person the personal identity number. */
+            organisation_number?: string;
+            vat_number?: string;
+            address?: components["schemas"]["Address"];
+            contact?: string;
+            email?: string;
+            phone?: string;
+            /** @enum {unknown} */
+            language?: "sv" | "en";
+            currency?: string;
+            /**
+             * @description How sales between the two are taxed. With `construction` the buyer reports the VAT.
+             * @enum {unknown}
+             */
+            vat?: "domestic" | "construction" | "eu" | "import";
+            /** @description Those of the settings if it is absent. */
+            payment_days?: number;
+            pay_to?: components["schemas"]["PaymentMeans"];
+            account?: components["schemas"]["Id"];
+            /** @description For the company itself; never on an invoice. */
+            note?: string;
+            hidden?: boolean;
+        };
+        Supplier: {
+            id: components["schemas"]["Id"];
+            number: string;
+            name: string;
+            /** @description A private person, and no business. */
+            person: boolean;
+            /** @description Of a person the personal identity number. */
+            organisation_number?: string;
+            vat_number?: string;
+            address: components["schemas"]["Address"];
+            contact?: string;
+            email?: string;
+            phone?: string;
+            /** @enum {unknown} */
+            language?: "sv" | "en";
+            currency?: string;
+            /**
+             * @description How sales between the two are taxed. With `construction` the buyer reports the VAT.
+             * @enum {unknown}
+             */
+            vat: "domestic" | "construction" | "eu" | "import";
+            /** @description Those of the settings if it is absent. */
+            payment_days?: number;
+            pay_to: components["schemas"]["PaymentMeans"];
+            account?: components["schemas"]["Id"];
+            /** @description For the company itself; never on an invoice. */
+            note?: string;
+            hidden: boolean;
+            /** @description It has invoices, and cannot be removed. */
+            in_use: boolean;
+            /** @description Codes for what may be wrong but was not refused. */
+            remarks: string[];
+            etag: components["schemas"]["ETagValue"];
+        };
+        SupplierPage: {
+            items: components["schemas"]["Supplier"][];
+            /** @description For `after`; absent on the last page. */
+            next?: string;
+        };
+        NewArticle: {
+            number?: string;
+            name: string;
+            /** @description More for the invoice, below the name. */
+            text?: string;
+            /** @enum {unknown} */
+            kind?: "goods" | "service";
+            unit?: string;
+            /** @description Without VAT. */
+            price?: string;
+            /** @description The `code` of a domestic sale: 25. */
+            vat?: string;
+            account?: components["schemas"]["Id"];
+            hidden?: boolean;
+        };
+        Article: {
+            id: components["schemas"]["Id"];
+            number: string;
+            name: string;
+            /** @description More for the invoice, below the name. */
+            text?: string;
+            /** @enum {unknown} */
+            kind: "goods" | "service";
+            unit?: string;
+            /** @description Without VAT. */
+            price?: string;
+            /** @description The `code` of a domestic sale: 25. */
+            vat: string;
+            account?: components["schemas"]["Id"];
+            hidden: boolean;
+            etag: components["schemas"]["ETagValue"];
+        };
+        ArticlePage: {
+            items: components["schemas"]["Article"][];
+            /** @description For `after`; absent on the last page. */
+            next?: string;
+        };
     };
     responses: {
         /** @description Why the request was refused. */
@@ -2797,6 +3334,13 @@ export interface components {
         username: string;
         /** @description A key of the client's choosing, new for each thing it creates. */
         idempotencyKey: string;
+        customer: components["schemas"]["Id"];
+        supplier: components["schemas"]["Id"];
+        article: components["schemas"]["Id"];
+        /** @description Those that have it in their number, name, or another field to know them by. */
+        registerText: string;
+        /** @description Those that are hidden too. */
+        registerHidden: boolean;
     };
     requestBodies: never;
     headers: {
@@ -5489,6 +6033,673 @@ export interface operations {
                 content: {
                     "application/xml": string;
                 };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getInvoiceSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-None-Match"?: components["parameters"]["ifNoneMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceSettings"];
+                };
+            };
+            /** @description It is as the client has it. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    replaceInvoiceSettings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` of the resource as the client last read it. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewInvoiceSettings"];
+            };
+        };
+        responses: {
+            /** @description The settings. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceSettings"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getInvoiceLogo: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-None-Match"?: components["parameters"]["ifNoneMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The picture. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    "Content-Disposition": components["headers"]["Content-Disposition"];
+                    "Content-Security-Policy": components["headers"]["Content-Security-Policy"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                    "image/jpeg": string;
+                };
+            };
+            /** @description It is as the client has it. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setInvoiceLogo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description The settings. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceSettings"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteInvoiceLogo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceSettings"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getInvoiceRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rules. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceRules"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getNumberExample: {
+        parameters: {
+            query: {
+                format: string;
+                number: number;
+                use: "invoice" | "register";
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The number. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NumberExample"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listCustomers: {
+        parameters: {
+            query?: {
+                /** @description Those that have it in their number, name, or another field to know them by. */
+                text?: components["parameters"]["registerText"];
+                /** @description Those that are hidden too. */
+                hidden?: components["parameters"]["registerHidden"];
+                /** @description The most items wanted; the server may give fewer. */
+                limit?: components["parameters"]["limit"];
+                /** @description The `next` of the page before. */
+                after?: components["parameters"]["after"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of them. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createCustomer: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCustomer"];
+            };
+        };
+        responses: {
+            /** @description What was made. */
+            201: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Customer"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getCustomer: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-None-Match"?: components["parameters"]["ifNoneMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                customer: components["parameters"]["customer"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description As it is now. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Customer"];
+                };
+            };
+            /** @description It is as the client has it. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    replaceCustomer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` of the resource as the client last read it. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                customer: components["parameters"]["customer"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCustomer"];
+            };
+        };
+        responses: {
+            /** @description As it is now. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Customer"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteCustomer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` of the resource as the client last read it. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                customer: components["parameters"]["customer"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listSuppliers: {
+        parameters: {
+            query?: {
+                /** @description Those that have it in their number, name, or another field to know them by. */
+                text?: components["parameters"]["registerText"];
+                /** @description Those that are hidden too. */
+                hidden?: components["parameters"]["registerHidden"];
+                /** @description The most items wanted; the server may give fewer. */
+                limit?: components["parameters"]["limit"];
+                /** @description The `next` of the page before. */
+                after?: components["parameters"]["after"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of them. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupplierPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createSupplier: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSupplier"];
+            };
+        };
+        responses: {
+            /** @description What was made. */
+            201: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Supplier"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getSupplier: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-None-Match"?: components["parameters"]["ifNoneMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                supplier: components["parameters"]["supplier"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description As it is now. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Supplier"];
+                };
+            };
+            /** @description It is as the client has it. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    replaceSupplier: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` of the resource as the client last read it. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                supplier: components["parameters"]["supplier"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSupplier"];
+            };
+        };
+        responses: {
+            /** @description As it is now. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Supplier"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteSupplier: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` of the resource as the client last read it. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                supplier: components["parameters"]["supplier"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listArticles: {
+        parameters: {
+            query?: {
+                /** @description Those that have it in their number, name, or another field to know them by. */
+                text?: components["parameters"]["registerText"];
+                /** @description Those that are hidden too. */
+                hidden?: components["parameters"]["registerHidden"];
+                /** @description The most items wanted; the server may give fewer. */
+                limit?: components["parameters"]["limit"];
+                /** @description The `next` of the page before. */
+                after?: components["parameters"]["after"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of them. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArticlePage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createArticle: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewArticle"];
+            };
+        };
+        responses: {
+            /** @description What was made. */
+            201: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Article"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getArticle: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-None-Match"?: components["parameters"]["ifNoneMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                article: components["parameters"]["article"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description As it is now. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Article"];
+                };
+            };
+            /** @description It is as the client has it. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    replaceArticle: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` of the resource as the client last read it. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                article: components["parameters"]["article"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewArticle"];
+            };
+        };
+        responses: {
+            /** @description As it is now. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Article"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteArticle: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` of the resource as the client last read it. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                article: components["parameters"]["article"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Problem"];
         };

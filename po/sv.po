@@ -32723,3 +32723,51 @@ msgstr "Bekräftat: %s (%s)."
 #. Translators: a checksum of the file follows.
 msgid "SHA-256 of the file:"
 msgstr "Filens SHA-256:"
+
+msgid "The settings of the invoices were changed."
+msgstr "Fakturornas inställningar ändrades."
+
+msgid "The logotype of the invoices was changed."
+msgstr "Fakturornas logotyp byttes."
+
+msgid "The logotype of the invoices was removed."
+msgstr "Fakturornas logotyp togs bort."
+
+#. Translators: the number and the name of a customer.
+#, c-format
+msgid "Customer %s was entered: %s."
+msgstr "Kund %s lades upp: %s."
+
+#, c-format
+msgid "Customer %s was changed: %s."
+msgstr "Kund %s ändrades: %s."
+
+#, c-format
+msgid "Customer %s was deleted: %s."
+msgstr "Kund %s togs bort: %s."
+
+#. Translators: the number and the name of a supplier.
+#, c-format
+msgid "Supplier %s was entered: %s."
+msgstr "Leverantör %s lades upp: %s."
+
+#, c-format
+msgid "Supplier %s was changed: %s."
+msgstr "Leverantör %s ändrades: %s."
+
+#, c-format
+msgid "Supplier %s was deleted: %s."
+msgstr "Leverantör %s togs bort: %s."
+
+#. Translators: the number and the name of an article.
+#, c-format
+msgid "Article %s was entered: %s."
+msgstr "Artikel %s lades upp: %s."
+
+#, c-format
+msgid "Article %s was changed: %s."
+msgstr "Artikel %s ändrades: %s."
+
+#, c-format
+msgid "Article %s was deleted: %s."
+msgstr "Artikel %s togs bort: %s."

@@ -135,6 +135,17 @@ const char* usage_text {
     "  sie check FILE [CHOICE ...]\n"
     "  sie import FILE [CHOICE ...] [--confirmed] [--yes]\n"
     "  sie list\n"
+    "  customer list [--text TEXT] [--hidden] [--limit N] [--all]\n"
+    "  customer show CUSTOMER\n"
+    "  customer add NAME [FIELD=VALUE ...]\n"
+    "  customer set CUSTOMER FIELD=VALUE ...\n"
+    "  customer rm CUSTOMER\n"
+    "  supplier list|show|add|set|rm  (as for a customer)\n"
+    "  article list|show|add|set|rm   (as for a customer)\n"
+    "  invoicing show\n"
+    "  invoicing set FIELD=VALUE ...\n"
+    "  invoicing logo FILE | invoicing logo --remove\n"
+    "  invoicing rules\n"
     "  mail show [--server-account]\n"
     "  mail set --host HOST --from-address ADDRESS [--port N]\n"
     "           [--security starttls|tls] [--username NAME]\n"
@@ -184,6 +195,11 @@ const char* usage_text {
     "--series A:V,B:W (the series here for each in the file),\n"
     "--difference-account NUMBER, --lock-date DATE or --redate. --confirmed says\n"
     "that what has to be confirmed is right, which --yes alone does not.\n"
+    "\n"
+    "A CUSTOMER, a SUPPLIER and an ARTICLE are a number or an id. A FIELD is\n"
+    "named as in the API, with a dot for what is inside another:\n"
+    "address.city=Lund, pay_to.bankgiro=991-2346, person=yes, account=3001.\n"
+    "A VALUE that is empty takes away what was there.\n"
     "\n"
     "The server is found through --server (http://127.0.0.1:PORT or\n"
     "unix:PATH) or --connection-file, then the environment variables\n"
@@ -589,6 +605,30 @@ pairs (const std::vector<std::pair<std::string, std::string>>& fields)
 
 /* --- The program ------------------------------------------------------ */
 
+/* The registers that invoices are made from. */
+enum class Register
+{
+    Customers,
+    Suppliers,
+    Articles,
+};
+
+constexpr const char*
+path_of (Register which)
+{
+    return which == Register::Customers   ? "/customers"
+           : which == Register::Suppliers ? "/suppliers"
+                                          : "/articles";
+}
+
+constexpr const char*
+name_of (Register which)
+{
+    return which == Register::Customers   ? "customer"
+           : which == Register::Suppliers ? "supplier"
+                                          : "article";
+}
+
 class Program
 {
 public:
@@ -656,6 +696,25 @@ public:
             {"sie check", &Program::sie_check},
             {"sie import", &Program::sie_import},
             {"sie list", &Program::sie_list},
+            {"customer list", &Program::register_list<Register::Customers>},
+            {"customer show", &Program::register_show<Register::Customers>},
+            {"customer add", &Program::register_add<Register::Customers>},
+            {"customer set", &Program::register_set<Register::Customers>},
+            {"customer rm", &Program::register_rm<Register::Customers>},
+            {"supplier list", &Program::register_list<Register::Suppliers>},
+            {"supplier show", &Program::register_show<Register::Suppliers>},
+            {"supplier add", &Program::register_add<Register::Suppliers>},
+            {"supplier set", &Program::register_set<Register::Suppliers>},
+            {"supplier rm", &Program::register_rm<Register::Suppliers>},
+            {"article list", &Program::register_list<Register::Articles>},
+            {"article show", &Program::register_show<Register::Articles>},
+            {"article add", &Program::register_add<Register::Articles>},
+            {"article set", &Program::register_set<Register::Articles>},
+            {"article rm", &Program::register_rm<Register::Articles>},
+            {"invoicing show", &Program::invoicing_show},
+            {"invoicing set", &Program::invoicing_set},
+            {"invoicing logo", &Program::invoicing_logo},
+            {"invoicing rules", &Program::invoicing_rules},
             {"mail show", &Program::mail_show},
             {"mail set", &Program::mail_set},
             {"mail rm", &Program::mail_rm},
@@ -2675,6 +2734,288 @@ private:
         return exit_ok;
     }
 
+    /* --- Customers, suppliers, articles and the settings of invoices --- */
+
+    /* A field of the API from "NAME=VALUE", put into the object that is
+     * going to be sent; a dot goes into an object inside it. */
+    void set_field (json::object& into, const std::string& spec)
+    {
+        auto equals {spec.find ('=')};
+        if (equals == std::string::npos || equals == 0)
+            wrong_use ("\"" + spec + "\" is not a field: FIELD=VALUE is expected.");
+        auto name {spec.substr (0, equals)};
+        auto value {spec.substr (equals + 1)};
+        auto object {&into};
+        bool of_accounts {false};
+        for (auto dot {name.find ('.')}; dot != std::string::npos;
+             dot = name.find ('.'))
+        {
+            auto outer {name.substr (0, dot)};
+            of_accounts = outer == "accounts";
+            auto& inner = (*object)[outer];
+            if (!inner.is_object ())
+                inner = json::object {};
+            object = &inner.as_object ();
+            name.erase (0, dot + 1);
+        }
+        static const std::set<std::string> truths {
+            "person", "hidden", "f_tax", "round_total"};
+        static const std::set<std::string> numbers {"payment_days", "first"};
+        if (truths.count (name))
+        {
+            if (value != "yes" && value != "no")
+                wrong_use (name + " is yes or no.");
+            (*object)[name] = value == "yes";
+        }
+        else if (value.empty () && (numbers.count (name) || of_accounts))
+            object->erase (name);
+        else if (numbers.count (name))
+        {
+            int64_t number {0};
+            auto end {value.data () + value.size ()};
+            if (auto read {std::from_chars (value.data (), end, number)};
+                read.ec != std::errc {} || read.ptr != end)
+                wrong_use (name + " is a number.");
+            (*object)[name] = number;
+        }
+        else
+            (*object)[name] = (name == "account" || of_accounts) && !value.empty ()
+                ? account_id (value) : value;
+    }
+
+    /* The object without what the server says of it: what may be sent back. */
+    static json::object sent_back (const json::value& answer)
+    {
+        json::object object {answer.as_object ()};
+        for (auto name : {"id", "etag", "in_use", "remarks", "logo", "numbers_begun"})
+            object.erase (name);
+        return object;
+    }
+
+    /* An object as lines, with a dot for what is inside another; what is
+     * empty is left out. */
+    void show_fields (const json::value& value, const std::string& before,
+                      std::vector<std::pair<std::string, std::string>>& lines)
+    {
+        for (const auto& [key, one] : value.as_object ())
+        {
+            std::string name {before + std::string {key}};
+            if (one.is_object ())
+                show_fields (one, name + ".", lines);
+            else if (one.is_array ())
+            {
+                std::string all;
+                for (const auto& item : one.as_array ())
+                    all += (all.empty () ? "" : ", ") +
+                        (item.is_string () ? std::string {item.as_string ()}
+                                           : json::serialize (item));
+                lines.emplace_back (name, all);
+            }
+            else if (key == "etag")
+                continue;
+            else
+            {
+                auto shown {text (value, std::string {key}.c_str ())};
+                /* An account is told by its number. */
+                if (!shown.empty () && (key == "account" || before == "accounts."))
+                    for (const auto& account : accounts ())
+                        if (text (account, "id") == shown)
+                            shown = text (account, "number") + " " +
+                                text (account, "name");
+                lines.emplace_back (name, shown);
+            }
+        }
+    }
+
+    void show_fields (const json::value& value)
+    {
+        std::vector<std::pair<std::string, std::string>> lines;
+        show_fields (value, "", lines);
+        pairs (lines);
+    }
+
+    /* The one with this number, or with this id. */
+    std::string register_id (Register which, const std::string& reference)
+    {
+        std::string after;
+        bool is_id {false};
+        do
+        {
+            auto page {call ("GET", base () + path_of (which) +
+                                        "?hidden=true&limit=1000&text=" +
+                                        encoded (reference) +
+                                        (after.empty () ? "" : "&after=" + after))};
+            for (const auto& one : list (page.json, "items"))
+                if (text (one, "number") == reference)
+                    return text (one, "id");
+            after = text (page.json, "next");
+        } while (!after.empty ());
+        is_id = reference.size () == 32 &&
+            reference.find_first_not_of ("0123456789abcdef") == std::string::npos;
+        if (is_id)
+            return reference;
+        throw Failure {exit_refused, std::string {"There is no "} +
+                                         name_of (which) + " " + reference + "."};
+    }
+
+    template <Register which> int register_list ()
+    {
+        no_more (0);
+        std::string query {has ("hidden") && yes_no ("hidden") ? "?hidden=true"
+                                                               : "?hidden=false"};
+        for (auto name : {"text", "limit"})
+            if (has (name))
+                query += std::string {"&"} + name + "=" + encoded (option (name));
+        std::vector<std::vector<std::string>> rows;
+        std::string after;
+        do
+        {
+            auto page {call ("GET", base () + path_of (which) + query +
+                                        (after.empty () ? "" : "&after=" + after))};
+            raw (page);
+            for (const auto& one : list (page.json, "items"))
+                if (which == Register::Articles)
+                    rows.push_back ({text (one, "number"), text (one, "name"),
+                                     text (one, "price"), text (one, "unit"),
+                                     text (one, "vat")});
+                else
+                    rows.push_back ({text (one, "number"), text (one, "name"),
+                                     text (one, "organisation_number"),
+                                     text (one, "email")});
+            after = text (page.json, "next");
+        } while (!after.empty () && has ("all"));
+        if (m_json)
+            return exit_ok;
+        if (which == Register::Articles)
+            table ({"Number", "Name", "Price>", "Unit", "VAT"}, rows);
+        else
+            table ({"Number", "Name", "Organisation number", "E-mail"}, rows);
+        if (!after.empty ())
+            std::cout << "(There are more; --all shows every one.)\n";
+        return exit_ok;
+    }
+
+    template <Register which> int register_show ()
+    {
+        auto id {register_id (which, argument (0, std::string {"which "} +
+                                                      name_of (which)))};
+        no_more (1);
+        auto one {call ("GET", base () + path_of (which) + "/" + id)};
+        if (!raw (one))
+            show_fields (one.json);
+        return exit_ok;
+    }
+
+    template <Register which> int register_add ()
+    {
+        json::object wanted {
+            {"name", argument (0, std::string {"what the "} + name_of (which) +
+                                      " is called")}};
+        for (size_t i = 1; i < arguments (); ++i)
+            set_field (wanted, argument (i, ""));
+        auto made {call ("POST", base () + path_of (which), wanted,
+                         {{"Idempotency-Key", random_key ()}})};
+        if (!raw (made))
+            show_fields (made.json);
+        return exit_ok;
+    }
+
+    template <Register which> int register_set ()
+    {
+        auto path {base () + path_of (which) + "/" +
+                   register_id (which, argument (0, std::string {"which "} +
+                                                        name_of (which)))};
+        argument (1, "what to change");
+        auto current {call ("GET", path)};
+        auto wanted {sent_back (current.json)};
+        for (size_t i = 1; i < arguments (); ++i)
+            set_field (wanted, argument (i, ""));
+        auto changed {call ("PUT", path, wanted,
+                            {{"If-Match", current.header ("etag")}})};
+        if (!raw (changed))
+            show_fields (changed.json);
+        return exit_ok;
+    }
+
+    template <Register which> int register_rm ()
+    {
+        auto reference {argument (0, std::string {"which "} + name_of (which))};
+        no_more (1);
+        auto path {base () + path_of (which) + "/" + register_id (which, reference)};
+        auto current {call ("GET", path)};
+        call ("DELETE", path, nullptr, {{"If-Match", current.header ("etag")}});
+        if (!m_json)
+            std::cout << "The " << name_of (which) << " " << reference
+                      << " is removed.\n";
+        return exit_ok;
+    }
+
+    int invoicing_show ()
+    {
+        no_more (0);
+        auto settings {call ("GET", base () + "/invoice-settings")};
+        if (!raw (settings))
+            show_fields (settings.json);
+        return exit_ok;
+    }
+
+    int invoicing_set ()
+    {
+        argument (0, "what to change");
+        auto path {base () + "/invoice-settings"};
+        auto current {call ("GET", path)};
+        auto wanted {sent_back (current.json)};
+        for (size_t i = 0; i < arguments (); ++i)
+            set_field (wanted, argument (i, ""));
+        auto changed {call ("PUT", path, wanted,
+                            {{"If-Match", current.header ("etag")}})};
+        if (!raw (changed))
+            show_fields (changed.json);
+        return exit_ok;
+    }
+
+    int invoicing_logo ()
+    {
+        auto path {base () + "/invoice-settings/logo"};
+        if (has ("remove"))
+        {
+            no_more (0);
+            auto changed {call ("DELETE", path)};
+            if (!raw (changed))
+                std::cout << "The logotype is removed.\n";
+            return exit_ok;
+        }
+        auto content {content_of (argument (0, "which picture"))};
+        no_more (1);
+        auto changed {taken (m_client.request (
+            "PUT", path, content, {{"Content-Type", "application/octet-stream"}}))};
+        if (!raw (changed))
+            std::cout << "The logotype is changed.\n";
+        return exit_ok;
+    }
+
+    int invoicing_rules ()
+    {
+        no_more (0);
+        auto rules {call ("GET", base () + "/invoice-rules")};
+        if (raw (rules))
+            return exit_ok;
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& one : list (rules.json, "sales"))
+            rows.push_back ({text (one, "code"), text (one, "title"),
+                             text (one, "rate") + " %", text (one, "taxed")});
+        table ({"Code", "VAT", "Rate>", "For"}, rows);
+        std::cout << "\n";
+        rows.clear ();
+        for (const auto& one : list (rules.json, "accounts"))
+            rows.push_back ({text (one, "key"), text (one, "title"),
+                             text (one, "number"),
+                             text (one, "account").empty () ? "missing"
+                                 : text (one, "chosen") == "yes" ? "chosen" : ""});
+        table ({"Key", "Used for", "Account", ""}, rows);
+        return exit_ok;
+    }
+
     /* --- Mail --- */
 
     /* The account that is meant: the company's, or the server's. */
@@ -2988,7 +3329,7 @@ main (int argc, char** argv)
         ("without-transfer", "")("accept", "")
         ("kind", value (), "")("encoding", value (), "")
         ("difference-account", value (), "")("lock-date", value (), "")
-        ("redate", "")("confirmed", "")
+        ("redate", "")("confirmed", "")("remove", "")
         ("pdf", "")("language", value (), "")("compare", "")("layout", value (), "")
         ("server-account", "")("host", value (), "")("port", value (), "")
         ("security", value (), "")("username", value (), "")("password-stdin", "")

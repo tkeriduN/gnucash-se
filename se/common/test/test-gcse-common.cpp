@@ -96,7 +96,7 @@ TEST (Roles, each_may_do_what_the_one_below_may_and_more)
             EXPECT_TRUE (has (administrator, name) || name == "history.read")
                 << name;
     }
-    EXPECT_EQ (administrator.size (), 15u);
+    EXPECT_EQ (administrator.size (), 18u);
 }
 
 TEST (Roles, the_lower_of_two_is_the_one_that_may_do_less)
@@ -274,6 +274,9 @@ TEST (Messages, only_three_addresses_take_files)
           "/api/v1/companies/abc/sie", "/api/v1/companies/abc/sie/imports/1",
           "/api/v1/companies/sie/check", "/api/v1/companies//sie/check", ""})
         EXPECT_FALSE (upload ("POST", path)) << path;
+    EXPECT_TRUE (upload ("PUT", "/api/v1/companies/abc/invoice-settings/logo"));
+    EXPECT_FALSE (upload ("PUT", "/api/v1/companies/abc/invoice-settings"));
+    EXPECT_FALSE (upload ("POST", "/api/v1/companies/abc/invoice-settings/logo"));
     EXPECT_FALSE (upload ("PUT", "/api/v1/companies/abc/documents"));
     EXPECT_FALSE (upload ("GET", "/api/v1/companies/abc/documents"));
 }

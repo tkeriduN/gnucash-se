@@ -11,6 +11,7 @@
 #include "json-io.hpp"
 #include "log.hpp"
 #include "pdf.hpp"
+#include "routes.hpp"
 #include "static.hpp"
 
 #include <vat.hpp>
@@ -71,22 +72,6 @@ fingerprint_of (const Request& request)
     return std::to_string (hash);
 }
 
-Response
-json_response (int status, const json::value& value)
-{
-    Response response;
-    response.status = status;
-    response.headers.emplace_back ("Content-Type", "application/json");
-    response.body = json::serialize (value);
-    return response;
-}
-
-void
-set_etag (Response& response, const std::string& etag)
-{
-    response.headers.emplace_back ("ETag", "\"" + etag + "\"");
-}
-
 /* The etag in If-Match or If-None-Match: one value, strong or weak. */
 std::string
 etag_in (const std::string* header)
@@ -137,6 +122,14 @@ status_for (const gcse::Error& error)
         {"account.number-taken", 409},
         {"account.in-use", 409},
         {"account.in-template", 409},
+        {"account.in-invoicing", 409},
+        {"customer.number-taken", 409},
+        {"customer.in-use", 409},
+        {"supplier.number-taken", 409},
+        {"supplier.in-use", 409},
+        {"article.number-taken", 409},
+        {"number-format.begun", 409},
+        {"invoicing.failed", 503},
         {"chart.not-empty", 409},
         {"report-layout.missing", 503},
         {"template.name-taken", 409},
@@ -271,336 +264,6 @@ ChangeJournal::on_append (std::function<void ()> listener)
 
 namespace
 {
-
-struct Context
-{
-    const Request& request;
-    std::vector<std::string> params; /* {company}, then the others. */
-    std::string company;             /* The path up to the company. */
-    std::string etag;                /* From If-Match. */
-    const Config& config;
-    const Identity& identity;        /* Who asks. */
-    std::shared_ptr<gcse::StoredFile> file; /* The one that it brings. */
-};
-
-using Made = std::expected<Prepared::Work, Response>;
-using Handler = Made (*) (const Context&);
-
-struct Route
-{
-    const char* method;
-    const char* path;      /* As in openapi.yaml. */
-    const char* operation;
-    Permission permission;
-    bool if_match;
-    bool idempotency_key;
-    bool takes_body;
-    Handler handler;
-    bool takes_file = false; /* The body is a file, of any kind. */
-};
-
-/* An answer made of a result of the command layer. */
-template <typename T>
-Response
-answer (const gcse::Result<T>& result, int status = 200)
-{
-    if (!result)
-        return problem (result.error ());
-    return json_response (status, to_json (*result));
-}
-
-template <typename T>
-Response
-answer_with_etag (const gcse::Result<T>& result, int status = 200)
-{
-    auto response {answer (result, status)};
-    if (result)
-        set_etag (response, result->etag);
-    return response;
-}
-
-Response
-no_content (const gcse::Result<void>& result)
-{
-    if (!result)
-        return problem (result.error ());
-    Response response;
-    response.status = 204;
-    return response;
-}
-
-std::unexpected<Response>
-refuse (const gcse::Error& error)
-{
-    return std::unexpected (problem (error));
-}
-
-std::unexpected<Response>
-bad_query (const char* name, const char* detail)
-{
-    return std::unexpected (problem (400, "request.invalid", detail, name));
-}
-
-std::string
-query (const Context& context, const char* name)
-{
-    auto found {context.request.query.find (name)};
-    return found == context.request.query.end () ? "" : found->second;
-}
-
-/* "limit", or the default; nothing if it is not a number in range. */
-std::optional<int>
-limit_of (const Context& context, int fallback)
-{
-    auto text {query (context, "limit")};
-    if (text.empty ())
-        return fallback;
-    if (text.size () > 4 ||
-        !std::all_of (text.begin (), text.end (),
-                      [] (char c) { return c >= '0' && c <= '9'; }))
-        return std::nullopt;
-    auto value {std::stoi (text)};
-    if (value < 1 || value > 1000)
-        return std::nullopt;
-    return value;
-}
-
-/* "posted" on a report: true leaves out the vouchers that are not posted;
- * nothing if it is neither true nor false. */
-std::optional<bool>
-posted_only (const Context& context)
-{
-    auto text {query (context, "posted")};
-    if (text.empty () || text == "false")
-        return false;
-    if (text == "true")
-        return true;
-    return std::nullopt;
-}
-
-/* "documents" and the like: true, false, or not said; nothing if it is
- * neither. */
-std::optional<std::optional<bool>>
-yes_or_no (const Context& context, const char* name)
-{
-    auto text {query (context, name)};
-    if (text.empty ())
-        return std::optional<bool> {};
-    if (text == "true" || text == "false")
-        return std::optional<bool> {text == "true"};
-    return std::nullopt;
-}
-
-/* The name of a file in Content-Disposition (RFC 6266): as it is, with
- * everything but plain letters and digits encoded. */
-std::string
-disposition (const std::string& name, bool shown)
-{
-    std::string encoded;
-    for (unsigned char c : name)
-        if (std::isalnum (c) || c == '.' || c == '-' || c == '_')
-            encoded += static_cast<char> (c);
-        else
-        {
-            char hex[4];
-            std::snprintf (hex, sizeof hex, "%%%02X", c);
-            encoded += hex;
-        }
-    return std::string {shown ? "inline" : "attachment"} + "; filename*=UTF-8''" +
-        encoded;
-}
-
-/* --- The reports as PDF ----------------------------------------------- */
-
-/* What is asked of a report as a file. */
-struct AsPdf
-{
-    std::shared_ptr<const gcse::pdf::Renderer> renderer;
-    size_t lines = 0;      /* The most that the report may have. */
-    std::string language;
-    bool download = false;
-    bool accounts = true;  /* With the accounts under the headings. */
-};
-
-/* "format" and what goes with it: nothing for JSON, which is what is
- * answered when nothing is said; how the PDF is to be; or why there is
- * none. */
-std::expected<std::optional<AsPdf>, Response>
-as_pdf (const Context& context, bool has_headings = false)
-{
-    /* Only the balance report and the result report have headings to show
-     * alone, and the VAT report its boxes. */
-    if (!has_headings && !query (context, "accounts").empty ())
-        return bad_query ("accounts", "This report is not shown without its accounts.");
-    auto format {query (context, "format")};
-    if (format.empty () || format == "json")
-    {
-        for (const char* only : {"language", "download", "accounts"})
-            if (!query (context, only).empty ())
-                return bad_query (only, "This goes with format=pdf.");
-        return std::optional<AsPdf> {};
-    }
-    if (format != "pdf")
-        return bad_query ("format", "json or pdf is expected.");
-    for (const char* paged : {"limit", "after"})
-        if (!query (context, paged).empty ())
-            return bad_query (paged, "A PDF is the whole report: it has no pages.");
-    AsPdf wanted;
-    wanted.lines = context.config.pdf_lines;
-    wanted.language = query (context, "language");
-    if (wanted.language.empty ())
-        wanted.language = context.config.language;
-    else if (wanted.language != "sv" && wanted.language != "en")
-        return bad_query ("language", "sv or en is expected.");
-    auto download {yes_or_no (context, "download")};
-    if (!download)
-        return bad_query ("download", "true or false is expected.");
-    wanted.download = download->value_or (false);
-    auto accounts {yes_or_no (context, "accounts")};
-    if (!accounts)
-        return bad_query ("accounts", "true or false is expected.");
-    wanted.accounts = accounts->value_or (true);
-    /* What is asked for is right; whether it can be had comes last. */
-    if (!context.config.pdf)
-        return std::unexpected (problem (
-            501, "pdf.unavailable",
-            "This server makes no PDFs: Typst is not installed with it."));
-    wanted.renderer = context.config.pdf;
-    return std::optional<AsPdf> {std::move (wanted)};
-}
-
-/* A point in time as the company reads its clock: "2026-03-02 10:11". */
-std::string
-local_minute (int64_t seconds)
-{
-    std::time_t time {static_cast<std::time_t> (seconds)};
-    std::tm parts {};
-    char text[32] = "";
-    if (::localtime_r (&time, &parts))
-        std::strftime (text, sizeof text, "%Y-%m-%d %H:%M", &parts);
-    return text;
-}
-
-/* The name of a report, for the name of its file. */
-std::string
-report_name (const std::string& kind, const std::string& language)
-{
-    static const std::map<std::string, std::pair<const char*, const char*>> names {
-        {"balance", {"Balansrapport", "Balance report"}},
-        {"result", {"Resultatrapport", "Result report"}},
-        {"trial-balance", {"Saldobalans", "Trial balance"}},
-        {"ledger", {"Huvudbok", "General ledger"}},
-        {"journal", {"Grundbok", "Journal"}},
-        {"vouchers", {"Verifikationslista", "Vouchers"}},
-        {"vat", {"Momsrapport", "VAT report"}},
-    };
-    auto found {names.find (kind)};
-    if (found == names.end ())
-        return kind;
-    return language == "sv" ? found->second.first : found->second.second;
-}
-
-/* A part of the name of a file: without what a file system or a shell
- * could take for something else, and not too long. */
-std::string
-name_part (const std::string& text)
-{
-    std::string part;
-    for (unsigned char c : text)
-    {
-        if (c < 0x20 || c == 0x7f || std::strchr ("/\\:*?\"<>|", c))
-            c = ' ';
-        if (c == ' ' && (part.empty () || part.back () == ' '))
-            continue;
-        part += static_cast<char> (c);
-    }
-    /* Cut between characters, not within one. */
-    size_t length {std::min<size_t> (part.size (), 60)};
-    while (length < part.size () && length > 0 &&
-           (static_cast<unsigned char> (part[length]) & 0xc0) == 0x80)
-        --length;
-    part.resize (length);
-    while (!part.empty () && (part.back () == ' ' || part.back () == '.'))
-        part.pop_back ();
-    return part;
-}
-
-/* What a PDF is of. */
-struct PdfOf
-{
-    const char* layout;    /* The template. */
-    std::string kind;      /* For the name of the file. */
-    std::string about;     /* More for the name: an account, a period. */
-    std::string from;
-    std::string to;
-};
-
-/* The answer that becomes a PDF. What the template reads is put together
- * here, on the engine thread; Typst sets it afterwards, on a thread of
- * its own, which is what "later" is. */
-Response
-pdf_answer (gcse::Company& company, const AsPdf& wanted, const PdfOf& of,
-            json::object report, json::object options)
-{
-    auto info {company.info ()};
-    if (!info)
-        return problem (info.error ());
-    auto now {static_cast<int64_t> (std::time (nullptr))};
-    json::object data {{"language", wanted.language},
-                       {"made", local_minute (now)},
-                       {"program", std::string {"GnuCash SE "} + GCSE_VERSION},
-                       {"company", json::object {
-                            {"name", info->name},
-                            {"organisation_number", info->organisation_number}}},
-                       {"report", std::move (report)},
-                       {"options", std::move (options)}};
-
-    std::string name {report_name (of.kind, wanted.language)};
-    for (const auto& more : {of.about, info->name})
-        if (auto part {name_part (more)}; !part.empty ())
-            name += " " + part;
-    if (!of.to.empty ())
-        name += " " + (of.from.empty () || of.from == of.to ? of.to
-                                                            : of.from + "_" + of.to);
-    name += ".pdf";
-
-    Response response;
-    response.headers.emplace_back ("Content-Type", "application/pdf");
-    response.headers.emplace_back ("Content-Disposition",
-                                   disposition (name, !wanted.download));
-    /* As for a supporting document: it may be shown in a frame of our own
-     * page, and nothing in it gets to load or run anything. */
-    response.headers.emplace_back (
-        "Content-Security-Policy",
-        "default-src 'none'; style-src 'unsafe-inline'; object-src 'self'; "
-        "frame-ancestors 'self'");
-    /* It is made anew each time, of the books as they are then. */
-    response.headers.emplace_back ("Cache-Control", "private, no-store");
-    response.heavy = true;
-    response.later = [renderer = wanted.renderer,
-                      job = gcse::pdf::Job {of.layout, json::serialize (data), now}] (
-                         Response& whole)
-    {
-        auto made {renderer->render (job)};
-        if (made)
-        {
-            whole.body = std::move (*made);
-            return;
-        }
-        bool slow {made.error ().trouble == gcse::pdf::Trouble::TooLong};
-        /* What Typst said can quote the books: it is for the log of the
-         * server, and not for the one who asked. */
-        log_event ({{"event", "error"},
-                    {"code", slow ? "pdf.too-slow" : "pdf.failed"},
-                    {"report", job.report},
-                    {"detail", made.error ().detail}});
-        whole = slow ? problem (503, "pdf.too-slow",
-                                "The report took too long to make. Choose a "
-                                "shorter period.")
-                     : problem (500, "pdf.failed", "The PDF could not be made.");
-    };
-    return response;
-}
 
 /* The vouchers as a PDF: the journal when they are in the order they were
  * entered, otherwise the list as it was asked for, which says what it was
@@ -805,48 +468,6 @@ vat_suggestions (gcse::Company& company, const Config& config)
     return entry;
 }
 
-/* The content of a document. Only what a browser can show without running
- * anything is said to be what it is; the rest is bytes to be saved. And
- * whatever it is, nothing in it gets to load or run anything: the file
- * came from someone else. It may be shown in a frame of our own page. */
-Response
-content_answer (const gcse::Document& document, bool download,
-                std::shared_ptr<const gcse::DocumentFiles> files)
-{
-    bool shown {gcse::is_shown_by_browsers (document.kind)};
-    Response response;
-    response.headers.emplace_back (
-        "Content-Type", shown ? document.kind : "application/octet-stream");
-    response.headers.emplace_back ("Content-Disposition",
-                                   disposition (document.name, shown && !download));
-    response.headers.emplace_back (
-        "Content-Security-Policy",
-        "default-src 'none'; style-src 'unsafe-inline'; object-src 'self'; "
-        "frame-ancestors 'self'");
-    /* The file is never another one; but whether the caller may see it is
-     * to be asked each time. */
-    response.headers.emplace_back ("Cache-Control", "private, no-cache");
-    set_etag (response, document.sha256);
-    response.content_length = static_cast<size_t> (document.size);
-    response.later = [files, sha256 = document.sha256] (Response& whole)
-    {
-        auto bytes {files->read (sha256)};
-        if (!bytes)
-        {
-            log_event ({{"event", "error"},
-                        {"code", "document.file-unreadable"},
-                        {"sha256", sha256}});
-            whole = problem (500, "document.file-unreadable",
-                             "The file of the document cannot be read, or is not "
-                             "what it was.");
-            return;
-        }
-        whole.content_length.reset ();
-        whole.body = std::move (*bytes);
-    };
-    return response;
-}
-
 /* Reads every file through and says which are not what they were. */
 Response
 check_answer (std::vector<gcse::DocumentFile> listed,
@@ -863,14 +484,16 @@ check_answer (std::vector<gcse::DocumentFile> listed,
             auto checked {files->check (one.file.sha256)};
             if (checked)
                 continue;
+            auto fault {checked.error () == gcse::FileFault::Missing ? "missing"
+                        : checked.error () == gcse::FileFault::Changed
+                            ? "changed" : "unreadable"};
             for (const auto& id : one.documents)
-                faults.push_back (json::object {
-                    {"document", id},
-                    {"fault", checked.error () == gcse::FileFault::Missing
-                                  ? "missing"
-                                  : checked.error () == gcse::FileFault::Changed
-                                      ? "changed"
-                                      : "unreadable"}});
+                faults.push_back (json::object {{"document", id},
+                                                {"fault", fault}});
+            /* A file of the invoicing: a logotype. */
+            if (one.documents.empty ())
+                faults.push_back (json::object {{"file", one.file.sha256},
+                                                {"fault", fault}});
         }
         whole = json_response (
             200, json::object {{"files", listed.size ()},
@@ -1373,7 +996,9 @@ const std::array<Route, 66> routes_table {{
              auto document {company.document (id)};
              if (!document)
                  return problem (document.error ());
-             return content_answer (*document, download, files);
+             return file_answer (
+                 {document->sha256, document->size, document->kind, false},
+                 document->name, download, files);
          };
      }},
     {"PUT", "/companies/{company}/vouchers/{voucher}/documents/{document}",
@@ -1982,6 +1607,20 @@ const std::array<Route, 66> routes_table {{
      Permission::EventsRead, false, false, false, nullptr},
 }};
 
+/* These, and those of the invoicing. */
+const std::vector<Route>&
+all_routes ()
+{
+    static const auto all {[]
+    {
+        std::vector<Route> routes {routes_table.begin (), routes_table.end ()};
+        auto more {invoicing_routes ()};
+        routes.insert (routes.end (), more.begin (), more.end ());
+        return routes;
+    } ()};
+    return all;
+}
+
 const std::string api_root {"/api/v1"};
 
 /* The parts between the slashes; a slash at the end leaves an empty
@@ -2136,7 +1775,7 @@ std::vector<RouteInfo>
 App::routes ()
 {
     std::vector<RouteInfo> result;
-    for (const auto& route : routes_table)
+    for (const auto& route : all_routes ())
         result.push_back ({route.method, route.path, route.operation,
                            permission_name (route.permission), route.if_match,
                            route.idempotency_key});
@@ -2246,7 +1885,7 @@ App::prepare (const Request& request) const
     const Route* route = nullptr;
     std::vector<std::string> params;
     std::string allowed;
-    for (const auto& candidate : routes_table)
+    for (const auto& candidate : all_routes ())
     {
         auto matched {match (candidate, path)};
         if (!matched)
@@ -2500,7 +2139,8 @@ App::prepare (const Request& request) const
     if (std::string operation {route->operation};
         operation == "getAccount" || operation == "getVoucher" ||
         operation == "getVoucherTemplate" || operation == "getDocument" ||
-        operation == "getDocumentContent")
+        operation == "getDocumentContent" ||
+        route->permission == Permission::InvoicesRead)
         prepared.if_none_match = etag_in (request.header ("if-none-match"));
     if (route->idempotency_key)
         if (auto key {request.header ("idempotency-key")})

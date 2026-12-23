@@ -1124,6 +1124,8 @@ struct SieImport
  *  on needs_reload() is true and everything else is refused with
  *  "reload-required", until the company has been closed and opened
  *  again. */
+class Invoicing;
+
 class Company
 {
 public:
@@ -1219,6 +1221,9 @@ public:
     /** The files that there are to be, each once: for reading them all
      *  through, which is not for the engine's thread. */
     Result<std::vector<DocumentFile>> document_list () const;
+
+    /** Customers, articles, invoices and what is owed (invoicing.hpp). */
+    Invoicing& invoicing ();
 
     static constexpr size_t most_template_lines = 40;
 

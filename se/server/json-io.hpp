@@ -14,6 +14,7 @@
 #define GCSE_JSON_IO_HPP
 
 #include <gcse-core.hpp>
+#include <invoice-fields.hpp>
 
 #include <boost/json.hpp>
 
@@ -51,6 +52,14 @@ boost::json::object to_json (const gcse::VatReturn& made);
 boost::json::object to_json (const gcse::VatPeriod& period);
 boost::json::object to_json (const gcse::VatReport& report);
 boost::json::object to_json (const gcse::VatFiled& filed);
+
+/** What is described by its fields (json-fields.hpp). */
+template <gcse::Described T>
+boost::json::object
+to_json (const T& what)
+{
+    return gcse::to_told (what);
+}
 
 /** {"items": [...]}, and "next" when there is another page. */
 template <typename T>

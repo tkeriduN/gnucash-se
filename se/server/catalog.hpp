@@ -5,7 +5,8 @@
  *  @brief What comes with the program as data: the charts of accounts
  *  that a company can start from (se/data/charts.json), the layouts of the
  *  reports (se/data/report-layouts/) and the boxes of the VAT return for
- *  the accounts of a chart (se/data/vat/). Read once, when the book host
+ *  the accounts of a chart (se/data/vat/), and what invoices are posted on
+ *  (se/data/invoicing/). Read once, when the book host
  *  starts. Design: docs/design/10-reports-and-closing.md and 13-vat.md.
  */
 
@@ -13,6 +14,7 @@
 #define GCSE_CATALOG_HPP
 
 #include <gcse-core.hpp>
+#include <invoice-types.hpp>
 
 #include <expected>
 #include <map>
@@ -86,6 +88,10 @@ public:
      *  none at all. */
     const VatEntry* vat_for_chart (const std::string& chart) const;
 
+    /** What the invoicing posts on: the only rules that there are, those of
+     *  BAS; nothing if there are none. */
+    const gcse::InvoicingRules* invoicing () const;
+
     /** The layout for any chart of accounts. */
     static constexpr const char* default_layout = "by-type";
 
@@ -93,6 +99,7 @@ private:
     std::vector<ChartTemplate> m_charts;
     std::vector<LayoutEntry> m_layouts;
     std::vector<VatEntry> m_vat;
+    std::vector<gcse::InvoicingRules> m_invoicing;
 };
 
 } // namespace gcse::http

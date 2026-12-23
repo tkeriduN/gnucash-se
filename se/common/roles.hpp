@@ -45,6 +45,9 @@ enum class Permission
     BooksVerify,
     ReportsRead,
     EventsRead,
+    InvoicesRead,  ///< Invoices, their registers and what is owed.
+    InvoicesWrite, ///< Registers and drafts; suppliers' invoices.
+    InvoicesIssue, ///< Issuing, crediting, payments and reminders.
     Session, ///< Asking who one is; every role, once logged in.
 };
 

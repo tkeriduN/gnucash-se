@@ -166,7 +166,41 @@ The list of what is owed on a day is worked out from the invoices and the settle
 held against the balance of the accounts. If they differ, for example since somebody posted directly on 1510,
 the difference is shown.
 
-## 8. Sections to come
+## 8. Registers and settings
+
+As built in `feat/parties-and-articles`.
+
+- **What is kept and what is told.** A `...Content` (customer, article, settings) is what somebody wrote: it is
+  the body of the record, of the request and of the response alike. The response adds what the server says of
+  it (`id`, `etag`, `in_use`, `remarks`). Each type names its fields once (`invoice-fields.hpp`), and the
+  storage, the API and the files of rules are all read and written from that list (`json-fields.hpp`). A change
+  sends all of it (`PUT` with `If-Match`), so that nothing is left out by mistake.
+- **Numbers of a register** are written by the format of the settings and are the highest one that is written
+  that way, plus one. They may also be typed, and are unique in their register. The invoices take theirs from
+  the engine, which leaves no gaps.
+- **Formats** have text and variables in braces: `{nr}` or `{nr:4}` (once, always), and for invoices also
+  `{år}`, `{år2}`, `{månad}`, `{dag}`, `{vecka}`, `{kvartal}`, `{datum}`, `{räkenskapsår}`, `{typ}` and `{kund}`
+  (or `{year}`, `{yy}`, `{month}`, `{day}`, `{week}`, `{quarter}`, `{date}`, `{fiscal-year}`, `{type}`, `{party}`).
+  The number never begins again, whatever the format says.
+- **Refused or remarked on.** What cannot be right is refused: a bankgiro number, an IBAN or a BIC with the
+  wrong check digits. What is unusual is a remark: an organisation number or a plusgiro number whose check digit
+  is wrong, a customer in the EU without a VAT number. No source was found that says that every plusgiro number
+  has a check digit, which is why it is only remarked on.
+- **Rules** (`se/data/invoicing/`) say which accounts and VAT codes go with a chart of accounts. An account is
+  found by its number unless the settings name another. An account that the settings, a supplier or an article
+  names cannot be deleted (`account.in-invoicing`).
+- **The logotype** is a file among the documents that no list shows, at most 1 MB and 4000 pixels a side, PNG or
+  JPEG. Only what the settings name can be fetched there.
+- **Permissions**: `invoices.read` (everyone), `invoices.write` (not a reader), `invoices.issue` (administrators
+  and accountants). What is on every invoice, first of all where it is paid to, is changed by an administrator
+  (`company.write`).
+- **The code** is in files of its own. `Company::invoicing()` gives the class `Invoicing`; it reaches the books
+  through a narrow interface (`books.hpp`) that `Company` implements, so that `gcse-core.cpp` does not grow with
+  the invoices. The routes are in `invoicing-routes.cpp`.
+- The command line has `customer`, `supplier`, `article` and `invoicing`, with the fields of the API as
+  `FIELD=VALUE`.
+
+## 9. Sections to come
 
 Payment references and the QR code, supplier invoices, sending and reminders, ROT and RUT, and the cash method
 are described here as they are built.

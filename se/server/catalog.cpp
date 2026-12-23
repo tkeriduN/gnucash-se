@@ -3,6 +3,7 @@
 
 #include "catalog.hpp"
 
+#include <invoice-fields.hpp>
 #include <vat.hpp>
 
 #include <boost/json.hpp>
@@ -11,6 +12,7 @@
 #include <charconv>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <sstream>
 
 namespace json = boost::json;
@@ -264,6 +266,33 @@ read_vat (const std::string& path)
     return entry;
 }
 
+/* What the invoicing posts on, and that what it names is there. */
+std::expected<gcse::InvoicingRules, std::string>
+read_invoicing (const std::string& path)
+{
+    std::ifstream in {path};
+    std::stringstream content;
+    content << in.rdbuf ();
+    auto rules {gcse::from_request<gcse::InvoicingRules> (content.str ())};
+    if (!in || !rules)
+        return std::unexpected (in ? rules.error ().field + ": " +
+                                         rules.error ().message
+                                   : std::string {"it cannot be read"});
+    std::set<std::string> keys;
+    for (const auto& one : rules->accounts)
+        if (one.number.empty () || one.title.empty () ||
+            !keys.insert (one.key).second)
+            return std::unexpected ("the account " + one.key + " is there twice, "
+                                    "or lacks its number or title");
+    std::set<std::string> codes;
+    for (const auto& one : rules->sales)
+        if (one.title.empty () || !codes.insert (one.code).second ||
+            !keys.contains (one.sales) || (one.rate != 0) != keys.contains (one.vat))
+            return std::unexpected ("the VAT code " + one.code + " is there twice, "
+                                    "or names an account that is not there");
+    return std::move (*rules);
+}
+
 /* Every JSON file in a directory, by name; it may not be there. */
 std::vector<std::filesystem::path>
 json_files (const std::string& directory)
@@ -293,6 +322,16 @@ Catalog::load (const std::string& directory)
             return std::unexpected (file.string () + ": the id is not the "
                                     "name of the file");
         catalog->m_vat.push_back (std::move (*entry));
+    }
+    for (const auto& file : json_files (directory + "/invoicing"))
+    {
+        auto rules {read_invoicing (file.string ())};
+        if (!rules)
+            return std::unexpected (file.string () + ": " + rules.error ());
+        if (rules->id != file.stem ().string ())
+            return std::unexpected (file.string () + ": the id is not the "
+                                    "name of the file");
+        catalog->m_invoicing.push_back (std::move (*rules));
     }
     /* The charts of accounts to start from; there may be none. */
     auto read_charts {[&] () -> std::expected<void, std::string> {
@@ -391,6 +430,12 @@ Catalog::layout_or_default (const std::string& id) const
     if (auto usual {layout (default_layout)})
         return usual;
     return m_layouts.empty () ? nullptr : &m_layouts.front ();
+}
+
+const gcse::InvoicingRules*
+Catalog::invoicing () const
+{
+    return m_invoicing.empty () ? nullptr : &m_invoicing.front ();
 }
 
 const VatEntry*

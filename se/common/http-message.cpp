@@ -84,13 +84,16 @@ is_upload (const Request& request)
 {
     const std::string before {"/api/v1/companies/"};
     const auto& path {request.path};
-    if (request.method != "POST" || path.compare (0, before.size (), before) != 0)
+    if (path.compare (0, before.size (), before) != 0)
         return false;
     auto company_ends {path.find ('/', before.size ())};
     if (company_ends == std::string::npos || company_ends == before.size ())
         return false;
     auto what {path.substr (company_ends)};
-    return what == "/documents" || what == "/sie/check" || what == "/sie/imports";
+    if (request.method == "PUT")
+        return what == "/invoice-settings/logo";
+    return request.method == "POST" &&
+        (what == "/documents" || what == "/sie/check" || what == "/sie/imports");
 }
 
 Response
