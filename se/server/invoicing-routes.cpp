@@ -187,6 +187,54 @@ delete_in (const Context& context)
     };
 }
 
+/* --- Customer invoices ------------------------------------------------ */
+
+/* What one that is posted changes, besides itself. */
+std::vector<std::string>
+issued_changes (const gcse::Invoice& invoice)
+{
+    std::vector<std::string> changed {"invoices", "invoices/" + invoice.id,
+                                      "customers/" + invoice.customer, "vouchers",
+                                      "vouchers/" + invoice.voucher, "history"};
+    if (!invoice.credits.empty ())
+        changed.push_back ("invoices/" + invoice.credits);
+    return changed;
+}
+
+Made
+list_invoices (const Context& context)
+{
+    gcse::InvoiceQuery wanted;
+    wanted.text = query (context, "text");
+    wanted.state = query (context, "state");
+    wanted.customer = query (context, "customer");
+    wanted.from = query (context, "from");
+    wanted.to = query (context, "to");
+    wanted.after = query (context, "after");
+    auto limit {limit_of (context, 100)};
+    if (!limit)
+        return bad_query ("limit", "A number from 1 to 1000 is expected.");
+    wanted.limit = *limit;
+    return [wanted] (gcse::Company& company)
+    {
+        auto page {company.invoicing ().invoices (wanted)};
+        return page ? json_response (200, list_json (page->items, page->next))
+                    : problem (page.error ());
+    };
+}
+
+/* An invoice that is made: of a draft, a credit note or an existing one. */
+template <typename Content, auto make>
+Made
+make_invoice (const Context& context)
+{
+    auto wanted {gcse::from_request<Content> (context.request.body)};
+    if (!wanted)
+        return refuse (wanted.error ());
+    return [wanted = *wanted, base = context.company] (gcse::Company& company)
+    { return made_at ((company.invoicing ().*make) (wanted), base, "invoices"); };
+}
+
 using Customers = Parties<PartyKind::Customer>;
 using Suppliers = Parties<PartyKind::Supplier>;
 
@@ -319,6 +367,85 @@ const Route table[] {
      Permission::InvoicesWrite, true, false, true, replace_in<Articles>},
     {"DELETE", "/companies/{company}/articles/{article}", "deleteArticle",
      Permission::InvoicesWrite, true, false, false, delete_in<Articles>},
+
+    {"GET", "/companies/{company}/invoices", "listInvoices",
+     Permission::InvoicesRead, false, false, false, list_invoices},
+    {"POST", "/companies/{company}/invoices", "createInvoice",
+     Permission::InvoicesWrite, false, true, true,
+     make_invoice<gcse::InvoiceContent, &gcse::Invoicing::create_invoice>},
+    {"GET", "/companies/{company}/invoices/{invoice}", "getInvoice",
+     Permission::InvoicesRead, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         return [id = context.params[1]] (gcse::Company& company)
+         { return answer_with_etag (company.invoicing ().invoice (id)); };
+     }},
+    {"PUT", "/companies/{company}/invoices/{invoice}", "replaceInvoice",
+     Permission::InvoicesWrite, true, false, true,
+     [] (const Context& context) -> Made
+     {
+         auto wanted {
+             gcse::from_request<gcse::InvoiceContent> (context.request.body)};
+         if (!wanted)
+             return refuse (wanted.error ());
+         return [wanted = *wanted, id = context.params[1],
+                 etag = context.etag] (gcse::Company& company)
+         {
+             return changing (answer_with_etag (
+                                  company.invoicing ().update_invoice (id, wanted, etag)),
+                              {"invoices", "invoices/" + id});
+         };
+     }},
+    {"DELETE", "/companies/{company}/invoices/{invoice}", "deleteInvoice",
+     Permission::InvoicesWrite, true, false, false,
+     [] (const Context& context) -> Made
+     {
+         return [id = context.params[1], etag = context.etag] (gcse::Company& company)
+         {
+             return changing (
+                 no_content (company.invoicing ().delete_invoice (id, etag)),
+                 {"invoices", "invoices/" + id, "history"});
+         };
+     }},
+    {"POST", "/companies/{company}/invoice-calculation", "calculateInvoice",
+     Permission::InvoicesRead, false, false, true,
+     [] (const Context& context) -> Made
+     {
+         auto wanted {
+             gcse::from_request<gcse::InvoiceContent> (context.request.body)};
+         if (!wanted)
+             return refuse (wanted.error ());
+         return [wanted = *wanted] (gcse::Company& company)
+         { return answer (company.invoicing ().work_out (wanted)); };
+     }},
+    {"POST", "/companies/{company}/invoices/{invoice}/issue", "issueInvoice",
+     Permission::InvoicesIssue, true, false, false,
+     [] (const Context& context) -> Made
+     {
+         return [id = context.params[1], etag = context.etag] (gcse::Company& company)
+         {
+             auto issued {company.invoicing ().issue_invoice (id, etag)};
+             auto response {answer_with_etag (issued)};
+             if (issued)
+                 response.changed = issued_changes (*issued);
+             return response;
+         };
+     }},
+    {"POST", "/companies/{company}/invoices/{invoice}/credit-note",
+     "createCreditNote", Permission::InvoicesWrite, false, true, false,
+     [] (const Context& context) -> Made
+     {
+         return [id = context.params[1],
+                 base = context.company] (gcse::Company& company)
+         {
+             return made_at (company.invoicing ().credit_invoice (id), base,
+                             "invoices");
+         };
+     }},
+    /* What is open on one of these is what will be paid: not for everyone. */
+    {"POST", "/companies/{company}/existing-invoices", "createExistingInvoice",
+     Permission::InvoicesIssue, false, true, true,
+     make_invoice<gcse::ExistingInvoice, &gcse::Invoicing::enter_existing>},
 };
 
 } // namespace

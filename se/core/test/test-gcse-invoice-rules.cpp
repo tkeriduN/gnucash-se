@@ -6,11 +6,14 @@
  *  references.
  */
 
+#include <invoice-math.hpp>
 #include <json-fields.hpp>
 #include <number-format.hpp>
 #include <payment-reference.hpp>
 
 #include <gtest/gtest.h>
+
+#include <random>
 
 using namespace std::chrono;
 using gcse::numbering::About;
@@ -292,4 +295,122 @@ TEST (JsonFields, a_request_is_read_strictly)
                "request.invalid@list[1].name");
     EXPECT_EQ (at (R"({"inner":{"x":1}})"), "request.invalid@inner.x");
     EXPECT_EQ (at (R"({"map":{"a":1}})"), "request.invalid@map.a");
+}
+
+/* --- What an invoice comes to ----------------------------------------- */
+
+namespace reckon = gcse::reckon;
+
+TEST (Reckoning, halves_are_rounded_away_from_zero)
+{
+    EXPECT_EQ (reckon::part_of (5, 1, 10), 1);
+    EXPECT_EQ (reckon::part_of (-5, 1, 10), -1);
+    EXPECT_EQ (reckon::part_of (4, 1, 10), 0);
+    /* 3 of 33.335 less 10 percent is 90.0045. */
+    EXPECT_EQ (reckon::line_amount (30000, 333350, 1000), 9000);
+    /* 1.5 hours of 950.50. */
+    EXPECT_EQ (reckon::line_amount (15000, 9505000, 0), 142575);
+    EXPECT_EQ (reckon::line_amount (-15000, 9505000, 0), -142575);
+    EXPECT_FALSE (reckon::line_amount (1'000'000'000'000, 1'000'000'000'000, 0));
+}
+
+TEST (Reckoning, vat_is_worked_out_on_the_sum_of_a_code)
+{
+    /* Three lines of 0.10: VAT on 0.30 is 0.075, which is 0.08; line by
+     * line it would be 0.09. */
+    std::vector<reckon::Line> lines (3, {"25", 25, "a", 10});
+    lines.push_back ({"6", 6, "b", 10000});
+    lines.push_back ({"exempt", 0, "c", 500});
+    auto sums {reckon::add_up (lines, {})};
+    EXPECT_EQ (sums.vat["25"].vat, 8);
+    EXPECT_EQ (sums.vat["6"].vat, 600);
+    EXPECT_EQ (sums.vat["exempt"].vat, 0);
+    EXPECT_EQ (sums.net (), 10530);
+    EXPECT_EQ (sums.total, 30 + 8 + 10600 + 500);
+    EXPECT_EQ (sums.total_value, sums.total);
+}
+
+TEST (Reckoning, prices_can_have_the_vat_in_them)
+{
+    /* Two accounts share what is left of 200.00 and 0.03 without VAT. */
+    auto sums {reckon::add_up ({{"25", 25, "a", 20000}, {"25", 25, "b", 3}},
+                               {.with_vat = true})};
+    EXPECT_EQ (sums.vat["25"].vat, 4001);
+    EXPECT_EQ (sums.vat["25"].net, 16002);
+    EXPECT_EQ ((sums.sales[{"25", "a"}].net) + (sums.sales[{"25", "b"}].net), 16002);
+    EXPECT_EQ (sums.total, 20003);
+}
+
+TEST (Reckoning, the_total_is_rounded_to_whole_kronor)
+{
+    auto sums {reckon::add_up ({{"25", 25, "a", 9999}}, {.round_total = true})};
+    /* 99.99 and 25.00 are 124.99. */
+    EXPECT_EQ (sums.total, 12500);
+    EXPECT_EQ (sums.rounding, 1);
+    EXPECT_EQ (sums.vat["25"].vat, 2500);
+}
+
+TEST (Reckoning, another_currency_is_translated_sum_by_sum)
+{
+    auto sums {reckon::add_up ({{"25", 25, "a", 10000}, {"25", 25, "b", 3333}},
+                               {.rate = 11'234'567})};
+    EXPECT_EQ ((sums.sales[{"25", "a"}].value), 112346);
+    EXPECT_EQ ((sums.sales[{"25", "b"}].value), 37445);
+    EXPECT_EQ (sums.vat["25"].vat, 3333);
+    EXPECT_EQ (sums.vat["25"].vat_value, 37445);
+    EXPECT_EQ (sums.total_value, 112346 + 37445 + 37445);
+}
+
+/* Whatever is credited in between, the credit notes together are exactly
+ * the invoice. */
+TEST (Reckoning, credited_in_parts_is_credited_whole)
+{
+    std::mt19937 chance {20261223};
+    auto up_to {[&] (int most) { return static_cast<int64_t> (chance () % static_cast<unsigned> (most)); }};
+    const std::vector<std::pair<const char*, int>> codes {
+        {"25", 25}, {"12", 12}, {"6", 6}, {"exempt", 0}};
+    for (int round {0}; round < 500; ++round)
+    {
+        reckon::Way way {up_to (2) == 1, up_to (2) == 1,
+                         up_to (2) == 1 ? 1'000'000 + up_to (20'000'000) : 0};
+        std::vector<reckon::Line> invoice;
+        for (auto count {1 + up_to (6)}; count > 0; --count)
+        {
+            auto [code, rate] = codes[static_cast<size_t> (up_to (4))];
+            invoice.push_back ({code, rate, up_to (2) ? "a" : "b",
+                                up_to (1'000'000) - 100'000});
+        }
+        auto whole {reckon::add_up (invoice, way)};
+        auto partly {way};
+        partly.round_total = false;
+        auto credited {invoice};
+        for (auto& line : credited)
+            line.amount = 0;
+        auto before {reckon::add_up (credited, partly)};
+        reckon::Sums all {};
+        for (int part {0}; part < 4; ++part)
+        {
+            for (size_t i {0}; i < credited.size (); ++i)
+                credited[i].amount = part == 3
+                    ? invoice[i].amount
+                    : credited[i].amount + reckon::part_of (
+                          invoice[i].amount - credited[i].amount, up_to (100), 100);
+            auto after {reckon::add_up (credited, part == 3 ? way : partly)};
+            auto note {reckon::less (after, before)};
+            /* What is posted for each of them balances. */
+            int64_t posted {note.rounding_value + note.vat_total_value ()};
+            for (const auto& [key, sale] : note.sales)
+                posted += sale.value;
+            EXPECT_EQ (posted, note.total_value);
+            for (const auto& [key, sale] : note.sales)
+                all.sales[key].value += sale.value;
+            all.total += note.total;
+            all.total_value += note.total_value;
+            before = after;
+        }
+        EXPECT_EQ (all.total, whole.total);
+        EXPECT_EQ (all.total_value, whole.total_value);
+        for (const auto& [key, sale] : whole.sales)
+            EXPECT_EQ (all.sales[key].value, sale.value);
+    }
 }

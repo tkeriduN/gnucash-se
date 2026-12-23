@@ -27,11 +27,13 @@
 #define GCSE_JSON_FIELDS_HPP
 
 #include "gcse-core.hpp"
+#include "invoice-types.hpp"
 
 #include <boost/json.hpp>
 
 #include <concepts>
 #include <cstdint>
+#include <ctime>
 #include <map>
 #include <optional>
 #include <string>
@@ -89,6 +91,19 @@ to_value (const std::string& text, Style)
     return boost::json::value (text);
 }
 
+inline boost::json::value
+to_value (const Moment& moment, Style style)
+{
+    if (style == Style::Kept)
+        return boost::json::value (moment.seconds);
+    std::time_t seconds {moment.seconds};
+    std::tm parts {};
+    gmtime_r (&seconds, &parts);
+    char text[32];
+    auto length {std::strftime (text, sizeof text, "%Y-%m-%dT%H:%M:%SZ", &parts)};
+    return boost::json::value (std::string {text, length});
+}
+
 template <typename T>
     requires std::same_as<T, bool> || std::integral<T>
 boost::json::value
@@ -131,6 +146,8 @@ is_nothing (const T& value, Style style)
 {
     if constexpr (std::same_as<T, std::string>)
         return value.empty ();
+    else if constexpr (std::same_as<T, Moment>)
+        return value.seconds == 0;
     else if constexpr (requires { value.has_value (); })
         return !value.has_value ();
     else if constexpr (requires { value.empty (); })
@@ -236,6 +253,12 @@ public:
         if (!from.is_int64 () || !std::in_range<T> (from.as_int64 ()))
             return fail (at, "A whole number is expected.");
         into = static_cast<T> (from.as_int64 ());
+    }
+
+    void read (const boost::json::value& from, Moment& into, size_t,
+               const std::string& at)
+    {
+        read (from, into.seconds, 0, at);
     }
 
     template <typename T>

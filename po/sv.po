@@ -32771,3 +32771,37 @@ msgstr "Artikel %s ändrades: %s."
 #, c-format
 msgid "Article %s was deleted: %s."
 msgstr "Artikel %s togs bort: %s."
+
+#. Translators: the text of a voucher: the number of the invoice and the
+#. name of the customer.
+#, c-format
+msgid "Credit note %s, %s"
+msgstr "Kreditfaktura %s, %s"
+
+#, c-format
+msgid "Invoice %s, %s"
+msgstr "Faktura %s, %s"
+
+msgid "From now on the invoices say other things of the company."
+msgstr "Från och med nu står andra uppgifter om företaget på fakturorna."
+
+#. Translators: the number of the invoice, the customer, and the total with its
+#. currency.
+#, c-format
+msgid "Credit note %s was issued to %s: %s %s."
+msgstr "Kreditfaktura %s ställdes ut till %s: %s %s."
+
+#, c-format
+msgid "Invoice %s was issued to %s: %s %s."
+msgstr "Faktura %s ställdes ut till %s: %s %s."
+
+#. Translators: the number of the invoice, the customer, and what is left to pay
+#. with its currency.
+#, c-format
+msgid "Invoice %s to %s, from another program, was entered with %s %s left to pay."
+msgstr "Faktura %s till %s, från ett annat program, lades in med %s %s kvar att betala."
+
+#. Translators: the number of an invoice, and its customer.
+#, c-format
+msgid "Invoice %s to %s, from another program, was taken away."
+msgstr "Faktura %s till %s, från ett annat program, togs bort."

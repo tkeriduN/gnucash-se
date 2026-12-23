@@ -265,6 +265,7 @@ def charts(host, client, storage):
         "operating-result", "after-financial", "result"]
     assert result["rows"][-1]["label"] == ("Beräknat resultat" if swedish else "Calculated result")
     assert result["rows"][-1]["amounts"] == ["-12000.00", "-12000.00"]
+    vat_codes(client, number)
     voided(client)
 
 
@@ -282,6 +283,55 @@ SIE_YEAR_BEFORE = """#FLAGGA 0
 {
 }
 """.encode("cp437")
+
+
+def vat_codes(client, number):
+    """An invoice with every VAT code there is, and where each of them ends up
+    in the VAT return."""
+    get, post, call = client.get, client.post, client.call
+    settings = get("/invoice-settings")
+    call("PUT", "/invoice-settings", {"address": {"street": "Gatan 1", "city": "Lund"}, "seat": "Lund",
+                                      "vat_number": "SE556036079301"},
+         headers={"If-Match": settings.headers["etag"]}, expect=200)
+    company = get("")
+    call("PATCH", "", {"vat_period": "month", "vat_start": "2026-01-01", "organisation_number": "556036-0793"},
+         headers={"If-Match": company.json["etag"]}, expect=200)
+    suggested = get("/vat/suggestions").json
+    if suggested["items"]:
+        post("/vat/suggestions", {"accounts": [item["account"] for item in suggested["items"]],
+                                  "etag": suggested["etag"]}, expect=200)
+    sales = get("/invoice-rules").json["sales"]
+    amount = 1000
+    expected = {}
+    for taxed, country, vat_number in (("domestic", "", ""), ("construction", "", "SE556000017501"),
+                                       ("eu", "DE", "DE123456789"), ("export", "NO", "")):
+        buyer = post("/customers", {"name": f"Kund {taxed}", "vat": taxed, "vat_number": vat_number,
+                                    "address": {"street": "Gatan 2", "city": "Orten"} | ({"country": country} if country else {})
+                                    }).json["id"]
+        lines = []
+        for sale in sales:
+            if sale["taxed"] != taxed:
+                continue
+            amount += 100
+            expected[sale["code"]] = amount
+            lines.append({"text": sale["title"], "quantity": "1", "price": str(amount), "vat": sale["code"]})
+        assert lines, taxed
+        draft = post("/invoices", {"customer": buyer, "date": "2026-03-10", "lines": lines})
+        issued = call("POST", f"/invoices/{draft.json['id']}/issue",
+                      headers={"If-Match": draft.headers["etag"]}, expect=200).json
+        notes = [one.get("note", "") for one in issued["worked_out"]["amounts"]["vat"]]
+        assert taxed == "domestic" or all(notes), issued["worked_out"]
+        voucher = get(f"/vouchers/{issued['voucher']}").json
+        receivable = [line["amount"] for line in voucher["lines"] if line["account"] == number["1510"]]
+        assert receivable == [issued["worked_out"]["amounts"]["total"]], voucher
+    boxes = {box["number"]: box["amount"] for box in get("/vat/periods/202603").json["boxes"]
+             if box["amount"] != "0.00" and box["number"] != "49"}
+    assert boxes == {
+        "05": f"{expected['25'] + expected['12'] + expected['6']}.00",
+        "10": f"{expected['25'] * 0.25:.2f}", "11": f"{expected['12'] * 0.12:.2f}", "12": f"{expected['6'] * 0.06:.2f}",
+        "42": f"{expected['exempt']}.00", "41": f"{expected['construction']}.00",
+        "35": f"{expected['eu-goods']}.00", "39": f"{expected['eu-services']}.00",
+        "36": f"{expected['export-goods']}.00", "40": f"{expected['export-services']}.00"}, boxes
 
 
 def voided(client):
@@ -675,6 +725,66 @@ def invoicing(client, accounts):
         call("DELETE", path, headers=match(got), expect=412)
         call("DELETE", path, headers=match(get(path)), expect=204)
         get(path, expect=404)
+    invoices(client, accounts)
+
+
+def invoices(client, accounts):
+    """An invoice from draft to credited, and one from another program."""
+    get, post, call = client.get, client.post, client.call
+
+    def match(answer):
+        return {"If-Match": answer.headers["etag"]}
+
+    settings = get("/invoice-settings")
+    content = {name: value for name, value in settings.json.items()
+               if name not in ("etag", "logo", "remarks", "numbers_begun")}
+    sales = post("/accounts", {"number": "3051", "name": "Försäljning", "type": "income"}).json["id"]
+    vat = post("/accounts", {"number": "2612", "name": "Utgående moms", "type": "liability"}).json["id"]
+    call("PUT", "/invoice-settings", content | {
+        "invoice_numbers": {"format": "F-{nr:3}", "first": 1},
+        "accounts": {"receivable": accounts["1930"], "sales-25": sales, "vat-25": vat}},
+         headers=match(settings), expect=200)
+    customer = post("/customers", {"name": "Köparen AB", "address": {"street": "Gatan 1", "city": "Lund"}}).json["id"]
+    line = {"text": "Rådgivning", "quantity": "2", "unit": "tim", "price": "500", "vat": "25"}
+    empty = post("/invoice-calculation", {}, expect=200).json
+    assert empty["hindrances"][0]["code"] == "invoice.customer-missing", empty
+    wanted = {"customer": customer, "date": "2026-05-04", "lines": [line, {"text": "Tack!"}], "text": "Enligt avtal",
+              "our_reference": "Anna", "order": "77", "delivered": "2026-05-02", "payment_days": 20}
+    told = post("/invoice-calculation", wanted, expect=200).json
+    assert (told["amounts"]["total"], told["due"], told["hindrances"]) == ("1250.00", "2026-05-24", []), told
+    draft = post("/invoices", wanted, headers={"Idempotency-Key": "invoice-0001"})
+    path = f"/invoices/{draft.json['id']}"
+    get(path, expect=304, headers={"If-None-Match": draft.headers["etag"]})
+    call("PUT", path, wanted | {"lines": [line | {"price": "1,5"}]}, headers=match(draft), expect=422)
+    changed = call("PUT", path, wanted | {"order": "78"}, headers=match(draft), expect=200)
+    call("POST", f"{path}/issue", headers=match(draft), expect=412)
+    issued = call("POST", f"{path}/issue", headers=match(changed), expect=200)
+    assert (issued.json["number"], issued.json["state"]) == ("F-001", "issued"), issued.json
+    call("POST", f"{path}/issue", headers=match(issued), expect=409)
+    call("DELETE", path, headers=match(issued), expect=409)
+    voucher = get(f"/vouchers/{issued.json['voucher']}")
+    assert voucher.json["of"] == {"kind": "invoice", "id": issued.json["id"], "number": "F-001"}, voucher.json
+    call("DELETE", f"/vouchers/{issued.json['voucher']}", headers=match(voucher), expect=409)
+
+    note = post(f"{path}/credit-note", None, headers={"Idempotency-Key": "credit-0001"})
+    noted = f"/invoices/{note.json['id']}"
+    given = {"customer": customer, "credit": True, "credits": issued.json["id"], "date": "2026-05-05",
+             "lines": [{"credits": 1, "amount": "400"}]}
+    note = call("PUT", noted, given, headers=match(note), expect=200)
+    note = call("POST", f"{noted}/issue", headers=match(note), expect=200)
+    assert note.json["worked_out"]["amounts"]["total"] == "500.00", note.json
+    assert get(path).json["credit_notes"][0]["number"] == "F-002"
+
+    old = post("/existing-invoices", {"customer": customer, "number": "4711", "date": "2025-12-20",
+                                      "due": "2026-01-20", "total": "900", "open": "300"},
+               headers={"Idempotency-Key": "existing-0001"})
+    post("/existing-invoices", {"customer": customer, "number": "4711", "date": "2025-12-20", "total": "1"}, expect=409)
+    assert [one["number"] for one in get("/invoices?state=issued&limit=2").json["items"]] == ["F-002", "F-001"]
+    page = get("/invoices?limit=1")
+    assert get(f"/invoices?limit=5&after={page.json['next']}").json["items"], page.json
+    found = get(f"/invoices?text=f-&customer={customer}&from=2026-05-01&to=2026-05-04").json["items"]
+    assert [one["number"] for one in found] == ["F-001"], found
+    call("DELETE", f"/invoices/{old.json['id']}", headers=match(old), expect=204)
 
 
 def pdfs(client, accounts):

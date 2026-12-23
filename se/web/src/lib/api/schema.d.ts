@@ -1640,6 +1640,147 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/companies/{company}/invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /** The customer invoices, drafts first and then the newest first */
+        get: operations["listInvoices"];
+        put?: never;
+        /**
+         * Save a draft
+         * @description Nothing is posted, and it has no number. What it lacks to be issued is in `worked_out.hindrances`; only what cannot be read is refused.
+         */
+        post: operations["createInvoice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/invoices/{invoice}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                invoice: components["parameters"]["invoice"];
+            };
+            cookie?: never;
+        };
+        /**
+         * One invoice
+         * @description What a draft comes to is worked out anew each time. An invoice that is issued is as it was then.
+         */
+        get: operations["getInvoice"];
+        /**
+         * Change a draft
+         * @description What is not in the request is empty afterwards. One that is issued is never changed (409 `invoice.issued`), it is credited.
+         */
+        put: operations["replaceInvoice"];
+        post?: never;
+        /**
+         * Remove a draft
+         * @description Also an invoice from another program that nothing has been done with here.
+         */
+        delete: operations["deleteInvoice"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/invoice-calculation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What an invoice comes to, before it is saved */
+        post: operations["calculateInvoice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/invoices/{invoice}/issue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                invoice: components["parameters"]["invoice"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Issue a draft
+         * @description It gets its number, is posted on a voucher of its own, and can never be changed again. The version is that of what was looked at, with the amounts and the names; if any of it is another now nothing is done (412). What is wrong is answered with the code and the field of its first hindrance.
+         */
+        post: operations["issueInvoice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/invoices/{invoice}/credit-note": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                invoice: components["parameters"]["invoice"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Begin a credit note
+         * @description A draft of one for all that is left to credit, which is then changed and issued as any other draft.
+         */
+        post: operations["createCreditNote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/existing-invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enter an invoice that another program issued
+         * @description It can be paid, reminded of and credited here. It is not posted: the opening balances have it.
+         */
+        post: operations["createExistingInvoice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/companies/{company}/events": {
         parameters: {
             query?: never;
@@ -2256,6 +2397,7 @@ export interface components {
             /** @description The VAT period whose VAT the voucher moves to the settlement account. */
             vat_transfer?: components["schemas"]["VatPeriodKey"];
             origin?: components["schemas"]["VoucherOrigin"];
+            of?: components["schemas"]["VoucherOf"];
             /** @description The supporting documents, in the order they were put there. Absent if there are none. */
             documents?: components["schemas"]["VoucherDocument"][];
             etag: components["schemas"]["ETagValue"];
@@ -3273,6 +3415,284 @@ export interface components {
             /** @description For `after`; absent on the last page. */
             next?: string;
         };
+        InvoiceLine: {
+            /** @description The article that it was filled in from. */
+            article?: components["schemas"]["Id"];
+            /** @description May have several lines. */
+            text?: string;
+            /** @description At most four decimals. Without one the line is a text and nothing else. */
+            quantity?: string;
+            unit?: string;
+            /** @description Of one; at most four decimals. */
+            price?: string;
+            /** @description Percent; at most two decimals. */
+            discount?: string;
+            /** @description The `code` of a sale in the rules: `25`. */
+            vat?: string;
+            /** @description Another account than the one that goes with the VAT. */
+            account?: components["schemas"]["Id"];
+            /** @description On a credit note: which line of the invoice it credits, from 1. Its price, discount, VAT and account are those of that line. */
+            credits?: number;
+            /** @description On a credit note: an amount of the line that it credits, instead of a quantity. */
+            amount?: string;
+        };
+        NewInvoice: {
+            customer?: components["schemas"]["Id"];
+            /** @description It is a credit note. Its amounts are positive all the same. */
+            credit?: boolean;
+            /** @description The invoice that the credit note credits. */
+            credits?: components["schemas"]["Id"];
+            /** @description Which one, if it is not here. */
+            credits_text?: string;
+            /**
+             * Format: date
+             * @description Absent: the day that it is issued.
+             */
+            date?: string;
+            /**
+             * Format: date
+             * @description The first day of a delivery over several.
+             */
+            delivered_from?: string;
+            /**
+             * Format: date
+             * @description The day of delivery, if it is another than that of the invoice.
+             */
+            delivered?: string;
+            /**
+             * Format: date
+             * @description Absent: by the terms.
+             */
+            due?: string;
+            /** @description Absent: those of the customer. */
+            payment_days?: number;
+            /**
+             * @description Absent: that of the customer.
+             * @enum {unknown}
+             */
+            language?: "sv" | "en";
+            /** @description Absent: that of the customer. */
+            currency?: string;
+            /** @description What one of another currency is worth in that of the company. */
+            rate?: string;
+            /** @description The prices have VAT in them. Only for private persons. */
+            prices_with_vat?: boolean;
+            /** @description Absent: the contact of the customer. */
+            your_reference?: string;
+            our_reference?: string;
+            /** @description The order number or mark of the customer. */
+            order?: string;
+            /** @description Above the lines. */
+            text?: string;
+            /** @description Why there is no VAT, if it is not for the reason in the rules. */
+            exempt_note?: string;
+            lines?: components["schemas"]["InvoiceLine"][];
+        };
+        InvoiceVat: {
+            code: string;
+            title: string;
+            /** @description Percent. */
+            rate: number;
+            net: components["schemas"]["Amount"];
+            vat: components["schemas"]["Amount"];
+            /** @description In the currency of the company, if the invoice has another. */
+            net_value?: components["schemas"]["Amount"];
+            /** @description Likewise. */
+            vat_value?: components["schemas"]["Amount"];
+            /** @description What the invoice has to say about it. */
+            note?: string;
+        };
+        InvoiceAmounts: {
+            /** @description Of each line, in the same order; empty for one that is only a text. */
+            lines: string[];
+            vat: components["schemas"]["InvoiceVat"][];
+            net?: components["schemas"]["Amount"];
+            vat_total?: components["schemas"]["Amount"];
+            /** @description To whole kronor, if there is any. It is no part of what VAT is reckoned on. */
+            rounding?: components["schemas"]["Amount"];
+            total: components["schemas"]["Amount"];
+            /** @description In the currency of the company, if the invoice has another. */
+            vat_value?: components["schemas"]["Amount"];
+            /** @description Likewise. */
+            total_value?: components["schemas"]["Amount"];
+        };
+        Hindrance: {
+            /** @description As in a problem. */
+            code: string;
+            detail: string;
+            /** @description Where in the request it is; or in the settings: `settings.address`. */
+            field?: string;
+        };
+        /** @description An invoice as it would be if it was issued now. */
+        InvoiceWorkedOut: {
+            /** Format: date */
+            date?: string;
+            /**
+             * Format: date
+             * @description Absent for a credit note.
+             */
+            due?: string;
+            language?: string;
+            currency?: string;
+            amounts: components["schemas"]["InvoiceAmounts"];
+            /** @description What keeps it from being issued, the first thing first. */
+            hindrances: components["schemas"]["Hindrance"][];
+            /** @description Codes for what may be wrong but does not stop it. */
+            remarks: string[];
+        };
+        InvoiceBuyer: {
+            number?: string;
+            name: string;
+            person: boolean;
+            organisation_number?: string;
+            vat_number?: string;
+            address: components["schemas"]["Address"];
+            email?: string;
+        };
+        InvoiceSeller: {
+            name: string;
+            organisation_number?: string;
+            address: components["schemas"]["Address"];
+            seat?: string;
+            vat_number?: string;
+            f_tax: boolean;
+            email?: string;
+            phone?: string;
+            website?: string;
+            pay_to: components["schemas"]["PaymentMeans"];
+            text?: string;
+            /** @description The SHA-256 of the file. */
+            logo?: string;
+            logo_size?: number;
+            logo_kind?: string;
+        };
+        InvoiceRow: {
+            id: components["schemas"]["Id"];
+            /** @enum {unknown} */
+            state: "draft" | "issued";
+            credit: boolean;
+            /** @description Another program issued it. */
+            existing: boolean;
+            /** @description Once it is issued: `F-0007`. */
+            number?: string;
+            customer?: components["schemas"]["Id"];
+            /** @description The customer as the invoice calls it. */
+            name?: string;
+            date?: components["schemas"]["Date"];
+            due?: components["schemas"]["Date"];
+            currency?: string;
+            total?: components["schemas"]["Amount"];
+            /** @description The invoice that it credits. */
+            credits?: components["schemas"]["Id"];
+        };
+        InvoicePage: {
+            items: components["schemas"]["InvoiceRow"][];
+            /** @description For `after`; absent on the last page. */
+            next?: string;
+        };
+        Invoice: {
+            customer?: components["schemas"]["Id"];
+            /** @description It is a credit note. Its amounts are positive all the same. */
+            credit: boolean;
+            /** @description The invoice that the credit note credits. */
+            credits?: components["schemas"]["Id"];
+            /** @description Which one, if it is not here. */
+            credits_text?: string;
+            /**
+             * Format: date
+             * @description Absent: the day that it is issued.
+             */
+            date?: string;
+            /**
+             * Format: date
+             * @description The first day of a delivery over several.
+             */
+            delivered_from?: string;
+            /**
+             * Format: date
+             * @description The day of delivery, if it is another than that of the invoice.
+             */
+            delivered?: string;
+            /**
+             * Format: date
+             * @description Absent: by the terms.
+             */
+            due?: string;
+            /** @description Absent: those of the customer. */
+            payment_days?: number;
+            /**
+             * @description Absent: that of the customer.
+             * @enum {unknown}
+             */
+            language?: "sv" | "en";
+            /** @description Absent: that of the customer. */
+            currency?: string;
+            /** @description What one of another currency is worth in that of the company. */
+            rate?: string;
+            /** @description The prices have VAT in them. Only for private persons. */
+            prices_with_vat: boolean;
+            /** @description Absent: the contact of the customer. */
+            your_reference?: string;
+            our_reference?: string;
+            /** @description The order number or mark of the customer. */
+            order?: string;
+            /** @description Above the lines. */
+            text?: string;
+            /** @description Why there is no VAT, if it is not for the reason in the rules. */
+            exempt_note?: string;
+            lines: components["schemas"]["InvoiceLine"][];
+            id: components["schemas"]["Id"];
+            /** @enum {unknown} */
+            state: "draft" | "issued";
+            /** @description Another program issued it, and its lines are not here. */
+            existing: boolean;
+            number?: string;
+            /** @description What it is paid with; an OCR number. */
+            reference?: string;
+            worked_out: components["schemas"]["InvoiceWorkedOut"];
+            /** @description The customer as it was then, once issued. */
+            buyer?: components["schemas"]["InvoiceBuyer"];
+            /** @description The company as it was then, once issued. */
+            seller?: components["schemas"]["InvoiceSeller"];
+            /** @description The voucher that it is posted on. */
+            voucher?: components["schemas"]["Id"];
+            /** @description `A 12`, once that is posted. */
+            voucher_label?: string;
+            issued_at?: components["schemas"]["Time"];
+            issued_by?: string;
+            /** @description Those that credit it. */
+            credit_notes: components["schemas"]["InvoiceRow"][];
+            etag: components["schemas"]["ETagValue"];
+        };
+        NewExistingInvoice: {
+            customer: components["schemas"]["Id"];
+            /** @description It is a credit note. */
+            credit?: boolean;
+            number: string;
+            date: components["schemas"]["Date"];
+            /**
+             * Format: date
+             * @description Absent: by the terms of the customer.
+             */
+            due?: string;
+            /** @description What it is paid with. */
+            reference?: string;
+            /** @description Absent: that of the company. */
+            currency?: string;
+            total: string;
+            /** @description What is left to pay of it. Absent: all of it. */
+            open?: string;
+            /** @description What that is in the books, if it is in another currency. */
+            value?: string;
+        };
+        /** @description What a voucher was made for. It is not changed, deleted or corrected by itself (409 `voucher.of-invoice`). */
+        VoucherOf: {
+            /** @enum {unknown} */
+            kind: "invoice";
+            id: components["schemas"]["Id"];
+            /** @description As it is written: `F-0007`. */
+            number: string;
+        };
     };
     responses: {
         /** @description Why the request was refused. */
@@ -3341,6 +3761,7 @@ export interface components {
         registerText: string;
         /** @description Those that are hidden too. */
         registerHidden: boolean;
+        invoice: components["schemas"]["Id"];
     };
     requestBodies: never;
     headers: {
@@ -6700,6 +7121,281 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listInvoices: {
+        parameters: {
+            query?: {
+                /** @description Those that have it in their number, the name of the customer or the reference. */
+                text?: string;
+                state?: "draft" | "issued";
+                customer?: components["schemas"]["Id"];
+                /** @description The first date. */
+                from?: components["schemas"]["Date"];
+                /** @description The last date. */
+                to?: components["schemas"]["Date"];
+                /** @description The most items wanted; the server may give fewer. */
+                limit?: components["parameters"]["limit"];
+                /** @description The `next` of the page before. */
+                after?: components["parameters"]["after"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of them. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoicePage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createInvoice: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewInvoice"];
+            };
+        };
+        responses: {
+            /** @description What was made. */
+            201: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invoice"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getInvoice: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-None-Match"?: components["parameters"]["ifNoneMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                invoice: components["parameters"]["invoice"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description As it is now. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invoice"];
+                };
+            };
+            /** @description It is as the client has it. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    replaceInvoice: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` of the resource as the client last read it. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                invoice: components["parameters"]["invoice"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewInvoice"];
+            };
+        };
+        responses: {
+            /** @description As it is now. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invoice"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteInvoice: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` of the resource as the client last read it. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                invoice: components["parameters"]["invoice"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    calculateInvoice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewInvoice"];
+            };
+        };
+        responses: {
+            /** @description The amounts, and what is wrong. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceWorkedOut"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    issueInvoice: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` of the resource as the client last read it. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                invoice: components["parameters"]["invoice"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The invoice. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invoice"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createCreditNote: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                invoice: components["parameters"]["invoice"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The draft. */
+            201: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invoice"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createExistingInvoice: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewExistingInvoice"];
+            };
+        };
+        responses: {
+            /** @description What was made. */
+            201: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invoice"];
+                };
             };
             default: components["responses"]["Problem"];
         };

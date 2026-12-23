@@ -79,7 +79,7 @@ parse_scaled (const std::string& text, int decimals)
             after = 0;
             continue;
         }
-        if (c < '0' || c > '9' || ++digits > 15)
+        if (c < '0' || c > '9' || ++digits > 14)
             return std::nullopt;
         if (after >= 0 && ++after > decimals)
         {
@@ -199,6 +199,7 @@ Invoicing::Impl::refresh () const
         customers.clear ();
         suppliers.clear ();
         articles.clear ();
+        invoices = {};
         changed.ids.clear ();
         for (const auto& [id, record] : records ().records ())
             changed.ids.push_back (id);
@@ -208,6 +209,7 @@ Invoicing::Impl::refresh () const
         customers.erase (id);
         suppliers.erase (id);
         articles.erase (id);
+        invoices.forget (id);
         auto record {records ().record (id)};
         if (!record)
             continue;
@@ -217,6 +219,19 @@ Invoicing::Impl::refresh () const
             take (suppliers, *record);
         else if (record->kind == kinds::article)
             take (articles, *record);
+        else if (record->kind == kinds::invoice)
+            invoices.take (*record);
+    }
+    /* As for the registers of the books (gcse-core.cpp): in the tests what
+     * is remembered is held against what is stored, every time. */
+    if (g_getenv ("GCSE_CHECK_REGISTERS"))
+    {
+        Held_invoices fresh;
+        for (auto record : records ().of_kind (kinds::invoice))
+            fresh.take (*record);
+        if (!(fresh == invoices))
+            g_error ("The invoices that are remembered are not those that are "
+                     "stored.");
     }
 }
 
@@ -378,6 +393,8 @@ tidy_email (std::string& email)
     return Error {"email.invalid", "It is not an e-mail address.", "email"};
 }
 
+} // namespace
+
 bool
 is_language (const std::string& language)
 {
@@ -393,15 +410,12 @@ wrong_days (int days)
                   "payment_days"};
 }
 
-/* A name is one line. */
 std::string
 one_line (std::string text)
 {
     std::replace (text.begin (), text.end (), '\n', ' ');
     return trimmed (text);
 }
-
-} // namespace
 
 /* --- Rules and settings ----------------------------------------------- */
 
@@ -569,10 +583,14 @@ std::vector<StoredFile>
 Invoicing::files () const
 {
     std::map<std::string, StoredFile> all;
-    for (auto record : m->records ().of_kind (kinds::logo))
-        if (auto logo {from_kept<KeptLogo> (record->body)};
-            logo && !logo->sha256.empty ())
-            all[logo->sha256] = {logo->sha256, logo->size, logo->kind};
+    if (auto logo {m->current_logo ()})
+        all[logo->sha256] = {logo->sha256, logo->size, logo->kind};
+    /* What has been on an invoice stays, to show it as it was. */
+    for (auto record : m->records ().of_kind (kinds::seller))
+        if (auto seller {from_kept<InvoiceSeller> (record->body)};
+            seller && !seller->logo.empty ())
+            all[seller->logo] = {seller->logo, seller->logo_size,
+                                 seller->logo_kind};
     std::vector<StoredFile> result;
     for (auto& [sha256, file] : all)
         result.push_back (std::move (file));
@@ -1093,6 +1111,12 @@ Invoicing::uses_account (const std::string& id) const
                                       [&] (const auto& one)
                                       { return one.second.account == id; }); }};
     auto settings {m->settings ()};
+    for (const auto& draft : m->invoices.drafts)
+        if (auto content {from_kept<InvoiceContent> (
+                m->records ().record (draft)->body)})
+            for (const auto& line : content->lines)
+                if (line.account == id)
+                    return true;
     return names (m->customers) || names (m->suppliers) || names (m->articles) ||
         std::any_of (settings.accounts.begin (), settings.accounts.end (),
                      [&] (const auto& one) { return one.second == id; });

@@ -19,6 +19,7 @@
 #include <qofbook.h>
 
 #include <functional>
+#include <memory>
 #include <string>
 
 namespace gcse
@@ -38,6 +39,16 @@ public:
      *  stopped halfway, that nothing of it is kept, and that the company
      *  has to be loaded again. */
     virtual Result<void> command (const std::function<Result<void> ()>& work) = 0;
+
+    /** A voucher that has been checked, to be entered inside a command. */
+    struct Ready
+    {
+        virtual ~Ready () = default;
+    };
+    virtual Result<std::unique_ptr<Ready>> ready (const NewVoucher& voucher) const = 0;
+    virtual Transaction* enter (const Ready& voucher) = 0;
+    /** "A 12" for a voucher that is posted, or empty. */
+    virtual std::string voucher_label (const std::string& id) const = 0;
 
     /** One of the company's accounts, or null. */
     virtual ::Account* account_with_id (const std::string& id) const = 0;

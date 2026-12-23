@@ -47,6 +47,7 @@ function serverCodes(): string[] {
 	const sources = [
 		'../core/gcse-core.cpp',
 		'../core/invoicing.cpp',
+		'../core/invoices.cpp',
 		'../core/number-format.cpp',
 		'../server/invoicing-routes.cpp',
 		'../server/routes.cpp',
@@ -105,6 +106,7 @@ function serverCodes(): string[] {
 		'customer',
 		'supplier',
 		'email',
+		'invoice',
 		'invoicing',
 		'language',
 		'logo',
@@ -135,7 +137,10 @@ function serverCodes(): string[] {
 		'vat-number.missing',
 		'organisation-number.check-digit',
 		'plusgiro.check-digit',
-		'address.country'
+		'address.country',
+		'invoice.country-unusual',
+		'invoice.no-payment-means',
+		'invoice.vat-unusual'
 	]);
 	const logged = new Set([
 		'user.created',
