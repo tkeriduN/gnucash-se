@@ -14,7 +14,11 @@ namespace
 
 using Amounts = std::map<std::string, int64_t>; /* By account; none at zero. */
 
-constexpr int MOST_OF_A_KIND {20}; /* Findings with the same code. */
+constexpr int MOST_OF_A_KIND {1000}; /* Findings with the same code. */
+constexpr int MOST_DIFFERENCES {1000};
+/* What the books keep of the codes of an account, as the engine has it. */
+constexpr size_t MOST_REPORTING_CODE {60};
+constexpr size_t MOST_RANGES {2000}; /* Characters of a list of numbers. */
 
 /* What the books hold of where a voucher was, and of the objects of a line:
  * one slot each, in which some characters take three. */
@@ -28,6 +32,37 @@ size_in_slot (const std::string& text)
         std::count_if (text.begin (), text.end (),
                        [] (char c) { return c == ';' || c == '%'; }));
 }
+
+/* Numbers, given in order, as ranges: "5–7, 12". */
+class Ranges
+{
+public:
+    void add (int64_t first, int64_t last)
+    {
+        if (last < first)
+            return;
+        if (!m_list.empty () && m_list.back ().second + 1 == first)
+            m_list.back ().second = last;
+        else
+            m_list.emplace_back (first, last);
+    }
+
+    std::string text () const
+    {
+        std::string result;
+        for (const auto& [first, last] : m_list)
+        {
+            if (result.size () > MOST_RANGES)
+                return result + " ...";
+            result += (result.empty () ? "" : ", ") + std::to_string (first) +
+                (last > first ? "\u2013" + std::to_string (last) : "");
+        }
+        return result;
+    }
+
+private:
+    std::vector<std::pair<int64_t, int64_t>> m_list;
+};
 
 Date
 day_after (const Date& date, int days)
@@ -127,10 +162,17 @@ public:
 
     Plan make ()
     {
-        m_plan.kind = m_choices.kind.value_or (
-            m_file.has_balances () ? Kind::BOOKS : Kind::VOUCHERS);
+        if (m_choices.kind)
+            m_plan.kind = *m_choices.kind;
+        else
+        {
+            m_plan.kind = m_file.has_balances () ? Kind::BOOKS : Kind::VOUCHERS;
+            m_plan.kind_reason = m_file.has_balances () ? KindReason::BALANCES
+                                                        : KindReason::NO_BALANCES;
+        }
         m_plan.findings = m_file.findings;
         m_plan.more_findings = m_file.more_findings;
+        m_plan.counts = m_file.counts;
         if (m_file.stopped ())
             return std::move (m_plan);
         common ();
@@ -153,7 +195,6 @@ private:
     const KnownAccounts& m_chart;
     Plan m_plan;
     bool m_overflow = false;
-    std::map<std::string, int> m_found;
     /* What the file says of its accounts, and those that are made. */
     std::map<std::string, const Account*> m_declared;
     std::set<std::string> m_in_results, m_in_balances;
@@ -167,7 +208,7 @@ private:
     void find (Weight weight, const char* code, std::string detail = {},
                int line = 0)
     {
-        if (++m_found[code] > MOST_OF_A_KIND)
+        if (++m_plan.counts[{code, weight}] > MOST_OF_A_KIND)
             ++m_plan.more_findings;
         else
             m_plan.findings.push_back ({weight, code, line, std::move (detail)});
@@ -205,6 +246,12 @@ private:
 
     void common ()
     {
+        if (m_books.any_vouchers)
+            m_plan.has_vouchers = m_books.any_vouchers (
+                Date {std::chrono::year {1}, std::chrono::January,
+                      std::chrono::day {1}},
+                Date {std::chrono::year {9999}, std::chrono::December,
+                      std::chrono::day {31}});
         if (m_file.currency != m_books.currency)
             find (Weight::STOPS, "sie.currency-differs", m_file.currency);
         auto theirs {last_ten (m_file.organisation_number)};
@@ -300,11 +347,8 @@ private:
             return result;
         for (const auto& code : declared->second->sru)
         {
-            if (!std::all_of (code.begin (), code.end (), [] (char c)
-                              { return (c >= '0' && c <= '9') ||
-                                       (c >= 'a' && c <= 'z') ||
-                                       (c >= 'A' && c <= 'Z'); }) ||
-                result.size () + code.size () + 1 > 100)
+            if (!reporting_code_is_valid (code) ||
+                result.size () + code.size () + 1 > MOST_REPORTING_CODE)
             {
                 find (Weight::REMARK, "sie.reporting-code-not-read",
                       number + ": " + code, declared->second->line);
@@ -381,10 +425,39 @@ private:
                              true, "", ""};
             account.parent = group;
         }
+        hide_unused (groups);
         for (auto& [number, account] : groups)
             m_plan.accounts.push_back (std::move (account));
         for (auto& [number, account] : m_make)
             m_plan.accounts.push_back (std::move (account));
+    }
+
+    /* Accounts that nothing in the file is on are made hidden, and so are
+     * headings with no other; hidden ones here that it uses are shown. */
+    void hide_unused (std::map<std::string, PlannedAccount>& groups)
+    {
+        std::set<std::string> used {m_plan.difference_account};
+        for (const auto& voucher : m_plan.vouchers)
+            for (const auto& row : voucher.rows)
+                used.insert (row.account);
+        for (const auto* list : {&m_file.opening, &m_file.closing, &m_file.results})
+            for (const auto& one : *list)
+                used.insert (one.account);
+        for (const auto& one : m_file.periods)
+            used.insert (one.account);
+        for (const auto& number : used)
+            if (auto here {m_books.accounts.find (number)};
+                here != m_books.accounts.end () && here->second.hidden)
+                m_plan.to_show.insert (number);
+        std::set<std::string> shown;
+        for (auto& [number, account] : m_make)
+        {
+            account.hidden = !used.contains (number);
+            if (!account.hidden)
+                shown.insert (account.parent);
+        }
+        for (auto& [number, group] : groups)
+            group.hidden = !shown.contains (number);
     }
 
     void dimensions ()
@@ -585,10 +658,16 @@ private:
                   std::chrono::day {1}}, before)};
         choose_balance_series ();
         auto opening {balances (m_file.opening, 0)};
+        auto& done {m_plan.reconciliation};
         if (earlier)
             compare_opening (opening, before);
-        else if (!year_before (year, opening))
-            open_with (opening, before);
+        else
+        {
+            done.opening = m_file.opening_years.contains (0)
+                ? Agreement::FROM_FILE : Agreement::NOT_IN_FILE;
+            if (!year_before (year, opening))
+                open_with (opening, before);
+        }
 
         if (m_file.vouchers.empty ())
             year_by_balances (0, year, last_day (year));
@@ -932,8 +1011,11 @@ private:
 
     void compare_opening (const Amounts& opening, const Date& before)
     {
+        auto& done {m_plan.reconciliation};
+        done.opening = Agreement::NOT_IN_FILE;
         if (!m_file.opening_years.contains (0))
             return;
+        done.opening = Agreement::AGREES;
         Amounts here;
         int64_t result {0};
         for (const auto& [account, amount] :
@@ -963,11 +1045,15 @@ private:
                      auto one {amounts.find (account)};
                      return one == amounts.end () ? 0 : one->second;
                  }};
+        done.opening = Agreement::DIFFERS;
         for (const auto& account : accounts)
             if (at (opening, account) != at (here, account))
+            {
+                ++done.opening_differing;
                 find (Weight::CONFIRM, "sie.opening-differs",
                       account + ": " + format_amount (at (opening, account)) +
                       " / " + format_amount (at (here, account)));
+            }
     }
 
     /* The last day that the balances of a year are from. */
@@ -998,6 +1084,8 @@ private:
         if (auto off {balances_lack (opened, closed, result)}; off != 0)
             return find (Weight::STOPS, "sie.balances-do-not-add-up",
                          format_amount (off));
+        if (index == 0)
+            m_plan.reconciliation.closing = Agreement::FROM_BALANCES;
         year_changes (index, year, last, opened, closed, result);
     }
 
@@ -1130,26 +1218,20 @@ private:
                      const std::vector<std::pair<int64_t, const Voucher*>>& vouchers,
                      int64_t next)
     {
-        auto gap {[&series] (int64_t first, int64_t last)
-                  {
-                      if (last < first || series.gaps.size () > 2000)
-                          return;
-                      series.gaps += (series.gaps.empty () ? "" : ", ") +
-                          std::to_string (first) +
-                          (last > first ? "-" + std::to_string (last) : "");
-                      if (series.gaps.size () > 2000)
-                          series.gaps += " ...";
-                  }};
+        Ranges gaps, empty;
         for (const auto& [number, voucher] : vouchers)
         {
             auto made {from_file (*voucher, series.code, number, true)};
+            gaps.add (next, number - 1);
+            next = std::max (next, number + 1);
             if (made.rows.empty ())
+            {
                 find (Weight::REMARK, "sie.voucher-without-rows",
                       name_of (*voucher), voucher->line);
+                empty.add (number, number);
+            }
             else
             {
-                gap (next, number - 1);
-                next = number + 1;
                 if (series.vouchers++ == 0)
                     series.first = number;
                 series.last = number;
@@ -1158,8 +1240,8 @@ private:
             }
             m_plan.vouchers.push_back (std::move (made));
         }
-        if (!vouchers.empty ())
-            gap (next, vouchers.back ().first);
+        series.gaps = gaps.text ();
+        series.empty = empty.text ();
     }
 
     bool moves_result (const PlannedVoucher& voucher)
@@ -1182,8 +1264,12 @@ private:
     /* Whether the balances of the file are what its vouchers come to. */
     void compare_closing (const Amounts& opening)
     {
+        auto& done {m_plan.reconciliation};
         if (!m_file.closing_years.contains (0))
+        {
+            done.closing = Agreement::NOT_IN_FILE;
             return;
+        }
         Amounts come_to {opening}, changed;
         for (const auto& voucher : m_file.vouchers)
             for (const auto& row : voucher.rows)
@@ -1191,23 +1277,30 @@ private:
                      row.account, row.amount);
         compare (balances (m_file.closing, 0), come_to);
         compare (results (0), changed);
+        done.closing = done.differing > 0 ? Agreement::DIFFERS : Agreement::AGREES;
+        if (done.differing > 0)
+            find (Weight::CONFIRM, "sie.closing-differs",
+                  std::to_string (done.differing));
     }
     void compare (const Amounts& said, const Amounts& come_to)
     {
-        auto differs {[&] (const std::string& account, int64_t a, int64_t b)
-                      {
-                          find (Weight::REMARK, "sie.closing-differs",
-                                account + ": " + format_amount (a) + " / " +
-                                format_amount (b));
-                      }};
-        for (const auto& [account, amount] : said)
-            if (auto one {come_to.find (account)}; one == come_to.end ())
-                differs (account, amount, 0);
-            else if (one->second != amount)
-                differs (account, amount, one->second);
-        for (const auto& [account, amount] : come_to)
-            if (!said.contains (account))
-                differs (account, 0, amount);
+        auto& done {m_plan.reconciliation};
+        std::set<std::string> accounts;
+        for (const auto* amounts : {&said, &come_to})
+            for (const auto& [account, amount] : *amounts)
+                accounts.insert (account);
+        for (const auto& account : accounts)
+        {
+            ++done.compared;
+            auto in_file {said.find (account)};
+            auto here {come_to.find (account)};
+            Difference one {account, in_file == said.end () ? 0 : in_file->second,
+                            here == come_to.end () ? 0 : here->second};
+            if (one.in_file == one.here)
+                continue;
+            if (++done.differing <= MOST_DIFFERENCES)
+                done.differences.push_back (std::move (one));
+        }
     }
 
     void order_vouchers ()
@@ -1263,6 +1356,72 @@ series_code_is_valid (std::string_view code)
         std::all_of (code.begin (), code.end (), [] (char c)
                      { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
                               (c >= 'A' && c <= 'Z'); });
+}
+
+bool
+reporting_code_is_valid (std::string_view code)
+{
+    auto letters {[] (std::string_view part)
+                  {
+                      return !part.empty () &&
+                          std::all_of (part.begin (), part.end (), [] (char c)
+                                       { return (c >= '0' && c <= '9') ||
+                                                (c >= 'a' && c <= 'z') ||
+                                                (c >= 'A' && c <= 'Z'); });
+                  }};
+    auto slash {code.find ('/')};
+    if (slash == std::string_view::npos)
+        return letters (code);
+    return letters (code.substr (0, slash)) && letters (code.substr (slash + 1));
+}
+
+std::optional<Effect>
+effect_of (std::string_view code)
+{
+    using enum Effect;
+    static const std::map<std::string_view, Effect> effects {
+        /* The reader. */
+        {"sie.not-a-sie-file", NONE}, {"sie.type-unknown", NONE},
+        {"sie.cut-short", BALANCES}, {"sie.checksum-wrong", BALANCES},
+        {"sie.line-too-long", NONE}, {"sie.text-too-long", NONE},
+        {"sie.record-malformed", BALANCES}, {"sie.row-outside-voucher", BALANCES},
+        {"sie.date-invalid", BALANCES}, {"sie.amount-invalid", BALANCES},
+        {"sie.control-characters", NONE}, {"sie.quote-unclosed", NONE},
+        {"sie.object-list-odd", NONE}, {"sie.read-before", NONE},
+        {"sie.budget-not-read", NONE}, {"sie.changed-rows", NONE},
+        {"sie.unknown-record", NONE}, {"sie.year-unreadable", NONE},
+        {"sie.account-twice", NONE}, {"sie.account-type-unknown", BALANCES},
+        {"sie.voucher-not-ended", BALANCES},
+        /* The plan. */
+        {"sie.amount-too-large", BALANCES}, {"sie.currency-differs", BALANCES},
+        {"sie.organisation-differs", NONE}, {"sie.imported-before", BALANCES},
+        {"sie.series-invalid", NUMBERING}, {"sie.series-taken-twice", NUMBERING},
+        {"sie.series-not-here", NUMBERING}, {"sie.series-numbers-used", NUMBERING},
+        {"sie.series-renamed", NUMBERING}, {"sie.series-renumbered", NUMBERING},
+        {"sie.row-dates-differ", BALANCES}, {"sie.account-not-declared", NONE},
+        {"sie.account-unknown", BALANCES}, {"sie.account-is-heading", BALANCES},
+        {"sie.account-in-other-currency", BALANCES},
+        {"sie.reporting-code-not-read", NONE}, {"sie.dimension-not-read", NONE},
+        {"sie.voucher-not-balanced", BALANCES}, {"sie.voucher-without-rows", NUMBERING},
+        {"sie.date-in-posted-period", BALANCES}, {"sie.date-outside-year", BALANCES},
+        {"sie.nothing-to-import", NONE}, {"sie.year-missing", NONE},
+        {"sie.year-too-long", NONE}, {"sie.year-differs", NONE},
+        {"sie.year-does-not-follow", NONE}, {"sie.year-has-vouchers", BALANCES},
+        {"sie.year-before-not-read", BALANCES},
+        {"sie.balances-do-not-add-up", BALANCES},
+        {"sie.balance-of-result-account", BALANCES},
+        {"sie.result-of-balance-account", BALANCES},
+        {"sie.opening-not-balanced", BALANCES}, {"sie.opening-differs", BALANCES},
+        {"sie.closing-differs", BALANCES}, {"sie.result-row-missing", BALANCES},
+        {"sie.result-moved", BALANCES}, {"sie.periods-differ", BALANCES},
+        {"sie.year-closed", BALANCES}, {"sie.later-vouchers", NUMBERING},
+        {"sie.lock-date-invalid", NONE},
+        {"sie.preliminary-before-lock-date", NUMBERING},
+    };
+    auto found {effects.find (code)};
+    if (found == effects.end ())
+        return std::nullopt;
+    return found->second;
 }
 
 bool

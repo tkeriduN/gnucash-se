@@ -37,6 +37,7 @@ struct KnownAccount
     bool heading = false;
     bool foreign = false;         ///< In another currency than the company's.
     std::string reporting_code;
+    bool hidden = false;
 };
 using KnownAccounts = std::map<std::string, KnownAccount>; ///< By number.
 
@@ -107,6 +108,8 @@ struct PlannedAccount
     bool heading = false;
     std::string parent;           ///< By number; empty for one at the top.
     std::string reporting_code;
+    /** Nothing in the file is on it: it is made, but not offered. */
+    bool hidden = false;
 };
 
 struct PlannedVoucher
@@ -135,7 +138,10 @@ struct PlannedSeries
     int vouchers = 0;
     int64_t first = 0;
     int64_t last = 0;
-    std::string gaps;             ///< "5-7, 12".
+    std::string gaps;             ///< Numbers the file lacks: "5–7, 12".
+    /** Numbers of vouchers without rows in the file, which are kept as
+     *  known gaps: "19, 143–152". */
+    std::string empty;
     bool renumbered = false;
 };
 
@@ -147,15 +153,70 @@ struct OtherName
     std::string in_file;
 };
 
+/** Why the kind is what it is. */
+enum class KindReason
+{
+    CHOSEN,
+    BALANCES,     ///< The file has balances: it is a company's books.
+    NO_BALANCES,  ///< The file has vouchers only.
+};
+
+/** How what the file says it ends with compares with what its vouchers
+ *  come to, and what it opens with with what stands here. */
+enum class Agreement
+{
+    AGREES,
+    DIFFERS,
+    NOT_IN_FILE,   ///< The file says nothing of it.
+    FROM_BALANCES, ///< The vouchers are made from the balances: they agree.
+    FROM_FILE,     ///< Of the opening: nothing here before; the file's is used.
+    NOT_CHECKED,   ///< A file of vouchers, or one that stops before.
+};
+
+struct Difference
+{
+    std::string account;
+    int64_t in_file;
+    int64_t here;                 ///< What the vouchers come to.
+};
+
+struct Reconciliation
+{
+    /** The balances (#UB) and results (#RES) of the year of the file. */
+    Agreement closing = Agreement::NOT_CHECKED;
+    int compared = 0;             ///< Accounts.
+    int differing = 0;
+    std::vector<Difference> differences; ///< The first ones.
+    /** The opening balances (#IB) against what stands here. */
+    Agreement opening = Agreement::NOT_CHECKED;
+    int opening_differing = 0;
+};
+
+/** What a finding is about, for somebody to see what matters. */
+enum class Effect
+{
+    BALANCES,     ///< What is on the accounts, or when.
+    NUMBERING,    ///< The numbers of vouchers.
+    NONE,         ///< Neither.
+};
+/** The effect of findings with a code; std::nullopt for one that is not
+ *  known. */
+std::optional<Effect> effect_of (std::string_view code);
+
 struct Plan
 {
     Kind kind = Kind::BOOKS;
+    KindReason kind_reason = KindReason::CHOSEN;
+    /** Whether the company here has vouchers already. */
+    bool has_vouchers = false;
     /** Fiscal years to set up, in order; they may be there already. */
     std::vector<Year> years;
     std::vector<PlannedAccount> accounts; ///< To make: headings first.
     /** Reporting codes for accounts here that have none. */
     std::map<std::string, std::string> reporting_codes;
     std::vector<OtherName> other_names;
+    /** Accounts here that are hidden, and that the file uses. */
+    std::set<std::string> to_show;
     std::vector<Dimension> dimensions;
     std::vector<PlannedSeries> series; ///< Those of the file.
     /** The series for opening balances and for years that are known by
@@ -172,9 +233,11 @@ struct Plan
      *  day. */
     int in_posted_period = 0;
     std::optional<Date> open_day;
+    Reconciliation reconciliation;
     /** Those of the reader and those of the plan. */
     std::vector<Finding> findings;
     int more_findings = 0;
+    FindingCounts counts;
 
     bool stopped () const;
     bool to_confirm () const;
@@ -186,6 +249,11 @@ Plan make_plan (const File& file, const Books& books, const Choices& choices,
 
 /** The code of a voucher series: 1 to 8 letters a-z and digits. */
 bool series_code_is_valid (std::string_view code);
+
+/** One code for a tax return (SRU) and the like: letters a-z and digits,
+ *  or two such with "/" between, the first for a balance above zero and the
+ *  second for one below, as in "7411/7510". */
+bool reporting_code_is_valid (std::string_view code);
 
 } // namespace gcse::sie
 

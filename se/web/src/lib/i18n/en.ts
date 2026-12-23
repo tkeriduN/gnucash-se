@@ -136,7 +136,7 @@ export const en: Messages = {
 		reportingCode: 'Reporting code (SRU)',
 		reportingCodeShort: 'SRU',
 		reportingCodeHelp:
-			'Codes for the income tax return, e.g. 7410. Several are separated by spaces.',
+			'Codes for the income tax return, e.g. 7410. Several are separated by spaces. A pair such as 7411/7510 has one code for a balance above zero and one for a balance below.',
 		reviewVatBoxes: 'VAT boxes',
 		headingBadge: 'Heading',
 		hiddenBadge: 'Hidden',
@@ -770,7 +770,7 @@ export const en: Messages = {
 			'sie.read-before': 'The file is marked as read into another program already (#FLAGGA 1).',
 			'sie.budget-not-read': 'The budget in the file is not read in.',
 			'sie.changed-rows':
-				'Vouchers were changed in the other program. Lines that were added and removed:',
+				'Vouchers were changed in the other program. They are read in as they became. Lines that were added / removed:',
 			'sie.unknown-record': 'A kind of line is not in SIE types 1–4 and is not read in.',
 			'sie.year-unreadable': 'A fiscal year cannot be read.',
 			'sie.account-twice': 'An account is in the file twice. The first name is used.',
@@ -793,7 +793,7 @@ export const en: Messages = {
 				'The account for the difference is neither here nor in the chart of accounts.',
 			'sie.account-is-heading': 'The account is a heading here and takes no entries.',
 			'sie.account-in-other-currency': 'The account has another currency here.',
-			'sie.reporting-code-not-read': 'A SRU code cannot be used and is not read in.',
+			'sie.reporting-code-not-read': 'A SRU code cannot be understood here and is not read in.',
 			'sie.dimension-not-read':
 				'A kind of object has a number that is not valid, and is not read in.',
 			'sie.voucher-not-balanced': 'The voucher does not balance.',
@@ -820,7 +820,7 @@ export const en: Messages = {
 			'sie.opening-differs':
 				'The opening balance in the file is not the closing balance here (the file / here). The balances here stand.',
 			'sie.closing-differs':
-				'The balance of the account in the file is not what the vouchers come to (the file / the vouchers).',
+				'The balances in the file are not what its vouchers come to. Accounts that differ:',
 			'sie.voucher-not-ended':
 				'A voucher begins before the one before it has ended. There is no telling which lines belong to which.',
 			'sie.row-dates-differ':
@@ -1563,7 +1563,7 @@ export const en: Messages = {
 		'account.in-template': 'A voucher template uses the account.',
 		'account.vat-box-unknown': 'There is no such box of the VAT return for an account.',
 		'account.reporting-code-invalid':
-			'A reporting code is letters and digits, with one space between two codes.',
+			'A reporting code is letters and digits, or a pair such as 7411/7510. There is one space between two codes.',
 		'vat.nothing-chosen': 'No account was chosen.',
 		'vat.period-not-found': 'VAT is not reported for that period here.',
 		'vat.return-not-found': 'There is no such VAT return.',

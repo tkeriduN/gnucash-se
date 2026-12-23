@@ -8,6 +8,9 @@
 
 #include <gtest/gtest.h>
 
+#include <fstream>
+#include <iterator>
+#include <regex>
 #include <string>
 
 using namespace gcse::sie;
@@ -191,7 +194,7 @@ TEST_F (SieImportTest, a_company_moves_in)
     EXPECT_EQ (m_plan.posts, 3);
 
     ASSERT_EQ (m_plan.series.size (), 2u);
-    EXPECT_EQ (m_plan.series[0].gaps, "1, 3-4");
+    EXPECT_EQ (m_plan.series[0].gaps, "1, 3\u20134");
     EXPECT_EQ (m_plan.series[0].first, 2);
     EXPECT_EQ (m_plan.series[0].last, 5);
     EXPECT_TRUE (m_plan.series[0].make);
@@ -302,10 +305,17 @@ TEST_F (SieImportTest, a_voucher_without_rows_is_a_gap)
           "#VER A 2 20260111 Makulerad\n{\n}\n" +
           voucher ("A", "3", "20260112", 1) + "#VER A 4 20260111 x\n{\n}\n");
     EXPECT_TRUE (found ("sie.voucher-without-rows", Weight::REMARK, "A 2"));
-    EXPECT_EQ (m_plan.series[0].gaps, "2, 4");
+    /* It is there, and is not among the numbers that the file lacks. */
+    EXPECT_EQ (m_plan.series[0].gaps, "");
+    EXPECT_EQ (m_plan.series[0].empty, "2, 4");
     EXPECT_EQ (m_plan.posts, 2);
     EXPECT_EQ (m_plan.vouchers.size (), 4u);
     EXPECT_TRUE (m_plan.vouchers[1].rows.empty ());
+    plan (year + accounts + voucher ("A", "1", "20260110", 1) +
+          "#VER A 4 20260111 x\n{\n}\n#VER A 5 20260111 x\n{\n}\n" +
+          voucher ("A", "7", "20260112", 1));
+    EXPECT_EQ (m_plan.series[0].gaps, "2\u20133, 6");
+    EXPECT_EQ (m_plan.series[0].empty, "4\u20135");
     plan (year + accounts + "#VER B 1 20260111 Makulerad\n{\n}\n");
     EXPECT_TRUE (found ("sie.nothing-to-import", Weight::STOPS));
 }
@@ -642,16 +652,130 @@ TEST_F (SieImportTest, numbers_that_are_used_here)
     EXPECT_TRUE (found ("sie.series-numbers-used", Weight::STOPS, "A 2"));
     plan (year + accounts + voucher ("A", "5", "20260110", 1));
     EXPECT_FALSE (m_plan.stopped ());
-    EXPECT_EQ (m_plan.series[0].gaps, "3-4");
+    EXPECT_EQ (m_plan.series[0].gaps, "3\u20134");
 }
 
 TEST_F (SieImportTest, closing_balances_are_compared)
 {
     plan (year + accounts + opening + "#UB 0 1930 610\n#UB 0 2081 -500\n"
           "#RES 0 3001 -100\n" + voucher ("A", "1", "20260110", 100));
-    EXPECT_TRUE (found ("sie.closing-differs", Weight::REMARK,
-                        "1930: 610.00 / 600.00"));
+    const auto& done {m_plan.reconciliation};
+    EXPECT_EQ (done.closing, Agreement::DIFFERS);
+    EXPECT_EQ (done.compared, 3);
+    EXPECT_EQ (done.differing, 1);
+    ASSERT_EQ (done.differences.size (), 1u);
+    EXPECT_EQ (done.differences[0].account, "1930");
+    EXPECT_EQ (done.differences[0].in_file, 61000);
+    EXPECT_EQ (done.differences[0].here, 60000);
+    /* Somebody has to say that it is right all the same. */
+    EXPECT_TRUE (found ("sie.closing-differs", Weight::CONFIRM, "1"));
     EXPECT_EQ (m_plan.findings.size (), 1u);
+
+    plan (year + accounts + opening + "#UB 0 1930 600\n#UB 0 2081 -500\n"
+          "#RES 0 3001 -100\n" + voucher ("A", "1", "20260110", 100));
+    EXPECT_EQ (done.closing, Agreement::AGREES);
+    EXPECT_EQ (done.compared, 3);
+    EXPECT_EQ (done.opening, Agreement::FROM_FILE);
+    EXPECT_TRUE (m_plan.findings.empty ());
+
+    plan (year + accounts + opening + voucher ("A", "1", "20260110", 100));
+    EXPECT_EQ (done.closing, Agreement::NOT_IN_FILE);
+    plan (year + accounts + opening + "#UB 0 1930 600\n#UB 0 2081 -500\n"
+          "#RES 0 3001 -100\n");
+    EXPECT_EQ (done.closing, Agreement::FROM_BALANCES);
+    plan (voucher ("A", "1", "20260110", 100));
+    EXPECT_EQ (done.closing, Agreement::NOT_CHECKED);
+    EXPECT_EQ (done.opening, Agreement::NOT_CHECKED);
+}
+
+TEST_F (SieImportTest, every_account_that_differs_is_counted)
+{
+    std::string closing;
+    for (int i = 0; i < 1300; ++i)
+        closing += "#UB 0 " + std::to_string (100000 + i) + " 1\n";
+    plan (year + accounts + closing + voucher ("A", "1", "20260110", 100));
+    EXPECT_EQ (m_plan.reconciliation.differing, 1302);
+    EXPECT_EQ (m_plan.reconciliation.differences.size (), 1000u);
+}
+
+TEST_F (SieImportTest, opening_balances_are_compared_with_what_is_here)
+{
+    established ();
+    m_standing = {{"1930", 50000}, {"2081", -50000}};
+    plan (year + accounts + opening + voucher ("A", "1", "20260110", 100));
+    EXPECT_EQ (m_plan.reconciliation.opening, Agreement::AGREES);
+    EXPECT_TRUE (m_plan.has_vouchers);
+    m_standing = {{"1930", 49000}, {"2081", -49000}};
+    plan (year + accounts + opening + voucher ("A", "1", "20260110", 100));
+    EXPECT_EQ (m_plan.reconciliation.opening, Agreement::DIFFERS);
+    EXPECT_EQ (m_plan.reconciliation.opening_differing, 2);
+}
+
+TEST_F (SieImportTest, accounts_that_nothing_is_on_are_hidden)
+{
+    plan (year + accounts + opening + voucher ("A", "1", "20260110", 100));
+    EXPECT_FALSE (account ("1930")->hidden);
+    EXPECT_FALSE (account ("2081")->hidden);
+    EXPECT_FALSE (account ("3001")->hidden);
+    EXPECT_TRUE (account ("5010")->hidden);
+    EXPECT_TRUE (account ("2099")->hidden);
+    /* So is a heading with none but such, and no other. */
+    EXPECT_TRUE (account ("50")->hidden);
+    EXPECT_FALSE (account ("20")->hidden);
+
+    /* One that is hidden here is shown when a file uses it, and nothing else
+     * is done to those that are here. */
+    established ();
+    m_standing = {{"1930", 50000}, {"2081", -50000}};
+    m_books.accounts["3001"].hidden = m_books.accounts["5010"].hidden = true;
+    plan (year + accounts + opening + voucher ("A", "1", "20260110", 100));
+    EXPECT_EQ (m_plan.to_show, (std::set<std::string> {"3001"}));
+    EXPECT_TRUE (m_plan.accounts.empty ());
+}
+
+TEST_F (SieImportTest, codes_in_pairs)
+{
+    plan (year + accounts + opening + "#SRU 3001 7411/7510\n#SRU 5010 7411/\n"
+          "#SRU 5010 /7510\n#SRU 5010 1/2/3\n" +
+          voucher ("A", "1", "20260110", 100));
+    EXPECT_EQ (account ("3001")->reporting_code, "7411/7510");
+    EXPECT_EQ (account ("5010")->reporting_code, "");
+    EXPECT_EQ ((m_plan.counts.at ({"sie.reporting-code-not-read",
+                                   Weight::REMARK})), 3);
+}
+
+TEST_F (SieImportTest, why_a_file_is_of_a_kind)
+{
+    plan (year + accounts + opening + voucher ("A", "1", "20260110", 100));
+    EXPECT_EQ (m_plan.kind_reason, KindReason::BALANCES);
+    plan (voucher ("A", "1", "20260110", 100));
+    EXPECT_EQ (m_plan.kind_reason, KindReason::NO_BALANCES);
+    m_choices.kind = Kind::BOOKS;
+    plan (year + accounts + voucher ("A", "1", "20260110", 100));
+    EXPECT_EQ (m_plan.kind_reason, KindReason::CHOSEN);
+}
+
+/* Every code that the reader and the plan have says what it is about. */
+TEST (SieEffectTest, every_code_has_one)
+{
+    int codes {0};
+    for (const char* name : {"/sie.cpp", "/sie-import.cpp"})
+    {
+        std::ifstream file {std::string {GCSE_CORE_SOURCE_DIR} + name};
+        ASSERT_TRUE (file) << name;
+        const std::string source {std::istreambuf_iterator<char> {file}, {}};
+        const std::regex literal {"\"(sie\\.[a-z-]+)\""};
+        for (std::sregex_iterator one {source.begin (), source.end (), literal}, end;
+             one != end; ++one)
+        {
+            if ((*one)[1] == "sie.hpp")
+                continue;
+            ++codes;
+            EXPECT_TRUE (effect_of ((*one)[1].str ())) << (*one)[1];
+        }
+    }
+    EXPECT_GT (codes, 50);
+    EXPECT_FALSE (effect_of ("sie.something-else"));
 }
 
 TEST_F (SieImportTest, what_stops_any_file)

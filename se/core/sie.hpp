@@ -43,6 +43,9 @@ std::optional<Encoding> parse_encoding (std::string_view name);
  *  UTF-8, and otherwise the Swedish letters decide, by which of the other
  *  two has more of them. */
 Encoding guess_encoding (std::string_view bytes);
+/** Whether guess_encoding() is sure: there is nothing beyond ASCII, the text
+ *  is UTF-8, or the Swedish letters are only those of one of the others. */
+bool encoding_is_certain (std::string_view bytes);
 
 /** How much something found in a file matters. */
 enum class Weight
@@ -62,6 +65,26 @@ struct Finding
     int line;
     std::string detail;
     bool operator== (const Finding&) const = default;
+};
+
+/** How many findings there were of a code and weight, also of those that
+ *  are not listed. */
+using FindingCounts = std::map<std::pair<std::string, Weight>, int>;
+
+/** What a file has that is not read in, and how much of it. */
+enum class Unread
+{
+    BUDGET,          ///< #PBUDGET.
+    OBJECT_BALANCES, ///< #OIB and #OUB.
+    OBJECT_PERIODS,  ///< #PSALDO for an object.
+    QUANTITIES,      ///< Quantities on the rows of vouchers.
+    RECORD,          ///< Some other record, by its label.
+};
+struct NotRead
+{
+    Unread what;
+    std::string record;           ///< For Unread::RECORD.
+    int count;
 };
 
 /** One object on a line: cost centre, project and so on. */
@@ -153,6 +176,7 @@ enum class Checksum
 struct File
 {
     Encoding encoding = Encoding::CP437;
+    bool encoding_certain = true; ///< That of guess_encoding().
     /** Some texts with letters beyond ASCII, for somebody to see whether
      *  they were read as they should. */
     std::vector<std::string> samples;
@@ -190,9 +214,13 @@ struct File
     int rows_added = 0;
     int rows_removed = 0;
 
+    /** In the order of the file. */
+    std::vector<NotRead> not_read;
+
     std::vector<Finding> findings;
     /** Findings beyond those that are listed. */
     int more_findings = 0;
+    FindingCounts counts;         ///< Of all of them.
 
     bool stopped () const;
     /** Whether the file has balances, and so is of a company's books and

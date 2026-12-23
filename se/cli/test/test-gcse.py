@@ -159,6 +159,19 @@ class TheSie(Cli):
         self.assertEqual(code, 0, out)
         for part in ("Gamla programmet 3", "cp437", "books", "2025-01-01 to 2025-12-31", "sie.opening-not-balanced"):
             self.assertIn(part, out)
+        # The file has no closing balances to compare with; that is what is said first.
+        self.assertRegex(out, r"\AClosing balances: +are not in the file\n")
+        ends = self.file("slut.se", "#FLAGGA 0", "#SIETYP 4", "#RAR 0 20250101 20251231", "#KONTO 1930 Bank",
+                         "#KONTO 2081 Aktiekapital", "#KONTO 5020 El", "#SRU 5020 7411/7510",
+                         "#IB 0 1930 100", "#IB 0 2081 -100", "#UB 0 1930 90", "#UB 0 2081 -100",
+                         "#VER A 1 20250115 Hyra", "{", "#TRANS 1930 {} -10", "#TRANS 2081 {} 10",
+                         "#BTRANS 1930 {} -9", "}")
+        code, out, _ = self.gcse("sie", "check", ends)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"\AClosing balances: +1 of 2 accounts differ from the file\n")
+        self.assertRegex(out, r"2081 +-100.00 +-90.00")
+        self.assertIn("1 of them hidden", out)
+        self.assertIn("0 rows added and 1 removed", out)
         # What has to be confirmed is not confirmed by --yes.
         self.assertEqual(self.gcse("sie", "import", books)[0], 2)
         code, _, error = self.gcse("sie", "import", books, "--yes")

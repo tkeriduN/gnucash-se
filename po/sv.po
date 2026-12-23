@@ -32694,6 +32694,12 @@ msgstr "Dess verifikationer fick nya nummer."
 msgid "These numbers are not in the file: %s."
 msgstr "De här numren finns inte i filen: %s."
 
+#. Translators: the numbers of vouchers that had no rows in
+#. * the file: "5-7, 12".
+#, c-format
+msgid "These numbers have no rows in the file: %s."
+msgstr "De här numren har inga rader i filen: %s."
+
 #. Translators: how many vouchers, and the series they are in.
 #, c-format
 msgid "%d vouchers in the series %s were made from balances."

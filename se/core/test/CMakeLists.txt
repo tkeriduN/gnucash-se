@@ -26,6 +26,9 @@ gnc_add_test (test-gcse-sie test-gcse-sie.cpp
   test_gcse_core_INCLUDES test_gcse_rules_LIBS)
 gnc_add_test (test-gcse-sie-import test-gcse-sie-import.cpp
   test_gcse_core_INCLUDES test_gcse_rules_LIBS)
+# It reads the codes of findings in the sources.
+target_compile_definitions (test-gcse-sie-import PRIVATE
+  GCSE_CORE_SOURCE_DIR="${CMAKE_SOURCE_DIR}/se/core")
 
 # Two small account templates for the tests, where the engine looks for
 # templates in the build tree. They are not installed.

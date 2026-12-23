@@ -465,8 +465,42 @@ to_json (const gcse::SieCheck& check)
             object["last"] = one.last;
         }
         put (object, "gaps", one.gaps);
+        put (object, "empty", one.empty);
         series.push_back (std::move (object));
     }
+    json::array entries;
+    for (const auto& one : check.balance_entries)
+        entries.push_back (json::object {{"series", one.series},
+                                         {"number", one.number},
+                                         {"date", one.date},
+                                         {"origin", one.origin},
+                                         {"rows", one.rows},
+                                         {"debit", one.debit}});
+    const auto& done {check.reconciliation};
+    json::array differences;
+    for (const auto& one : done.differences)
+        differences.push_back (json::object {{"account", one.account},
+                                             {"in_file", one.in_file},
+                                             {"here", one.here}});
+    json::object reconciliation {{"closing", done.closing},
+                                 {"compared", done.compared},
+                                 {"differing", done.differing},
+                                 {"differences", std::move (differences)},
+                                 {"opening", done.opening},
+                                 {"opening_differing", done.opening_differing}};
+    json::array not_read;
+    for (const auto& one : check.not_read)
+    {
+        json::object object {{"what", one.what}, {"count", one.count}};
+        put (object, "record", one.record);
+        not_read.push_back (std::move (object));
+    }
+    json::array counts;
+    for (const auto& one : check.finding_counts)
+        counts.push_back (json::object {{"code", one.code},
+                                        {"weight", one.weight},
+                                        {"effect", one.effect},
+                                        {"count", one.count}});
     json::array findings;
     for (const auto& finding : check.findings)
     {
@@ -478,18 +512,30 @@ to_json (const gcse::SieCheck& check)
     }
     json::object object {{"sha256", check.sha256},
                          {"encoding", check.encoding},
+                         {"encoding_certain", check.encoding_certain},
                          {"samples", texts (check.samples)},
                          {"kind", check.kind},
+                         {"kind_reason", check.kind_reason},
+                         {"has_vouchers", check.has_vouchers},
                          {"years", std::move (years)},
                          {"accounts", check.accounts},
                          {"new_accounts", check.new_accounts},
+                         {"hidden_accounts", check.hidden_accounts},
+                         {"shown_accounts", check.shown_accounts},
                          {"other_names", std::move (names)},
                          {"series", std::move (series)},
                          {"vouchers", check.vouchers},
                          {"balance_vouchers", check.balance_vouchers},
+                         {"balance_entries", std::move (entries)},
                          {"in_posted_period", check.in_posted_period},
+                         {"reconciliation", std::move (reconciliation)},
+                         {"changed_rows", json::object {
+                              {"added", check.rows_added},
+                              {"removed", check.rows_removed}}},
+                         {"not_read", std::move (not_read)},
                          {"findings", std::move (findings)},
                          {"more_findings", check.more_findings},
+                         {"finding_counts", std::move (counts)},
                          {"stopped", check.stopped},
                          {"to_confirm", check.to_confirm},
                          {"etag", check.etag}};

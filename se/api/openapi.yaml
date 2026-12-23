@@ -2982,7 +2982,7 @@ components:
         reporting_code:
           type: string
           maxLength: 100
-          description: "Codes for the income tax return (SRU) and the like: letters and digits, several with a space between. Absent if there are none."
+          description: "Codes for the income tax return (SRU) and the like: letters and digits, several with a space between. A code may be a pair with `/` between, the first for a balance above zero and the second for one below, as in `7411/7510`. Absent if there are none."
         etag: { $ref: "#/components/schemas/ETagValue" }
 
     NewAccount:
@@ -3003,7 +3003,7 @@ components:
         reporting_code:
           type: string
           maxLength: 100
-          description: "Codes for the income tax return (SRU) and the like: letters and digits, several with a space between."
+          description: "Codes for the income tax return (SRU) and the like: letters and digits, several with a space between. A code may be a pair with `/` between, the first for a balance above zero and the second for one below, as in `7411/7510`."
 
     AccountChange:
       type: object
@@ -3029,7 +3029,7 @@ components:
         reporting_code:
           type: string
           maxLength: 100
-          description: "Codes for the income tax return (SRU) and the like: letters and digits, several with a space between. Empty for none."
+          description: "Codes for the income tax return (SRU) and the like: letters and digits, several with a space between. A code may be a pair with `/` between, the first for a balance above zero and the second for one below, as in `7411/7510`. Empty for none."
 
     ChartTemplate:
       type: object
@@ -3565,19 +3565,102 @@ components:
         vouchers: { type: integer }
         first: { type: integer, minimum: 1, description: The first number. Absent for vouchers that are not posted. }
         last: { type: integer, minimum: 1 }
-        gaps: { type: string, description: "Numbers that the file does not have: `5-7, 12`." }
+        gaps: { type: string, description: "Numbers that the file does not have: `5–7, 12`." }
+        empty: { type: string, description: "Numbers of vouchers that have no rows in the file, which are kept as known gaps: `19, 143–152`." }
         renumbered: { type: boolean, description: The numbers of the file cannot be kept. }
+
+    SieBalanceVoucher:
+      type: object
+      required: [series, number, date, origin, rows, debit]
+      additionalProperties: false
+      properties:
+        series: { type: string }
+        number: { type: integer, minimum: 1 }
+        date: { $ref: "#/components/schemas/Date" }
+        origin:
+          enum: [opening, year, month, result]
+          description: >
+            What it is made from: the opening balances, the balances of a year
+            or of a month that the file has no vouchers for, or the result of a
+            year that is moved to equity.
+        rows: { type: integer }
+        debit: { $ref: "#/components/schemas/Amount", description: What the rows on the debit side come to. }
+
+    SieAgreement:
+      enum: [agrees, differs, not-in-file, from-balances, from-file, not-checked]
+      description: >
+        `from-balances`: the vouchers are made from the balances of the file,
+        and so agree with them. `from-file`: nothing stands here before the
+        file, and its opening balances are used. `not-checked`: a file of
+        vouchers, or one that stops before.
+
+    SieReconciliation:
+      type: object
+      required: [closing, compared, differing, differences, opening, opening_differing]
+      additionalProperties: false
+      properties:
+        closing:
+          $ref: "#/components/schemas/SieAgreement"
+          description: What the file says that the year ends with (#UB and #RES), against what its vouchers come to.
+        compared: { type: integer, description: Accounts that were compared. }
+        differing: { type: integer, description: Accounts that differ; all of them. }
+        differences:
+          type: array
+          description: The first 1,000 accounts that differ.
+          items:
+            type: object
+            required: [account, in_file, here]
+            additionalProperties: false
+            properties:
+              account: { type: string, description: The number of the account. }
+              in_file: { $ref: "#/components/schemas/Amount", description: What the file says. }
+              here: { $ref: "#/components/schemas/Amount", description: What the vouchers of the file come to. }
+        opening:
+          $ref: "#/components/schemas/SieAgreement"
+          description: What the file opens with (#IB), against what stands here.
+        opening_differing: { type: integer, description: Accounts whose opening balances differ from what stands here. }
+
+    SieFindingCount:
+      type: object
+      required: [code, weight, effect, count]
+      additionalProperties: false
+      properties:
+        code: { type: string }
+        weight: { enum: [stops, confirm, remark] }
+        effect:
+          enum: [balances, numbering, none]
+          description: >
+            What findings of the code are about: what is on the accounts, or
+            when; the numbers of vouchers; or neither.
+        count: { type: integer, minimum: 1, description: "All of them, also those that are not listed." }
+
+    SieNotRead:
+      type: object
+      required: [what, count]
+      additionalProperties: false
+      properties:
+        what:
+          enum: [budget, object-balances, object-periods, quantities, record]
+          description: >
+            A budget (#PBUDGET), balances of objects (#OIB and #OUB), balances
+            per period of objects (#PSALDO with an object), quantities on the
+            rows of vouchers, or another record.
+        record: { type: string, description: "The label of the record, for `record`." }
+        count: { type: integer, minimum: 1 }
 
     SieCheck:
       type: object
       required:
-        [sha256, encoding, samples, kind, years, accounts, new_accounts, other_names,
-         series, vouchers, balance_vouchers, in_posted_period, findings,
-         more_findings, stopped, to_confirm, etag]
+        [sha256, encoding, encoding_certain, samples, kind, kind_reason, has_vouchers,
+         years, accounts, new_accounts, hidden_accounts, shown_accounts, other_names,
+         series, vouchers, balance_vouchers, balance_entries, in_posted_period,
+         reconciliation, changed_rows, not_read, findings, more_findings,
+         finding_counts, stopped, to_confirm, etag]
       additionalProperties: false
       properties:
         sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
         encoding: { enum: [cp437, utf-8, windows-1252] }
+        encoding_certain: { type: boolean, description: "The character set that the file is guessed to be in is surely the one: there is nothing beyond ASCII, it is UTF-8, or the letters fit one of the others only." }
         samples:
           type: array
           description: Texts of the file with letters beyond a to z, as they are read.
@@ -3589,6 +3672,10 @@ components:
         company: { type: string, description: The company's name in the file. }
         organisation_number: { type: string }
         kind: { enum: [books, vouchers] }
+        kind_reason:
+          enum: [chosen, balances, no-balances]
+          description: "Why the kind is what it is: it was chosen, or the file has balances (and so is a company's books), or it has none."
+        has_vouchers: { type: boolean, description: The company has vouchers already. }
         years:
           type: array
           description: Fiscal years that are read in, the first one first.
@@ -3601,6 +3688,8 @@ components:
               end: { $ref: "#/components/schemas/Date" }
         accounts: { type: integer, description: Accounts in the file. }
         new_accounts: { type: integer, description: Those that would be made. }
+        hidden_accounts: { type: integer, description: "Of the new ones, those that nothing in the file is on: they are made hidden." }
+        shown_accounts: { type: integer, description: Accounts that are hidden here and that the file uses; they are shown again. }
         other_names:
           type: array
           description: Accounts that are here under another name, which they keep.
@@ -3617,15 +3706,41 @@ components:
           items: { $ref: "#/components/schemas/SieSeries" }
         vouchers: { type: integer, description: Vouchers of the file that would be read in. }
         balance_vouchers: { type: integer, description: "Vouchers that would be made from balances: opening balances, and years that the file has no vouchers for." }
+        balance_entries:
+          type: array
+          description: Those vouchers.
+          items: { $ref: "#/components/schemas/SieBalanceVoucher" }
         difference: { $ref: "#/components/schemas/Amount", description: What the opening balances come to. Absent if that is zero. }
         difference_account: { type: string, description: The number of the account that it would be put on. }
         lock_date: { $ref: "#/components/schemas/Date", description: The books would be posted through this day. }
         in_posted_period: { type: integer, description: Vouchers with a date in a posted period. }
         open_day: { $ref: "#/components/schemas/Date", description: The first day that can be entered on. }
+        reconciliation: { $ref: "#/components/schemas/SieReconciliation" }
+        changed_rows:
+          type: object
+          description: >
+            Rows that were added to (#RTRANS) and removed from (#BTRANS)
+            vouchers in the other program. What the vouchers became is what is
+            read in; the file, with the changes, is kept as a supporting
+            document.
+          required: [added, removed]
+          additionalProperties: false
+          properties:
+            added: { type: integer }
+            removed: { type: integer }
+        not_read:
+          type: array
+          description: What the file has that is not read in. Empty if there is nothing.
+          items: { $ref: "#/components/schemas/SieNotRead" }
         findings:
           type: array
+          description: At most 1,000 of each code.
           items: { $ref: "#/components/schemas/SieFinding" }
         more_findings: { type: integer, description: Findings beyond those that are listed. }
+        finding_counts:
+          type: array
+          description: How many findings there are of each code, with those that are not listed.
+          items: { $ref: "#/components/schemas/SieFindingCount" }
         stopped: { type: boolean, description: It cannot be imported as it is. }
         to_confirm: { type: boolean, description: "`confirmed` is needed." }
         etag: { $ref: "#/components/schemas/ETagValue" }

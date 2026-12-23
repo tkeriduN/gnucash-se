@@ -23,8 +23,10 @@ namespace
 constexpr size_t MOST_LINE {65536};
 constexpr size_t MOST_TEXT {2000}; /* A column in the storage has 2,048. */
 constexpr size_t MOST_LABEL {40};
-constexpr size_t MOST_FINDINGS {200};
+constexpr size_t MOST_FINDINGS {5000};
+constexpr int MOST_OF_A_KIND {1000}; /* Findings with the same code. */
 constexpr size_t MOST_SAMPLES {8};
+constexpr size_t MOST_UNREAD {50};  /* Kinds of records. */
 
 /* --- Character sets --------------------------------------------------- */
 
@@ -424,6 +426,8 @@ parse_year (std::string_view text)
 const std::set<std::string_view> read_past {
     "#FORMAT", "#PROSA", "#FTYP", "#FNR", "#BKOD", "#ADRESS", "#TAXAR",
     "#ENHET", "#OIB", "#OUB"};
+/* Of those, what says how the file is written, and not what is in it. */
+const std::set<std::string_view> of_the_file {"#FORMAT", "#FNR"};
 
 class Reader
 {
@@ -509,13 +513,25 @@ public:
             find (Weight::REMARK, "sie.budget-not-read");
         if (m_file.rows_added + m_file.rows_removed > 0)
             find (Weight::REMARK, "sie.changed-rows",
-                  std::to_string (m_file.rows_added) + " " +
+                  std::to_string (m_file.rows_added) + " / " +
                   std::to_string (m_file.rows_removed));
         for (const auto& [label, at] : m_unknown)
         {
             m_number = at;
             find (Weight::REMARK, "sie.unknown-record", shown (label));
         }
+    }
+
+    /* Something more of the file that is not read in. */
+    void unread (Unread what, const std::string& record = {})
+    {
+        auto& list {m_file.not_read};
+        auto one {std::find_if (list.begin (), list.end (), [&] (const NotRead& it)
+                                { return it.what == what && it.record == record; })};
+        if (one != list.end ())
+            ++one->count;
+        else if (list.size () < MOST_UNREAD)
+            list.push_back ({what, record, 1});
     }
 
 private:
@@ -534,6 +550,11 @@ private:
 
     void find (Weight weight, const char* code, std::string detail = {})
     {
+        if (++m_file.counts[{code, weight}] > MOST_OF_A_KIND)
+        {
+            ++m_file.more_findings;
+            return;
+        }
         if (m_file.findings.size () >= MOST_FINDINGS)
         {
             /* One that stops, or that somebody has to confirm, is never
@@ -665,9 +686,12 @@ private:
             voucher (fields, list_unclosed);
         }
         else if (m_inside)
+        {
             /* 5.4: nothing else stands between the braces; 7.1: what is not
              * known is let be. */
             m_unknown.try_emplace (label, m_number);
+            unread (Unread::RECORD, shown (label));
+        }
         else if (label == "#VER")
             voucher (fields, list_unclosed);
         else if (label == "#KONTO")
@@ -693,7 +717,10 @@ private:
         else if (label == "#PSALDO")
             period_balance (label, fields);
         else if (label == "#PBUDGET")
+        {
             m_budget = true;
+            unread (Unread::BUDGET);
+        }
         else if (label == "#DIM" || label == "#UNDERDIM")
             m_file.dimensions.push_back ({text (fields, 0), text (fields, 1),
                                           label == "#DIM" ? std::string {}
@@ -731,8 +758,18 @@ private:
             m_file.chart_type = text (fields, 0);
         else if (label == "#VALUTA")
             m_file.currency = text (fields, 0);
-        else if (!read_past.contains (label))
+        else if (label == "#OIB" || label == "#OUB")
+            unread (Unread::OBJECT_BALANCES);
+        else if (read_past.contains (label))
+        {
+            if (!of_the_file.contains (label))
+                unread (Unread::RECORD, label);
+        }
+        else
+        {
             m_unknown.try_emplace (label, m_number);
+            unread (Unread::RECORD, shown (label));
+        }
     }
 
     void year (const std::vector<Field>& fields)
@@ -797,7 +834,9 @@ private:
         auto amount {parse_amount (text (fields, listed ? 4 : 3))};
         if (!year || !period || account.empty () || !amount)
             return malformed (label);
-        if (*amount != 0 && (!listed || fields[3].list.empty ()))
+        if (listed && !fields[3].list.empty ())
+            unread (Unread::OBJECT_PERIODS);
+        else if (*amount != 0)
             m_file.periods.push_back ({*year, *period, account, *amount});
     }
 
@@ -840,6 +879,9 @@ private:
         if (!amount)
             return find (Weight::STOPS, "sie.amount-invalid", said);
         Row made {account, {}, *amount, {}, text (fields, at + 2), m_number};
+        if (auto quantity {parse_amount (text (fields, at + 3))};
+            quantity && *quantity != 0)
+            unread (Unread::QUANTITIES);
         if (listed)
         {
             const auto& list {fields[1].list};
@@ -890,11 +932,20 @@ parse_encoding (std::string_view name)
     return std::nullopt;
 }
 
-Encoding
-guess_encoding (std::string_view bytes)
+namespace
+{
+
+struct Guess
+{
+    Encoding encoding;
+    bool certain;
+};
+
+Guess
+guess (std::string_view bytes)
 {
     if (bytes.starts_with ("\xef\xbb\xbf"))
-        return Encoding::UTF_8;
+        return {Encoding::UTF_8, true};
     size_t cp437 {0}, windows {0};
     for (auto c : bytes)
         switch (byte (c))
@@ -920,9 +971,24 @@ guess_encoding (std::string_view bytes)
         utf8 = c.has_value ();
         beyond = beyond || (c && *c >= 0x80);
     }
-    if (utf8 && beyond)
-        return Encoding::UTF_8;
-    return windows > cp437 ? Encoding::WINDOWS_1252 : Encoding::CP437;
+    if (utf8)
+        return {beyond ? Encoding::UTF_8 : Encoding::CP437, true};
+    return {windows > cp437 ? Encoding::WINDOWS_1252 : Encoding::CP437,
+            (cp437 == 0) != (windows == 0)};
+}
+
+} // namespace
+
+Encoding
+guess_encoding (std::string_view bytes)
+{
+    return guess (bytes).encoding;
+}
+
+bool
+encoding_is_certain (std::string_view bytes)
+{
+    return guess (bytes).certain;
 }
 
 int64_t
@@ -977,9 +1043,11 @@ read (std::string_view bytes, std::optional<Encoding> encoding)
     if (!is_sie (bytes) || bytes.find ('\0') != std::string_view::npos)
     {
         file.findings.push_back ({Weight::STOPS, "sie.not-a-sie-file", 0, ""});
+        file.counts[{"sie.not-a-sie-file", Weight::STOPS}] = 1;
         return file;
     }
     file.encoding = encoding.value_or (guess_encoding (bytes));
+    file.encoding_certain = encoding_is_certain (bytes);
     bytes = without_mark (bytes);
     Reader reader {file};
     while (!bytes.empty ())

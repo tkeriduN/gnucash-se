@@ -669,7 +669,9 @@ std::string gnc_se_account_get_vat_box (const Account* account);
 bool gnc_se_account_set_vat_box (Account* account, const std::string& box);
 std::string gnc_se_account_get_reporting_code (const Account* account);
 /** @return false if the code is something else than groups of letters a-z
- *  and digits with one space between, or is too long. */
+ *  and digits with one space between, or is too long. A group may be two
+ *  with "/" between: the first for a balance above zero and the second for
+ *  one below, as in "7411/7510". */
 bool gnc_se_account_set_reporting_code (Account* account,
                                         const std::string& code);
 /** @} */

@@ -136,7 +136,7 @@ export const sv = {
 		reportingCode: 'Redovisningskod (SRU)',
 		reportingCodeShort: 'SRU',
 		reportingCodeHelp:
-			'Koder för inkomstdeklarationen, till exempel 7410. Flera skiljs åt med mellanslag.',
+			'Koder för inkomstdeklarationen, till exempel 7410. Flera skiljs åt med mellanslag. Ett par som 7411/7510 har en kod för positivt saldo och en för negativt.',
 		reviewVatBoxes: 'Momsrutor',
 		headingBadge: 'Rubrik',
 		hiddenBadge: 'Dolt',
@@ -764,7 +764,7 @@ export const sv = {
 			'sie.read-before': 'Filen är märkt som redan inläst i ett annat program (#FLAGGA 1).',
 			'sie.budget-not-read': 'Budgeten i filen läses inte in.',
 			'sie.changed-rows':
-				'Verifikationer har ändrats i det andra programmet. Antal rader som lades till och togs bort:',
+				'Verifikationer har ändrats i det andra programmet. De läses in som de blev. Rader som lades till / togs bort:',
 			'sie.unknown-record': 'En sorts rad finns inte i SIE typ 1–4 och läses inte in.',
 			'sie.year-unreadable': 'Ett räkenskapsår går inte att tolka.',
 			'sie.account-twice': 'Ett konto finns två gånger i filen. Det första namnet används.',
@@ -785,7 +785,7 @@ export const sv = {
 			'sie.account-unknown': 'Kontot för skillnaden finns varken här eller i kontoplanen.',
 			'sie.account-is-heading': 'Kontot är ett rubrikkonto här och kan inte bokföras på.',
 			'sie.account-in-other-currency': 'Kontot har en annan valuta här.',
-			'sie.reporting-code-not-read': 'En SRU-kod går inte att använda och läses inte in.',
+			'sie.reporting-code-not-read': 'En SRU-kod kan inte tolkas här och läses inte in.',
 			'sie.dimension-not-read': 'En sorts objekt har ett ogiltigt nummer och läses inte in.',
 			'sie.voucher-not-balanced': 'Verifikationen går inte jämnt upp.',
 			'sie.voucher-without-rows': 'Verifikationen saknar rader och läses inte in.',
@@ -810,7 +810,7 @@ export const sv = {
 			'sie.opening-differs':
 				'Ingående balans i filen är en annan än den utgående här (filen / här). Saldona här gäller.',
 			'sie.closing-differs':
-				'Kontots saldo i filen är ett annat än det som verifikationerna ger (filen / verifikationerna).',
+				'Saldona i filen är inte de som dess verifikationer ger. Antal konton som skiljer sig:',
 			'sie.voucher-not-ended':
 				'En verifikation börjar innan den före är avslutad. Det går inte att säga vilka rader som hör till vilken.',
 			'sie.row-dates-differ':
@@ -1552,7 +1552,7 @@ export const sv = {
 		'account.in-template': 'Kontot används i en konteringsmall.',
 		'account.vat-box-unknown': 'Det finns ingen sådan momsruta för ett konto.',
 		'account.reporting-code-invalid':
-			'En redovisningskod består av bokstäver och siffror, med ett mellanslag mellan två koder.',
+			'En redovisningskod består av bokstäver och siffror, eller av ett par som 7411/7510. Mellan två koder ska det vara ett mellanslag.',
 		'vat.nothing-chosen': 'Inget konto är valt.',
 		'vat.period-not-found': 'Momsen redovisas inte för den perioden här.',
 		'vat.return-not-found': 'Det finns ingen sådan momsdeklaration.',

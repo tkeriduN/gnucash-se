@@ -1855,7 +1855,7 @@ export interface components {
             hidden: boolean;
             /** @description The box of the VAT return that the account belongs to. Absent if it belongs to none. */
             vat_box?: components["schemas"]["VatBoxNumber"];
-            /** @description Codes for the income tax return (SRU) and the like: letters and digits, several with a space between. Absent if there are none. */
+            /** @description Codes for the income tax return (SRU) and the like: letters and digits, several with a space between. A code may be a pair with `/` between, the first for a balance above zero and the second for one below, as in `7411/7510`. Absent if there are none. */
             reporting_code?: string;
             etag: components["schemas"]["ETagValue"];
         };
@@ -1871,7 +1871,7 @@ export interface components {
             placeholder?: boolean;
             /** @description The box of the VAT return that the account belongs to. */
             vat_box?: components["schemas"]["VatBoxNumber"];
-            /** @description Codes for the income tax return (SRU) and the like: letters and digits, several with a space between. */
+            /** @description Codes for the income tax return (SRU) and the like: letters and digits, several with a space between. A code may be a pair with `/` between, the first for a balance above zero and the second for one below, as in `7411/7510`. */
             reporting_code?: string;
         };
         AccountChange: {
@@ -1885,7 +1885,7 @@ export interface components {
             hidden?: boolean;
             /** @description The box of the VAT return that the account belongs to. Empty for none. */
             vat_box?: components["schemas"]["VatBoxNumber"] | "";
-            /** @description Codes for the income tax return (SRU) and the like: letters and digits, several with a space between. Empty for none. */
+            /** @description Codes for the income tax return (SRU) and the like: letters and digits, several with a space between. A code may be a pair with `/` between, the first for a balance above zero and the second for one below, as in `7411/7510`. Empty for none. */
             reporting_code?: string;
         };
         ChartTemplate: {
@@ -2237,15 +2237,80 @@ export interface components {
             /** @description The first number. Absent for vouchers that are not posted. */
             first?: number;
             last?: number;
-            /** @description Numbers that the file does not have: `5-7, 12`. */
+            /** @description Numbers that the file does not have: `5–7, 12`. */
             gaps?: string;
+            /** @description Numbers of vouchers that have no rows in the file, which are kept as known gaps: `19, 143–152`. */
+            empty?: string;
             /** @description The numbers of the file cannot be kept. */
             renumbered: boolean;
+        };
+        SieBalanceVoucher: {
+            series: string;
+            number: number;
+            date: components["schemas"]["Date"];
+            /**
+             * @description What it is made from: the opening balances, the balances of a year or of a month that the file has no vouchers for, or the result of a year that is moved to equity.
+             * @enum {unknown}
+             */
+            origin: "opening" | "year" | "month" | "result";
+            rows: number;
+            /** @description What the rows on the debit side come to. */
+            debit: components["schemas"]["Amount"];
+        };
+        /**
+         * @description `from-balances`: the vouchers are made from the balances of the file, and so agree with them. `from-file`: nothing stands here before the file, and its opening balances are used. `not-checked`: a file of vouchers, or one that stops before.
+         * @enum {unknown}
+         */
+        SieAgreement: "agrees" | "differs" | "not-in-file" | "from-balances" | "from-file" | "not-checked";
+        SieReconciliation: {
+            /** @description What the file says that the year ends with (#UB and */
+            closing: components["schemas"]["SieAgreement"];
+            /** @description Accounts that were compared. */
+            compared: number;
+            /** @description Accounts that differ; all of them. */
+            differing: number;
+            /** @description The first 1,000 accounts that differ. */
+            differences: {
+                /** @description The number of the account. */
+                account: string;
+                /** @description What the file says. */
+                in_file: components["schemas"]["Amount"];
+                /** @description What the vouchers of the file come to. */
+                here: components["schemas"]["Amount"];
+            }[];
+            /** @description What the file opens with (#IB), against what stands here. */
+            opening: components["schemas"]["SieAgreement"];
+            /** @description Accounts whose opening balances differ from what stands here. */
+            opening_differing: number;
+        };
+        SieFindingCount: {
+            code: string;
+            /** @enum {unknown} */
+            weight: "stops" | "confirm" | "remark";
+            /**
+             * @description What findings of the code are about: what is on the accounts, or when; the numbers of vouchers; or neither.
+             * @enum {unknown}
+             */
+            effect: "balances" | "numbering" | "none";
+            /** @description All of them, also those that are not listed. */
+            count: number;
+        };
+        SieNotRead: {
+            /**
+             * @description A budget (#PBUDGET), balances of objects (#OIB and #OUB), balances per period of objects (#PSALDO with an object), quantities on the rows of vouchers, or another record.
+             * @enum {unknown}
+             */
+            what: "budget" | "object-balances" | "object-periods" | "quantities" | "record";
+            /** @description The label of the record, for `record`. */
+            record?: string;
+            count: number;
         };
         SieCheck: {
             sha256: string;
             /** @enum {unknown} */
             encoding: "cp437" | "utf-8" | "windows-1252";
+            /** @description The character set that the file is guessed to be in is surely the one: there is nothing beyond ASCII, it is UTF-8, or the letters fit one of the others only. */
+            encoding_certain: boolean;
             /** @description Texts of the file with letters beyond a to z, as they are read. */
             samples: string[];
             /** @description The SIE type. */
@@ -2258,6 +2323,13 @@ export interface components {
             organisation_number?: string;
             /** @enum {unknown} */
             kind: "books" | "vouchers";
+            /**
+             * @description Why the kind is what it is: it was chosen, or the file has balances (and so is a company's books), or it has none.
+             * @enum {unknown}
+             */
+            kind_reason: "chosen" | "balances" | "no-balances";
+            /** @description The company has vouchers already. */
+            has_vouchers: boolean;
             /** @description Fiscal years that are read in, the first one first. */
             years: {
                 start: components["schemas"]["Date"];
@@ -2267,6 +2339,10 @@ export interface components {
             accounts: number;
             /** @description Those that would be made. */
             new_accounts: number;
+            /** @description Of the new ones, those that nothing in the file is on: they are made hidden. */
+            hidden_accounts: number;
+            /** @description Accounts that are hidden here and that the file uses; they are shown again. */
+            shown_accounts: number;
             /** @description Accounts that are here under another name, which they keep. */
             other_names: {
                 number: string;
@@ -2278,6 +2354,8 @@ export interface components {
             vouchers: number;
             /** @description Vouchers that would be made from balances: opening balances, and years that the file has no vouchers for. */
             balance_vouchers: number;
+            /** @description Those vouchers. */
+            balance_entries: components["schemas"]["SieBalanceVoucher"][];
             /** @description What the opening balances come to. Absent if that is zero. */
             difference?: components["schemas"]["Amount"];
             /** @description The number of the account that it would be put on. */
@@ -2288,9 +2366,20 @@ export interface components {
             in_posted_period: number;
             /** @description The first day that can be entered on. */
             open_day?: components["schemas"]["Date"];
+            reconciliation: components["schemas"]["SieReconciliation"];
+            /** @description Rows that were added to (#RTRANS) and removed from (#BTRANS) vouchers in the other program. What the vouchers became is what is read in; the file, with the changes, is kept as a supporting document. */
+            changed_rows: {
+                added: number;
+                removed: number;
+            };
+            /** @description What the file has that is not read in. Empty if there is nothing. */
+            not_read: components["schemas"]["SieNotRead"][];
+            /** @description At most 1,000 of each code. */
             findings: components["schemas"]["SieFinding"][];
             /** @description Findings beyond those that are listed. */
             more_findings: number;
+            /** @description How many findings there are of each code, with those that are not listed. */
+            finding_counts: components["schemas"]["SieFindingCount"][];
             /** @description It cannot be imported as it is. */
             stopped: boolean;
             /** @description `confirmed` is needed. */
