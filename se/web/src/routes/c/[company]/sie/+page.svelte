@@ -3,8 +3,10 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 The import of SIE files. A file is chosen and checked: the page shows what
-is in it, what would be made of it and what there is to decide. It is
-imported as it was shown, or not at all. Below are the imports made before.
+is in it, whether the balances agree, what would be made of it and what there is
+to decide. It is imported as it was shown, or not at all. Several files, the
+years of a company, are taken one after the other. Below are the imports made
+before.
 -->
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
@@ -15,6 +17,9 @@ imported as it was shown, or not at all. Below are the imports made before.
 	import NativeSelect from '#lib/components/app/native-select.svelte';
 	import SieChooser from '#lib/components/app/sie-chooser.svelte';
 	import SieFindings from '#lib/components/app/sie-findings.svelte';
+	import SieLeft from '#lib/components/app/sie-left.svelte';
+	import SieQueue from '#lib/components/app/sie-queue.svelte';
+	import SieVerdict from '#lib/components/app/sie-verdict.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -29,7 +34,10 @@ imported as it was shown, or not at all. Below are the imports made before.
 	import {
 		checkSie,
 		choicesOf,
+		detailOf,
+		findingsTable,
 		formOf,
+		groupsOf,
 		importSie,
 		isChanged,
 		type Choices,
@@ -37,6 +45,8 @@ imported as it was shown, or not at all. Below are the imports made before.
 		type SieCheck,
 		type SieImport
 	} from '#lib/sie/import.js';
+	import { glance, lineUp, nextOf, type Entry } from '#lib/sie/queue.js';
+	import { session } from '#lib/session.svelte.js';
 	import type { PageProps } from './$types';
 
 	let { params }: PageProps = $props();
@@ -71,8 +81,9 @@ imported as it was shown, or not at all. Below are the imports made before.
 		const id = params.company;
 		untrack(() => {
 			forget();
+			queue = [];
 			imports = null;
-			done = null;
+			made = [];
 			void loadImports(id);
 			unwrap(api.GET('/companies/{company}/series', { params: { path: { company: id } } })).then(
 				(read) => (series = read.items),
@@ -111,19 +122,73 @@ imported as it was shown, or not at all. Below are the imports made before.
 
 	async function take(files: File[]) {
 		forget();
-		done = null;
-		if (files.length > 1) return void (failure = s.oneAtATime);
+		queue = [];
+		made = [];
+		if (files.length > 1) return takeSeveral(files);
 		const [first] = files;
 		const limit = company.server?.max_document_size;
 		if (limit && first.size > limit)
 			return void (failure = s.tooLarge(formatSize(limit, i18n.language)));
 		name = first.name;
+		const mine = asked;
 		try {
-			file = new Blob([await first.arrayBuffer()]);
+			const content = new Blob([await first.arrayBuffer()]);
+			if (mine !== asked) return;
+			file = content;
 		} catch {
-			return void (failure = i18n.error('document.file-unreadable'));
+			if (mine === asked) failure = i18n.error('document.file-unreadable');
+			return;
 		}
 		await look({});
+	}
+
+	/* --- Several files, one after the other ------------------------------ */
+
+	let queue = $state.raw<Entry[]>([]);
+	const settle = (key: number, change: Partial<Entry>) =>
+		(queue = queue.map((one) => (one.key === key ? { ...one, ...change } : one)));
+
+	async function takeSeveral(files: File[]) {
+		const mine = asked;
+		const limit = company.server?.max_document_size;
+		const entries: Entry[] = [];
+		for (const [key, one] of files.entries()) {
+			const entry: Entry = {
+				key,
+				name: one.name,
+				file: one,
+				books: false,
+				state: 'left-out',
+				reason: 'too-large'
+			};
+			if (!limit || one.size <= limit) {
+				try {
+					const content = await one.arrayBuffer();
+					Object.assign(entry, glance(content), {
+						file: new Blob([content]),
+						state: 'waiting',
+						reason: undefined
+					});
+				} catch {
+					entry.reason = 'unreadable';
+				}
+			}
+			entries.push(entry);
+		}
+		if (mine !== asked) return;
+		queue = lineUp(entries, company.info?.organisation_number);
+		if (nextOf(queue)) await takeNext({});
+		else failure = s.queue.none;
+	}
+
+	/** The next file in turn, with what was chosen for the one before. */
+	async function takeNext(choices: Choices) {
+		const next = nextOf(queue);
+		if (!next) return;
+		settle(next.key, { state: 'current' });
+		name = next.name;
+		file = next.file;
+		await look(choices);
 	}
 
 	async function look(choices: Choices) {
@@ -171,7 +236,10 @@ imported as it was shown, or not at all. Below are the imports made before.
 
 	let confirmOpen = $state(false);
 	let importing = $state(false);
-	let done = $state.raw<SieImport | null>(null);
+	/** The imports that were just made: one, or one for each file. */
+	let made = $state.raw<SieImport[]>([]);
+	const done = $derived(nextOf(queue) || check ? undefined : made.at(-1));
+	const sum = (of: (one: SieImport) => number) => made.reduce((all, one) => all + of(one), 0);
 
 	function ask() {
 		if (!check || importing) return;
@@ -190,17 +258,29 @@ imported as it was shown, or not at all. Below are the imports made before.
 		failure = '';
 		const id = params.company;
 		try {
-			const made = await importSie(id, file, chosen, {
+			const brought = await importSie(id, file, chosen, {
 				name,
 				etag: check.etag,
 				confirmed,
 				key
 			});
 			if (id !== params.company) return;
+			// The day to lock through and the account for a difference are
+			// about this file only.
+			const { encoding, kind, series } = chosen;
 			forget();
-			done = made;
+			made = [...made, brought];
+			const current = queue.find((one) => one.state === 'current');
+			if (current) settle(current.key, { state: 'done', number: brought.number });
 			// The books are another now: the rest of the client is told.
 			await Promise.all([company.open(id), loadImports(id)]);
+			if (id !== params.company) return;
+			const next = nextOf(queue);
+			if (next) {
+				toast.success(s.queue.next(next.name));
+				importing = false;
+				return await takeNext({ encoding, kind, series });
+			}
 			await tick();
 			document.getElementById('sie-done')?.focus();
 		} catch (error) {
@@ -213,6 +293,63 @@ imported as it was shown, or not at all. Below are the imports made before.
 		} finally {
 			importing = false;
 		}
+	}
+
+	/* --- What the company here lacks and the file has --------------------- */
+
+	const offered = $derived(
+		company.info && !company.info.organisation_number && company.can('company.write')
+			? (check?.organisation_number ?? '')
+			: ''
+	);
+	let savingNumber = $state(false);
+
+	async function useNumber() {
+		const info = company.info;
+		if (!info || !offered || savingNumber) return;
+		savingNumber = true;
+		failure = '';
+		try {
+			await unwrap(
+				api.PATCH('/companies/{company}', {
+					params: { path: { company: info.id }, header: { 'If-Match': `"${info.etag}"` } },
+					body: { organisation_number: offered }
+				})
+			);
+			toast.success(s.numberSet);
+			await company.open(info.id);
+			await look(chosen);
+		} catch (error) {
+			failure = describeFailure(error).message;
+		} finally {
+			savingNumber = false;
+		}
+	}
+
+	/* --- What was found, to take along ------------------------------------ */
+
+	function getFindings(from: SieCheck) {
+		const effects = new Map(from.finding_counts.map((one) => [one.code, one.effect]));
+		const textOf = (code: string) =>
+			code in s.findings ? s.findings[code as keyof typeof s.findings] : s.unknownFinding;
+		const table = findingsTable(
+			s.findingsHead,
+			from.findings.map((one) => [
+				s.weights[one.weight],
+				s.effects[effects.get(one.code) ?? 'none'],
+				textOf(one.code),
+				detailOf(one, i18n.language),
+				one.line,
+				one.code
+			])
+		);
+		const address = URL.createObjectURL(new Blob([table], { type: 'text/csv;charset=utf-8' }));
+		const anchor = document.createElement('a');
+		anchor.href = address;
+		anchor.download = `${name.replace(/\.[^.]*$/, '')} ${s.findingsFile}.csv`;
+		anchor.click();
+		// The browser has it by then.
+		setTimeout(() => URL.revokeObjectURL(address), 60_000);
 	}
 
 	const link = 'text-primary underline underline-offset-4';
@@ -233,12 +370,17 @@ imported as it was shown, or not at all. Below are the imports made before.
 
 	{#if done}
 		<Alert.Root id="sie-done" role="status" tabindex={-1} class="outline-none">
-			<Alert.Title>{s.done(done.number)}</Alert.Title>
+			<Alert.Title>
+				{made.length > 1 ? s.queue.allDone(made.length) : s.done(done.number)}
+			</Alert.Title>
 			<Alert.Description class="flex flex-col gap-2">
 				<p>
 					{done.kind === 'books'
-						? s.doneBooks(done.vouchers + done.balance_vouchers, done.accounts)
-						: s.doneVouchers(done.vouchers)}
+						? s.doneBooks(
+								sum((one) => one.vouchers + one.balance_vouchers),
+								sum((one) => one.accounts)
+							)
+						: s.doneVouchers(sum((one) => one.vouchers))}
 				</p>
 				<ul class="flex list-outside list-disc flex-col gap-1 pl-5">
 					<li>
@@ -270,6 +412,7 @@ imported as it was shown, or not at all. Below are the imports made before.
 	{#if mayImport}
 		<SieChooser onfiles={take} again={check !== null} disabled={importing} />
 	{/if}
+	{#if queue.length > 0}<SieQueue entries={queue} />{/if}
 
 	<p class={checking ? 'text-sm text-muted-foreground' : 'sr-only'} role="status">
 		{checking ? s.checking : ''}
@@ -287,17 +430,37 @@ imported as it was shown, or not at all. Below are the imports made before.
 			<h2 id="sie-review" tabindex="-1" class="text-base font-semibold break-words outline-none">
 				{s.reviewTitle(name)}
 			</h2>
+			{#if company.info}
+				<p class="-mt-3 text-sm">{s.into(company.info.name, check.has_vouchers)}</p>
+			{/if}
 
 			{#if check.stopped}
 				<Alert.Root variant="destructive" role="note">
 					<Alert.Title>{s.stopsTitle}</Alert.Title>
 					<Alert.Description>
-						<SieFindings findings={check.findings} weight="stops" />
+						<SieFindings {check} weight="stops" unfold={20} />
 					</Alert.Description>
 				</Alert.Root>
 			{/if}
+			{#if check.reconciliation.closing !== 'not-checked'}
+				<SieVerdict found={check.reconciliation} />
+			{/if}
+			{#if offered}
+				<div class="flex flex-col items-start gap-2 text-sm">
+					<p>{s.numberMissing}</p>
+					<Button
+						type="button"
+						variant="outline"
+						disabled={savingNumber || checking || importing}
+						onclick={useNumber}
+					>
+						{s.useNumber(offered)}
+					</Button>
+				</div>
+			{/if}
 
-			{#if check.type || check.program || check.accounts > 0}
+			{#if check.program || check.company || check.accounts > 0 || check.vouchers > 0}
+				<SieLeft {check} />
 				<div class="grid gap-5 sm:grid-cols-2">
 					{@render theFile(check)}
 					{@render thePlan(check)}
@@ -311,7 +474,7 @@ imported as it was shown, or not at all. Below are the imports made before.
 					aria-labelledby="sie-to-confirm"
 				>
 					<h3 id="sie-to-confirm" class="text-sm font-semibold">{s.confirmTitle}</h3>
-					<SieFindings findings={check.findings} weight="confirm" />
+					<SieFindings {check} weight="confirm" unfold={20} />
 					{#if !check.stopped}
 						<label class="flex items-start gap-2 text-sm font-medium">
 							<input
@@ -334,14 +497,18 @@ imported as it was shown, or not at all. Below are the imports made before.
 				</section>
 			{/if}
 
-			{#if check.findings.some((one) => one.weight === 'remark') || check.more_findings > 0}
+			{#if groupsOf(check, 'remark').length > 0}
 				<section class="flex flex-col gap-2" aria-labelledby="sie-remarks">
 					<h3 id="sie-remarks" class="text-sm font-semibold">{s.remarksTitle}</h3>
-					<SieFindings findings={check.findings} weight="remark" />
-					{#if check.more_findings > 0}
-						<p class="text-sm text-muted-foreground">{s.more(check.more_findings)}</p>
-					{/if}
+					<SieFindings {check} weight="remark" />
 				</section>
+			{/if}
+			{#if check.findings.length > 0}
+				<div>
+					<Button type="button" variant="outline" size="sm" onclick={() => getFindings(check!)}>
+						{s.getFindings}
+					</Button>
+				</div>
 			{/if}
 
 			{#if importing}
@@ -354,7 +521,17 @@ imported as it was shown, or not at all. Below are the imports made before.
 				{#if changed}
 					<p class="text-sm text-muted-foreground">{s.changedFirst}</p>
 				{:else}
-					<div><Button type="button" disabled={checking} onclick={ask}>{s.import}</Button></div>
+					<div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+						<Button type="button" disabled={checking || savingNumber} onclick={ask}>
+							{s.import}
+						</Button>
+						{#if check.kind === 'books'}
+							<p class="min-w-48 flex-1 text-sm text-muted-foreground">
+								{s.noUndo}
+								{#if session.way === 'password'}{s.noUndoTry}{/if}
+							</p>
+						{/if}
+					</div>
 				{/if}
 			{/if}
 		</section>
@@ -403,16 +580,45 @@ imported as it was shown, or not at all. Below are the imports made before.
 			<dt class="text-muted-foreground">{s.plan.vouchers}</dt>
 			<dd data-testid="sie-vouchers">{check.vouchers}</dd>
 			{#if check.balance_vouchers > 0}
-				<dt class="text-muted-foreground">{s.plan.balanceVouchers}</dt>
+				<dt class="text-muted-foreground">{s.plan.balanceEntries}</dt>
 				<dd>{check.balance_vouchers}</dd>
 			{/if}
 			<dt class="text-muted-foreground">{s.plan.accounts}</dt>
 			<dd>{check.accounts}</dd>
 			<dt class="text-muted-foreground">{s.plan.newAccounts}</dt>
-			<dd>{check.new_accounts}</dd>
+			<dd data-testid="sie-new-accounts">
+				{check.new_accounts}{#if check.hidden_accounts > 0}, {s.plan.hiddenAccounts(
+						check.hidden_accounts
+					)}{/if}
+			</dd>
 		</dl>
-		{#if check.balance_vouchers > 0}
-			<p class="text-xs text-muted-foreground">{s.plan.balanceVouchersHelp}</p>
+		{#if check.kind === 'books' && check.years.length > 0 && queue.length === 0 && !check.stopped}
+			{@const last = check.years.at(-1)!}
+			<p class="text-xs text-muted-foreground">{s.moreYears(last.start, last.end)}</p>
+		{/if}
+		{#if check.shown_accounts > 0}
+			<p class="text-sm">{s.plan.shownAccounts(check.shown_accounts)}</p>
+		{/if}
+		{#if check.hidden_accounts > 0}
+			<p class="text-xs text-muted-foreground">{s.plan.hiddenHelp}</p>
+		{/if}
+		{#if check.balance_entries.length > 0}
+			<details class="text-sm" open={check.balance_entries.length <= 3}>
+				<summary class="cursor-pointer">{s.plan.balanceVouchers}</summary>
+				<p class="mt-1 text-xs text-muted-foreground">{s.plan.balanceVouchersHelp}</p>
+				<ul class="mt-2 flex max-h-64 flex-col gap-1.5 overflow-y-auto" data-testid="sie-balances">
+					{#each check.balance_entries as one (one.series + one.number)}
+						<li>
+							<span class="font-medium">{one.series} {one.number}</span>
+							<span class="font-mono">{one.date}</span>
+							{s.plan.origins[one.origin]}
+							<div class="text-muted-foreground">
+								{s.plan.balanceEntry(one.rows, show(one.debit))}
+							</div>
+						</li>
+					{/each}
+				</ul>
+			</details>
 		{/if}
 		{#if check.other_names.length > 0}
 			<details class="text-sm">
@@ -479,29 +685,21 @@ imported as it was shown, or not at all. Below are the imports made before.
 					</div>
 				</div>
 			{/each}
+			{#if check.kind_reason !== 'chosen' && form.kind === check.kind}
+				<p class="text-xs text-muted-foreground">{s.choices.reasons[check.kind_reason]}</p>
+			{/if}
 		</fieldset>
 
-		<div class="flex flex-col gap-1.5">
-			<Label for="sie-encoding">{s.choices.encoding}</Label>
-			<NativeSelect
-				id="sie-encoding"
-				name="encoding"
-				class="max-w-64"
-				disabled={importing}
-				aria-describedby={check.samples.length > 0 ? 'sie-samples' : undefined}
-				bind:value={() => form.encoding, (value) => (form.encoding = value)}
-			>
-				{#each encodings as one (one)}
-					<option value={one}>{s.choices.encodings[one]}</option>
-				{/each}
-			</NativeSelect>
-			{#if check.samples.length > 0}
-				<p id="sie-samples" class="text-xs break-words text-muted-foreground">
-					{s.choices.samples}
-					<span class="text-foreground">{check.samples.slice(0, 5).join(' · ')}</span>
-				</p>
-			{/if}
-		</div>
+		{#if check.encoding_certain && !chosen.encoding}
+			<details class="text-sm">
+				<summary class="cursor-pointer">
+					{s.choices.encodingKnown(s.choices.encodings[check.encoding])}
+				</summary>
+				<div class="mt-3">{@render theEncoding(check, form)}</div>
+			</details>
+		{:else}
+			{@render theEncoding(check, form)}
+		{/if}
 
 		<!-- What follows is about what the file was taken for when it was checked. -->
 		{#if form.kind === check.kind && form.encoding === check.encoding}
@@ -655,6 +853,30 @@ imported as it was shown, or not at all. Below are the imports made before.
 	</form>
 {/snippet}
 
+{#snippet theEncoding(check: SieCheck, form: Form)}
+	<div class="flex flex-col gap-1.5">
+		<Label for="sie-encoding">{s.choices.encoding}</Label>
+		<NativeSelect
+			id="sie-encoding"
+			name="encoding"
+			class="max-w-64"
+			disabled={importing}
+			aria-describedby={check.samples.length > 0 ? 'sie-samples' : undefined}
+			bind:value={() => form.encoding, (value) => (form.encoding = value)}
+		>
+			{#each encodings as one (one)}
+				<option value={one}>{s.choices.encodings[one]}</option>
+			{/each}
+		</NativeSelect>
+		{#if check.samples.length > 0}
+			<p id="sie-samples" class="text-xs break-words text-muted-foreground">
+				{s.choices.samples}
+				<span class="text-foreground">{check.samples.slice(0, 5).join(' · ')}</span>
+			</p>
+		{/if}
+	</div>
+{/snippet}
+
 {#snippet theImports(items: SieImport[])}
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<div
@@ -728,7 +950,8 @@ imported as it was shown, or not at all. Below are the imports made before.
 			<Button type="button" variant="outline" onclick={() => (confirmOpen = false)}>
 				{t.common.cancel}
 			</Button>
-			<Button type="button" onclick={bringIn}>{s.import}</Button>
+			<!-- A second click while the dialog goes away is not a yes to the next file. -->
+			<Button type="button" onclick={() => confirmOpen && void bringIn()}>{s.import}</Button>
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>

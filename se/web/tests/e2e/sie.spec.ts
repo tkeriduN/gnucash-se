@@ -112,6 +112,12 @@ test('the books are checked, decided on and imported', async ({ signedIn: page, 
 	await expect(page.getByTestId('sie-vouchers')).toHaveText('2');
 	await expect(page.getByText('Gamla programmet 7.1')).toBeVisible();
 	await expect(page.locator('#sie-samples')).toContainText('Försäljning januari');
+	// The answer to what somebody who moves in asks comes first.
+	const verdict = page.getByTestId('sie-verdict');
+	await expect(verdict).toContainText('Saldona stämmer med filen');
+	await expect(verdict).toContainText('Alla 4 konton med saldo i filen');
+	await expect(page.getByTestId('sie-left')).toContainText('Allt i filen läses in.');
+	await expect(page.getByTestId('sie-balances')).toContainText('Ingående balans');
 	const series = page.getByRole('region', { name: 'Verifikationsserier' });
 	await expect(series.getByText('Saknas i filen: 2')).toBeVisible();
 	await expect(finding(page, 'sie.opening-not-balanced')).toContainText('10 000,00 → 2099');
@@ -124,7 +130,7 @@ test('the books are checked, decided on and imported', async ({ signedIn: page, 
 	await account.fill('2091');
 	await expect(page.getByText('Du har ändrat valen.')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Importera', exact: true })).toHaveCount(0);
-	const last = page.getByLabel('Bokfört till och med');
+	const last = page.getByLabel('Lås bokföringen till och med');
 	await last.fill(`${year}1231`);
 	await last.press('Enter');
 	await expect(finding(page, 'sie.opening-not-balanced')).toContainText('2091');

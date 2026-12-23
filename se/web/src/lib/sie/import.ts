@@ -10,6 +10,7 @@ export type SieImport = Schemas['SieImport'];
 export type SieFinding = Schemas['SieFinding'];
 export type Encoding = SieCheck['encoding'];
 export type Kind = SieCheck['kind'];
+export type Effect = Schemas['SieFindingCount']['effect'];
 
 /**
  * What somebody has chosen for a SIE file. What is not in it is left to
@@ -132,16 +133,62 @@ export function importSie(
 	);
 }
 
-/** Findings with the same code together, in the order they were found. */
-export function byCode(
-	findings: readonly SieFinding[],
+/** Findings of one kind: how many there are, and those that are listed. */
+export type FindingGroup = {
+	code: string;
+	effect: Effect;
+	/** All of them; the server lists the first 1,000. */
+	count: number;
+	items: SieFinding[];
+};
+
+/* What is said in words of its own on the page, and not once more as a
+ * remark: rows changed in the other program, and what is not read in. */
+const saidElsewhere = new Set(['sie.changed-rows', 'sie.budget-not-read', 'sie.unknown-record']);
+const effects: readonly Effect[] = ['balances', 'numbering', 'none'];
+
+/** The findings of a weight, those with the same code together. What is
+ *  about balances comes first, and what the books are not touched by last. */
+export function groupsOf(
+	check: Pick<SieCheck, 'findings' | 'finding_counts'>,
 	weight: SieFinding['weight']
-): { code: string; items: SieFinding[] }[] {
-	const groups = new Map<string, SieFinding[]>();
-	for (const finding of findings)
-		if (finding.weight === weight)
-			groups.set(finding.code, [...(groups.get(finding.code) ?? []), finding]);
-	return [...groups].map(([code, items]) => ({ code, items }));
+): FindingGroup[] {
+	return check.finding_counts
+		.filter((one) => one.weight === weight && !saidElsewhere.has(one.code))
+		.map(({ code, effect, count }) => ({
+			code,
+			effect,
+			count,
+			items: check.findings.filter((one) => one.code === code && one.weight === weight)
+		}))
+		.toSorted((a, b) => effects.indexOf(a.effect) - effects.indexOf(b.effect));
+}
+
+/** Everything that was found, as a table for a spreadsheet: separated with
+ *  semicolons and marked as UTF-8, which is what Excel in Swedish opens. */
+export function findingsTable(
+	head: readonly string[],
+	rows: readonly (readonly (string | number | undefined)[])[]
+): string {
+	const cell = (value: string | number | undefined) => {
+		let text = String(value ?? '');
+		// A text of the file is a text, and nothing that a spreadsheet works out.
+		if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+		return /[";\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+	};
+	return '\uFEFF' + [head, ...rows].map((row) => row.map(cell).join(';')).join('\r\n') + '\r\n';
+}
+
+/** The codes of an account in the income tax return, with spaces between
+ *  them. A pair is one for a balance above zero and one for one below. */
+export function reportingCodeText(codes: string | undefined): string {
+	return (codes ?? '')
+		.split(' ')
+		.map((code) => {
+			const [plus, minus] = code.split('/');
+			return minus ? `${plus} (+) / ${minus} (−)` : plus;
+		})
+		.join(' ');
 }
 
 /** What a finding is about, with its amounts written as amounts are here:

@@ -3,7 +3,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 Where a SIE file is chosen: with the button, or dropped anywhere on the
-page. One file at a time, since each is looked at before it is imported.
+page. Several can be taken at once: the years of a company.
 -->
 <script lang="ts">
 	import FileInputIcon from '@lucide/svelte/icons/file-input';
@@ -68,7 +68,7 @@ page. One file at a time, since each is looked at before it is imported.
 		{depth > 0 ? 'border-primary bg-accent' : 'border-input'}"
 	data-dropping={depth > 0 ? '' : undefined}
 >
-	<input bind:this={chooser} type="file" accept=".se,.si,.sie" hidden onchange={chosen} />
+	<input bind:this={chooser} type="file" accept=".se,.si,.sie" multiple hidden onchange={chosen} />
 	<Button
 		type="button"
 		variant={again ? 'outline' : 'default'}

@@ -3,12 +3,14 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-	byCode,
 	choicesOf,
 	detailOf,
+	findingsTable,
 	formOf,
+	groupsOf,
 	isChanged,
 	queryOf,
+	reportingCodeText,
 	type Choices,
 	type SieCheck
 } from './import';
@@ -111,16 +113,40 @@ describe('what is chosen for a SIE file', () => {
 });
 
 describe('what was found in a SIE file', () => {
-	it('is said once for each thing', () => {
-		const groups = byCode(
-			[
-				{ weight: 'remark', code: 'a', detail: '1' },
-				{ weight: 'stops', code: 'b' },
-				{ weight: 'remark', code: 'a', detail: '2' }
-			],
+	it('is said once for each thing, with all of them counted', () => {
+		const groups = groupsOf(
+			{
+				findings: [
+					{ weight: 'remark', code: 'sie.reporting-code-not-read', detail: '1' },
+					{ weight: 'stops', code: 'sie.date-invalid' },
+					{ weight: 'remark', code: 'sie.reporting-code-not-read', detail: '2' },
+					{ weight: 'remark', code: 'sie.changed-rows', detail: '1 / 2' }
+				],
+				finding_counts: [
+					{ code: 'sie.reporting-code-not-read', weight: 'remark', effect: 'none', count: 1200 },
+					{ code: 'sie.voucher-voided', weight: 'remark', effect: 'numbering', count: 3 },
+					{ code: 'sie.date-invalid', weight: 'stops', effect: 'balances', count: 1 },
+					{ code: 'sie.changed-rows', weight: 'remark', effect: 'none', count: 1 }
+				]
+			},
 			'remark'
 		);
-		expect(groups.map(({ code, items }) => [code, items.length])).toEqual([['a', 2]]);
+		expect(groups.map(({ code, count, items }) => [code, count, items.length])).toEqual([
+			['sie.voucher-voided', 3, 0],
+			['sie.reporting-code-not-read', 1200, 2]
+		]);
+	});
+
+	it('can be taken along to a spreadsheet, as texts', () => {
+		expect(
+			findingsTable(
+				['Rad', 'Vad'],
+				[
+					[12, 'A "text"; with signs'],
+					[undefined, '=1+1']
+				]
+			)
+		).toBe('\uFEFFRad;Vad\r\n12;"A ""text""; with signs"\r\n;\'=1+1\r\n');
 	});
 
 	it('has its amounts as they are written here, and the rest as it is', () => {
@@ -130,5 +156,14 @@ describe('what was found in a SIE file', () => {
 		expect(said('1930: 10.00 / 20.00')).toBe('1930: 10,00 / 20,00');
 		expect(said('2025-01-01 – 2025-12-31')).toBe('2025-01-01 – 2025-12-31');
 		expect(said('5.1.2')).toBe('5.1.2');
+	});
+});
+
+describe('the codes of an account in the income tax return', () => {
+	it('say which is for which balance when there are two', () => {
+		expect(reportingCodeText('7281')).toBe('7281');
+		expect(reportingCodeText('7411/7510')).toBe('7411 (+) / 7510 (−)');
+		expect(reportingCodeText('7281 7411/7510')).toBe('7281 7411 (+) / 7510 (−)');
+		expect(reportingCodeText(undefined)).toBe('');
 	});
 });

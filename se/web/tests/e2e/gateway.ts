@@ -259,6 +259,7 @@ export class Gateway {
 			method,
 			headers: {
 				Authorization: `Bearer ${this.#key}`,
+				...(method === 'POST' ? { 'Idempotency-Key': crypto.randomUUID() } : {}),
 				...(body === undefined ? {} : { 'Content-Type': 'application/json' })
 			},
 			body: body === undefined ? undefined : JSON.stringify(body)

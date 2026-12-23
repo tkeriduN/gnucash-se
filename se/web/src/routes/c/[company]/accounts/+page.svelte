@@ -26,6 +26,7 @@ stands on each account so far this fiscal year.
 	import { fiscalYearStart, today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import { formatApi } from '#lib/money.js';
+	import { reportingCodeText } from '#lib/sie/import.js';
 	import type { PageProps } from './$types';
 
 	type Account = Schemas['Account'];
@@ -508,7 +509,7 @@ stands on each account so far this fiscal year.
 							<Table.Cell>{a.types[account.type]}</Table.Cell>
 							<Table.Cell>{account.currency}</Table.Cell>
 							<Table.Cell class="font-mono">{account.vat_box ?? ''}</Table.Cell>
-							<Table.Cell class="font-mono">{account.reporting_code ?? ''}</Table.Cell>
+							<Table.Cell class="font-mono">{reportingCodeText(account.reporting_code)}</Table.Cell>
 							<Table.Cell class="amount">
 								{#if !account.placeholder}
 									{formatApi(balances[account.id] ?? '0', { language: i18n.language })}
