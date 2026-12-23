@@ -376,7 +376,7 @@ TEST (Http, Journal)
 TEST (Http, RouteTable)
 {
     auto routes {App::routes ()};
-    EXPECT_EQ (routes.size (), 66U);
+    EXPECT_EQ (routes.size (), 88U);
     std::set<std::string> operations;
     for (const auto& route : routes)
     {
@@ -392,7 +392,9 @@ TEST (Http, RouteTable)
         {
             /* A link is made or it is not: there is nothing to write over. */
             bool link {route.operation == "linkDocument" ||
-                       route.operation == "unlinkDocument"};
+                       route.operation == "unlinkDocument" ||
+                       route.operation == "setInvoiceLogo" ||
+                       route.operation == "deleteInvoiceLogo"};
             EXPECT_EQ (route.if_match, !link) << route.operation;
         }
         if (route.method == "GET")
@@ -488,11 +490,11 @@ TEST_F (HttpTest, ServerInformation)
     /* The caller's role here and what it lets them do: no more is said
      * of the company in the list. */
     EXPECT_EQ (company.at ("role").as_string (), "administrator");
-    EXPECT_EQ (company.at ("permissions").as_array ().size (), 15U);
+    EXPECT_EQ (company.at ("permissions").as_array ().size (), 18U);
     EXPECT_FALSE (company.contains ("etag"));
     EXPECT_FALSE (company.contains ("lock_date"));
     for (const auto& [role, count] : std::map<std::string, size_t> {
-             {"accountant", 14}, {"clerk", 7}, {"reader", 7}})
+             {"accountant", 17}, {"clerk", 9}, {"reader", 8}})
     {
         auto seen = call ("GET", "/api/v1/companies", "", {}, role)
                         .items ()[0].as_object ();
@@ -694,6 +696,19 @@ TEST_F (HttpTest, RoleMatrix)
         {"getVatFile", "arcl"},
         {"checkSieFile", "ar"},       {"importSieFile", "ar"},
         {"listSieImports", "arcl"},
+        {"getInvoiceSettings", "arcl"}, {"replaceInvoiceSettings", "a"},
+        {"getInvoiceLogo", "arcl"},   {"setInvoiceLogo", "a"},
+        {"deleteInvoiceLogo", "a"},   {"getInvoiceRules", "arcl"},
+        {"getNumberExample", "arcl"},
+        {"listCustomers", "arcl"},    {"createCustomer", "arc"},
+        {"getCustomer", "arcl"},      {"replaceCustomer", "arc"},
+        {"deleteCustomer", "arc"},
+        {"listSuppliers", "arcl"},    {"createSupplier", "arc"},
+        {"getSupplier", "arcl"},      {"replaceSupplier", "arc"},
+        {"deleteSupplier", "arc"},
+        {"listArticles", "arcl"},     {"createArticle", "arc"},
+        {"getArticle", "arcl"},       {"replaceArticle", "arc"},
+        {"deleteArticle", "arc"},
         {"getHealth", "arcl"},       {"getServer", "arcl"},
         {"getOpenApi", "arcl"},      {"createSession", "arcl"},
         {"createSessionCode", "arcl"}, {"getSession", "arcl"},
@@ -2808,3 +2823,61 @@ TEST_F (PdfTest, APdfIsKnownForWhatItIsBeforeTheEngine)
     EXPECT_TRUE (response.body.empty ());
 }
 
+/* The registers of the invoicing: the rules of the parts are tested in
+ * test-gcse-invoicing.cpp; here is what the routes make of them. */
+TEST_F (HttpTest, CustomersAndSettings)
+{
+    auto made {post ("/customers", json::object {
+        {"name", "Kund & Co"}, {"organisation_number", "556036-0793"},
+        {"address", json::object {{"street", "Storgatan 1"}, {"city", "Lund"}}}},
+                     {{"idempotency-key", "customer-0001"}})};
+    ASSERT_EQ (made.status (), 201) << made.response.body;
+    EXPECT_EQ (made.text ("number"), "1");
+    EXPECT_FALSE (made.text ("etag").empty ());
+    auto again {post ("/customers", json::object {
+        {"name", "Kund & Co"}, {"organisation_number", "556036-0793"},
+        {"address", json::object {{"street", "Storgatan 1"}, {"city", "Lund"}}}},
+                      {{"idempotency-key", "customer-0001"}})};
+    EXPECT_EQ (again.text ("id"), made.text ("id"));
+
+    const std::string path {"/customers/" + made.text ("id")};
+    /* What the server says of it is not taken back from the client. */
+    auto told {call ("PUT", path,
+                     json::serialize (made.body), {{"if-match", made.text ("etag")}})};
+    EXPECT_EQ (told.status (), 400);
+    EXPECT_EQ (told.code (), "request.invalid");
+    auto unnamed {call ("PUT", path, R"({"name": "Kund"})")};
+    EXPECT_EQ (unnamed.status (), 428);
+    auto changed {call ("PUT", path,
+                        R"({"number": "1", "name": "Kund AB", "address": {"city": 7}})",
+                        {{"if-match", made.text ("etag")}})};
+    EXPECT_EQ (changed.status (), 400);
+    EXPECT_EQ (changed.text ("field"), "address.city");
+    changed = call ("PUT", path, R"({"number": "1", "name": "Kund AB"})",
+                    {{"if-match", made.text ("etag")}});
+    ASSERT_EQ (changed.status (), 200) << changed.response.body;
+    EXPECT_EQ (changed.text ("name"), "Kund AB");
+    auto stale {call ("DELETE", path, "",
+                      {{"if-match", made.text ("etag")}})};
+    EXPECT_EQ (stale.status (), 412);
+    EXPECT_EQ (get ("/customers?text=kund").items ().size (), 1U);
+    EXPECT_EQ (get ("/suppliers").items ().size (), 0U);
+    EXPECT_EQ (get ("/customers?hidden=maybe").status (), 400);
+    EXPECT_EQ (get ("/suppliers/" + made.text ("id")).status (), 404);
+
+    /* Who may do what: a clerk enters customers, and only administrators
+     * say where the company is paid. */
+    for (const auto& [role, customer, settings] :
+         {std::tuple {"accountant", 201, 200}, std::tuple {"clerk", 201, 403},
+          std::tuple {"reader", 403, 403}})
+    {
+        EXPECT_EQ (call ("POST", "/customers", R"({"name": "Ny"})", {},
+                         role).status (), customer) << role;
+        auto now {call ("GET", "/invoice-settings", "", {}, role)};
+        EXPECT_EQ (now.status (), 200) << role;
+        EXPECT_EQ (call ("PUT", "/invoice-settings",
+                         R"({"seat": "Lund"})", {{"if-match", now.text ("etag")}},
+                         role).status (), role == std::string {"accountant"}
+                                              ? 403 : settings) << role;
+    }
+}

@@ -89,6 +89,44 @@ class Cli(unittest.TestCase):
             self.ok("account", "add", "--number", number, "--name", name, "--type", kind)
 
 
+class TheRegisters(Cli):
+    def test_customers_articles_and_what_is_on_every_invoice(self):
+        self.add_accounts()
+        made = self.json("Customer", "customer", "add", "Kund AB", "address.city=Lund", "person=no", "payment_days=10")
+        self.assertEqual((made["number"], made["address"]["city"], made["payment_days"]), ("1", "Lund", 10))
+        self.assertIn("Kund AB", self.ok("customer", "list", "--text", "kund"))
+        self.json("CustomerPage", "customer", "list", "--all", "--limit", "1")
+        changed = self.ok("customer", "set", "1", "address.city=Malmö", "payment_days=")
+        self.assertIn("Malmö", changed)
+        self.assertNotIn("payment_days", changed)
+        self.assertIn("Kund AB", self.ok("customer", "show", made["id"]))
+        code, _, error = self.gcse("customer", "set", "1", "vat=nowhere")
+        self.assertEqual((code, "request.invalid" in error), (1, True), error)
+        self.assertEqual(self.gcse("customer", "show", "17")[0], 1)
+        self.assertEqual(self.gcse("customer", "set", "1", "person=perhaps")[0], 2)
+        self.assertIn("removed", self.ok("customer", "rm", "1"))
+
+        self.json("Supplier", "supplier", "add", "Hyresvärden", "account=5010", "pay_to.bankgiro=991-2346")
+        self.assertIn("5010 Lokalhyra", self.ok("supplier", "show", "1"))
+        self.json("Article", "article", "add", "Timme", "price=950.50", "unit=tim")
+        self.assertIn("950.50", self.ok("article", "list"))
+
+        settings = self.json("InvoiceSettings", "invoicing", "set", "seat=Lund", "f_tax=yes",
+                             "accounts.receivable=1930", "invoice_numbers.format=F{nr:4}")
+        self.assertEqual((settings["seat"], settings["f_tax"]), ("Lund", True))
+        shown = self.ok("invoicing", "show")
+        self.assertIn("1930 Företagskonto", shown)
+        self.assertIn("F{nr:4}", shown)
+        self.assertNotIn("receivable", self.ok("invoicing", "set", "accounts.receivable="))
+        self.assertIn("25", self.ok("invoicing", "rules"))
+        self.assertEqual(self.gcse("invoicing", "logo", __file__)[0], 1)
+        picture = os.path.join(self.host.directory, "logo.png")
+        with open(picture, "wb") as file:
+            file.write(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x40\x00\x00\x00\x20" + b"\x00" * 20)
+        self.assertIn("changed", self.ok("invoicing", "logo", picture))
+        self.assertIn("removed", self.ok("invoicing", "logo", "--remove"))
+
+
 class TheDocuments(Cli):
     def file(self, name, content):
         path = os.path.join(self.host.directory, name)

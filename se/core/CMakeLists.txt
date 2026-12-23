@@ -5,10 +5,15 @@
 # engine; everything above it sees gcse-core.hpp alone.
 # Design: docs/design/07-command-layer.md.
 
-# document-files keeps the files of the supporting documents, sie reads SIE
+# The invoicing (docs/design/16-invoices.md) is in files of its own, which
+# reach the books through books.hpp; number-format and payment-reference know
+# nothing of the engine. document-files keeps the files of the supporting documents, sie reads SIE
 # files and sie-import plans what they become here, and vat has the rules of
 # the VAT return; none of them knows anything of the engine.
-add_library (gcse-core STATIC gcse-core.cpp gcse-core.hpp
+add_library (gcse-core STATIC gcse-core.cpp gcse-core.hpp books.hpp
+  invoicing.cpp invoicing.hpp invoicing-impl.hpp invoice-fields.hpp
+  invoice-types.hpp json-fields.hpp number-format.cpp number-format.hpp
+  payment-reference.cpp payment-reference.hpp
   document-files.cpp document-files.hpp sie.cpp sie.hpp
   sie-import.cpp sie-import.hpp vat.cpp vat.hpp)
 set_target_properties (gcse-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -22,7 +27,10 @@ target_include_directories (gcse-core
     ${CMAKE_SOURCE_DIR}/common # for platform.h
 )
 # gnc-backend-xml-utils has the reader of account templates.
-target_link_libraries (gcse-core PRIVATE
+target_compile_definitions (gcse-core PRIVATE
+  BOOST_JSON_NO_LIB # Boost.JSON is compiled in gcse-json, from its headers.
+)
+target_link_libraries (gcse-core PUBLIC gcse-json PRIVATE
   gnc-engine gnc-core-utils gnc-backend-xml-utils PkgConfig::GLIB2)
 
 add_subdirectory (test)

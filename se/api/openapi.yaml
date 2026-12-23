@@ -51,6 +51,7 @@ tags:
   - name: reports
   - name: vat
   - name: sie
+  - name: invoices
   - name: events
   - name: account
   - name: administration
@@ -2139,6 +2140,441 @@ paths:
             application/xml: { schema: { type: string, format: binary } }
         default: { $ref: "#/components/responses/Problem" }
 
+  /companies/{company}/invoice-settings:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [invoices]
+      operationId: getInvoiceSettings
+      summary: What the company says of itself on invoices, and how they are numbered and posted
+      parameters:
+        - $ref: "#/components/parameters/ifNoneMatch"
+      responses:
+        "200":
+          description: The settings.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InvoiceSettings" }
+        "304": { description: It is as the client has it. }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [invoices]
+      operationId: replaceInvoiceSettings
+      summary: Change the settings of the invoices
+      description: >
+        What is not in the request is as if it had never been chosen.
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewInvoiceSettings" }
+      responses:
+        "200":
+          description: The settings.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InvoiceSettings" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/invoice-settings/logo:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [invoices]
+      operationId: getInvoiceLogo
+      summary: The logotype of the invoices
+      parameters:
+        - $ref: "#/components/parameters/ifNoneMatch"
+      responses:
+        "200":
+          description: The picture.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Content-Disposition: { $ref: "#/components/headers/Content-Disposition" }
+            Content-Security-Policy: { $ref: "#/components/headers/Content-Security-Policy" }
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+            image/jpeg:
+              schema: { type: string, format: binary }
+        "304": { description: It is as the client has it. }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [invoices]
+      operationId: setInvoiceLogo
+      x-gcse-no-version: The last one chosen is the one that is used; the one before is kept.
+      summary: Choose the logotype
+      description: >
+        The body is the file itself: a PNG or JPEG of at most 1 MB and 4000
+        times 4000 pixels. Invoices that have been issued keep the one that they
+        had.
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: The settings.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InvoiceSettings" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [invoices]
+      operationId: deleteInvoiceLogo
+      x-gcse-no-version: There is a logotype or there is none.
+      summary: Have no logotype
+      responses:
+        "200":
+          description: The settings.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InvoiceSettings" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/invoice-rules:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [invoices]
+      operationId: getInvoiceRules
+      summary: The accounts that invoices are posted on, and the ways to charge VAT
+      description: >
+        They belong to the chart of accounts. Texts are in the language of the
+        company.
+      responses:
+        "200":
+          description: The rules.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InvoiceRules" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/number-example:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [invoices]
+      operationId: getNumberExample
+      summary: How a number would be written
+      description: >
+        For the one who chooses a format. The variables are `{nr}` or `{nr:4}`
+        for the running number, which there has to be one of, and for invoices
+        also `{year}`, `{yy}`, `{month}`, `{day}`, `{week}`, `{quarter}`,
+        `{date}`, `{fiscal-year}`, `{type}` (F or K) and `{party}`; or `{år}`,
+        `{år2}`, `{månad}`, `{dag}`, `{vecka}`, `{kvartal}`, `{datum}`,
+        `{räkenskapsår}`, `{typ}` and `{kund}`.
+      parameters:
+        - { name: format, in: query, required: true, schema: { type: string, maxLength: 60 } }
+        - { name: number, in: query, required: true, schema: { type: integer, minimum: 1, maximum: 999999999 } }
+        - { name: use, in: query, required: true, schema: { enum: [invoice, register] } }
+      responses:
+        "200":
+          description: The number.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NumberExample" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/customers:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [invoices]
+      operationId: listCustomers
+      summary: The customers, by name
+      parameters:
+        - $ref: "#/components/parameters/registerText"
+        - $ref: "#/components/parameters/registerHidden"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/after"
+      responses:
+        "200":
+          description: A page of them.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CustomerPage" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [invoices]
+      operationId: createCustomer
+      summary: Add a customer
+      description: >
+        Without a number it gets the next one.
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewCustomer" }
+      responses:
+        "201":
+          description: What was made.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Location: { $ref: "#/components/headers/Location" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Customer" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/customers/{customer}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/customer"
+    get:
+      tags: [invoices]
+      operationId: getCustomer
+      summary: One customer
+      parameters:
+        - $ref: "#/components/parameters/ifNoneMatch"
+      responses:
+        "200":
+          description: As it is now.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Customer" }
+        "304": { description: It is as the client has it. }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [invoices]
+      operationId: replaceCustomer
+      summary: Change a customer
+      description: >
+        What is not in the request is empty afterwards; the number alone stays
+        as it was.
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewCustomer" }
+      responses:
+        "200":
+          description: As it is now.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Customer" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [invoices]
+      operationId: deleteCustomer
+      summary: Remove a customer
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      responses:
+        "204": { description: It is gone. }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/suppliers:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [invoices]
+      operationId: listSuppliers
+      summary: The suppliers, by name
+      parameters:
+        - $ref: "#/components/parameters/registerText"
+        - $ref: "#/components/parameters/registerHidden"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/after"
+      responses:
+        "200":
+          description: A page of them.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SupplierPage" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [invoices]
+      operationId: createSupplier
+      summary: Add a supplier
+      description: >
+        Without a number it gets the next one.
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewSupplier" }
+      responses:
+        "201":
+          description: What was made.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Location: { $ref: "#/components/headers/Location" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Supplier" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/suppliers/{supplier}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/supplier"
+    get:
+      tags: [invoices]
+      operationId: getSupplier
+      summary: One supplier
+      parameters:
+        - $ref: "#/components/parameters/ifNoneMatch"
+      responses:
+        "200":
+          description: As it is now.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Supplier" }
+        "304": { description: It is as the client has it. }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [invoices]
+      operationId: replaceSupplier
+      summary: Change a supplier
+      description: >
+        What is not in the request is empty afterwards; the number alone stays
+        as it was.
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewSupplier" }
+      responses:
+        "200":
+          description: As it is now.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Supplier" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [invoices]
+      operationId: deleteSupplier
+      summary: Remove a supplier
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      responses:
+        "204": { description: It is gone. }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/articles:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [invoices]
+      operationId: listArticles
+      summary: The articles, by name
+      parameters:
+        - $ref: "#/components/parameters/registerText"
+        - $ref: "#/components/parameters/registerHidden"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/after"
+      responses:
+        "200":
+          description: A page of them.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ArticlePage" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [invoices]
+      operationId: createArticle
+      summary: Add an article
+      description: >
+        Without a number it gets the next one.
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewArticle" }
+      responses:
+        "201":
+          description: What was made.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Location: { $ref: "#/components/headers/Location" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Article" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/articles/{article}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/article"
+    get:
+      tags: [invoices]
+      operationId: getArticle
+      summary: One article
+      parameters:
+        - $ref: "#/components/parameters/ifNoneMatch"
+      responses:
+        "200":
+          description: As it is now.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Article" }
+        "304": { description: It is as the client has it. }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [invoices]
+      operationId: replaceArticle
+      summary: Change an article
+      description: >
+        What is not in the request is empty afterwards; the number alone stays
+        as it was.
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewArticle" }
+      responses:
+        "200":
+          description: As it is now.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Article" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [invoices]
+      operationId: deleteArticle
+      summary: Remove an article
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      responses:
+        "204": { description: It is gone. }
+        default: { $ref: "#/components/responses/Problem" }
+
   /companies/{company}/events:
     parameters:
       - $ref: "#/components/parameters/company"
@@ -2341,6 +2777,12 @@ components:
       in: header
       description: A key of the client's choosing, new for each thing it creates.
       schema: { type: string, minLength: 8, maxLength: 128, pattern: "^[A-Za-z0-9._~-]+$" }
+
+    customer: { name: customer, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+    supplier: { name: supplier, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+    article: { name: article, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+    registerText: { name: text, in: query, description: "Those that have it in their number, name, or another field to know them by.", schema: { type: string, maxLength: 200 } }
+    registerHidden: { name: hidden, in: query, description: Those that are hidden too., schema: { type: boolean } }
 
   headers:
     Content-Disposition:
@@ -3331,10 +3773,13 @@ components:
           type: array
           items:
             type: object
-            required: [document, fault]
+            required: [fault]
             additionalProperties: false
             properties:
               document: { $ref: "#/components/schemas/Id" }
+              file:
+                type: string
+                description: The SHA-256 of a file that is no document, a logotype of the invoices, instead of `document`.
               fault: { enum: [missing, changed, unreadable] }
         unknown:
           type: integer
@@ -4293,3 +4738,347 @@ components:
           type: array
           items: { $ref: "#/components/schemas/LedgerSection" }
         next: { type: string }
+
+    # --- Invoices ---
+    Address:
+      type: object
+      additionalProperties: false
+      properties:
+        street: { type: string, maxLength: 200, description: May have several lines. }
+        postal_code: { type: string, maxLength: 20 }
+        city: { type: string, maxLength: 100 }
+        country: { type: string, pattern: "^[A-Za-z]{2}$", description: Two letters. Absent for Sweden. }
+
+    PaymentMeans:
+      type: object
+      additionalProperties: false
+      properties:
+        bankgiro: { type: string, maxLength: 20 }
+        plusgiro: { type: string, maxLength: 20 }
+        iban: { type: string, maxLength: 60 }
+        bic: { type: string, maxLength: 20 }
+
+    NumberSeries:
+      type: object
+      description: >
+        How numbers are written; see `getNumberExample`. A register goes on from
+        the highest number that is written so.
+      required: [format, first]
+      additionalProperties: false
+      properties:
+        format: { type: string, maxLength: 60 }
+        first: { type: integer, minimum: 1, maximum: 999999999, description: The number that the series begins with. }
+
+    NewInvoiceSettings:
+      type: object
+      additionalProperties: false
+      properties:
+        address: { $ref: "#/components/schemas/Address" }
+        seat: { type: string, maxLength: 100, description: Where the board has its seat. }
+        vat_number: { type: string, maxLength: 30 }
+        f_tax: { type: boolean, description: The invoices say that the company is approved for F-tax. }
+        email: { type: string, maxLength: 254 }
+        phone: { type: string, maxLength: 50 }
+        website: { type: string, maxLength: 200 }
+        pay_to: { $ref: "#/components/schemas/PaymentMeans" }
+        payment_days: { type: integer, minimum: 0, maximum: 365, description: 30 if it is not chosen. }
+        language: { enum: [sv, en], description: Of the invoices to customers that have no other. }
+        text: { type: string, maxLength: 1000, description: "On every invoice, below its lines." }
+        round_total: { type: boolean, description: The total is rounded to whole kronor. }
+        invoice_series: { $ref: "#/components/schemas/SeriesCode" }
+        payment_series: { $ref: "#/components/schemas/SeriesCode" }
+        invoice_numbers: { $ref: "#/components/schemas/NumberSeries" }
+        customer_numbers: { $ref: "#/components/schemas/NumberSeries" }
+        supplier_numbers: { $ref: "#/components/schemas/NumberSeries" }
+        article_numbers: { $ref: "#/components/schemas/NumberSeries" }
+        accounts:
+          type: object
+          description: Other accounts than those of the rules, by `key`.
+          additionalProperties: { $ref: "#/components/schemas/Id" }
+
+    InvoiceSettings:
+      type: object
+      required:
+        - address
+        - f_tax
+        - pay_to
+        - payment_days
+        - language
+        - round_total
+        - invoice_numbers
+        - customer_numbers
+        - supplier_numbers
+        - article_numbers
+        - accounts
+        - numbers_begun
+        - remarks
+        - etag
+      additionalProperties: false
+      properties:
+        address: { $ref: "#/components/schemas/Address" }
+        seat: { type: string, maxLength: 100, description: Where the board has its seat. }
+        vat_number: { type: string, maxLength: 30 }
+        f_tax: { type: boolean, description: The invoices say that the company is approved for F-tax. }
+        email: { type: string, maxLength: 254 }
+        phone: { type: string, maxLength: 50 }
+        website: { type: string, maxLength: 200 }
+        pay_to: { $ref: "#/components/schemas/PaymentMeans" }
+        payment_days: { type: integer, minimum: 0, maximum: 365, description: 30 if it is not chosen. }
+        language: { enum: [sv, en], description: Of the invoices to customers that have no other. }
+        text: { type: string, maxLength: 1000, description: "On every invoice, below its lines." }
+        round_total: { type: boolean, description: The total is rounded to whole kronor. }
+        invoice_series: { $ref: "#/components/schemas/SeriesCode" }
+        payment_series: { $ref: "#/components/schemas/SeriesCode" }
+        invoice_numbers: { $ref: "#/components/schemas/NumberSeries" }
+        customer_numbers: { $ref: "#/components/schemas/NumberSeries" }
+        supplier_numbers: { $ref: "#/components/schemas/NumberSeries" }
+        article_numbers: { $ref: "#/components/schemas/NumberSeries" }
+        accounts:
+          type: object
+          description: Other accounts than those of the rules, by `key`.
+          additionalProperties: { $ref: "#/components/schemas/Id" }
+        logo: { type: string, pattern: "^[0-9a-f]{64}$", description: The SHA-256 of the file. }
+        numbers_begun: { type: boolean, description: "An invoice has a number, and the first one can no longer be chosen." }
+        remarks:
+          type: array
+          description: Codes for what may be wrong but was not refused.
+          items: { type: string }
+        etag: { $ref: "#/components/schemas/ETagValue" }
+
+    InvoiceRules:
+      type: object
+      required: [accounts, sales]
+      additionalProperties: false
+      properties:
+        accounts:
+          type: array
+          items:
+            type: object
+            required: [key, title, number, chosen]
+            additionalProperties: false
+            properties:
+              key: { type: string, description: "What it is used for: `receivable`." }
+              title: { type: string }
+              number: { type: string, description: Its number in the chart that the rules are for. }
+              account: { $ref: "#/components/schemas/Id" }
+              chosen: { type: boolean, description: In the settings and not by its number. }
+        sales:
+          type: array
+          description: The ways that a line of a customer invoice can be taxed.
+          items:
+            type: object
+            required: [code, title, rate, taxed, buyer_vat]
+            additionalProperties: false
+            properties:
+              code: { type: string }
+              title: { type: string }
+              rate: { type: integer, description: Percent. }
+              taxed: { enum: [domestic, construction, eu, export], description: The `vat` of the customers that it is for. }
+              kind: { enum: [goods, service], description: What it is for; absent if it is for both. }
+              note: { type: string, description: What the invoice says about it. }
+              buyer_vat: { type: boolean, description: The VAT number of the buyer is needed. }
+
+    NumberExample:
+      type: object
+      required: [example]
+      additionalProperties: false
+      properties:
+        example: { type: string }
+
+    NewCustomer:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        number: { type: string, maxLength: 40 }
+        name: { type: string, maxLength: 200 }
+        person: { type: boolean, description: "A private person, and no business." }
+        organisation_number: { type: string, maxLength: 40, description: Of a person the personal identity number. }
+        vat_number: { type: string, maxLength: 30 }
+        address: { $ref: "#/components/schemas/Address" }
+        contact: { type: string, maxLength: 200 }
+        email: { type: string, maxLength: 254 }
+        phone: { type: string, maxLength: 50 }
+        language: { enum: [sv, en] }
+        currency: { type: string, pattern: "^[A-Z]{3}$" }
+        vat:
+          enum: [domestic, construction, eu, export]
+          description: How sales between the two are taxed. With `construction` the buyer reports the VAT.
+        payment_days: { type: integer, minimum: 0, maximum: 365, description: Those of the settings if it is absent. }
+        pay_to: { $ref: "#/components/schemas/PaymentMeans" }
+        account: { $ref: "#/components/schemas/Id" }
+        note: { type: string, maxLength: 1000, description: For the company itself; never on an invoice. }
+        hidden: { type: boolean }
+
+    Customer:
+      type: object
+      required:
+        - id
+        - number
+        - name
+        - person
+        - address
+        - vat
+        - pay_to
+        - hidden
+        - in_use
+        - remarks
+        - etag
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        number: { type: string, maxLength: 40 }
+        name: { type: string, maxLength: 200 }
+        person: { type: boolean, description: "A private person, and no business." }
+        organisation_number: { type: string, maxLength: 40, description: Of a person the personal identity number. }
+        vat_number: { type: string, maxLength: 30 }
+        address: { $ref: "#/components/schemas/Address" }
+        contact: { type: string, maxLength: 200 }
+        email: { type: string, maxLength: 254 }
+        phone: { type: string, maxLength: 50 }
+        language: { enum: [sv, en] }
+        currency: { type: string, pattern: "^[A-Z]{3}$" }
+        vat:
+          enum: [domestic, construction, eu, export]
+          description: How sales between the two are taxed. With `construction` the buyer reports the VAT.
+        payment_days: { type: integer, minimum: 0, maximum: 365, description: Those of the settings if it is absent. }
+        pay_to: { $ref: "#/components/schemas/PaymentMeans" }
+        account: { $ref: "#/components/schemas/Id" }
+        note: { type: string, maxLength: 1000, description: For the company itself; never on an invoice. }
+        hidden: { type: boolean }
+        in_use: { type: boolean, description: "It has invoices, and cannot be removed." }
+        remarks:
+          type: array
+          description: Codes for what may be wrong but was not refused.
+          items: { type: string }
+        etag: { $ref: "#/components/schemas/ETagValue" }
+
+    CustomerPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Customer" }
+        next: { type: string, description: For `after`; absent on the last page. }
+
+    NewSupplier:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        number: { type: string, maxLength: 40 }
+        name: { type: string, maxLength: 200 }
+        person: { type: boolean, description: "A private person, and no business." }
+        organisation_number: { type: string, maxLength: 40, description: Of a person the personal identity number. }
+        vat_number: { type: string, maxLength: 30 }
+        address: { $ref: "#/components/schemas/Address" }
+        contact: { type: string, maxLength: 200 }
+        email: { type: string, maxLength: 254 }
+        phone: { type: string, maxLength: 50 }
+        language: { enum: [sv, en] }
+        currency: { type: string, pattern: "^[A-Z]{3}$" }
+        vat:
+          enum: [domestic, construction, eu, import]
+          description: How sales between the two are taxed. With `construction` the buyer reports the VAT.
+        payment_days: { type: integer, minimum: 0, maximum: 365, description: Those of the settings if it is absent. }
+        pay_to: { $ref: "#/components/schemas/PaymentMeans" }
+        account: { $ref: "#/components/schemas/Id" }
+        note: { type: string, maxLength: 1000, description: For the company itself; never on an invoice. }
+        hidden: { type: boolean }
+
+    Supplier:
+      type: object
+      required:
+        - id
+        - number
+        - name
+        - person
+        - address
+        - vat
+        - pay_to
+        - hidden
+        - in_use
+        - remarks
+        - etag
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        number: { type: string, maxLength: 40 }
+        name: { type: string, maxLength: 200 }
+        person: { type: boolean, description: "A private person, and no business." }
+        organisation_number: { type: string, maxLength: 40, description: Of a person the personal identity number. }
+        vat_number: { type: string, maxLength: 30 }
+        address: { $ref: "#/components/schemas/Address" }
+        contact: { type: string, maxLength: 200 }
+        email: { type: string, maxLength: 254 }
+        phone: { type: string, maxLength: 50 }
+        language: { enum: [sv, en] }
+        currency: { type: string, pattern: "^[A-Z]{3}$" }
+        vat:
+          enum: [domestic, construction, eu, import]
+          description: How sales between the two are taxed. With `construction` the buyer reports the VAT.
+        payment_days: { type: integer, minimum: 0, maximum: 365, description: Those of the settings if it is absent. }
+        pay_to: { $ref: "#/components/schemas/PaymentMeans" }
+        account: { $ref: "#/components/schemas/Id" }
+        note: { type: string, maxLength: 1000, description: For the company itself; never on an invoice. }
+        hidden: { type: boolean }
+        in_use: { type: boolean, description: "It has invoices, and cannot be removed." }
+        remarks:
+          type: array
+          description: Codes for what may be wrong but was not refused.
+          items: { type: string }
+        etag: { $ref: "#/components/schemas/ETagValue" }
+
+    SupplierPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Supplier" }
+        next: { type: string, description: For `after`; absent on the last page. }
+
+    NewArticle:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        number: { type: string, maxLength: 40 }
+        name: { type: string, maxLength: 200 }
+        text: { type: string, maxLength: 1000, description: "More for the invoice, below the name." }
+        kind: { enum: [goods, service] }
+        unit: { type: string, maxLength: 20 }
+        price: { type: string, pattern: "^-?[0-9]+(\\.[0-9]{1,4})?$", description: Without VAT. }
+        vat: { type: string, maxLength: 20, description: "The `code` of a domestic sale: 25." }
+        account: { $ref: "#/components/schemas/Id" }
+        hidden: { type: boolean }
+
+    Article:
+      type: object
+      required: [id, number, name, kind, vat, hidden, etag]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        number: { type: string, maxLength: 40 }
+        name: { type: string, maxLength: 200 }
+        text: { type: string, maxLength: 1000, description: "More for the invoice, below the name." }
+        kind: { enum: [goods, service] }
+        unit: { type: string, maxLength: 20 }
+        price: { type: string, pattern: "^-?[0-9]+(\\.[0-9]{1,4})?$", description: Without VAT. }
+        vat: { type: string, maxLength: 20, description: "The `code` of a domestic sale: 25." }
+        account: { $ref: "#/components/schemas/Id" }
+        hidden: { type: boolean }
+        etag: { $ref: "#/components/schemas/ETagValue" }
+
+    ArticlePage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Article" }
+        next: { type: string, description: For `after`; absent on the last page. }

@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+
+/** @file invoicing.hpp
+ *  @brief The commands and queries of the invoicing. As for the rest of the
+ *  command layer (gcse-core.hpp), nothing of the engine shows here.
+ *
+ *  Design: docs/design/16-invoices.md.
+ */
+
+#ifndef GCSE_INVOICING_HPP
+#define GCSE_INVOICING_HPP
+
+#include "gcse-core.hpp"
+#include "invoice-types.hpp"
+
+#include <memory>
+#include <string>
+
+namespace gcse
+{
+
+class Books;
+
+class Invoicing
+{
+public:
+    explicit Invoicing (Books& books);
+    ~Invoicing ();
+    Invoicing (const Invoicing&) = delete;
+    Invoicing& operator= (const Invoicing&) = delete;
+
+    /** The rules for the company's chart of accounts. Until they are given
+     *  there are no accounts to post on and no ways to charge VAT. */
+    void set_rules (InvoicingRules rules);
+    const InvoicingRules& rules () const;
+    Result<InvoicingRulesTold> rules_told (const std::string& language) const;
+
+    Result<InvoiceSettings> settings () const;
+    Result<InvoiceSettings> update_settings (const InvoiceSettingsContent& content,
+                                             const std::string& etag);
+    /** @a file is in place in the directory of the documents. PNG or JPEG
+     *  ("logo.not-an-image"), at most 1 MB and 4000 pixels each way. */
+    Result<InvoiceSettings> set_logo (const StoredFile& file);
+    Result<InvoiceSettings> remove_logo ();
+    static constexpr int64_t largest_logo {1024 * 1024};
+
+    /** How a number would be written: for the one who chooses a format.
+     *  @a use is "invoice" or "register". */
+    Result<std::string> number_example (const std::string& format, int64_t number,
+                                        const std::string& use) const;
+
+    Result<Page<Party>> parties (PartyKind kind, const RegisterQuery& query) const;
+    Result<Party> party (PartyKind kind, const std::string& id) const;
+    Result<Party> create_party (PartyKind kind, const PartyContent& content);
+    Result<Party> update_party (PartyKind kind, const std::string& id,
+                                const PartyContent& content,
+                                const std::string& etag);
+    /** Refused for one that has invoices ("customer.in-use"): it can be
+     *  hidden. */
+    Result<void> delete_party (PartyKind kind, const std::string& id,
+                               const std::string& etag);
+
+    Result<Page<Article>> articles (const RegisterQuery& query) const;
+    Result<Article> article (const std::string& id) const;
+    Result<Article> create_article (const ArticleContent& content);
+    Result<Article> update_article (const std::string& id,
+                                    const ArticleContent& content,
+                                    const std::string& etag);
+    Result<void> delete_article (const std::string& id, const std::string& etag);
+
+    /** Whether the settings or a register names the account. */
+    bool uses_account (const std::string& id) const;
+    /** The files that the invoicing has among those of the documents. */
+    std::vector<StoredFile> files () const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> m;
+};
+
+/** The size of a PNG or JPEG in pixels, from its first bytes; nothing if it
+ *  is neither. */
+struct ImageSize
+{
+    int width;
+    int height;
+};
+std::optional<ImageSize> image_size (std::string_view bytes);
+
+} // namespace gcse
+
+#endif /* GCSE_INVOICING_HPP */

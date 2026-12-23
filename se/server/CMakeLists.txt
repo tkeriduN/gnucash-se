@@ -9,13 +9,16 @@
 add_library (gcse-http STATIC
   app.cpp
   catalog.cpp
+  invoicing-routes.cpp
   json-io.cpp
   pdf.cpp
+  routes.cpp
   session.cpp
   catalog.hpp
   gcse-http.hpp
   json-io.hpp
   pdf.hpp
+  routes.hpp
   session.hpp
 )
 set_target_properties (gcse-http PROPERTIES POSITION_INDEPENDENT_CODE ON)

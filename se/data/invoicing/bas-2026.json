@@ -1,0 +1,37 @@
+{
+  "id": "bas-2026",
+  "title": { "sv": "BAS 2026", "en": "BAS 2026" },
+  "accounts": [
+    { "key": "receivable", "number": "1510", "title": { "sv": "Kundfordringar", "en": "Accounts receivable" } },
+    { "key": "rounding", "number": "3740", "title": { "sv": "Öres- och kronutjämning", "en": "Rounding" } },
+    { "key": "sales-25", "number": "3001", "title": { "sv": "Försäljning, 25 % moms", "en": "Sales, 25% VAT" } },
+    { "key": "sales-12", "number": "3002", "title": { "sv": "Försäljning, 12 % moms", "en": "Sales, 12% VAT" } },
+    { "key": "sales-6", "number": "3003", "title": { "sv": "Försäljning, 6 % moms", "en": "Sales, 6% VAT" } },
+    { "key": "sales-exempt", "number": "3004", "title": { "sv": "Försäljning, momsfri", "en": "Sales, exempt from VAT" } },
+    { "key": "sales-construction", "number": "3231", "title": { "sv": "Försäljning, omvänd betalningsskyldighet inom bygg", "en": "Sales, reverse charge in construction" } },
+    { "key": "sales-eu-goods", "number": "3108", "title": { "sv": "Försäljning av varor till annat EU-land", "en": "Sales of goods to another EU country" } },
+    { "key": "sales-eu-services", "number": "3308", "title": { "sv": "Försäljning av tjänster till annat EU-land", "en": "Sales of services to another EU country" } },
+    { "key": "sales-export-goods", "number": "3105", "title": { "sv": "Försäljning av varor till land utanför EU", "en": "Sales of goods outside the EU" } },
+    { "key": "sales-export-services", "number": "3305", "title": { "sv": "Försäljning av tjänster till land utanför EU", "en": "Sales of services outside the EU" } },
+    { "key": "vat-25", "number": "2611", "title": { "sv": "Utgående moms, 25 %", "en": "Output VAT, 25%" } },
+    { "key": "vat-12", "number": "2621", "title": { "sv": "Utgående moms, 12 %", "en": "Output VAT, 12%" } },
+    { "key": "vat-6", "number": "2631", "title": { "sv": "Utgående moms, 6 %", "en": "Output VAT, 6%" } }
+  ],
+  "sales": [
+    { "code": "25", "title": { "sv": "25 %", "en": "25%" }, "rate": 25, "sales": "sales-25", "vat": "vat-25", "taxed": "domestic" },
+    { "code": "12", "title": { "sv": "12 %", "en": "12%" }, "rate": 12, "sales": "sales-12", "vat": "vat-12", "taxed": "domestic" },
+    { "code": "6", "title": { "sv": "6 %", "en": "6%" }, "rate": 6, "sales": "sales-6", "vat": "vat-6", "taxed": "domestic" },
+    { "code": "exempt", "title": { "sv": "Momsfritt", "en": "Exempt" }, "sales": "sales-exempt", "taxed": "domestic",
+      "note": { "sv": "Undantagen från mervärdesskatt", "en": "Exempt from VAT" } },
+    { "code": "construction", "title": { "sv": "Omvänd moms, bygg", "en": "Reverse charge, construction" }, "sales": "sales-construction", "taxed": "construction",
+      "note": { "sv": "Omvänd betalningsskyldighet", "en": "Reverse charge" }, "buyer_vat": true },
+    { "code": "eu-goods", "title": { "sv": "Vara till annat EU-land", "en": "Goods to another EU country" }, "sales": "sales-eu-goods", "taxed": "eu", "kind": "goods",
+      "note": { "sv": "Undantagen från mervärdesskatt: gemenskapsintern varuförsäljning, artikel 138 i mervärdesskattedirektivet", "en": "Exempt from VAT: intra-Community supply of goods, Article 138 of the VAT Directive" }, "buyer_vat": true },
+    { "code": "eu-services", "title": { "sv": "Tjänst till annat EU-land", "en": "Services to another EU country" }, "sales": "sales-eu-services", "taxed": "eu", "kind": "service",
+      "note": { "sv": "Omvänd betalningsskyldighet", "en": "Reverse charge" }, "buyer_vat": true },
+    { "code": "export-goods", "title": { "sv": "Vara till land utanför EU", "en": "Goods outside the EU" }, "sales": "sales-export-goods", "taxed": "export", "kind": "goods",
+      "note": { "sv": "Undantagen från mervärdesskatt: export, artikel 146 i mervärdesskattedirektivet", "en": "Exempt from VAT: export, Article 146 of the VAT Directive" } },
+    { "code": "export-services", "title": { "sv": "Tjänst till land utanför EU", "en": "Services outside the EU" }, "sales": "sales-export-services", "taxed": "export", "kind": "service",
+      "note": { "sv": "Tjänsten är omsatt utomlands", "en": "Supplied outside Sweden, no Swedish VAT" } }
+  ]
+}
