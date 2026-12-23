@@ -9,6 +9,7 @@ language, the start of the fiscal year) is shown and cannot be changed.
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { resolve } from '$app/paths';
 	import { api, idempotencyKey, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
 	import AccountCombobox from '#lib/components/app/account-combobox.svelte';
@@ -408,6 +409,20 @@ language, the start of the fiscal year) is shown and cannot be changed.
 				<p class="text-sm text-muted-foreground">{s.readOnly}</p>
 			{/if}
 		</section>
+
+		{#if company.can('invoices.read')}
+			<section class="flex flex-col gap-2" aria-labelledby="settings-invoicing">
+				<h2 id="settings-invoicing" class="text-base font-semibold">{t.invoices.title}</h2>
+				<p class="text-sm">
+					<a
+						class="text-primary underline underline-offset-4"
+						href={resolve('/c/[company]/settings/invoices', { company: params.company })}
+					>
+						{t.invoiceSettings.link}
+					</a>
+				</p>
+			</section>
+		{/if}
 
 		<section class="flex flex-col gap-3" aria-labelledby="settings-fixed">
 			<h2 id="settings-fixed" class="text-base font-semibold">{s.fixedTitle}</h2>

@@ -62,6 +62,16 @@ comes to. A period is opened to see its report and to report it.
 <div class="mx-auto flex max-w-4xl flex-col gap-4">
 	<h1 class="text-xl font-semibold">{v.title}</h1>
 	<p class="text-sm text-muted-foreground">{v.intro}</p>
+	{#if company.can('invoices.read')}
+		<p>
+			<a
+				class="text-sm text-primary underline underline-offset-4"
+				href={resolve('/c/[company]/reports/eu-sales', to)}
+			>
+				{t.euSales.title}
+			</a>
+		</p>
+	{/if}
 
 	{#if failure}
 		<Alert.Root variant="destructive">

@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
+import BanknoteIcon from '@lucide/svelte/icons/banknote';
 import BookOpenIcon from '@lucide/svelte/icons/book-open';
 import BookTextIcon from '@lucide/svelte/icons/book-text';
 import CalendarRangeIcon from '@lucide/svelte/icons/calendar-range';
 import ChartColumnIcon from '@lucide/svelte/icons/chart-column';
+import ClockAlertIcon from '@lucide/svelte/icons/clock-alert';
+import ContactIcon from '@lucide/svelte/icons/contact';
 import FileInputIcon from '@lucide/svelte/icons/file-input';
 import FilePlusIcon from '@lucide/svelte/icons/file-plus';
 import FileStackIcon from '@lucide/svelte/icons/file-stack';
@@ -14,6 +17,8 @@ import LandmarkIcon from '@lucide/svelte/icons/landmark';
 import LayoutDashboardIcon from '@lucide/svelte/icons/layout-dashboard';
 import ListTreeIcon from '@lucide/svelte/icons/list-tree';
 import LockIcon from '@lucide/svelte/icons/lock';
+import PackageIcon from '@lucide/svelte/icons/package';
+import ReceiptIcon from '@lucide/svelte/icons/receipt';
 import ReceiptTextIcon from '@lucide/svelte/icons/receipt-text';
 import ScaleIcon from '@lucide/svelte/icons/scale';
 import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
@@ -25,7 +30,7 @@ import { resolve } from '$app/paths';
 import type { Messages } from '#lib/i18n/index.svelte.js';
 
 /** The parts of the menu, in its order. The first has no heading. */
-export const groups = ['start', 'books', 'reports', 'registers', 'system'] as const;
+export const groups = ['start', 'books', 'sales', 'reports', 'registers', 'system'] as const;
 export type Group = (typeof groups)[number];
 
 /** One place in the client that the sidebar and the command palette lead to. */
@@ -88,6 +93,46 @@ export function destinations(company: string): Destination[] {
 			href: resolve('/c/[company]/posting', { company }),
 			icon: LockIcon,
 			permission: 'posting.lock'
+		},
+		{
+			id: 'invoices',
+			group: 'sales',
+			label: (t) => t.nav.invoices,
+			href: resolve('/c/[company]/invoices', { company }),
+			icon: ReceiptIcon,
+			permission: 'invoices.read'
+		},
+		{
+			id: 'payments',
+			group: 'sales',
+			label: (t) => t.nav.payments,
+			href: resolve('/c/[company]/payments', { company }),
+			icon: BanknoteIcon,
+			permission: 'invoices.read'
+		},
+		{
+			id: 'customers',
+			group: 'sales',
+			label: (t) => t.nav.customers,
+			href: resolve('/c/[company]/customers', { company }),
+			icon: ContactIcon,
+			permission: 'invoices.read'
+		},
+		{
+			id: 'articles',
+			group: 'sales',
+			label: (t) => t.nav.articles,
+			href: resolve('/c/[company]/articles', { company }),
+			icon: PackageIcon,
+			permission: 'invoices.read'
+		},
+		{
+			id: 'receivables',
+			group: 'sales',
+			label: (t) => t.nav.receivables,
+			href: resolve('/c/[company]/reports/receivables', { company }),
+			icon: ClockAlertIcon,
+			permission: 'invoices.read'
 		},
 		{
 			id: 'ledger',
