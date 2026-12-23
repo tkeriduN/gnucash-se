@@ -103,7 +103,8 @@ def fill(api):
                       house_work={"kind": "rot", "property": "Lund Björken 1:4"},
                       lines=[{"text": "Målning av fönster", "quantity": "20", "unit": "tim", "price": "560", "vat": "25",
                               "cost": "labour", "work": "MALNING_TAPETSERING"},
-                             {"text": "Färg", "quantity": "6", "unit": "l", "price": "240", "vat": "25", "cost": "material"}])
+                             {"text": "Färg", "quantity": "6", "unit": "l", "price": "240", "vat": "25", "cost": "material",
+                              "work": "MALNING_TAPETSERING"}])
     api.call("POST", "/payments", {"date": ago(2), "account": bank, "parts": [{"invoice": house["id"]}]})
     api.call("POST", "/invoices", {"customer": south, "date": TODAY.isoformat(),
                                    "lines": [{"article": advice, "text": "Rådgivning", "quantity": "6", "unit": "tim",
