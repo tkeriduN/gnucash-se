@@ -428,13 +428,15 @@ they can be added to a posted voucher too, but not taken from it.
 		{#if voucher.of}
 			<dt class="text-muted-foreground">{v.of[voucher.of.kind]}</dt>
 			<dd>
-				{#if voucher.of.kind === 'invoice'}
+				{#if voucher.of.kind !== 'payment'}
 					<a
 						class="text-primary underline underline-offset-4"
-						href={resolve('/c/[company]/invoices/[invoice]', {
-							company: params.company,
-							invoice: voucher.of.id
-						})}
+						href={resolve(
+							voucher.of.kind === 'invoice'
+								? '/c/[company]/invoices/[invoice]'
+								: '/c/[company]/supplier-invoices/[invoice]',
+							{ company: params.company, invoice: voucher.of.id }
+						)}
 					>
 						{voucher.of.number || t.invoices.showInvoice}
 					</a>

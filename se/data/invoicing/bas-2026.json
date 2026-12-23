@@ -21,7 +21,23 @@
     { "key": "sales-export-services", "number": "3305", "title": { "sv": "Försäljning av tjänster till land utanför EU", "en": "Sales of services outside the EU" } },
     { "key": "vat-25", "number": "2611", "title": { "sv": "Utgående moms, 25 %", "en": "Output VAT, 25%" } },
     { "key": "vat-12", "number": "2621", "title": { "sv": "Utgående moms, 12 %", "en": "Output VAT, 12%" } },
-    { "key": "vat-6", "number": "2631", "title": { "sv": "Utgående moms, 6 %", "en": "Output VAT, 6%" } }
+    { "key": "vat-6", "number": "2631", "title": { "sv": "Utgående moms, 6 %", "en": "Output VAT, 6%" } },
+    { "key": "payable", "number": "2440", "title": { "sv": "Leverantörsskulder", "en": "Accounts payable" } },
+    { "key": "interest-expense", "number": "8422", "title": { "sv": "Dröjsmålsräntor till leverantörer", "en": "Interest on accounts payable" } },
+    { "key": "input-vat", "number": "2641", "title": { "sv": "Ingående moms", "en": "Input VAT" } },
+    { "key": "input-vat-reverse", "number": "2647", "title": { "sv": "Ingående moms, omvänd betalningsskyldighet i Sverige", "en": "Input VAT, reverse charge in Sweden" } },
+    { "key": "input-vat-foreign", "number": "2645", "title": { "sv": "Ingående moms på förvärv från utlandet", "en": "Input VAT on purchases from abroad" } },
+    { "key": "owed-vat-25", "number": "2614", "title": { "sv": "Utgående moms, omvänd betalningsskyldighet, 25 %", "en": "Output VAT, reverse charge, 25%" } },
+    { "key": "owed-vat-12", "number": "2624", "title": { "sv": "Utgående moms, omvänd betalningsskyldighet, 12 %", "en": "Output VAT, reverse charge, 12%" } },
+    { "key": "owed-vat-6", "number": "2634", "title": { "sv": "Utgående moms, omvänd betalningsskyldighet, 6 %", "en": "Output VAT, reverse charge, 6%" } },
+    { "key": "bought-reverse-services", "number": "4425", "title": { "sv": "Inköp av tjänster i Sverige, omvänd betalningsskyldighet", "en": "Services bought in Sweden, reverse charge" } },
+    { "key": "bought-reverse-goods", "number": "4415", "title": { "sv": "Inköp av varor i Sverige, omvänd betalningsskyldighet", "en": "Goods bought in Sweden, reverse charge" } },
+    { "key": "bought-eu-goods", "number": "4515", "title": { "sv": "Inköp av varor från annat EU-land, 25 %", "en": "Goods bought from another EU country, 25%" } },
+    { "key": "bought-eu-goods-12", "number": "4516", "title": { "sv": "Inköp av varor från annat EU-land, 12 %", "en": "Goods bought from another EU country, 12%" } },
+    { "key": "bought-eu-goods-6", "number": "4517", "title": { "sv": "Inköp av varor från annat EU-land, 6 %", "en": "Goods bought from another EU country, 6%" } },
+    { "key": "bought-eu-services", "number": "4535", "title": { "sv": "Inköp av tjänster från annat EU-land, 25 %", "en": "Services bought from another EU country, 25%" } },
+    { "key": "bought-foreign-services", "number": "4531", "title": { "sv": "Inköp av tjänster från land utanför EU, 25 %", "en": "Services bought from outside the EU, 25%" } },
+    { "key": "bought-contra", "number": "4598", "optional": true, "title": { "sv": "Motkonto till inköp med omvänd betalningsskyldighet", "en": "Contra account for purchases with reverse charge" } }
   ],
   "sales": [
     { "code": "25", "title": { "sv": "25 %", "en": "25%" }, "rate": 25, "sales": "sales-25", "vat": "vat-25", "taxed": "domestic" },
@@ -39,5 +55,18 @@
       "note": { "sv": "Undantagen från mervärdesskatt: export, artikel 146 i mervärdesskattedirektivet", "en": "Exempt from VAT: export, Article 146 of the VAT Directive" } },
     { "code": "export-services", "title": { "sv": "Tjänst till land utanför EU", "en": "Services outside the EU" }, "sales": "sales-export-services", "taxed": "export", "kind": "service",
       "note": { "sv": "Tjänsten är omsatt utomlands", "en": "Supplied outside Sweden, no Swedish VAT" } }
+  ],
+  "purchases": [
+    { "code": "25", "title": { "sv": "25 %", "en": "25%" }, "rate": 25, "vat": "input-vat", "taxed": "domestic" },
+    { "code": "12", "title": { "sv": "12 %", "en": "12%" }, "rate": 12, "vat": "input-vat", "taxed": "domestic" },
+    { "code": "6", "title": { "sv": "6 %", "en": "6%" }, "rate": 6, "vat": "input-vat", "taxed": "domestic" },
+    { "code": "none", "title": { "sv": "Ingen moms", "en": "No VAT" }, "taxed": "domestic" },
+    { "code": "reverse-services", "title": { "sv": "Omvänd moms, tjänst", "en": "Reverse charge, service" }, "rate": 25, "vat": "input-vat-reverse", "owed": "owed-vat-25", "bought": "bought-reverse-services", "taxed": "construction" },
+    { "code": "reverse-goods", "title": { "sv": "Omvänd moms, vara", "en": "Reverse charge, goods" }, "rate": 25, "vat": "input-vat-reverse", "owed": "owed-vat-25", "bought": "bought-reverse-goods", "taxed": "construction" },
+    { "code": "eu-services", "title": { "sv": "Tjänst från EU-land", "en": "Service from an EU country" }, "rate": 25, "vat": "input-vat-foreign", "owed": "owed-vat-25", "bought": "bought-eu-services", "taxed": "eu" },
+    { "code": "eu-goods", "title": { "sv": "Vara från EU-land, 25 %", "en": "Goods from an EU country, 25%" }, "rate": 25, "vat": "input-vat-foreign", "owed": "owed-vat-25", "bought": "bought-eu-goods", "taxed": "eu" },
+    { "code": "eu-goods-12", "title": { "sv": "Vara från EU-land, 12 %", "en": "Goods from an EU country, 12%" }, "rate": 12, "vat": "input-vat-foreign", "owed": "owed-vat-12", "bought": "bought-eu-goods-12", "taxed": "eu" },
+    { "code": "eu-goods-6", "title": { "sv": "Vara från EU-land, 6 %", "en": "Goods from an EU country, 6%" }, "rate": 6, "vat": "input-vat-foreign", "owed": "owed-vat-6", "bought": "bought-eu-goods-6", "taxed": "eu" },
+    { "code": "foreign-services", "title": { "sv": "Tjänst från land utanför EU", "en": "Service from outside the EU" }, "rate": 25, "vat": "input-vat-foreign", "owed": "owed-vat-25", "bought": "bought-foreign-services", "taxed": "import" }
   ]
 }

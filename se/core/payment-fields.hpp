@@ -66,8 +66,8 @@ template <> struct Fields<Payment>
     using T = Payment;
     static constexpr auto list = std::make_tuple (
         told ("id", &T::id), told ("type", &T::type), told ("date", &T::date),
-        told ("party", &T::party), told ("name", &T::name),
-        told ("account", &T::account), told ("amount", &T::amount),
+        told ("supplier", &T::supplier), told ("party", &T::party),
+        told ("name", &T::name), told ("account", &T::account), told ("amount", &T::amount),
         told ("charge", &T::charge), told ("interest", &T::interest),
         told ("rounding", &T::rounding), told ("exchange", &T::exchange),
         told ("note", &T::note), told ("parts", &T::parts),

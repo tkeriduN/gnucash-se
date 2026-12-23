@@ -310,7 +310,40 @@ receivable. What the invoices say of the company is a page under the settings.
 - **Accounts receivable** shows ages and open items, compared with the ledger. When they differ the page says by how
   much and why that can be.
 
-## 13. Sections to come
+## 13. Invoices from suppliers
 
-Supplier invoices, sending and reminders, ROT and RUT, and the cash method
+As built in `feat/supplier-invoices`. In the API it is a `SupplierInvoice`; in the C++ code a `Bill`.
+
+- **There are no drafts.** The paper is a voucher the day it arrives, so the invoice is entered in one go, sealed,
+  with a preliminary voucher. `calculateSupplierInvoice` tells beforehand how it would be posted and what is missing.
+- **It gets a number of its own here** (`serial`) beside the number of the supplier. The number is one more than the
+  highest that is kept. The same number from the same supplier is remarked on, and so is an OCR number whose check
+  digit is wrong; neither stops anything, since both happen on real invoices.
+- **What stands on the invoice is what is entered:** its total with VAT. A line without an amount gets what is left of
+  the total, so that the common invoice is an account and a sum. Less than one krona that is left over goes to 3740.
+  The VAT of a line is worked out from its rate, and can be entered lower when not all of it may be deducted.
+- **Reverse charge.** Purchases in construction and from abroad give outgoing and incoming VAT at once. When the
+  account of the line has no box of its own in the VAT return, the purchase is also entered on an account that has
+  one and taken off again on a contra account (`bought-contra`, optional, since BAS 2026 has
+  none). Without the contra account it is remarked that the box will lack the purchase (`no-vat-box`).
+- **Imported goods from outside the EU have no code of their own.** Their VAT is reported on what the customs decided and
+  not on the invoice, so it is posted by hand. The invoice is entered without VAT.
+- **The day in the books** is the date of the invoice, or the first day that is not posted when that is later.
+- **Changing one** takes the old one back and enters a new one with the same `serial` and the same documents, in one
+  command, as long as its voucher is preliminary and nothing has been paid. The new one has a new id. **Taking one
+  away** withdraws it; when its voucher is posted a correction is entered instead, and a settlement of the kind
+  `void` says that nothing is owed.
+- **The documents** belong to the voucher, as for all others. In the inbox a paper becomes a voucher or an invoice
+  from a supplier, with the paper beside the form.
+- **The form starts as the last invoice** of the supplier, with its account and VAT. Enter goes to the next field and
+  does not enter the invoice: it is in the books at once, so that takes the button or Ctrl+Enter.
+- **To pay** lists what is open by due date, with where it is paid and the reference. What has been paid in the bank is
+  ticked and entered: one payment and one voucher an invoice, each with an idempotency key of its own, so that a
+  try that was cut off can be made again. An invoice in another currency, or paid in part, goes through the
+  dialog, which asks for what left the bank.
+- **Accounts payable** (`getPayables`) is the counterpart of accounts receivable, compared with 2440.
+
+## 14. Sections to come
+
+Sending and reminders, ROT and RUT, and the cash method
 are described here as they are built.

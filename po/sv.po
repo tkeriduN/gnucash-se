@@ -32833,7 +32833,7 @@ msgid "A payment was entered: %s, %s."
 msgstr "En betalning registrerades: %s, %s."
 
 #. Translators: the text of a voucher: the numbers of the invoices, and the name
-#. of the customer.
+#. of the customer or the supplier.
 #, c-format
 msgid "Written off %s, %s"
 msgstr "Kundförlust %s, %s"
@@ -32850,3 +32850,43 @@ msgstr "Betalning %s, %s"
 #, c-format
 msgid "A payment was taken away: %s."
 msgstr "En betalning togs bort: %s."
+
+#. Translators: the text of a voucher: the number that the supplier has given
+#. the invoice, and the name of the supplier.
+#, c-format
+msgid "Credit note %s from %s"
+msgstr "Kreditfaktura %s från %s"
+
+#, c-format
+msgid "Supplier invoice %s from %s"
+msgstr "Leverantörsfaktura %s från %s"
+
+#. Translators: the number that the supplier has given the invoice, and the name
+#. of the supplier.
+#, c-format
+msgid "Invoice %s from %s was taken away, to be entered again."
+msgstr "Faktura %s från %s togs bort för att läggas in på nytt."
+
+#. Translators: the number that the supplier has given the invoice, the name of
+#. the supplier, and the total with its currency.
+#, c-format
+msgid "Credit note %s from %s was entered: %s %s."
+msgstr "Kreditfaktura %s från %s registrerades: %s %s."
+
+#, c-format
+msgid "Invoice %s from %s was entered: %s %s."
+msgstr "Faktura %s från %s registrerades: %s %s."
+
+#, c-format
+msgid "Invoice %s from %s was taken away."
+msgstr "Faktura %s från %s togs bort."
+
+#, c-format
+msgid "Invoice %s from %s was taken back."
+msgstr "Faktura %s från %s togs tillbaka."
+
+#. Translators: the number of the invoice, the supplier, and what is left to pay
+#. with its currency.
+#, c-format
+msgid "Invoice %s from %s, entered by another program, was entered with %s %s left to pay."
+msgstr "Faktura %s från %s, från ett annat program, lades in med %s %s kvar att betala."

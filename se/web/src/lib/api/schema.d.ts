@@ -1818,7 +1818,7 @@ export interface paths {
         put?: never;
         /**
          * Settle invoices
-         * @description A payment is posted with a voucher. So is a loss, with the VAT that is taken back, and what is offset when the parts are not worth the same in the books. Of a `linked` one the voucher is there already: it is preliminary or posted, credits the account of the invoices, and is not changed. The parts are of one customer. See `calculatePayment` for what it comes to first.
+         * @description A payment is posted with a voucher. So is a loss, with the VAT that is taken back, and what is offset when the parts are not worth the same in the books. Of a `linked` one the voucher is there already: it is preliminary or posted, has the account of the invoices, and is not changed. The parts are of one customer, or of one supplier. See `calculatePayment` for what it comes to first.
          */
         post: operations["createPayment"];
         delete?: never;
@@ -1928,6 +1928,161 @@ export interface paths {
          * @description By the dates of the invoices, with credit notes taken off. For the recapitulative statement; vouchers that are not of an invoice are not in it.
          */
         get: operations["getEuSales"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/supplier-invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /** The invoices from suppliers */
+        get: operations["listSupplierInvoices"];
+        put?: never;
+        /**
+         * Enter an invoice from a supplier
+         * @description There are no drafts: it is posted by a preliminary voucher, with its documents on that. What stops it is refused; see `calculateSupplierInvoice`, which tells it first. A credit note settles the invoice that it credits, as far as that is open.
+         */
+        post: operations["createSupplierInvoice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/supplier-invoices/{invoice}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                invoice: components["parameters"]["invoice"];
+            };
+            cookie?: never;
+        };
+        /** One invoice from a supplier */
+        get: operations["getSupplierInvoice"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/supplier-invoices/{invoice}/replacement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                invoice: components["parameters"]["invoice"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enter an invoice again, as it should have been
+         * @description Only while its voucher is preliminary and nothing has settled it. The one that takes its place has an `id` of its own, and the same `serial` and documents, with those in the request besides.
+         */
+        post: operations["replaceSupplierInvoice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/supplier-invoices/{invoice}/withdrawal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                invoice: components["parameters"]["invoice"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take an invoice from a supplier back
+         * @description One whose voucher is preliminary, or that has none, is taken away, and its documents are in the inbox again. One whose voucher is posted stays, with nothing open, and a correcting voucher takes the other back. What has been paid or credited is not taken back.
+         */
+        post: operations["withdrawSupplierInvoice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/supplier-invoice-calculation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What an invoice from a supplier comes to
+         * @description Nothing is entered. What stops it from being entered is in `hindrances`; only what cannot be read is refused.
+         */
+        post: operations["calculateSupplierInvoice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/existing-supplier-invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enter an invoice that another program has posted
+         * @description It is not posted here: what is open is on the account already. It can be paid and credited.
+         */
+        post: operations["createExistingSupplierInvoice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/reports/payables": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * What is owed to suppliers on a day, by age
+         * @description The open invoices, held against the balance of the accounts that they are posted on. What is owed is more than nothing. With one supplier there is nothing to hold them against.
+         */
+        get: operations["getPayables"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3316,6 +3471,7 @@ export interface components {
             round_total?: boolean;
             invoice_series?: components["schemas"]["SeriesCode"];
             payment_series?: components["schemas"]["SeriesCode"];
+            supplier_invoice_series?: components["schemas"]["SeriesCode"];
             invoice_numbers?: components["schemas"]["NumberSeries"];
             customer_numbers?: components["schemas"]["NumberSeries"];
             supplier_numbers?: components["schemas"]["NumberSeries"];
@@ -3349,6 +3505,7 @@ export interface components {
             round_total: boolean;
             invoice_series?: components["schemas"]["SeriesCode"];
             payment_series?: components["schemas"]["SeriesCode"];
+            supplier_invoice_series?: components["schemas"]["SeriesCode"];
             invoice_numbers: components["schemas"]["NumberSeries"];
             customer_numbers: components["schemas"]["NumberSeries"];
             supplier_numbers: components["schemas"]["NumberSeries"];
@@ -3375,6 +3532,8 @@ export interface components {
                 account?: components["schemas"]["Id"];
                 /** @description In the settings and not by its number. */
                 chosen: boolean;
+                /** @description Nothing is wrong if there is no such account. */
+                optional: boolean;
             }[];
             /** @description The ways that a line of a customer invoice can be taxed. */
             sales: {
@@ -3396,6 +3555,22 @@ export interface components {
                 note?: string;
                 /** @description The VAT number of the buyer is needed. */
                 buyer_vat: boolean;
+            }[];
+            /** @description The ways that a line of an invoice from a supplier can be taxed. */
+            purchases: {
+                code: string;
+                title: string;
+                /** @description Percent. */
+                rate: number;
+                /** @description The VAT is not on the invoice; the company accounts for it. */
+                reverse: boolean;
+                /**
+                 * @description The `vat` of the suppliers that it is for.
+                 * @enum {unknown}
+                 */
+                taxed: "domestic" | "construction" | "eu" | "import";
+                /** @description The number of the account that goes with it: its sum is in the right box of the VAT return. */
+                bought?: string;
             }[];
         };
         NumberExample: {
@@ -3867,10 +4042,10 @@ export interface components {
             /** @description What that is in the books, if it is in another currency. */
             value?: string;
         };
-        /** @description What a voucher was made for, or the payment that it was linked to. It is not changed, deleted or corrected by itself (409 `voucher.of-invoice`, `voucher.of-payment` or `voucher.linked`). */
+        /** @description What a voucher was made for, or the payment that it was linked to. It is not changed, deleted or corrected by itself (409 `voucher.of-invoice`, `voucher.of-supplier-invoice`, `voucher.of-payment` or `voucher.linked`). */
         VoucherOf: {
             /** @enum {unknown} */
-            kind: "invoice" | "payment";
+            kind: "invoice" | "supplier-invoice" | "payment";
             id: components["schemas"]["Id"];
             /** @description As it is written: `F-0007`. */
             number?: string;
@@ -3899,11 +4074,11 @@ export interface components {
             date?: string;
             /** @description Where the money is. Absent: the one in the settings. */
             account?: components["schemas"]["Id"];
-            /** @description What came in, in the currency of the company; less than nothing when it was paid out. Absent: what the parts come to with the interest and the charge. It has to be there for an invoice in another currency. */
+            /** @description What a customer paid, or what was paid to a supplier, in the currency of the company; less than nothing when it was paid back. Absent: what the parts come to with the interest and the charge. It has to be there for an invoice in another currency. */
             amount?: string;
-            /** @description What came in in the currency of the account, if that is another one. */
+            /** @description The same in the currency of the account, if that is another one. */
             account_amount?: string;
-            /** @description What the bank took of it. */
+            /** @description What the bank took for it. */
             charge?: string;
             /** @description What was paid of interest besides the invoices. */
             interest?: string;
@@ -3939,15 +4114,17 @@ export interface components {
             parts: components["schemas"]["SettledPart"][];
             /** @description Of the voucher; none if there is not to be one. */
             lines: components["schemas"]["PaymentLine"][];
-            /** @description Codes for what may be wrong but does not stop it: `payment.overpaid`, `payment.loss-without-vat`. */
+            /** @description Codes for what may be wrong but does not stop it: `payment.overpaid`, `payment.overpaid-supplier`, `payment.loss-without-vat`. */
             remarks: string[];
         };
         Payment: {
             id: components["schemas"]["Id"];
             type: components["schemas"]["PaymentType"];
             date: components["schemas"]["Date"];
-            /** @description The customer. */
+            /** @description The customer or the supplier. */
             party: components["schemas"]["Id"];
+            /** @description It is with a supplier. */
+            supplier: boolean;
             /** @description What it is called now. */
             name?: string;
             account?: components["schemas"]["Id"];
@@ -4023,7 +4200,7 @@ export interface components {
             parties: components["schemas"]["OpenParty"][];
             ages: components["schemas"]["Ages"];
             total: components["schemas"]["Amount"];
-            /** @description The accounts that the invoices are posted on; none when one customer was asked for. */
+            /** @description The accounts that the invoices are posted on; none when one party was asked for. */
             accounts: components["schemas"]["LedgerAccount"][];
             /** @description What the accounts come to, preliminary vouchers counted. */
             ledger?: components["schemas"]["Amount"];
@@ -4043,6 +4220,227 @@ export interface components {
             buyers: components["schemas"]["EuSale"][];
             goods: components["schemas"]["Amount"];
             services: components["schemas"]["Amount"];
+        };
+        SupplierInvoiceLine: {
+            /** @description What was bought is posted on it. */
+            account?: components["schemas"]["Id"];
+            text?: string;
+            /** @description Without VAT. Absent on one line at most: what the others leave of the total. */
+            amount?: string;
+            /** @description A `code` of the purchases in the invoice rules. */
+            vat?: string;
+            /** @description The VAT as it stands on the invoice, or as much of it as may be deducted. Absent: what the rate comes to. */
+            vat_amount?: string;
+        };
+        SupplierInvoiceContent: {
+            supplier?: components["schemas"]["Id"];
+            /** @description It is a credit note. Its amounts are positive all the same. */
+            credit?: boolean;
+            /** @description The invoice that the credit note credits, if it is here. */
+            credits?: components["schemas"]["Id"];
+            /** @description The number that the supplier has given it. */
+            number?: string;
+            /** Format: date */
+            date?: string;
+            /**
+             * Format: date
+             * @description Of the voucher. Absent: the date of the invoice, or the first day that is not posted yet.
+             */
+            booked?: string;
+            /**
+             * Format: date
+             * @description Absent: by the terms of the supplier, or after 30 days.
+             */
+            due?: string;
+            /** @description What it is to be paid with; an OCR number. */
+            reference?: string;
+            /** @description Absent: that of the supplier. */
+            currency?: string;
+            /** @description What one of another currency is worth in that of the company. */
+            rate?: string;
+            /** @description With VAT, as it stands on the invoice. */
+            total?: string;
+            note?: string;
+            lines?: components["schemas"]["SupplierInvoiceLine"][];
+        };
+        NewSupplierInvoice: {
+            supplier?: components["schemas"]["Id"];
+            /** @description It is a credit note. Its amounts are positive all the same. */
+            credit?: boolean;
+            /** @description The invoice that the credit note credits, if it is here. */
+            credits?: components["schemas"]["Id"];
+            /** @description The number that the supplier has given it. */
+            number?: string;
+            /** Format: date */
+            date?: string;
+            /**
+             * Format: date
+             * @description Of the voucher. Absent: the date of the invoice, or the first day that is not posted yet.
+             */
+            booked?: string;
+            /**
+             * Format: date
+             * @description Absent: by the terms of the supplier, or after 30 days.
+             */
+            due?: string;
+            /** @description What it is to be paid with; an OCR number. */
+            reference?: string;
+            /** @description Absent: that of the supplier. */
+            currency?: string;
+            /** @description What one of another currency is worth in that of the company. */
+            rate?: string;
+            /** @description With VAT, as it stands on the invoice. */
+            total?: string;
+            note?: string;
+            lines?: components["schemas"]["SupplierInvoiceLine"][];
+            /** @description The documents that go with it, by `id`: they are put on its voucher. */
+            documents?: components["schemas"]["Id"][];
+        };
+        SupplierInvoiceAmounts: {
+            lines: {
+                net: components["schemas"]["Amount"];
+                /** @description With reverse charge it is not on the invoice. */
+                vat: components["schemas"]["Amount"];
+            }[];
+            net?: components["schemas"]["Amount"];
+            /** @description That is on the invoice. */
+            vat?: components["schemas"]["Amount"];
+            rounding?: components["schemas"]["Amount"];
+            total?: components["schemas"]["Amount"];
+            /** @description In the currency of the company, if the invoice is in another one. */
+            total_value?: components["schemas"]["Amount"];
+        };
+        SupplierInvoiceWorkedOut: {
+            /** Format: date */
+            date?: string;
+            /** Format: date */
+            booked?: string;
+            /**
+             * Format: date
+             * @description Absent for a credit note.
+             */
+            due?: string;
+            currency?: string;
+            amounts: components["schemas"]["SupplierInvoiceAmounts"];
+            /** @description The lines of the voucher; none once it has been entered. */
+            posting: components["schemas"]["PaymentLine"][];
+            /** @description What keeps it from being entered, the first thing first. */
+            hindrances: components["schemas"]["Hindrance"][];
+            /** @description Codes for what may be wrong but does not stop it. */
+            remarks: string[];
+        };
+        SupplierInvoiceRow: {
+            id: components["schemas"]["Id"];
+            /** @description The number that it has here. */
+            serial: number;
+            credit: boolean;
+            /** @description Another program posted it. */
+            existing: boolean;
+            /** @description It was taken back after its voucher was posted. */
+            voided: boolean;
+            number: string;
+            supplier: components["schemas"]["Id"];
+            /** @description What the supplier was called then. */
+            name?: string;
+            date: components["schemas"]["Date"];
+            due?: components["schemas"]["Date"];
+            currency: string;
+            total: components["schemas"]["Amount"];
+            /** @description The invoice that it credits. */
+            credits?: components["schemas"]["Id"];
+            reference?: string;
+            /** @description Of the supplier, as it is now. */
+            pay_to: components["schemas"]["PaymentMeans"];
+            /** @description What is left to pay; of a credit note to get back. */
+            open: components["schemas"]["Amount"];
+        };
+        SupplierInvoicePage: {
+            items: components["schemas"]["SupplierInvoiceRow"][];
+            /** @description For `after`; absent on the last page. */
+            next?: string;
+        };
+        SupplierInvoice: {
+            supplier: components["schemas"]["Id"];
+            /** @description It is a credit note. Its amounts are positive all the same. */
+            credit: boolean;
+            /** @description The invoice that the credit note credits, if it is here. */
+            credits?: components["schemas"]["Id"];
+            /** @description The number that the supplier has given it. */
+            number: string;
+            /** Format: date */
+            date?: string;
+            /**
+             * Format: date
+             * @description Of the voucher. Absent: the date of the invoice, or the first day that is not posted yet.
+             */
+            booked?: string;
+            /**
+             * Format: date
+             * @description Absent: by the terms of the supplier, or after 30 days.
+             */
+            due?: string;
+            /** @description What it is to be paid with; an OCR number. */
+            reference?: string;
+            /** @description Absent: that of the supplier. */
+            currency?: string;
+            /** @description What one of another currency is worth in that of the company. */
+            rate?: string;
+            /** @description With VAT, as it stands on the invoice. */
+            total?: string;
+            note?: string;
+            lines: components["schemas"]["SupplierInvoiceLine"][];
+            id: components["schemas"]["Id"];
+            /** @description The number that it has here. */
+            serial: number;
+            /** @description Another program posted it, and its lines are not here. */
+            existing: boolean;
+            /** @description It was taken back after its voucher was posted. */
+            voided: boolean;
+            /** @description What the supplier was called then. */
+            name?: string;
+            /** @description Of the supplier, as it is now. */
+            pay_to: components["schemas"]["PaymentMeans"];
+            worked_out: components["schemas"]["SupplierInvoiceWorkedOut"];
+            /** @description The voucher that it is posted on. */
+            voucher?: components["schemas"]["Id"];
+            /** @description `A 12`, once that is posted. */
+            voucher_label?: string;
+            made_at: components["schemas"]["Time"];
+            made_by?: string;
+            /** @description Those that credit it. */
+            credit_notes: components["schemas"]["SupplierInvoiceRow"][];
+            /** @description What is left to pay, as in the list. */
+            open: components["schemas"]["Amount"];
+            /** @description What that is in the books, of an invoice in another currency. */
+            open_value?: components["schemas"]["Amount"];
+            /** @description What has settled it, by date. */
+            settled: components["schemas"]["InvoiceSettled"][];
+            etag: components["schemas"]["ETagValue"];
+        };
+        SupplierInvoiceWithdrawn: {
+            /** @description As it is now; absent if it was taken away. */
+            supplier_invoice?: components["schemas"]["SupplierInvoice"];
+        };
+        NewExistingSupplierInvoice: {
+            supplier: components["schemas"]["Id"];
+            /** @description It is a credit note. */
+            credit?: boolean;
+            number: string;
+            date: components["schemas"]["Date"];
+            /**
+             * Format: date
+             * @description Absent: by the terms of the supplier.
+             */
+            due?: string;
+            /** @description What it is to be paid with. */
+            reference?: string;
+            /** @description Absent: that of the company. */
+            currency?: string;
+            total: string;
+            /** @description What is left to pay of it. Absent: all of it. */
+            open?: string;
+            /** @description What that is in the books, if it is in another currency. */
+            value?: string;
         };
     };
     responses: {
@@ -7795,7 +8193,10 @@ export interface operations {
     listPayments: {
         parameters: {
             query?: {
+                /** @description Only those of customers, or of suppliers. */
+                of?: "customers" | "suppliers";
                 customer?: components["schemas"]["Id"];
+                supplier?: components["schemas"]["Id"];
                 /** @description Those that settle some of it. */
                 invoice?: components["schemas"]["Id"];
                 /** @description The first date. */
@@ -8006,6 +8407,272 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EuSalesReport"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listSupplierInvoices: {
+        parameters: {
+            query?: {
+                /** @description Those that have it in their number, the name of the supplier or the reference, or whose own number it is. */
+                text?: string;
+                supplier?: components["schemas"]["Id"];
+                /** @description The first date. */
+                from?: components["schemas"]["Date"];
+                /** @description The last date. */
+                to?: components["schemas"]["Date"];
+                /** @description Only those that are not settled. */
+                open?: boolean;
+                /** @description Only those that are not settled and are past their due date. */
+                overdue?: boolean;
+                /** @description By their dates, the latest first; or by when they are due, the first to pay first. */
+                order?: "date" | "due";
+                /** @description The most items wanted; the server may give fewer. */
+                limit?: components["parameters"]["limit"];
+                /** @description The `next` of the page before. */
+                after?: components["parameters"]["after"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of them. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupplierInvoicePage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createSupplierInvoice: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSupplierInvoice"];
+            };
+        };
+        responses: {
+            /** @description What was entered. */
+            201: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupplierInvoice"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getSupplierInvoice: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-None-Match"?: components["parameters"]["ifNoneMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                invoice: components["parameters"]["invoice"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description As it is now. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupplierInvoice"];
+                };
+            };
+            /** @description It is as the client has it. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    replaceSupplierInvoice: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` of the resource as the client last read it. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                invoice: components["parameters"]["invoice"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSupplierInvoice"];
+            };
+        };
+        responses: {
+            /** @description The one that took its place. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupplierInvoice"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    withdrawSupplierInvoice: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` of the resource as the client last read it. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                invoice: components["parameters"]["invoice"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UndoPayment"];
+            };
+        };
+        responses: {
+            /** @description It is taken back. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupplierInvoiceWithdrawn"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    calculateSupplierInvoice: {
+        parameters: {
+            query?: {
+                /** @description The one that it would be entered instead of. */
+                replaces?: components["schemas"]["Id"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupplierInvoiceContent"];
+            };
+        };
+        responses: {
+            /** @description What it comes to, and how it would be posted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupplierInvoiceWorkedOut"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createExistingSupplierInvoice: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewExistingSupplierInvoice"];
+            };
+        };
+        responses: {
+            /** @description What was entered. */
+            201: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupplierInvoice"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getPayables: {
+        parameters: {
+            query?: {
+                /** @description Absent: today. */
+                date?: components["schemas"]["Date"];
+                supplier?: components["schemas"]["Id"];
+                /** @description `json`, which is what is answered when nothing is said, or `pdf`. A PDF is the whole report, set for print, in PDF/A-2a and PDF/UA-1. It has no pages of the answer, so `limit` and `after` do not go with it, and a report with more lines than the server sets is refused with 422 `report.too-large`: a shorter period is to be chosen. The answer has a `Content-Disposition` with a name for the file and is not to be kept by anything on the way. A server without Typst answers 501 `pdf.unavailable`, which `pdf` of `GET /server` says beforehand; 503 `pdf.too-slow` and `server.busy` are answered when the report took too long to set and when too many are waiting to be. */
+                format?: components["parameters"]["reportFormat"];
+                /** @description With `format=pdf`: the language of the PDF. The language of the company if it is not said. */
+                language?: components["parameters"]["reportLanguage"];
+                /** @description With `format=pdf`: to be saved, and not shown. */
+                download?: components["parameters"]["reportDownload"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The open invoices. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenItemsReport"];
+                    "application/pdf": string;
                 };
             };
             default: components["responses"]["Problem"];

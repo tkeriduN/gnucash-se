@@ -169,7 +169,7 @@ test('an invoice is written, with a new customer, and issued', async ({ signedIn
 	await cell(page, 'À-pris', 2).fill('400,50');
 	await expect(cell(page, 'Moms', 2)).toHaveValue('25');
 	await expect(page.getByTestId('line-sum').first()).toHaveText('7 600,00');
-	const total = page.getByText('Att betala').locator('..');
+	const total = page.getByRole('main').getByText('Att betala').locator('..');
 	await expect(total).toContainText('10 000,63');
 	await looksRight(page, 'invoice-form');
 

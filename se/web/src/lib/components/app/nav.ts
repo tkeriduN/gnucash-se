@@ -7,10 +7,13 @@ import BookTextIcon from '@lucide/svelte/icons/book-text';
 import CalendarRangeIcon from '@lucide/svelte/icons/calendar-range';
 import ChartColumnIcon from '@lucide/svelte/icons/chart-column';
 import ClockAlertIcon from '@lucide/svelte/icons/clock-alert';
+import ClockArrowUpIcon from '@lucide/svelte/icons/clock-arrow-up';
 import ContactIcon from '@lucide/svelte/icons/contact';
+import FileDownIcon from '@lucide/svelte/icons/file-down';
 import FileInputIcon from '@lucide/svelte/icons/file-input';
 import FilePlusIcon from '@lucide/svelte/icons/file-plus';
 import FileStackIcon from '@lucide/svelte/icons/file-stack';
+import HandCoinsIcon from '@lucide/svelte/icons/hand-coins';
 import HistoryIcon from '@lucide/svelte/icons/history';
 import InboxIcon from '@lucide/svelte/icons/inbox';
 import LandmarkIcon from '@lucide/svelte/icons/landmark';
@@ -24,13 +27,22 @@ import ScaleIcon from '@lucide/svelte/icons/scale';
 import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 import SendIcon from '@lucide/svelte/icons/send';
 import SettingsIcon from '@lucide/svelte/icons/settings';
+import TruckIcon from '@lucide/svelte/icons/truck';
 import UsersIcon from '@lucide/svelte/icons/users';
 import type { Component } from 'svelte';
 import { resolve } from '$app/paths';
 import type { Messages } from '#lib/i18n/index.svelte.js';
 
 /** The parts of the menu, in its order. The first has no heading. */
-export const groups = ['start', 'books', 'sales', 'reports', 'registers', 'system'] as const;
+export const groups = [
+	'start',
+	'books',
+	'sales',
+	'purchases',
+	'reports',
+	'registers',
+	'system'
+] as const;
 export type Group = (typeof groups)[number];
 
 /** One place in the client that the sidebar and the command palette lead to. */
@@ -132,6 +144,38 @@ export function destinations(company: string): Destination[] {
 			label: (t) => t.nav.receivables,
 			href: resolve('/c/[company]/reports/receivables', { company }),
 			icon: ClockAlertIcon,
+			permission: 'invoices.read'
+		},
+		{
+			id: 'supplier-invoices',
+			group: 'purchases',
+			label: (t) => t.nav.supplierInvoices,
+			href: resolve('/c/[company]/supplier-invoices', { company }),
+			icon: FileDownIcon,
+			permission: 'invoices.read'
+		},
+		{
+			id: 'to-pay',
+			group: 'purchases',
+			label: (t) => t.nav.toPay,
+			href: resolve('/c/[company]/to-pay', { company }),
+			icon: HandCoinsIcon,
+			permission: 'invoices.read'
+		},
+		{
+			id: 'suppliers',
+			group: 'purchases',
+			label: (t) => t.nav.suppliers,
+			href: resolve('/c/[company]/suppliers', { company }),
+			icon: TruckIcon,
+			permission: 'invoices.read'
+		},
+		{
+			id: 'payables',
+			group: 'purchases',
+			label: (t) => t.nav.payables,
+			href: resolve('/c/[company]/reports/payables', { company }),
+			icon: ClockArrowUpIcon,
 			permission: 'invoices.read'
 		},
 		{

@@ -18,7 +18,7 @@ if (WITH_SQL)
   # The invoicing has a program of its own: see core-fixture.hpp for what
   # the two share.
   gnc_add_test (test-gcse-invoicing
-    "test-gcse-invoicing.cpp;test-gcse-payments.cpp;core-fixture.hpp;invoicing-fixture.hpp"
+    "test-gcse-invoicing.cpp;test-gcse-payments.cpp;test-gcse-supplier-invoices.cpp;core-fixture.hpp;invoicing-fixture.hpp"
     test_gcse_core_INCLUDES test_gcse_core_LIBS)
 endif()
 

@@ -49,6 +49,7 @@ function serverCodes(): string[] {
 		'../core/invoicing.cpp',
 		'../core/invoices.cpp',
 		'../core/payments.cpp',
+		'../core/supplier-invoices.cpp',
 		'../core/number-format.cpp',
 		'../server/invoicing-routes.cpp',
 		'../server/routes.cpp',
@@ -106,6 +107,7 @@ function serverCodes(): string[] {
 		'article',
 		'customer',
 		'supplier',
+		'supplier-invoice',
 		'email',
 		'invoice',
 		'invoicing',
@@ -144,6 +146,13 @@ function serverCodes(): string[] {
 		'invoice.no-payment-means',
 		'invoice.vat-unusual',
 		'payment.overpaid',
+		'payment.overpaid-supplier',
+		'supplier-invoice.booked-later',
+		'supplier-invoice.no-payment-means',
+		'supplier-invoice.no-vat-box',
+		'supplier-invoice.number-used',
+		'supplier-invoice.reference-check-digit',
+		'supplier-invoice.vat-unusual',
 		'payment.loss-without-vat'
 	]);
 	const logged = new Set([

@@ -103,9 +103,6 @@ date_of (const Transaction* trans)
         std::chrono::day {static_cast<unsigned> (g_date_get_day (&day))}});
 }
 
-namespace
-{
-
 std::string
 at_line (size_t i, const char* field)
 {
@@ -120,6 +117,9 @@ days_after (const std::string& date, int days)
                                     std::chrono::days {days})
                 : date;
 }
+
+namespace
+{
 
 /* The amount that a line of an invoice comes to. */
 int64_t
@@ -161,7 +161,7 @@ Invoicing::Impl::Held_invoices::forget (const std::string& id)
             if (by->second.empty ())
                 credited_by.erase (by);
         }
-    order.erase (places.at (id));
+    (found->second.supplier ? bills : order).erase (places.at (id));
     places.erase (id);
     drafts.erase (id);
     all.erase (found);
@@ -187,7 +187,7 @@ Invoicing::Impl::Held_invoices::take (const GncSeRecord& record)
         row.number = kept->number;
         row.customer = kept->content.customer;
         row.name = kept->buyer.name;
-        row.date = kept->content.date;
+        row.date = held.booked = kept->content.date;
         row.due = kept->content.due;
         row.currency = kept->content.currency;
         row.total = kept->amounts.total;
@@ -234,7 +234,8 @@ Invoicing::Impl::number_is_taken (const std::string& number) const
     auto wanted {folded_text (number)};
     return std::any_of (invoices.all.begin (), invoices.all.end (),
                         [&] (const auto& one)
-                        { return !one.second.row.number.empty () &&
+                        { return !one.second.supplier &&
+                              !one.second.row.number.empty () &&
                               folded_text (one.second.row.number) == wanted; });
 }
 
@@ -941,7 +942,12 @@ Invoicing::voucher_of (const std::string& record) const
         return std::nullopt;
     m->refresh ();
     if (auto held {m->invoices.all.find (record)}; held != m->invoices.all.end ())
-        return VoucherOf {"invoice", record, held->second.row.number};
+        return VoucherOf {held->second.supplier ? "supplier-invoice" : "invoice",
+                          record, held->second.row.number};
+    /* What takes an invoice from a supplier back goes with that. */
+    if (auto held {m->invoices.payments.find (record)};
+        held != m->invoices.payments.end () && held->second.type == voided)
+        return voucher_of (held->second.invoices.front ());
     return VoucherOf {found->kind == kinds::settlement ? "payment" : found->kind,
                       record, ""};
 }
@@ -1146,7 +1152,11 @@ Invoicing::issue_invoice (const std::string& id, const std::string& etag)
     if (!voucher)
         return std::unexpected (voucher.error ());
 
-    auto offset {m->settled_by_credit (worked, id, kept.number)};
+    std::optional<Impl::WorkedPayment> offset;
+    if (worked.filled.credit)
+        offset = m->settled_by_credit ({worked.filled.credits, worked.filled.date,
+                                        worked.sums.total, worked.sums.total_value,
+                                        id, kept.number});
     auto seller {m->seller_now (chosen)};
     for (auto record : m->records ().of_kind (kinds::seller))
         if (from_kept<InvoiceSeller> (record->body) == seller)

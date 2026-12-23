@@ -37,8 +37,9 @@ struct NewPayment
     std::string type = "payment";
     std::string date;    ///< Empty: today. Of a linked one that of its voucher.
     std::string account; ///< Where the money is. Empty: the one in the settings.
-    /** What came in, in the currency of the company; less than nothing when
-     *  it was paid out. Empty: what the parts come to, with the others. */
+    /** What came in from a customer, or was paid to a supplier, in the
+     *  currency of the company; less than nothing when it went the other
+     *  way. Empty: what the parts come to, with the others. */
     std::string amount;
     std::string account_amount; ///< In the currency of the account, if another.
     std::string charge;   ///< What the bank took of it.
@@ -85,7 +86,8 @@ struct Payment
     std::string id;
     std::string type; ///< As in NewPayment, or "undone": it takes one back.
     std::string date;
-    std::string party; ///< The id of the customer,
+    bool supplier = false; ///< Paid to a supplier.
+    std::string party; ///< The id of the customer or the supplier,
     std::string name;  ///< and what it is called now.
     std::string account;
     std::string amount;
@@ -112,6 +114,7 @@ struct UndoPayment
 
 struct PaymentQuery
 {
+    std::string of; ///< "customers" or "suppliers"; empty for both.
     std::string party;
     std::string invoice;
     std::string from;

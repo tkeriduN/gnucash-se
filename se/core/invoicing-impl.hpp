@@ -15,6 +15,7 @@
 #include "invoicing.hpp"
 #include "number-format.hpp"
 #include "payment-fields.hpp"
+#include "supplier-invoice-fields.hpp"
 #include "vat.hpp"
 
 #include <glib.h>
@@ -69,6 +70,9 @@ GDate g_date (const std::string& text);
 /** The value of a split in hundredths, and the date of a voucher. */
 int64_t minor_value (const Split* split);
 std::string date_of (const Transaction* trans);
+/** "lines[2].amount". */
+std::string at_line (size_t i, const char* field);
+std::string days_after (const std::string& date, int days);
 
 inline std::string
 id_text (const GncGUID* guid)
@@ -119,6 +123,7 @@ inline constexpr const char* invoice {"invoice"};
 inline constexpr const char* seller {"seller"};
 inline constexpr const char* invoice_file {"invoice-file"};
 inline constexpr const char* settlement {"settlement"};
+inline constexpr const char* supplier_invoice {"supplier-invoice"};
 } // namespace kinds
 
 /** The body of an invoice that has been issued. */
@@ -166,6 +171,33 @@ template <> struct Fields<KeptInvoiceFile>
         field ("document", &T::document), field ("sha256", &T::sha256),
         field ("size", &T::size));
 };
+
+/** The body of an invoice from a supplier. */
+struct KeptBill
+{
+    BillContent content; ///< With what was left out filled in.
+    int64_t serial = 0;
+    bool existing = false;
+    std::string name;
+    BillAmounts amounts;
+    std::string open;    ///< Of one from another program, as in KeptInvoice.
+    std::string open_value;
+    std::string payable; ///< The account that it is owed on.
+};
+
+template <> struct Fields<KeptBill>
+{
+    using T = KeptBill;
+    static constexpr auto list = std::make_tuple (
+        field ("content", &T::content), field ("serial", &T::serial),
+        field ("existing", &T::existing), field ("name", &T::name),
+        field ("amounts", &T::amounts), field ("open", &T::open),
+        field ("open_value", &T::open_value), field ("payable", &T::payable));
+};
+
+/** The type of the settlement of one that was taken back when its voucher
+ *  was posted. It is no payment. */
+inline constexpr const char* voided {"void"};
 
 /** The body of a payment, or of what else settles an invoice. */
 struct KeptPayment
@@ -226,7 +258,12 @@ struct Invoicing::Impl
      * record when it is asked for: a big company has many. */
     struct Held
     {
-        InvoiceRow row;    ///< Of a draft only its id and state.
+        /** Of a draft only its id and state. Of one from a supplier that is
+         *  who is in it as the customer. */
+        InvoiceRow row;
+        bool supplier {false};
+        int64_t serial {0};    ///< Of one from a supplier.
+        std::string booked;    ///< The date of its voucher.
         std::string reference;
         std::string receivable; ///< The account that it is owed on.
         int64_t total {0};      ///< What there was to pay of it here,
@@ -261,6 +298,9 @@ struct Invoicing::Impl
         std::map<std::string, Held> all;
         std::map<std::string, Place> places;
         std::set<Place> order;
+        std::set<Place> bills; ///< The same for those from suppliers.
+        int64_t last_serial () const;
+        std::set<std::string> voids;
         std::map<std::string, std::set<std::string>> credited_by;
         std::set<std::string> drafts;
         /* The invoice whose PDF a document is. For good, like the records. */
@@ -275,6 +315,7 @@ struct Invoicing::Impl
         void forget (const std::string& id);
         void take (const GncSeRecord& record);
         void take_file (const GncSeRecord& record);
+        void take_bill (const GncSeRecord& record);
         void take_payment (const GncSeRecord& record);
         void forget_payment (const std::string& id);
     };
@@ -362,9 +403,42 @@ struct Invoicing::Impl
     /** The credit note settles what it credits, as far as that is open. None
      *  if there is nothing to settle, or if it cannot be done without a
      *  voucher. To be worked out before the credit note is issued. */
-    std::optional<WorkedPayment>
-    settled_by_credit (const Worked& note, const std::string& id,
-                       const std::string& number) const;
+    struct CreditNote
+    {
+        std::string credits;
+        std::string date;
+        int64_t total;
+        int64_t value;
+        std::string id;
+        std::string number;
+    };
+    std::optional<WorkedPayment> settled_by_credit (const CreditNote& note) const;
+    Result<OpenItemsReport> open_items (PartyKind kind, const std::string& date,
+                                        const std::string& party) const;
+
+    /* --- Invoices from suppliers: supplier-invoices.cpp --- */
+
+    struct WorkedBill
+    {
+        BillWorkedOut told;
+        BillContent filled;
+        const Party* supplier {nullptr};
+        std::string payable;
+        std::vector<VoucherLine> lines;
+        int64_t total {0};
+        int64_t value {0};
+    };
+    Result<BillContent> check (const BillContent& content) const;
+    WorkedBill work_out (const BillContent& content,
+                         const std::string& instead_of = "") const;
+    std::optional<KeptBill> kept_bill (const std::string& id) const;
+    BillRow bill_row (const std::string& id) const;
+    Bill told_bill (const GncSeRecord& record) const;
+    /** Checks what is to be entered and enters it, as one command with what
+     *  is done @a before. */
+    Result<Bill> enter_bill (const NewBill& bill, const std::string& instead_of);
+    /** One that is not paid, not credited and as it was looked at. */
+    Result<Bill> bill_to_undo (const std::string& id, const std::string& etag) const;
 
     std::chrono::year_month_day today () const;
     numbering::About about (std::chrono::year_month_day date, bool credit,

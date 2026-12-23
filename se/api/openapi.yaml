@@ -2818,7 +2818,9 @@ paths:
       operationId: listPayments
       summary: What has settled invoices, the latest first
       parameters:
+        - { name: of, in: query, description: "Only those of customers, or of suppliers.", schema: { enum: [customers, suppliers] } }
         - { name: customer, in: query, schema: { $ref: "#/components/schemas/Id" } }
+        - { name: supplier, in: query, schema: { $ref: "#/components/schemas/Id" } }
         - { name: invoice, in: query, description: "Those that settle some of it.", schema: { $ref: "#/components/schemas/Id" } }
         - { name: from, in: query, description: "The first date.", schema: { $ref: "#/components/schemas/Date" } }
         - { name: to, in: query, description: "The last date.", schema: { $ref: "#/components/schemas/Date" } }
@@ -2839,8 +2841,8 @@ paths:
         A payment is posted with a voucher. So is a loss, with the VAT that is
         taken back, and what is offset when the parts are not worth the same in
         the books. Of a `linked` one the voucher is there already: it is
-        preliminary or posted, credits the account of the invoices, and is not
-        changed. The parts are of one customer. See `calculatePayment` for what
+        preliminary or posted, has the account of the invoices, and is not
+        changed. The parts are of one customer, or of one supplier. See `calculatePayment` for what
         it comes to first.
       parameters:
         - $ref: "#/components/parameters/idempotencyKey"
@@ -2977,6 +2979,215 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/EuSalesReport" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/supplier-invoices:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [invoices]
+      operationId: listSupplierInvoices
+      summary: The invoices from suppliers
+      parameters:
+        - { name: text, in: query, description: "Those that have it in their number, the name of the supplier or the reference, or whose own number it is.", schema: { type: string, maxLength: 200 } }
+        - { name: supplier, in: query, schema: { $ref: "#/components/schemas/Id" } }
+        - { name: from, in: query, description: "The first date.", schema: { $ref: "#/components/schemas/Date" } }
+        - { name: to, in: query, description: "The last date.", schema: { $ref: "#/components/schemas/Date" } }
+        - { name: open, in: query, description: "Only those that are not settled.", schema: { type: boolean } }
+        - { name: overdue, in: query, description: "Only those that are not settled and are past their due date.", schema: { type: boolean } }
+        - { name: order, in: query, description: "By their dates, the latest first; or by when they are due, the first to pay first.", schema: { enum: [date, due], default: date } }
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/after"
+      responses:
+        "200":
+          description: A page of them.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SupplierInvoicePage" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [invoices]
+      operationId: createSupplierInvoice
+      summary: Enter an invoice from a supplier
+      description: >
+        There are no drafts: it is posted by a preliminary voucher, with its
+        documents on that. What stops it is refused; see
+        `calculateSupplierInvoice`, which tells it first. A credit note settles
+        the invoice that it credits, as far as that is open.
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewSupplierInvoice" }
+      responses:
+        "201":
+          description: What was entered.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Location: { $ref: "#/components/headers/Location" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SupplierInvoice" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/supplier-invoices/{invoice}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/invoice"
+    get:
+      tags: [invoices]
+      operationId: getSupplierInvoice
+      summary: One invoice from a supplier
+      parameters:
+        - $ref: "#/components/parameters/ifNoneMatch"
+      responses:
+        "200":
+          description: As it is now.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SupplierInvoice" }
+        "304": { description: It is as the client has it. }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/supplier-invoices/{invoice}/replacement:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/invoice"
+    post:
+      tags: [invoices]
+      operationId: replaceSupplierInvoice
+      summary: Enter an invoice again, as it should have been
+      description: >
+        Only while its voucher is preliminary and nothing has settled it. The
+        one that takes its place has an `id` of its own, and the same `serial`
+        and documents, with those in the request besides.
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewSupplierInvoice" }
+      responses:
+        "200":
+          description: The one that took its place.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SupplierInvoice" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/supplier-invoices/{invoice}/withdrawal:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/invoice"
+    post:
+      tags: [invoices]
+      operationId: withdrawSupplierInvoice
+      summary: Take an invoice from a supplier back
+      description: >
+        One whose voucher is preliminary, or that has none, is taken away, and
+        its documents are in the inbox again. One whose voucher is posted stays,
+        with nothing open, and a correcting voucher takes the other back. What
+        has been paid or credited is not taken back.
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UndoPayment" }
+      responses:
+        "200":
+          description: It is taken back.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SupplierInvoiceWithdrawn" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/supplier-invoice-calculation:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    post:
+      tags: [invoices]
+      operationId: calculateSupplierInvoice
+      summary: What an invoice from a supplier comes to
+      description: >
+        Nothing is entered. What stops it from being entered is in `hindrances`;
+        only what cannot be read is refused.
+      parameters:
+        - { name: replaces, in: query, description: "The one that it would be entered instead of.", schema: { $ref: "#/components/schemas/Id" } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SupplierInvoiceContent" }
+      responses:
+        "200":
+          description: What it comes to, and how it would be posted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SupplierInvoiceWorkedOut" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/existing-supplier-invoices:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    post:
+      tags: [invoices]
+      operationId: createExistingSupplierInvoice
+      summary: Enter an invoice that another program has posted
+      description: >
+        It is not posted here: what is open is on the account already. It can be
+        paid and credited.
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewExistingSupplierInvoice" }
+      responses:
+        "201":
+          description: What was entered.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Location: { $ref: "#/components/headers/Location" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SupplierInvoice" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/reports/payables:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [reports]
+      operationId: getPayables
+      summary: What is owed to suppliers on a day, by age
+      description: >
+        The open invoices, held against the balance of the accounts that they
+        are posted on. What is owed is more than nothing. With one supplier
+        there is nothing to hold them against.
+      parameters:
+        - { name: date, in: query, description: "Absent: today.", schema: { $ref: "#/components/schemas/Date" } }
+        - { name: supplier, in: query, schema: { $ref: "#/components/schemas/Id" } }
+        - $ref: "#/components/parameters/reportFormat"
+        - $ref: "#/components/parameters/reportLanguage"
+        - $ref: "#/components/parameters/reportDownload"
+      responses:
+        "200":
+          description: The open invoices.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OpenItemsReport" }
+            application/pdf:
+              schema: { type: string, format: binary }
         default: { $ref: "#/components/responses/Problem" }
 
   /companies/{company}/events:
@@ -5198,6 +5409,7 @@ components:
         round_total: { type: boolean, description: The total is rounded to whole kronor. }
         invoice_series: { $ref: "#/components/schemas/SeriesCode" }
         payment_series: { $ref: "#/components/schemas/SeriesCode" }
+        supplier_invoice_series: { $ref: "#/components/schemas/SeriesCode" }
         invoice_numbers: { $ref: "#/components/schemas/NumberSeries" }
         customer_numbers: { $ref: "#/components/schemas/NumberSeries" }
         supplier_numbers: { $ref: "#/components/schemas/NumberSeries" }
@@ -5240,6 +5452,7 @@ components:
         round_total: { type: boolean, description: The total is rounded to whole kronor. }
         invoice_series: { $ref: "#/components/schemas/SeriesCode" }
         payment_series: { $ref: "#/components/schemas/SeriesCode" }
+        supplier_invoice_series: { $ref: "#/components/schemas/SeriesCode" }
         invoice_numbers: { $ref: "#/components/schemas/NumberSeries" }
         customer_numbers: { $ref: "#/components/schemas/NumberSeries" }
         supplier_numbers: { $ref: "#/components/schemas/NumberSeries" }
@@ -5258,14 +5471,14 @@ components:
 
     InvoiceRules:
       type: object
-      required: [accounts, sales]
+      required: [accounts, sales, purchases]
       additionalProperties: false
       properties:
         accounts:
           type: array
           items:
             type: object
-            required: [key, title, number, chosen]
+            required: [key, title, number, chosen, optional]
             additionalProperties: false
             properties:
               key: { type: string, description: "What it is used for: `receivable`." }
@@ -5273,6 +5486,7 @@ components:
               number: { type: string, description: Its number in the chart that the rules are for. }
               account: { $ref: "#/components/schemas/Id" }
               chosen: { type: boolean, description: In the settings and not by its number. }
+              optional: { type: boolean, description: Nothing is wrong if there is no such account. }
         sales:
           type: array
           description: The ways that a line of a customer invoice can be taxed.
@@ -5288,6 +5502,20 @@ components:
               kind: { enum: [goods, service], description: What it is for; absent if it is for both. }
               note: { type: string, description: What the invoice says about it. }
               buyer_vat: { type: boolean, description: The VAT number of the buyer is needed. }
+        purchases:
+          type: array
+          description: The ways that a line of an invoice from a supplier can be taxed.
+          items:
+            type: object
+            required: [code, title, rate, reverse, taxed]
+            additionalProperties: false
+            properties:
+              code: { type: string }
+              title: { type: string }
+              rate: { type: integer, description: Percent. }
+              reverse: { type: boolean, description: The VAT is not on the invoice; the company accounts for it. }
+              taxed: { enum: [domestic, construction, eu, import], description: The `vat` of the suppliers that it is for. }
+              bought: { type: string, description: "The number of the account that goes with it: its sum is in the right box of the VAT return." }
 
     NumberExample:
       type: object
@@ -5779,11 +6007,12 @@ components:
       description: >
         What a voucher was made for, or the payment that it was linked to. It
         is not changed, deleted or corrected by itself (409
-        `voucher.of-invoice`, `voucher.of-payment` or `voucher.linked`).
+        `voucher.of-invoice`, `voucher.of-supplier-invoice`,
+        `voucher.of-payment` or `voucher.linked`).
       required: [kind, id]
       additionalProperties: false
       properties:
-        kind: { enum: [invoice, payment] }
+        kind: { enum: [invoice, supplier-invoice, payment] }
         id: { $ref: "#/components/schemas/Id" }
         number: { type: string, description: "As it is written: `F-0007`." }
 
@@ -5815,9 +6044,9 @@ components:
         type: { enum: [payment, linked, offset, loss], description: "Absent: payment." }
         date: { type: string, format: date, description: "Absent: today. Of a linked one it is that of the voucher." }
         account: { $ref: "#/components/schemas/Id", description: "Where the money is. Absent: the one in the settings." }
-        amount: { type: string, maxLength: 24, description: "What came in, in the currency of the company; less than nothing when it was paid out. Absent: what the parts come to with the interest and the charge. It has to be there for an invoice in another currency." }
-        account_amount: { type: string, maxLength: 24, description: "What came in in the currency of the account, if that is another one." }
-        charge: { type: string, maxLength: 24, description: "What the bank took of it." }
+        amount: { type: string, maxLength: 24, description: "What a customer paid, or what was paid to a supplier, in the currency of the company; less than nothing when it was paid back. Absent: what the parts come to with the interest and the charge. It has to be there for an invoice in another currency." }
+        account_amount: { type: string, maxLength: 24, description: "The same in the currency of the account, if that is another one." }
+        charge: { type: string, maxLength: 24, description: "What the bank took for it." }
         interest: { type: string, maxLength: 24, description: "What was paid of interest besides the invoices." }
         voucher: { $ref: "#/components/schemas/Id", description: "Of a linked one." }
         note: { type: string, maxLength: 500 }
@@ -5868,18 +6097,19 @@ components:
           items: { $ref: "#/components/schemas/PaymentLine" }
         remarks:
           type: array
-          description: "Codes for what may be wrong but does not stop it: `payment.overpaid`, `payment.loss-without-vat`."
+          description: "Codes for what may be wrong but does not stop it: `payment.overpaid`, `payment.overpaid-supplier`, `payment.loss-without-vat`."
           items: { type: string }
 
     Payment:
       type: object
-      required: [id, type, date, party, parts, made_at, etag]
+      required: [id, type, date, party, supplier, parts, made_at, etag]
       additionalProperties: false
       properties:
         id: { $ref: "#/components/schemas/Id" }
         type: { $ref: "#/components/schemas/PaymentType" }
         date: { $ref: "#/components/schemas/Date" }
-        party: { $ref: "#/components/schemas/Id", description: The customer. }
+        party: { $ref: "#/components/schemas/Id", description: The customer or the supplier. }
+        supplier: { type: boolean, description: It is with a supplier. }
         name: { type: string, description: What it is called now. }
         account: { $ref: "#/components/schemas/Id" }
         amount: { $ref: "#/components/schemas/Amount" }
@@ -5995,7 +6225,7 @@ components:
         total: { $ref: "#/components/schemas/Amount" }
         accounts:
           type: array
-          description: The accounts that the invoices are posted on; none when one customer was asked for.
+          description: The accounts that the invoices are posted on; none when one party was asked for.
           items: { $ref: "#/components/schemas/LedgerAccount" }
         ledger: { $ref: "#/components/schemas/Amount", description: "What the accounts come to, preliminary vouchers counted." }
         difference: { $ref: "#/components/schemas/Amount", description: "Between the accounts and the invoices. It is nothing when all that is on the accounts is of invoices." }
@@ -6023,3 +6253,228 @@ components:
           items: { $ref: "#/components/schemas/EuSale" }
         goods: { $ref: "#/components/schemas/Amount" }
         services: { $ref: "#/components/schemas/Amount" }
+
+    SupplierInvoiceLine:
+      type: object
+      additionalProperties: false
+      properties:
+        account: { $ref: "#/components/schemas/Id", description: What was bought is posted on it. }
+        text: { type: string, maxLength: 200 }
+        amount: { type: string, maxLength: 24, description: "Without VAT. Absent on one line at most: what the others leave of the total." }
+        vat: { type: string, maxLength: 20, description: "A `code` of the purchases in the invoice rules." }
+        vat_amount: { type: string, maxLength: 24, description: "The VAT as it stands on the invoice, or as much of it as may be deducted. Absent: what the rate comes to." }
+
+    SupplierInvoiceContent:
+      type: object
+      additionalProperties: false
+      properties:
+        supplier: { $ref: "#/components/schemas/Id" }
+        credit: { type: boolean, description: It is a credit note. Its amounts are positive all the same. }
+        credits: { $ref: "#/components/schemas/Id", description: "The invoice that the credit note credits, if it is here." }
+        number: { type: string, maxLength: 40, description: The number that the supplier has given it. }
+        date: { type: string, format: date }
+        booked: { type: string, format: date, description: "Of the voucher. Absent: the date of the invoice, or the first day that is not posted yet." }
+        due: { type: string, format: date, description: "Absent: by the terms of the supplier, or after 30 days." }
+        reference: { type: string, maxLength: 40, description: What it is to be paid with; an OCR number. }
+        currency: { type: string, pattern: "^[A-Z]{3}$", description: "Absent: that of the supplier." }
+        rate: { type: string, maxLength: 20, description: What one of another currency is worth in that of the company. }
+        total: { type: string, maxLength: 24, description: "With VAT, as it stands on the invoice." }
+        note: { type: string, maxLength: 1000 }
+        lines:
+          type: array
+          maxItems: 200
+          items: { $ref: "#/components/schemas/SupplierInvoiceLine" }
+
+    NewSupplierInvoice:
+      type: object
+      additionalProperties: false
+      properties:
+        supplier: { $ref: "#/components/schemas/Id" }
+        credit: { type: boolean, description: It is a credit note. Its amounts are positive all the same. }
+        credits: { $ref: "#/components/schemas/Id", description: "The invoice that the credit note credits, if it is here." }
+        number: { type: string, maxLength: 40, description: The number that the supplier has given it. }
+        date: { type: string, format: date }
+        booked: { type: string, format: date, description: "Of the voucher. Absent: the date of the invoice, or the first day that is not posted yet." }
+        due: { type: string, format: date, description: "Absent: by the terms of the supplier, or after 30 days." }
+        reference: { type: string, maxLength: 40, description: What it is to be paid with; an OCR number. }
+        currency: { type: string, pattern: "^[A-Z]{3}$", description: "Absent: that of the supplier." }
+        rate: { type: string, maxLength: 20, description: What one of another currency is worth in that of the company. }
+        total: { type: string, maxLength: 24, description: "With VAT, as it stands on the invoice." }
+        note: { type: string, maxLength: 1000 }
+        lines:
+          type: array
+          maxItems: 200
+          items: { $ref: "#/components/schemas/SupplierInvoiceLine" }
+        documents:
+          type: array
+          description: "The documents that go with it, by `id`: they are put on its voucher."
+          maxItems: 20
+          items: { $ref: "#/components/schemas/Id" }
+
+    SupplierInvoiceAmounts:
+      type: object
+      required: [lines]
+      additionalProperties: false
+      properties:
+        lines:
+          type: array
+          items:
+            type: object
+            required: [net, vat]
+            additionalProperties: false
+            properties:
+              net: { $ref: "#/components/schemas/Amount" }
+              vat: { $ref: "#/components/schemas/Amount", description: "With reverse charge it is not on the invoice." }
+        net: { $ref: "#/components/schemas/Amount" }
+        vat: { $ref: "#/components/schemas/Amount", description: That is on the invoice. }
+        rounding: { $ref: "#/components/schemas/Amount" }
+        total: { $ref: "#/components/schemas/Amount" }
+        total_value: { $ref: "#/components/schemas/Amount", description: "In the currency of the company, if the invoice is in another one." }
+
+    SupplierInvoiceWorkedOut:
+      type: object
+      required: [amounts, posting, hindrances, remarks]
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        booked: { type: string, format: date }
+        due: { type: string, format: date, description: Absent for a credit note. }
+        currency: { type: string }
+        amounts: { $ref: "#/components/schemas/SupplierInvoiceAmounts" }
+        posting:
+          type: array
+          description: The lines of the voucher; none once it has been entered.
+          items: { $ref: "#/components/schemas/PaymentLine" }
+        hindrances:
+          type: array
+          description: "What keeps it from being entered, the first thing first."
+          items: { $ref: "#/components/schemas/Hindrance" }
+        remarks:
+          type: array
+          description: Codes for what may be wrong but does not stop it.
+          items: { type: string }
+
+    SupplierInvoiceRow:
+      type: object
+      required:
+        - id
+        - serial
+        - credit
+        - existing
+        - voided
+        - number
+        - supplier
+        - date
+        - currency
+        - total
+        - pay_to
+        - open
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        serial: { type: integer, minimum: 1, description: The number that it has here. }
+        credit: { type: boolean }
+        existing: { type: boolean, description: Another program posted it. }
+        voided: { type: boolean, description: It was taken back after its voucher was posted. }
+        number: { type: string }
+        supplier: { $ref: "#/components/schemas/Id" }
+        name: { type: string, description: What the supplier was called then. }
+        date: { $ref: "#/components/schemas/Date" }
+        due: { $ref: "#/components/schemas/Date" }
+        currency: { type: string }
+        total: { $ref: "#/components/schemas/Amount" }
+        credits: { $ref: "#/components/schemas/Id", description: The invoice that it credits. }
+        reference: { type: string }
+        pay_to: { $ref: "#/components/schemas/PaymentMeans", description: "Of the supplier, as it is now." }
+        open: { $ref: "#/components/schemas/Amount", description: "What is left to pay; of a credit note to get back." }
+
+    SupplierInvoicePage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/SupplierInvoiceRow" }
+        next: { type: string, description: For `after`; absent on the last page. }
+
+    SupplierInvoice:
+      type: object
+      required:
+        - supplier
+        - credit
+        - number
+        - lines
+        - id
+        - serial
+        - existing
+        - voided
+        - pay_to
+        - worked_out
+        - made_at
+        - credit_notes
+        - open
+        - settled
+        - etag
+      additionalProperties: false
+      properties:
+        supplier: { $ref: "#/components/schemas/Id" }
+        credit: { type: boolean, description: It is a credit note. Its amounts are positive all the same. }
+        credits: { $ref: "#/components/schemas/Id", description: "The invoice that the credit note credits, if it is here." }
+        number: { type: string, maxLength: 40, description: The number that the supplier has given it. }
+        date: { type: string, format: date }
+        booked: { type: string, format: date, description: "Of the voucher. Absent: the date of the invoice, or the first day that is not posted yet." }
+        due: { type: string, format: date, description: "Absent: by the terms of the supplier, or after 30 days." }
+        reference: { type: string, maxLength: 40, description: What it is to be paid with; an OCR number. }
+        currency: { type: string, pattern: "^[A-Z]{3}$", description: "Absent: that of the supplier." }
+        rate: { type: string, maxLength: 20, description: What one of another currency is worth in that of the company. }
+        total: { type: string, maxLength: 24, description: "With VAT, as it stands on the invoice." }
+        note: { type: string, maxLength: 1000 }
+        lines:
+          type: array
+          maxItems: 200
+          items: { $ref: "#/components/schemas/SupplierInvoiceLine" }
+        id: { $ref: "#/components/schemas/Id" }
+        serial: { type: integer, minimum: 1, description: The number that it has here. }
+        existing: { type: boolean, description: "Another program posted it, and its lines are not here." }
+        voided: { type: boolean, description: It was taken back after its voucher was posted. }
+        name: { type: string, description: What the supplier was called then. }
+        pay_to: { $ref: "#/components/schemas/PaymentMeans", description: "Of the supplier, as it is now." }
+        worked_out: { $ref: "#/components/schemas/SupplierInvoiceWorkedOut" }
+        voucher: { $ref: "#/components/schemas/Id", description: The voucher that it is posted on. }
+        voucher_label: { type: string, description: "`A 12`, once that is posted." }
+        made_at: { $ref: "#/components/schemas/Time" }
+        made_by: { type: string }
+        credit_notes:
+          type: array
+          description: Those that credit it.
+          items: { $ref: "#/components/schemas/SupplierInvoiceRow" }
+        open: { $ref: "#/components/schemas/Amount", description: "What is left to pay, as in the list." }
+        open_value: { $ref: "#/components/schemas/Amount", description: "What that is in the books, of an invoice in another currency." }
+        settled:
+          type: array
+          description: "What has settled it, by date."
+          items: { $ref: "#/components/schemas/InvoiceSettled" }
+        etag: { $ref: "#/components/schemas/ETagValue" }
+
+    SupplierInvoiceWithdrawn:
+      type: object
+      additionalProperties: false
+      properties:
+        supplier_invoice: { $ref: "#/components/schemas/SupplierInvoice", description: "As it is now; absent if it was taken away." }
+
+    NewExistingSupplierInvoice:
+      type: object
+      required: [supplier, number, date, total]
+      additionalProperties: false
+      properties:
+        supplier: { $ref: "#/components/schemas/Id" }
+        credit: { type: boolean, description: It is a credit note. }
+        number: { type: string, maxLength: 40 }
+        date: { $ref: "#/components/schemas/Date" }
+        due: { type: string, format: date, description: "Absent: by the terms of the supplier." }
+        reference: { type: string, maxLength: 40, description: What it is to be paid with. }
+        currency: { type: string, pattern: "^[A-Z]{3}$", description: "Absent: that of the company." }
+        total: { type: string, maxLength: 24 }
+        open: { type: string, maxLength: 24, description: "What is left to pay of it. Absent: all of it." }
+        value: { type: string, maxLength: 24, description: "What that is in the books, if it is in another currency." }

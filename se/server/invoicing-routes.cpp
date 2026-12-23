@@ -13,6 +13,7 @@
 #include <invoice-fields.hpp>
 #include <invoicing.hpp>
 #include <payment-fields.hpp>
+#include <supplier-invoice-fields.hpp>
 #include <log.hpp>
 
 #include <charconv>
@@ -443,10 +444,11 @@ make_invoice (const Context& context)
 std::vector<std::string>
 payment_changes (const gcse::Payment& payment)
 {
-    std::vector<std::string> changed {"payments", "payments/" + payment.id, "invoices",
+    std::string list {payment.supplier ? "supplier-invoices" : "invoices"};
+    std::vector<std::string> changed {"payments", "payments/" + payment.id, list,
                                       "vouchers", "history"};
     for (const auto& part : payment.parts)
-        changed.push_back ("invoices/" + part.invoice);
+        changed.push_back (list + "/" + part.invoice);
     if (!payment.voucher.empty ())
         changed.push_back ("vouchers/" + payment.voucher);
     return changed;
@@ -456,7 +458,10 @@ Made
 list_payments (const Context& context)
 {
     gcse::PaymentQuery wanted;
+    wanted.of = query (context, "of");
     wanted.party = query (context, "customer");
+    if (auto supplier {query (context, "supplier")}; !supplier.empty ())
+        wanted.party = supplier;
     wanted.invoice = query (context, "invoice");
     wanted.from = query (context, "from");
     wanted.to = query (context, "to");
@@ -514,32 +519,139 @@ undo_payment (const Context& context)
     };
 }
 
+/* What the customers owe, or what is owed to the suppliers. */
+template <PartyKind kind>
 Made
-receivables (const Context& context)
+open_items (const Context& context)
 {
+    static constexpr bool of_customers {kind == PartyKind::Customer};
+    static constexpr const char* one {of_customers ? "customer" : "supplier"};
+    static constexpr const char* name {of_customers ? "receivables" : "payables"};
     auto pdf {as_pdf (context)};
     if (!pdf)
         return std::unexpected (pdf.error ());
-    return [date = query (context, "date"), customer = query (context, "customer"),
+    return [date = query (context, "date"), party = query (context, one),
             pdf = *pdf] (gcse::Company& company)
     {
-        auto report {company.invoicing ().receivables (date, customer)};
+        auto report {of_customers ? company.invoicing ().receivables (date, party)
+                                  : company.invoicing ().payables (date, party)};
         if (!pdf || !report)
             return answer (report);
         size_t lines {0};
-        for (const auto& party : report->parties)
-            lines += party.items.size ();
+        for (const auto& each : report->parties)
+            lines += each.items.size ();
         if (lines > pdf->lines)
             return problem (gcse::Error {"report.too-large",
                                          "The report has more lines than can be made "
-                                         "in one piece. Choose one customer.",
-                                         "customer"});
+                                         "in one piece. Choose one " +
+                                             std::string {one} + ".", one});
         return pdf_answer (company, *pdf,
-                           {"open-items", "receivables",
-                            customer.empty () || report->parties.empty ()
+                           {"open-items", name,
+                            party.empty () || report->parties.empty ()
                                 ? "" : report->parties.front ().name,
                             "", report->date},
-                           gcse::to_told (*report), {{"kind", "receivables"}});
+                           gcse::to_told (*report), {{"kind", name}});
+    };
+}
+
+/* --- Invoices from suppliers ------------------------------------------- */
+
+std::vector<std::string>
+bill_changes (const gcse::Bill& bill)
+{
+    std::vector<std::string> changed {"supplier-invoices",
+                                      "supplier-invoices/" + bill.id,
+                                      "suppliers/" + bill.supplier, "vouchers",
+                                      "documents", "history"};
+    if (!bill.credits.empty ())
+        changed.push_back ("supplier-invoices/" + bill.credits);
+    if (!bill.voucher.empty ())
+        changed.push_back ("vouchers/" + bill.voucher);
+    return changed;
+}
+
+Made
+list_bills (const Context& context)
+{
+    gcse::BillQuery wanted;
+    wanted.text = query (context, "text");
+    wanted.supplier = query (context, "supplier");
+    wanted.from = query (context, "from");
+    wanted.to = query (context, "to");
+    wanted.order = query (context, "order");
+    wanted.after = query (context, "after");
+    auto limit {limit_of (context, 100)};
+    if (!limit)
+        return bad_query ("limit", "A number from 1 to 1000 is expected.");
+    wanted.limit = *limit;
+    auto open {yes_or_no (context, "open")}, overdue {yes_or_no (context, "overdue")};
+    if (!open || !overdue)
+        return bad_query (open ? "overdue" : "open", "true or false is expected.");
+    wanted.open = open->value_or (false);
+    wanted.overdue = overdue->value_or (false);
+    return [wanted] (gcse::Company& company)
+    {
+        auto page {company.invoicing ().bills (wanted)};
+        return page ? json_response (200, list_json (page->items, page->next))
+                    : problem (page.error ());
+    };
+}
+
+template <typename Content, auto make>
+Made
+make_bill (const Context& context)
+{
+    auto wanted {gcse::from_request<Content> (context.request.body)};
+    if (!wanted)
+        return refuse (wanted.error ());
+    return [wanted = *wanted, base = context.company] (gcse::Company& company)
+    {
+        auto made {(company.invoicing ().*make) (wanted)};
+        auto response {made_at (made, base, "supplier-invoices")};
+        if (made)
+            response.changed = bill_changes (*made);
+        return response;
+    };
+}
+
+/* The one that takes its place has an id of its own. */
+Made
+replace_bill (const Context& context)
+{
+    auto wanted {gcse::from_request<gcse::NewBill> (context.request.body)};
+    if (!wanted)
+        return refuse (wanted.error ());
+    return [wanted = *wanted, id = context.params[1],
+            etag = context.etag] (gcse::Company& company)
+    {
+        auto made {company.invoicing ().replace_bill (id, wanted, etag)};
+        auto response {answer_with_etag (made)};
+        if (made)
+        {
+            response.changed = bill_changes (*made);
+            response.changed.push_back ("supplier-invoices/" + id);
+        }
+        return response;
+    };
+}
+
+Made
+withdraw_bill (const Context& context)
+{
+    auto wanted {gcse::from_request<gcse::UndoPayment> (context.request.body)};
+    if (!wanted)
+        return refuse (wanted.error ());
+    return [wanted = *wanted, id = context.params[1],
+            etag = context.etag] (gcse::Company& company)
+    {
+        auto before {company.invoicing ().bill (id)};
+        auto left {company.invoicing ().withdraw_bill (id, wanted, etag)};
+        if (!left)
+            return problem (left.error ());
+        json::object outcome;
+        if (*left)
+            outcome["supplier_invoice"] = gcse::to_told (**left);
+        return changing (json_response (200, outcome), bill_changes (*before));
     };
 }
 
@@ -744,7 +856,10 @@ const Route table[] {
     /* What is open on one of these is what will be paid: not for everyone. */
     {"POST", "/companies/{company}/existing-invoices", "createExistingInvoice",
      Permission::InvoicesIssue, false, true, true,
-     make_invoice<gcse::ExistingInvoice, &gcse::Invoicing::enter_existing>},
+     make_invoice<gcse::ExistingInvoice,
+                  static_cast<gcse::Result<gcse::Invoice> (gcse::Invoicing::*) (
+                      const gcse::ExistingInvoice&)> (
+                      &gcse::Invoicing::enter_existing)>},
 
     {"GET", "/companies/{company}/payments", "listPayments",
      Permission::InvoicesRead, false, false, false, list_payments},
@@ -770,7 +885,9 @@ const Route table[] {
          { return answer (company.invoicing ().work_out (wanted)); };
      }},
     {"GET", "/companies/{company}/reports/receivables", "getReceivables",
-     Permission::InvoicesRead, false, false, false, receivables},
+     Permission::InvoicesRead, false, false, false, open_items<PartyKind::Customer>},
+    {"GET", "/companies/{company}/reports/payables", "getPayables",
+     Permission::InvoicesRead, false, false, false, open_items<PartyKind::Supplier>},
     {"GET", "/companies/{company}/reports/eu-sales", "getEuSales",
      Permission::InvoicesRead, false, false, false,
      [] (const Context& context) -> Made
@@ -779,6 +896,41 @@ const Route table[] {
                  to = query (context, "to")] (gcse::Company& company)
          { return answer (company.invoicing ().eu_sales (from, to)); };
      }},
+
+    {"GET", "/companies/{company}/supplier-invoices", "listSupplierInvoices",
+     Permission::InvoicesRead, false, false, false, list_bills},
+    {"POST", "/companies/{company}/supplier-invoices", "createSupplierInvoice",
+     Permission::InvoicesWrite, false, true, true,
+     make_bill<gcse::NewBill, &gcse::Invoicing::create_bill>},
+    {"GET", "/companies/{company}/supplier-invoices/{invoice}", "getSupplierInvoice",
+     Permission::InvoicesRead, false, false, false,
+     [] (const Context& context) -> Made
+     {
+         return [id = context.params[1]] (gcse::Company& company)
+         { return answer_with_etag (company.invoicing ().bill (id)); };
+     }},
+    {"POST", "/companies/{company}/supplier-invoices/{invoice}/replacement",
+     "replaceSupplierInvoice", Permission::InvoicesIssue, true, false, true,
+     replace_bill},
+    {"POST", "/companies/{company}/supplier-invoices/{invoice}/withdrawal",
+     "withdrawSupplierInvoice", Permission::InvoicesIssue, true, false, true,
+     withdraw_bill},
+    {"POST", "/companies/{company}/supplier-invoice-calculation",
+     "calculateSupplierInvoice", Permission::InvoicesRead, false, false, true,
+     [] (const Context& context) -> Made
+     {
+         auto wanted {gcse::from_request<gcse::BillContent> (context.request.body)};
+         if (!wanted)
+             return refuse (wanted.error ());
+         return [wanted = *wanted,
+                 replaces = query (context, "replaces")] (gcse::Company& company)
+         { return answer (company.invoicing ().work_out (wanted, replaces)); };
+     }},
+    {"POST", "/companies/{company}/existing-supplier-invoices",
+     "createExistingSupplierInvoice", Permission::InvoicesIssue, false, true, true,
+     make_bill<gcse::ExistingBill,
+               static_cast<gcse::Result<gcse::Bill> (gcse::Invoicing::*) (
+                   const gcse::ExistingBill&)> (&gcse::Invoicing::enter_existing)>},
 };
 
 } // namespace

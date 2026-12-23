@@ -30,6 +30,10 @@ export const sv = {
 		customers: 'Kunder',
 		articles: 'Artiklar',
 		receivables: 'Kundreskontra',
+		supplierInvoices: 'Leverantörsfakturor',
+		toPay: 'Att betala',
+		suppliers: 'Leverantörer',
+		payables: 'Leverantörsreskontra',
 		ledger: 'Huvudbok',
 		trialBalance: 'Saldobalans',
 		balanceReport: 'Balansrapport',
@@ -43,6 +47,7 @@ export const sv = {
 		groups: {
 			books: 'Bokföring',
 			sales: 'Försäljning',
+			purchases: 'Inköp',
 			reports: 'Rapporter',
 			registers: 'Register',
 			system: 'System'
@@ -233,10 +238,12 @@ export const sv = {
 		posted: 'Bokförd',
 		draft: 'Preliminär',
 		postedNote: 'En bokförd verifikation kan inte ändras, bara rättas.',
-		of: { invoice: 'Faktura', payment: 'Betalning' },
+		of: { invoice: 'Faktura', 'supplier-invoice': 'Leverantörsfaktura', payment: 'Betalning' },
 		ofNote: {
 			invoice:
 				'Verifikationen hör till en faktura och ändras inte för sig. En utställd faktura rättas med en kreditfaktura.',
+			'supplier-invoice':
+				'Verifikationen hör till en leverantörsfaktura och ändras inte för sig. Ändra eller ta bort fakturan i stället.',
 			payment:
 				'Verifikationen hör till en betalning och ändras inte för sig. Ta tillbaka betalningen i stället.'
 		},
@@ -1656,6 +1663,78 @@ export const sv = {
 			removeBody: 'Den tas bort härifrån. Bokföringen ändras inte.'
 		}
 	},
+	supplierInvoices: {
+		title: 'Leverantörsfakturor',
+		one: 'Leverantörsfaktura',
+		newTitle: 'Ny leverantörsfaktura',
+		caption: 'Fakturor från leverantörer, de senaste först',
+		empty: 'Här finns inga leverantörsfakturor ännu.',
+		searchPlaceholder: 'Nummer, leverantör eller OCR',
+		allSuppliers: 'Alla leverantörer',
+		supplier: 'Leverantör',
+		serialShort: 'Nr',
+		serial: (serial: number) => `Löpnummer här: ${serial}`,
+		changeSupplier: 'Ändra leverantören',
+		noPayTo: 'Bankgiro, plusgiro eller IBAN saknas',
+		total: (currency: string) => `Fakturans belopp, ${currency}`,
+		totalHelp: 'Med moms, som det står på fakturan.',
+		creditsNone: 'Ingen som finns här',
+		lines: 'Kontering',
+		net: 'Utan moms',
+		vatAmount: 'Momsbelopp',
+		linesHelp:
+			'Lämna beloppet tomt på en rad, så får den det som är kvar. Momsen räknas fram; skriv den bara om fakturan säger något annat, eller om allt inte får dras av.',
+		more: 'Bokföringsdag, valuta och anteckning',
+		booked: 'Bokförs den',
+		bookedHelp: 'Tomt: fakturadatum, eller första dagen som inte är bokförd.',
+		enter: 'Registrera',
+		entered: (serial: number) => `Leverantörsfaktura ${serial} är registrerad`,
+		before: 'Innan den kan registreras:',
+		problemsTitle: 'Fakturan kunde inte registreras',
+		leaveBody: 'Fakturan är inte registrerad. Det som är skrivet försvinner.',
+		correct: 'Ändra',
+		correctTitle: (number: string) => `Ändra faktura ${number}`,
+		saveCorrection: 'Spara ändringen',
+		corrected: 'Fakturan är ändrad',
+		enteredBy: 'Registrerad',
+		withdrawn: 'Fakturan är borttagen',
+		voided: 'Fakturan är tillbakatagen och verifikationen rättad',
+		withdrawPreliminary:
+			'Verifikationen är preliminär och tas också bort. Underlagen läggs tillbaka i inkorgen.',
+		withdrawPosted: (voucher: string) =>
+			`Verifikation ${voucher} är bokförd och rättas med en ny. Fakturan finns kvar som tillbakatagen.`,
+		voidBadge: 'Tillbakatagen',
+		voidNote: 'Fakturan är tillbakatagen och ska inte betalas.',
+		existingHelp:
+			'En obetald faktura som bokfördes innan ni började här. Den finns i de ingående balanserna och bokförs inte igen, men betalningen kan registreras här.',
+		remarks: {
+			'supplier-invoice.number-used':
+				'En annan faktura från leverantören har samma nummer. Kontrollera att det inte är samma faktura.',
+			'supplier-invoice.booked-later':
+				'Fakturans dag är redan bokförd, så den hamnar på första dagen som inte är det.',
+			'supplier-invoice.reference-check-digit': 'Kontrollsiffran i OCR-numret stämmer inte.',
+			'supplier-invoice.no-payment-means':
+				'Leverantören har inget bankgiro, plusgiro eller IBAN här.',
+			'supplier-invoice.vat-unusual': 'Momsen på en rad är ovanlig för den här leverantören.',
+			'supplier-invoice.no-vat-box':
+				'Kontot på en rad med omvänd moms hör inte till rätt ruta i momsdeklarationen. Välj ett konto för sådana inköp, eller ange motkonton i fakturainställningarna.'
+		},
+		toPay: 'Att betala',
+		toPayHelp:
+			'Betala på banken, och registrera sedan här vad som är betalt. Varje faktura får en egen verifikation.',
+		nothingToPay: 'Det finns inget att betala.',
+		chooseAll: 'Välj alla',
+		paidOn: 'Betalda den',
+		paidFrom: 'Från konto',
+		picked: (count: number, amount: string) =>
+			count === 1 ? `1 vald, ${amount}` : `${count} valda, ${amount}`,
+		registerPaid: 'Registrera som betalda',
+		paid: (count: number) =>
+			count === 1 ? 'Betalningen är registrerad' : `${count} betalningar är registrerade`,
+		otherwise: 'Annat …',
+		otherwiseOne: (number: string) => `Annat … ${number}: delbetala, kvitta eller koppla`
+	},
+
 	payments: {
 		title: 'Betalningar',
 		empty: 'Inga betalningar är registrerade ännu. De registreras från fakturan.',
@@ -1667,9 +1746,31 @@ export const sv = {
 			loss: 'Kundförlust',
 			undone: 'Tillbakatagen'
 		},
+		party: 'Kund eller leverantör',
+		ofAll: 'Alla',
+		/** What is said in one way of a customer and in another of a supplier. */
+		customer: {
+			of: 'Från kunder',
+			party: 'Kund',
+			payment: 'Betalning',
+			happened: 'Pengar har kommit in',
+			amountForeignHelp: 'Vad som kom in på kontot.',
+			nothingOpen: 'Kunden har inget obetalt.',
+			chargeHelp: 'Vad banken drog från betalningen.',
+			interestHelp: 'Vad kunden betalade i ränta.'
+		},
+		supplier: {
+			of: 'Till leverantörer',
+			party: 'Leverantör',
+			payment: 'Utbetalning',
+			happened: 'Pengar har betalats ut',
+			amountForeignHelp: 'Vad som drogs från kontot.',
+			nothingOpen: 'Inget är obetalt till leverantören.',
+			chargeHelp: 'Vad banken tog utöver betalningen.',
+			interestHelp: 'Vad som betalades i ränta.'
+		},
 		what: 'Vad har hänt?',
 		ways: {
-			payment: 'Pengar har kommit in',
 			linked: 'Betalningen är redan bokförd',
 			offset: 'Kvitta mot kreditfaktura',
 			loss: 'Kunden betalar inte'
@@ -1703,7 +1804,6 @@ export const sv = {
 		voucherMissing: 'Välj en verifikation.',
 		amount: (currency: string) => `Belopp i ${currency}`,
 		amountHelp: 'Tomt: allt som är kvar.',
-		amountForeignHelp: 'Vad som kom in på kontot.',
 		account: 'Konto',
 		accountHelp: (number: string) => `Tomt: ${number}.`,
 		invoices: 'Fakturor',
@@ -1711,18 +1811,17 @@ export const sv = {
 		chooseOne: (number: string) => `Välj ${number}`,
 		part: 'Betalas av den',
 		allOfIt: 'Allt',
-		nothingOpen: 'Kunden har inget obetalt.',
 		more: 'Bankavgift och ränta',
 		charge: 'Bankavgift',
-		chargeHelp: 'Vad banken drog från betalningen.',
 		interest: 'Ränta',
-		interestHelp: 'Vad kunden betalade i ränta.',
 		note: 'Anteckning',
 		posted: 'Så bokförs det',
 		notPosted: 'Inget bokförs.',
 		remarks: {
 			'payment.overpaid':
 				'Kunden har betalat för mycket. Det som är för mycket blir kvar på fakturan och kan betalas tillbaka eller kvittas.',
+			'payment.overpaid-supplier':
+				'Mer är betalt än fakturan är på. Det som är för mycket blir kvar på fakturan och kan betalas tillbaka eller kvittas.',
 			'payment.loss-without-vat':
 				'Fakturan är från ett annat program, så momsen på den är inte känd. Hela beloppet bokförs som förlust.'
 		},
@@ -1739,6 +1838,7 @@ export const sv = {
 	},
 	openItems: {
 		receivables: 'Kundreskontra',
+		payables: 'Leverantörsreskontra',
 		date: 'Per den',
 		byAge: 'Efter ålder',
 		ages: ['Ej förfallet', '1–30 dagar', '31–60', '61–90', 'Över 90'],
@@ -1797,6 +1897,7 @@ export const sv = {
 		accountsHelp: 'Lämna ett konto tomt för det som står inom parentes.',
 		invoiceSeries: 'Serie för fakturor',
 		paymentSeries: 'Serie för betalningar',
+		supplierInvoiceSeries: 'Serie för leverantörsfakturor',
 		logo: 'Logotyp',
 		logoAlt: 'Logotypen på fakturorna',
 		logoHelp: 'PNG eller JPEG på högst 1 MB. Den sparas direkt.',
@@ -2239,7 +2340,7 @@ export const sv = {
 		'invoice.value-missing': 'Skriv vad beloppet är i bokföringen, i kronor.',
 		'invoice.vat-missing': 'Välj moms för raden.',
 		'voucher.of-invoice': 'Verifikationen hör till en faktura. Gör en kreditfaktura i stället.',
-		'payment.amount-missing': 'Skriv hur mycket som kom in, i kronor.',
+		'payment.amount-missing': 'Skriv hur mycket som betalades, i kronor.',
 		'payment.amount-zero': 'Inget betalas. En kreditfaktura kvittas mot en faktura.',
 		'payment.difference': 'Beloppet stämmer inte med fakturorna, räntan och avgiften.',
 		'payment.invoice-twice': 'Samma faktura är med två gånger.',
@@ -2252,13 +2353,16 @@ export const sv = {
 		'payment.part-invalid': 'Mer än det som betalades för mycket kan inte ges tillbaka.',
 		'payment.part-too-large': 'Det är mer än vad som är öppet på fakturan.',
 		'payment.several-currencies': 'Det som kvittas måste vara i samma valuta.',
-		'payment.several-customers': 'Fakturorna har olika kunder.',
+		'payment.several-customers': 'Fakturorna hör till olika kunder eller leverantörer.',
 		'payment.undone': 'Betalningen är redan tillbakatagen.',
 		'payment.voucher-differs':
-			'Verifikationens belopp på kundfordringarna stämmer inte med fakturorna.',
+			'Verifikationens belopp på kontot för kund- eller leverantörsskulder stämmer inte med fakturorna.',
 		'payment.voucher-of-invoice': 'Verifikationen hör redan till en faktura.',
 		'invoice.settled': 'Fakturan har betalningar. Ta tillbaka dem först.',
 		'voucher.linked': 'Verifikationen är kopplad till en faktura. Ta bort kopplingen först.',
+		'payment.loss-of-supplier': 'Bara en fordran på en kund kan skrivas av.',
+		'voucher.of-supplier-invoice':
+			'Verifikationen hör till en leverantörsfaktura. Ändra eller ta bort fakturan i stället.',
 		'voucher.of-payment':
 			'Verifikationen hör till en betalning. Ta tillbaka betalningen i stället.',
 		'invoicing.failed': 'Det gick inte att spara. Ingenting är ändrat.',
@@ -2281,6 +2385,23 @@ export const sv = {
 		'payment.bic-invalid': 'BIC-koden stämmer inte. Den har 8 eller 11 tecken.',
 		'payment.iban-invalid': 'IBAN-numret stämmer inte. Kontrollera siffrorna.',
 		'payment.plusgiro-invalid': 'Det är inget plusgironummer.',
+		'supplier-invoice.account-missing': 'Välj ett konto för raden.',
+		'supplier-invoice.amount-missing': 'Bara en rad kan vara utan belopp.',
+		'supplier-invoice.credited': 'Fakturan har en kreditfaktura. Ta bort den först.',
+		'supplier-invoice.date-missing': 'Skriv fakturans datum.',
+		'supplier-invoice.difference': 'Raderna och momsen blir inte fakturans belopp.',
+		'supplier-invoice.no-lines': 'Fakturan behöver en rad med konto.',
+		'supplier-invoice.no-vat-there': 'Det finns ingen moms att skriva för det valda momssättet.',
+		'supplier-invoice.nothing-left': 'Inget är kvar av beloppet till raden som saknar belopp.',
+		'supplier-invoice.number-missing': 'Skriv fakturans nummer.',
+		'supplier-invoice.other-currency': 'Fakturan som krediteras är i en annan valuta.',
+		'supplier-invoice.other-supplier': 'Fakturan som krediteras är från en annan leverantör.',
+		'supplier-invoice.posted':
+			'Fakturan är bokförd och kan inte ändras. Ta bort den och registrera den på nytt.',
+		'supplier-invoice.supplier-missing': 'Välj en leverantör.',
+		'supplier-invoice.total-missing': 'Skriv fakturans belopp.',
+		'supplier-invoice.vat-missing': 'Välj moms för raden.',
+		'supplier-invoice.voided': 'Fakturan är tillbakatagen.',
 		'supplier.in-use': 'Leverantören har fakturor och kan inte tas bort. Dölj den i stället.',
 		'supplier.name-missing': 'Leverantören behöver ett namn.',
 		'supplier.not-found': 'Leverantören finns inte.',

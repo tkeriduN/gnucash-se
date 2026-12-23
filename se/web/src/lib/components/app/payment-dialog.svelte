@@ -2,9 +2,10 @@
 SPDX-License-Identifier: AGPL-3.0-or-later
 SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
-What settles invoices of a customer: money that came in, a voucher that is
-in the books already, a credit note against an invoice, or a loss. What
-would be posted is asked of the server while it is written.
+What settles invoices of a customer or of a supplier: money that came in
+or went out, a voucher that is in the books already, a credit note against
+an invoice, or a loss on a customer. What would be posted is asked of the
+server while it is written.
 -->
 <script lang="ts">
 	import { onDestroy, tick } from 'svelte';
@@ -27,7 +28,7 @@ would be posted is asked of the server while it is written.
 		type PaymentForm,
 		type Way
 	} from '#lib/invoices/payment.js';
-	import type { Choice } from '#lib/invoices/registers.js';
+	import type { Choice, PartyKind } from '#lib/invoices/registers.js';
 	import { formatAmount, formatApi, fromApi, sum, zero } from '#lib/money.js';
 	import { parseSearch } from '#lib/vouchers/search.js';
 	import AccountCombobox from './account-combobox.svelte';
@@ -39,9 +40,11 @@ would be posted is asked of the server while it is written.
 		companyId,
 		invoicing,
 		series,
+		kind = 'customer',
 		onsaved
 	}: {
 		companyId: string;
+		kind?: PartyKind;
 		invoicing: Invoicing;
 		/** The codes of the voucher series, to know a voucher number by. */
 		series: readonly string[];
@@ -50,11 +53,14 @@ would be posted is asked of the server while it is written.
 
 	const t = $derived(i18n.t);
 	const y = $derived(t.payments);
+	/** What is said in another way of a supplier. */
+	const k = $derived(y[kind]);
 	const show = (text: string) => formatApi(text, { language: i18n.language });
 
 	let open = $state(false);
-	let customer = $state({ id: '', name: '' });
-	let rows = $state<Schemas['InvoiceRow'][]>([]);
+	let party = $state({ id: '', name: '' });
+	type Row = Schemas['InvoiceRow'] | Schemas['SupplierInvoiceRow'];
+	let rows = $state<Row[]>([]);
 	let form = $state<PaymentForm>(emptyPayment('payment', []));
 	let voucher = $state<Choice | null>(null);
 	let worked = $state.raw<Schemas['PaymentWorkedOut'] | null>(null);
@@ -62,14 +68,14 @@ would be posted is asked of the server while it is written.
 	let failure = $state('');
 	let saving = $state(false);
 
-	/** Open the dialog for what is open of the customer, with @a chosen
+	/** Open the dialog for what is open of the party, with @a chosen
 	 *  invoices chosen; with none, nothing is. */
 	export async function openWith(
 		of: { id: string; name: string },
 		chosen: readonly string[],
 		type: Way = 'payment'
 	) {
-		customer = of;
+		party = of;
 		rows = [];
 		form = emptyPayment(type, []);
 		voucher = null;
@@ -78,14 +84,20 @@ would be posted is asked of the server while it is written.
 		failure = '';
 		open = true;
 		try {
-			const read = await unwrap(
-				api.GET('/companies/{company}/invoices', {
-					params: {
-						path: { company: companyId },
-						query: { customer: of.id, open: true, limit: 200 }
-					}
-				})
-			);
+			const path = { company: companyId };
+			const query = { open: true, limit: 200 };
+			const read: { items: Row[] } =
+				kind === 'customer'
+					? await unwrap(
+							api.GET('/companies/{company}/invoices', {
+								params: { path, query: { ...query, customer: of.id } }
+							})
+						)
+					: await unwrap(
+							api.GET('/companies/{company}/supplier-invoices', {
+								params: { path, query: { ...query, supplier: of.id } }
+							})
+						);
 			// The oldest first: it is the one that is usually paid.
 			rows = read.items.toSorted((a, b) =>
 				(a.due ?? a.date ?? '').localeCompare(b.due ?? b.date ?? '')
@@ -232,7 +244,7 @@ would be posted is asked of the server while it is written.
 	<Dialog.Content class="max-h-[92vh] overflow-y-auto sm:max-w-3xl">
 		<Dialog.Header>
 			<Dialog.Title>{y.titles[form.type]}</Dialog.Title>
-			<Dialog.Description>{customer.name}. {y.help[form.type]}</Dialog.Description>
+			<Dialog.Description>{party.name}. {y.help[form.type]}</Dialog.Description>
 		</Dialog.Header>
 		<form
 			id="payment-form"
@@ -252,10 +264,10 @@ would be posted is asked of the server while it is written.
 			{/if}
 			<fieldset class="flex flex-wrap gap-x-5 gap-y-2 text-sm">
 				<legend class="sr-only">{y.what}</legend>
-				{#each ways as way (way)}
+				{#each ways.filter((way) => kind === 'customer' || way !== 'loss') as way (way)}
 					<label class="flex items-center gap-2">
 						<input type="radio" class="size-4" name="type" value={way} bind:group={form.type} />
-						{y.ways[way]}
+						{way === 'payment' ? k.happened : y.ways[way]}
 					</label>
 				{/each}
 			</fieldset>
@@ -294,7 +306,7 @@ would be posted is asked of the server while it is written.
 							id="payment-amount"
 							label={y.amount(invoicing.currency)}
 							placeholder={all}
-							help={foreign ? y.amountForeignHelp : y.amountHelp}
+							help={foreign ? k.amountForeignHelp : y.amountHelp}
 							inputClass="amount"
 							inputmode="decimal"
 							problem={problem('amount')}
@@ -384,7 +396,7 @@ would be posted is asked of the server while it is written.
 								{/if}
 							{:else}
 								<tr>
-									<td colspan="5" class="px-2 py-3 text-muted-foreground">{y.nothingOpen}</td>
+									<td colspan="5" class="px-2 py-3 text-muted-foreground">{k.nothingOpen}</td>
 								</tr>
 							{/each}
 						</tbody>
@@ -402,7 +414,7 @@ would be posted is asked of the server while it is written.
 						<TextField
 							id="payment-charge"
 							label={y.charge}
-							help={y.chargeHelp}
+							help={k.chargeHelp}
 							inputClass="amount"
 							inputmode="decimal"
 							problem={problem('charge')}
@@ -412,7 +424,7 @@ would be posted is asked of the server while it is written.
 						<TextField
 							id="payment-interest"
 							label={y.interest}
-							help={y.interestHelp}
+							help={k.interestHelp}
 							inputClass="amount"
 							inputmode="decimal"
 							problem={problem('interest')}

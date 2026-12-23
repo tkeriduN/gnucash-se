@@ -17,6 +17,7 @@ add_library (gcse-core STATIC gcse-core.cpp gcse-core.hpp books.hpp
   json-fields.hpp number-format.cpp number-format.hpp
   payment-reference.cpp payment-reference.hpp payment-qr.cpp payment-qr.hpp
   payment-fields.hpp payment-types.hpp payments.cpp
+  supplier-invoice-fields.hpp supplier-invoice-types.hpp supplier-invoices.cpp
   ${CMAKE_SOURCE_DIR}/se/third-party/qrcodegen/qrcodegen.cpp
   document-files.cpp document-files.hpp sie.cpp sie.hpp
   sie-import.cpp sie-import.hpp vat.cpp vat.hpp)

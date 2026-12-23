@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 import type { Schemas } from '#lib/api/client.js';
-import { formatAmount, fromApi, parseAmount, toApi } from '#lib/money.js';
+import { formatAmount, fromApi } from '#lib/money.js';
+import { numbers, word } from './typed';
 
 /**
  * An invoice as it is typed: every field is the text that stands in it.
@@ -163,16 +164,7 @@ export function toNewInvoice(form: InvoiceForm): {
 	problems: Problem[];
 } {
 	const problems: Problem[] = [];
-	const number = (text: string, field: string): string | undefined => {
-		if (text.trim() === '') return undefined;
-		const amount = parseAmount(text);
-		if (amount === null) {
-			problems.push({ field, code: 'number' });
-			return undefined;
-		}
-		return toApi(amount);
-	};
-	const word = (text: string) => text.trim() || undefined;
+	const number = numbers((field) => problems.push({ field, code: 'number' }));
 
 	let days: number | undefined;
 	if (form.payment_days.trim() !== '') {

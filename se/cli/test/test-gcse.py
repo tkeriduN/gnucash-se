@@ -126,6 +126,42 @@ class TheRegisters(Cli):
         self.assertIn("changed", self.ok("invoicing", "logo", picture))
         self.assertIn("removed", self.ok("invoicing", "logo", "--remove"))
 
+    def test_an_invoice_from_a_supplier(self):
+        self.add_accounts()
+        for number, name, kind in (("2440", "Leverantörsskulder", "payable"), ("2641", "Ingående moms", "asset")):
+            self.ok("account", "add", "--name", name, "--number", number, "--type", kind)
+        self.ok("supplier", "add", "Hyresvärden AB", "number=7", "pay_to.bankgiro=991-2346")
+        file = os.path.join(self.host.directory, "hyra.pdf")
+        with open(file, "wb") as written:
+            written.write(b"%PDF-1.7 hyra")
+        self.ok("document", "add", file)
+        wanted = ("supplier-invoice", "add", "7", "number=A-17", "date=2026-03-01", "total=1250", "line", "text=Hyra",
+                  "account=5010", "vat=25")
+        self.assertIn("1000.00", self.ok(*wanted, "--check"))
+        self.assertIn("number-missing", self.ok("supplier-invoice", "add", "7", "--check"))
+        self.assertEqual(self.gcse("supplier-invoice", "add", "7")[0], 1)
+        made = self.json("SupplierInvoice", *wanted, "document=1")
+        self.assertEqual((made["serial"], made["open"]), (1, "1250.00"))
+        self.assertIn("A-17", self.ok("supplier-invoice", "show", "1"))
+        self.assertIn("supplier-invoice A-17", self.ok("voucher", "show", made["voucher"]))
+        self.assertIn("2500.00", self.ok("supplier-invoice", "replace", "1", "total=2500"))
+        self.assertIn("88", self.ok("supplier-invoice", "existing", "7", "number=88", "date=2025-12-01", "total=500"))
+        listed = self.ok("supplier-invoice", "list", "--open", "--overdue=no", "--by-due", "--supplier", "7", "--all",
+                         "--limit", "1")
+        self.assertLess(listed.index("88"), listed.index("A-17"))
+
+        self.assertIn("1500.00", self.ok("payment", "add", "1:1000", "--suppliers", "date=2026-03-20", "--check"))
+        paid = self.json("Payment", "payment", "add", "1:1000", "--suppliers", "date=2026-03-20")
+        self.assertEqual((paid["supplier"], paid["amount"]), (True, "1000.00"))
+        self.assertIn("A-17", self.ok("payment", "list", "--suppliers", "--invoice", "1", "--supplier", "7"))
+        self.assertIn("1500.00", self.ok("report", "payables", "--date", "2026-05-01", "--supplier", "7"))
+        self.assertIn("Accounts payable", self.ok("report", "payables"))
+        self.assertIn("foreign-services", self.ok("invoicing", "rules"))
+        self.assertEqual(self.gcse("supplier-invoice", "rm", "1", "--yes")[0], 5)
+        self.assertEqual(self.gcse("supplier-invoice", "rm", "2")[0], 2)
+        self.assertIn("taken away", self.ok("supplier-invoice", "rm", "2", "--yes"))
+        self.assertEqual(self.gcse("supplier-invoice", "show", "2")[0], 1)
+
     def test_an_invoice_is_written_issued_and_credited(self):
         self.add_accounts()
         for number, name, kind in (("1510", "Kundfordringar", "receivable"), ("2611", "Utgående moms 25 %", "liability")):

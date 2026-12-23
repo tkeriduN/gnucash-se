@@ -11,6 +11,7 @@ What has settled the invoices, the latest first. Each can be taken back.
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
 	import DateField from '#lib/components/app/date-field.svelte';
+	import NativeSelect from '#lib/components/app/native-select.svelte';
 	import RegisterCombobox from '#lib/components/app/register-combobox.svelte';
 	import UndoPaymentDialog from '#lib/components/app/undo-payment-dialog.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
@@ -20,7 +21,12 @@ What has settled the invoices, the latest first. Each can be taken back.
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
-	import { listParties, partyChoice, type Choice } from '#lib/invoices/registers.js';
+	import {
+		listParties,
+		partyChoice,
+		type Choice,
+		type PartyKind
+	} from '#lib/invoices/registers.js';
 	import { formatApi } from '#lib/money.js';
 	import type { PageProps } from './$types';
 
@@ -40,7 +46,10 @@ What has settled the invoices, the latest first. Each can be taken back.
 	let to = $state('');
 	/* What was typed until it is a date is not asked for. */
 	let asking = $state({ from: '', to: '' });
-	let customer = $state('');
+	let of = $state<'' | PartyKind>('');
+	/** Whose are searched for when one party is asked for. */
+	const kind = $derived<PartyKind>(of || 'customer');
+	let party = $state('');
 	let chosen = $state<Choice | null>(null);
 	let undoing = $state<{ ask: (id: string) => void }>();
 	let asked = 0;
@@ -58,7 +67,8 @@ What has settled the invoices, the latest first. Each can be taken back.
 							limit: 50,
 							...(asking.from ? { from: asking.from } : {}),
 							...(asking.to ? { to: asking.to } : {}),
-							...(customer ? { customer } : {}),
+							...(of ? { of: `${of}s` as const } : {}),
+							...(party ? { [kind]: party } : {}),
 							...(more && next ? { after: next } : {})
 						}
 					}
@@ -77,7 +87,7 @@ What has settled the invoices, the latest first. Each can be taken back.
 	}
 
 	$effect(() => {
-		void [asking.from, asking.to, customer, params.company];
+		void [asking.from, asking.to, of, party, params.company];
 		untrack(() => void load(false));
 	});
 
@@ -105,22 +115,40 @@ What has settled the invoices, the latest first. Each can be taken back.
 			bind:value={to}
 			onsettled={(value: string) => (asking.to = value)}
 		/>
-		<div class="flex w-64 flex-col gap-1.5">
-			<Label id="payments-customer-label" for="payments-customer">{t.invoices.customer}</Label>
-			<RegisterCombobox
-				id="payments-customer"
-				labelledby="payments-customer-label"
-				placeholder={t.invoices.list.allCustomers}
-				emptyText={t.parties.noMatch}
-				{chosen}
-				bind:value={customer}
-				search={async (text: string) =>
-					(
-						await listParties(params.company, 'customer', { text, hidden: true, limit: 30 })
-					).items.map(partyChoice)}
-				onchosen={(choice: Choice | null) => (chosen = choice)}
-			/>
+		<div class="flex flex-col gap-1.5">
+			<Label for="payments-of">{t.invoices.list.show}</Label>
+			<NativeSelect
+				id="payments-of"
+				class="w-44"
+				value={of}
+				onchange={(event: Event & { currentTarget: HTMLSelectElement }) => {
+					of = event.currentTarget.value as '' | PartyKind;
+					party = '';
+					chosen = null;
+				}}
+			>
+				<option value="">{y.ofAll}</option>
+				<option value="customer">{y.customer.of}</option>
+				<option value="supplier">{y.supplier.of}</option>
+			</NativeSelect>
 		</div>
+		{#if of}
+			<div class="flex w-64 flex-col gap-1.5">
+				<Label id="payments-party-label" for="payments-party">{y[of].party}</Label>
+				<RegisterCombobox
+					id="payments-party"
+					labelledby="payments-party-label"
+					emptyText={t.parties.noMatch}
+					{chosen}
+					bind:value={party}
+					search={async (text: string) =>
+						(await listParties(params.company, kind, { text, hidden: true, limit: 30 })).items.map(
+							partyChoice
+						)}
+					onchosen={(choice: Choice | null) => (chosen = choice)}
+				/>
+			</div>
+		{/if}
 		<p class="ml-auto text-sm text-muted-foreground" aria-live="polite">
 			{loaded ? t.parties.shown(payments.length) : ''}
 		</p>
@@ -137,7 +165,7 @@ What has settled the invoices, the latest first. Each can be taken back.
 		<p class="text-sm text-muted-foreground" role="status">{t.app.loading}</p>
 	{:else if payments.length === 0 && !failure}
 		<p class="text-sm text-muted-foreground">
-			{customer || asking.from || asking.to ? t.parties.noMatch : y.empty}
+			{of || asking.from || asking.to ? t.parties.noMatch : y.empty}
 		</p>
 	{:else if payments.length > 0}
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -153,7 +181,7 @@ What has settled the invoices, the latest first. Each can be taken back.
 					<Table.Row>
 						<Table.Head scope="col" class="w-28">{t.common.date}</Table.Head>
 						<Table.Head scope="col" class="w-44">{y.type}</Table.Head>
-						<Table.Head scope="col">{t.invoices.customer}</Table.Head>
+						<Table.Head scope="col">{y.party}</Table.Head>
 						<Table.Head scope="col">{y.invoices}</Table.Head>
 						<Table.Head scope="col" class="w-28">{t.invoices.voucher}</Table.Head>
 						<Table.Head scope="col" class="amount w-36">{t.common.amount}</Table.Head>
@@ -169,7 +197,9 @@ What has settled the invoices, the latest first. Each can be taken back.
 						<Table.Row>
 							<Table.Cell class="align-top font-mono">{payment.date}</Table.Cell>
 							<Table.Cell class="align-top">
-								{y.types[payment.type]}
+								{payment.type === 'payment'
+									? y[payment.supplier ? 'supplier' : 'customer'].payment
+									: y.types[payment.type]}
 								{#if payment.undone_by}
 									<Badge variant="outline" class="ml-1">{y.undoneBadge}</Badge>
 								{/if}
@@ -186,10 +216,12 @@ What has settled the invoices, the latest first. Each can be taken back.
 										<li>
 											<a
 												class="font-mono underline-offset-4 hover:underline"
-												href={resolve('/c/[company]/invoices/[invoice]', {
-													company: params.company,
-													invoice: part.invoice
-												})}
+												href={resolve(
+													payment.supplier
+														? '/c/[company]/supplier-invoices/[invoice]'
+														: '/c/[company]/invoices/[invoice]',
+													{ company: params.company, invoice: part.invoice }
+												)}
 											>
 												{part.number}
 											</a>
