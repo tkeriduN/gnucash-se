@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <random>
+#include <regex>
 
 class HouseWorkTest : public InvoiceTest
 {
@@ -193,9 +194,16 @@ TEST_P (HouseWorkTest, the_customer_pays_a_part_and_the_agency_the_rest)
     expect_agreement ("2026-03-15");
     expect_agreement ();
     expect_sound ();
-    /* Whose number it is stands with the invoice, and not in the history. */
+    /* Whose number it is stands with the invoice, and not in the history. A
+     * checksum is left out of what is looked through: it is made of digits
+     * too, and now and then has the same four in a row. */
+    const std::regex checksum {"[0-9a-f]{64}"};
     for (const auto& event : m_company->history (50, "", true)->items)
-        EXPECT_EQ (event.text.find ("9876"), std::string::npos) << event.text;
+    {
+        auto said {std::regex_replace (event.text, checksum, "")};
+        EXPECT_EQ (said.find ("9876"), std::string::npos) << event.text;
+        EXPECT_EQ (said.find ("811218"), std::string::npos) << event.text;
+    }
 }
 
 TEST_P (HouseWorkTest, what_is_refused_the_customer_owes)
