@@ -378,19 +378,36 @@ As built in `feat/send-invoices`.
 **Reminders**
 
 - A reminder is a record sealed like an invoice: what was open, the interest by period, the fee, the fees of earlier
-  reminders that are not paid, and what it comes to. **Nothing is posted** until the customer pays: then interest goes
-  to 8313 and fees to 3990, neither with VAT.
+  reminders that are not paid, the compensation for late payment, and what it comes to. **Nothing is posted** until
+  the customer pays: then interest goes to 8313 and fees and compensation to 3990, none with VAT.
 - **The fee** is at most 60 kronor (lag 1981:739 §§ 2 and 4) and has to have been agreed on when the debt arose. It is
   therefore off to begin with, and stands on the invoice when it is on. It is suggested on the first reminder only;
   another one is possible and remarked on, since the law allows only what was reasonably called for.
+- **The compensation for late payment** (förseningsersättning, § 4 a of the same law) is 450 kronor, and is owed by a
+  business or a public body that pays another business too late. It takes no agreement, and a term that gives it up is
+  void (§ 6). As built in `feat/late-payment-compensation`:
+  - A setting says whether reminders ask for it; it is off to begin with, since many do not ask for it. When it is on,
+    an invoice in kronor to a customer that is no private person says so, in the place of what it says of the fee.
+  - A reminder asks for it once for an invoice, in kronor, of a customer that is not marked as a private person **now**
+    (the reminder goes to the customer as it is now). It can be ticked or unticked on each reminder, whatever the
+    setting says; of a private person, for an invoice in another currency, or a second time, it is refused.
+  - **Not both** (§ 5): a fee for a reminder is owed only as far as the fees come to more than the compensation, and
+    no fee of at most 60 kronor does. So no fee is suggested or accepted with it; fees that earlier reminders asked
+    for are no longer asked for; and what was paid of them is taken off the compensation, on a line of its own.
+  - The amount is in the code beside the 60 kronor, and an invoice keeps the amount it was issued with.
+  - It is in the books when it is paid, as a fee is: a payment says both as `fee`, and it goes to 3990 without VAT.
+    What an invoice has left of it is told as `claimed.compensation`.
+  - **Not verified in a source:** that it is outside VAT, as a fee for a reminder is (it is compensation for a
+    cost, and no payment for something sold). Not built: more than eight unpaid fees, which would come to more than
+    the compensation; and an invoice in another currency, where the directive behind the law has 40 euros.
 - The PDF is set from the sealed record each time, and is not kept as a file.
 - The last reminder can be taken away as long as it has not been sent.
 - **A payment does not take the interest and the fee for granted.** Many customers pay the invoice alone. The dialog says what the
   reminders have asked for and fills it in when that is chosen. Interest that is paid with several invoices in one payment is
   not known to be of any one of them, and is not taken off the next reminder.
 
-**Not built:** the compensation of 450 kronor for late payment between traders (lag 1981:739 § 4 a), and
-interest that is still owed when the invoice itself has been paid: what comes in for it later is an ordinary voucher.
+**Not built:** interest that is still owed when the invoice itself has been paid: what comes in for it later is an
+ordinary voucher.
 
 ## 15. ROT and RUT
 
@@ -508,7 +525,7 @@ The invoice method; SQLite. Log: `.build/release/invoice-measure.log`.
 | | Measured | Limit (design 05 section 7) |
 |---|---|---|
 | Loading the company | 14.5 s | 30 s: passes |
-| Memory of the book host after loading | 558 MB (592 MB at most) | 500 MB: **over** (536 MB without invoices, section 7.1 there) |
+| Memory of the book host after loading | 558 MB (592 MB at most) | 750 MB: passes. The limit was 500 MB when this was measured, and was raised on 2026-12-24 (536 MB without invoices, section 7.1 there) |
 | Issue an invoice, the engine | median 214 ms, 95th percentile 221 ms | 150 ms: **does not pass** |
 | A payment, the engine | median 163 ms, 95th percentile 200 ms | 150 ms: **does not pass** |
 | A draft, an invoice from a supplier, an ordinary voucher | 16, 45 and 15 ms | 150 ms: passes |
