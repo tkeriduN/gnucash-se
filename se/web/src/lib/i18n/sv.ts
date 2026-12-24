@@ -1696,6 +1696,7 @@ export const sv = {
 			fee: 'Påminnelseavgift',
 			feeHelp: 'Tomt: ingen avgift.',
 			withInterest: 'Begär dröjsmålsränta',
+			withCompensation: 'Begär förseningsersättning enligt lag (till företag och myndigheter)',
 			textHelp: 'Tomt: en stående text på fakturans språk.',
 			comesTo: (ordinal: number) => `Påminnelse ${ordinal}`,
 			open: 'Kvar att betala av fakturan',
@@ -1703,6 +1704,9 @@ export const sv = {
 				`Ränta ${from} – ${to}, ${rate} på ${amount}`,
 			interestPaid: 'Betald ränta',
 			earlierFees: 'Avgifter för tidigare påminnelser',
+			compensation: 'Förseningsersättning',
+			earlierCompensation: 'Förseningsersättning från en tidigare påminnelse',
+			feesPaid: 'Betalda påminnelseavgifter',
 			make: 'Skapa',
 			makeAndSend: 'Skapa och skicka …',
 			made: 'Påminnelsen är skapad',
@@ -1842,7 +1846,7 @@ export const sv = {
 			nothingOpen: 'Kunden har inget obetalt.',
 			chargeHelp: 'Vad banken drog från betalningen.',
 			interestHelp: 'Vad kunden betalade i ränta.',
-			feeHelp: 'Vad kunden betalade för en påminnelse.'
+			feeHelp: 'Vad kunden betalade i påminnelseavgift eller förseningsersättning.'
 		},
 		supplier: {
 			of: 'Till leverantörer',
@@ -1900,11 +1904,12 @@ export const sv = {
 		more: 'Bankavgift, ränta och påminnelseavgift',
 		charge: 'Bankavgift',
 		interest: 'Ränta',
-		fee: 'Påminnelseavgift',
-		claimed: (interest: string, fee: string) =>
+		fee: 'Påminnelseavgift eller förseningsersättning',
+		claimed: (interest: string, fee: string, compensation: string) =>
 			`Påminnelserna har också begärt ${[
 				interest && `${interest} i ränta`,
-				fee && `${fee} i avgift`
+				fee && `${fee} i avgift`,
+				compensation && `${compensation} i förseningsersättning`
 			]
 				.filter(Boolean)
 				.join(' och ')}.`,
@@ -2111,6 +2116,9 @@ export const sv = {
 		reminderFee: (currency: string) => `Påminnelseavgift, ${currency}`,
 		reminderFeeHelp:
 			'Högst 60 kr. Den måste vara avtalad med kunden innan skulden uppkommer. Tomt: ingen avgift.',
+		lateCompensation: 'Begär förseningsersättning i påminnelser till företag och myndigheter',
+		lateCompensationHelp:
+			'Lagen ger 450 kr per faktura när ett företag eller en myndighet betalar för sent. Det kräver inget avtal och skrivs på fakturorna. Någon påminnelseavgift tas inte ut vid sidan av ersättningen, och privatpersoner berörs inte.',
 		reminderDays: 'Dagar att betala efter en påminnelse',
 		rates: 'Riksbankens referensränta',
 		ratesHelp: (known: string) =>
@@ -2633,6 +2641,14 @@ export const sv = {
 		'reference-rate.twice': 'Samma halvår finns två gånger.',
 		'reminder.before-last': 'Det finns en påminnelse med ett senare datum.',
 		'reminder.fee-too-high': 'En påminnelseavgift får vara högst 60 kr.',
+		'reminder.fee-with-compensation':
+			'En påminnelseavgift får inte tas ut vid sidan av förseningsersättningen.',
+		'reminder.compensation-consumer':
+			'Förseningsersättning får bara begäras av företag och myndigheter, inte av privatpersoner.',
+		'reminder.compensation-currency':
+			'Förseningsersättningen är i kronor och kan bara begäras för en faktura i kronor.',
+		'reminder.compensation-twice':
+			'Förseningsersättningen är redan begärd i en tidigare påminnelse.',
 		'reminder.not-found': 'Påminnelsen finns inte.',
 		'reminder.not-last': 'Det finns en senare påminnelse.',
 		'reminder.not-overdue': 'Fakturan är inte förfallen den dagen.',

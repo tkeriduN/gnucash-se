@@ -154,6 +154,7 @@ written, and which accounts are posted on.
 		keyof SettingsForm,
 		| 'f_tax'
 		| 'round_total'
+		| 'late_compensation'
 		| 'accounts'
 		| 'reference_rates'
 		| 'methods'
@@ -324,6 +325,20 @@ written, and which accounts are posted on.
 							maxlength: 3,
 							inputmode: 'numeric'
 						})}
+					</div>
+					<div class="flex flex-col gap-1">
+						<label class="flex items-center gap-2 text-sm">
+							<input
+								type="checkbox"
+								class="size-4"
+								aria-describedby="settings-late_compensation-help"
+								bind:checked={form.late_compensation}
+							/>
+							{s.lateCompensation}
+						</label>
+						<p id="settings-late_compensation-help" class="text-xs text-muted-foreground">
+							{s.lateCompensationHelp}
+						</p>
 					</div>
 					<fieldset class="flex flex-col gap-3">
 						<legend class="mb-1 text-sm font-medium">{s.rates}</legend>

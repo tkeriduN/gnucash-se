@@ -134,7 +134,12 @@ server while it is written.
 	});
 	/** What the reminders have asked for besides the invoice, when it is one
 	 *  invoice that is paid: it is offered, and not taken for granted. */
-	let claimed = $state.raw<{ of: string; interest: string; fee: string } | null>(null);
+	let claimed = $state.raw<{
+		of: string;
+		interest: string;
+		fee: string;
+		compensation: string;
+	} | null>(null);
 	let moreOpen = $state(false);
 	const remindedOf = $derived.by(() => {
 		if (kind !== 'customer' || form.type !== 'payment' || chosenRows.length !== 1) return '';
@@ -157,8 +162,13 @@ server while it is written.
 			({ claimed: left }) => {
 				if (id !== remindedOf) return;
 				claimed =
-					left?.interest || left?.fee
-						? { of: id, interest: left.interest ?? '', fee: left.fee ?? '' }
+					left?.interest || left?.fee || left?.compensation
+						? {
+								of: id,
+								interest: left.interest ?? '',
+								fee: left.fee ?? '',
+								compensation: left.compensation ?? ''
+							}
 						: null;
 			},
 			() => {}
@@ -167,7 +177,10 @@ server while it is written.
 	function takeClaimed() {
 		if (!claimed) return;
 		form.interest = claimed.interest ? show(claimed.interest) : '';
-		form.fee = claimed.fee ? show(claimed.fee) : '';
+		// A payment says the fee and the compensation as one amount; only one of
+		// them is asked for of an invoice.
+		const reminded = claimed.compensation || claimed.fee;
+		form.fee = reminded ? show(reminded) : '';
 		moreOpen = true;
 	}
 
@@ -454,7 +467,8 @@ server while it is written.
 						<p class="mr-auto">
 							{y.claimed(
 								claimed.interest ? show(claimed.interest) : '',
-								claimed.fee ? show(claimed.fee) : ''
+								claimed.fee ? show(claimed.fee) : '',
+								claimed.compensation ? show(claimed.compensation) : ''
 							)}
 						</p>
 						<Button type="button" variant="outline" size="sm" onclick={takeClaimed}>

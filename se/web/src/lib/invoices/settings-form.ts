@@ -32,6 +32,7 @@ export type SettingsForm = {
 	late_interest: string;
 	late_interest_rate: string;
 	reminder_fee: string;
+	late_compensation: boolean;
 	reminder_days: string;
 	/** Those of the company's own. */
 	reference_rates: { from: string; rate: string }[];
@@ -83,6 +84,7 @@ export function settingsForm(
 		late_interest: settings.late_interest,
 		late_interest_rate: shown(settings.late_interest_rate, 0),
 		reminder_fee: shown(settings.reminder_fee, 2),
+		late_compensation: settings.late_compensation ?? false,
 		reminder_days: String(settings.reminder_days),
 		reference_rates: settings.reference_rates.map(({ from, rate }) => ({
 			from,
@@ -156,6 +158,7 @@ export function toNewSettings(
 		late_interest: agreed ? 'agreed' : form.late_interest === 'none' ? 'none' : 'law',
 		late_interest_rate: rate,
 		reminder_fee: fee,
+		late_compensation: form.late_compensation,
 		reminder_days: reminderDays,
 		// One without anything in it was only added.
 		reference_rates: rates.filter((one) => one.from || one.rate),

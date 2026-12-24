@@ -3,8 +3,9 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 A reminder of an invoice that was not paid in time: what is open, with
-interest and a fee. Both are suggested by what the invoice said, and what it
-comes to is asked of the server while it is written. Nothing is posted.
+interest and a fee, or the compensation for late payment that the law gives of
+a business. They are suggested by what the invoice and the settings said, and
+what it comes to is asked of the server while it is written. Nothing is posted.
 -->
 <script lang="ts">
 	import { onDestroy, tick } from 'svelte';
@@ -202,6 +203,19 @@ comes to is asked of the server while it is written. Nothing is posted.
 				/>
 				{r.withInterest}
 			</label>
+			<label class="flex items-center gap-2 text-sm">
+				<input
+					type="checkbox"
+					class="size-4"
+					bind:checked={form.compensation}
+					onchange={() => {
+						form.begun = true;
+						// A fee is not owed besides it.
+						if (form.compensation) form.fee = '';
+					}}
+				/>
+				{r.withCompensation}
+			</label>
 			<div class="flex flex-col gap-1.5">
 				<Label for="reminder-text">{t.common.text}</Label>
 				<Textarea
@@ -248,6 +262,26 @@ comes to is asked of the server while it is written. Nothing is posted.
 								<tr>
 									<th scope="row" class="py-0.5 text-left font-normal">{r.earlierFees}</th>
 									<td class="amount py-0.5">{show(worked.earlier_fees)}</td>
+								</tr>
+							{/if}
+							{#if worked.compensation}
+								<tr>
+									<th scope="row" class="py-0.5 text-left font-normal">{r.compensation}</th>
+									<td class="amount py-0.5">{show(worked.compensation)}</td>
+								</tr>
+							{/if}
+							{#if worked.earlier_compensation}
+								<tr>
+									<th scope="row" class="py-0.5 text-left font-normal">
+										{r.earlierCompensation}
+									</th>
+									<td class="amount py-0.5">{show(worked.earlier_compensation)}</td>
+								</tr>
+							{/if}
+							{#if worked.fees_paid}
+								<tr>
+									<th scope="row" class="py-0.5 text-left font-normal">{r.feesPaid}</th>
+									<td class="amount py-0.5">−{show(worked.fees_paid)}</td>
 								</tr>
 							{/if}
 							<tr class="border-t font-medium">

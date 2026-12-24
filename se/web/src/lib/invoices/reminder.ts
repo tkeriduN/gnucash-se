@@ -11,9 +11,12 @@ export type ReminderForm = {
 	due: string;
 	fee: string;
 	interest: boolean;
+	/** The compensation for late payment that the law gives of a business. */
+	compensation: boolean;
 	text: string;
-	/** The fee and the interest are what stands here; until then they are
-	 *  left to the server, which goes by what the invoice said. */
+	/** The fee, the interest and the compensation are what stands here; until
+	 *  then they are left to the server, which goes by what the invoice and
+	 *  the settings said. */
 	begun: boolean;
 };
 
@@ -22,6 +25,7 @@ export const emptyReminder = (): ReminderForm => ({
 	due: '',
 	fee: '',
 	interest: false,
+	compensation: false,
 	text: '',
 	begun: false
 });
@@ -35,6 +39,7 @@ export function beginReminder(
 	if (form.begun) return;
 	form.fee = worked.fee ? formatApi(worked.fee, { language }) : '';
 	form.interest = worked.periods.length > 0 || worked.remarks.includes('reference-rate.unknown');
+	form.compensation = Boolean(worked.compensation);
 	form.begun = true;
 }
 
@@ -53,6 +58,7 @@ export function toNewReminder(form: ReminderForm): {
 			// An empty one says that there is none.
 			fee: form.begun ? (fee ?? '') : undefined,
 			interest: form.begun ? form.interest : undefined,
+			compensation: form.begun ? form.compensation : undefined,
 			text: word(form.text)
 		},
 		problem

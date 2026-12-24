@@ -16,6 +16,7 @@ const settings: Schemas['InvoiceSettings'] = {
 	late_interest: 'agreed',
 	late_interest_rate: '12.5',
 	reminder_fee: '60.00',
+	late_compensation: true,
 	reminder_days: 10,
 	reference_rates: [{ from: '2027-01-01', rate: '2.25' }],
 	invoice_numbers: numbers,
@@ -37,6 +38,7 @@ describe('the settings of the invoices', () => {
 			late_interest: 'agreed',
 			late_interest_rate: '12.50',
 			reminder_fee: '60.00',
+			late_compensation: true,
 			reminder_days: 10,
 			reference_rates: [{ from: '2027-01-01', rate: '2.25' }]
 		});

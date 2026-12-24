@@ -13,7 +13,7 @@ import { expect, signIn, test, type Gateway, type Taken } from './gateway';
 type Invoice = { id: string; number: string; etag: string };
 type Whole = Invoice & {
 	deliveries: { way: string; to?: string[]; reminder?: string }[];
-	reminders: { id: string; total: string; sent: boolean }[];
+	reminders: { id: string; total: string; sent: boolean; compensation?: string }[];
 };
 
 /** A day so many days from now, in the time of this process. */
@@ -83,25 +83,29 @@ async function layOut(gateway: Gateway, company: string) {
 	for (const [name, date] of [
 		['late', day(-60)],
 		['fresh', day(0)]
-	] as const) {
-		const draft = await gateway.api<Invoice>('POST', `${books}/invoices`, {
-			customer: customer.id,
-			date,
-			payment_days: 30,
-			lines: [{ text: 'Rådgivning', quantity: '1', price: '1000', vat: '25' }]
-		});
-		const issued = await fetch(`${gateway.url}/api/v1${books}/invoices/${draft.id}/issue`, {
-			method: 'POST',
-			headers: {
-				Authorization: `Bearer ${gateway.key}`,
-				'If-Match': `"${draft.etag}"`,
-				'Idempotency-Key': crypto.randomUUID()
-			}
-		});
-		const text = await issued.text();
-		expect(issued.ok, text).toBe(true);
-		invoices[name] = JSON.parse(text) as Invoice;
-	}
+	] as const)
+		invoices[name] = await issue(gateway, books, customer.id, date);
+}
+
+/** An invoice of 1 250 with its VAT, due thirty days after @a date. */
+async function issue(gateway: Gateway, books: string, customer: string, date: string) {
+	const draft = await gateway.api<Invoice>('POST', `${books}/invoices`, {
+		customer,
+		date,
+		payment_days: 30,
+		lines: [{ text: 'Rådgivning', quantity: '1', price: '1000', vat: '25' }]
+	});
+	const issued = await fetch(`${gateway.url}/api/v1${books}/invoices/${draft.id}/issue`, {
+		method: 'POST',
+		headers: {
+			Authorization: `Bearer ${gateway.key}`,
+			'If-Match': `"${draft.etag}"`,
+			'Idempotency-Key': crypto.randomUUID()
+		}
+	});
+	const text = await issued.text();
+	expect(issued.ok, text).toBe(true);
+	return JSON.parse(text) as Invoice;
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -272,4 +276,61 @@ test('a reader sees what was sent, and sends nothing', async ({ page, stage }) =
 	await page.goto(`/c/${alfa.id}/invoices/${invoices.late.id}`);
 	await expect(page.getByRole('region', { name: 'Skickat' })).toContainText('Post');
 	await expect(page.getByRole('button', { name: /^(Skicka|Märk|Påminn)/ })).toHaveCount(0);
+});
+
+test('a business is asked for the compensation that the law gives', async ({ page, stage }) => {
+	const { gateway, alfa } = stage;
+	const books = `/companies/${alfa.id}`;
+	await signIn(page, gateway, 'anna');
+	await page.goto(`/c/${alfa.id}/settings/invoices`);
+	const late = page.getByRole('region', { name: 'Dröjsmålsränta och påminnelser' });
+	const setting = late.getByLabel(
+		'Begär förseningsersättning i påminnelser till företag och myndigheter'
+	);
+	await expect(setting).not.toBeChecked();
+	await setting.check();
+	await expectAccessible(page);
+	await page.getByRole('button', { name: 'Spara', exact: true }).click();
+	await expect(page.getByText('Fakturainställningarna är sparade')).toBeVisible();
+
+	const customers = await gateway.api<{ items: { id: string }[] }>('GET', `${books}/customers`);
+	const overdue = await issue(gateway, books, customers.items[0].id, day(-60));
+	await page.goto(`/c/${alfa.id}/invoices/${overdue.id}`);
+	await page.getByRole('button', { name: 'Påminn …' }).click();
+	const reminder = dialog(page, `Påminnelse om faktura ${overdue.number}`);
+	const asked = reminder.getByLabel('Begär förseningsersättning enligt lag');
+	// In the place of the fee that the settings have.
+	await expect(asked).toBeChecked();
+	await expect(reminder.getByLabel('Påminnelseavgift')).toHaveValue('');
+	await reminder.getByLabel('Begär dröjsmålsränta').uncheck();
+	await expect(reminder.getByTestId('reminder-total')).toHaveText(/1\s700,00\s+SEK/);
+	await expect(reminder.getByRole('row', { name: /Förseningsersättning/ })).toContainText('450,00');
+	await expectAccessible(page);
+	await picture(page, 'reminder-compensation-sv-light');
+	await reminder.getByLabel('Påminnelseavgift').fill('60');
+	await expect(
+		reminder.getByText('En påminnelseavgift får inte tas ut vid sidan av förseningsersättningen.')
+	).toBeVisible();
+	await asked.uncheck();
+	await expect(reminder.getByTestId('reminder-total')).toHaveText(/1\s310,00\s+SEK/);
+	// Ticking it takes the fee away.
+	await asked.check();
+	await expect(reminder.getByLabel('Påminnelseavgift')).toHaveValue('');
+	await expect(reminder.getByTestId('reminder-total')).toHaveText(/1\s700,00\s+SEK/);
+	await reminder.getByRole('button', { name: 'Skapa', exact: true }).click();
+	await expect(reminder).toBeHidden();
+	const told = await whole(gateway, alfa.id, overdue.id);
+	expect(told.reminders).toMatchObject([{ total: '1700.00', compensation: '450.00' }]);
+
+	await page.getByRole('button', { name: 'Registrera betalning' }).click();
+	const payment = page.getByRole('dialog');
+	await expect(
+		payment.getByText('Påminnelserna har också begärt 450,00 i förseningsersättning.')
+	).toBeVisible();
+	await payment.getByRole('button', { name: 'Fyll i det' }).click();
+	await expect(payment.getByLabel('Påminnelseavgift eller förseningsersättning')).toHaveValue(
+		'450,00'
+	);
+	await expect(payment.getByRole('table').last()).toContainText(/1930.*1\s700,00/);
+	await expect(payment.getByRole('table').last()).toContainText(/3990/);
 });
