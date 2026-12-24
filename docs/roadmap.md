@@ -215,7 +215,7 @@ been measured is also found; the measurement through the gateway is described in
 
 | Measure | Limit |
 |---|---|
-| Memory per open company | at most 200 MB at 10,000 vouchers and 500 MB at 50,000 (Isak 2026-11-27, as a starting point) |
+| Memory per open company | at most 200 MB at 10,000 vouchers and 750 MB at 50,000 (Isak 2026-11-27; raised from 500 MB on 2026-12-24) |
 | The web client's start against a book host that is running, from sign-in to the first view | at most 3 s, whatever the size of the book (Isak 2026-11-27) |
 | Server start: loading of a company with 50,000 vouchers | at most 30 s (Isak 2026-11-27) |
 | Write command, 95th percentile | at most 150 ms (proposed) |

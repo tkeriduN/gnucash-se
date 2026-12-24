@@ -28,7 +28,7 @@ TimeoutStopSec=90
 Restart=on-failure
 RestartSec=5
 
-# A book host uses up to some 500 MB for a company of 50 000 vouchers, and
+# A book host uses up to some 600 MB for a company of 50 000 vouchers, and
 # a password that is being verified 64 MB, two at a time.
 UMask=0077
 NoNewPrivileges=yes
