@@ -84,6 +84,9 @@ std::string days_after (const std::string& date, int days);
 
 /** For a reminder, in hundredths: lag (1981:739) § 4. */
 inline constexpr int64_t highest_fee {60'00};
+/** For having been paid too late by another business or a public body
+ *  (förseningsersättning), in hundredths of a krona: § 4 a of the same. */
+inline constexpr int64_t compensation_by_law {450'00};
 
 inline std::string
 id_text (const GncGUID* guid)
@@ -498,6 +501,7 @@ struct Invoicing::Impl
         std::string message_id; ///< Of a delivery.
         int64_t fee {0};        ///< Of a reminder.
         int64_t interest {0};
+        int64_t compensation {0}; ///< For late payment, asked for with it.
         auto operator<=> (const Happened&) const = default;
     };
     /* The drafts last, by when they were made; the others by date and
@@ -747,11 +751,17 @@ struct Invoicing::Impl
     reference_rates (const InvoiceSettingsContent& chosen) const;
     static std::optional<Error> tidy (std::vector<ReferenceRate>& rates);
     /** What has been asked for by reminders and is not paid. */
+    /** What the reminders of an invoice have asked for and is not paid.
+     *  When compensation for late payment is asked for, the fees are not owed
+     *  besides it, and what was paid of them counts as paid of it (§ 5). */
     struct Claims
     {
         int64_t fee {0};
         int64_t interest {0};
         int64_t interest_paid {0};
+        int64_t compensation {0};
+        bool compensated {false}; ///< A reminder has asked for it.
+        int64_t fees_paid {0};    ///< Of fees and compensation, in all.
     };
     Claims claims_on (const std::string& invoice) const;
     Result<KeptReminder> work_out (const Invoice& invoice,

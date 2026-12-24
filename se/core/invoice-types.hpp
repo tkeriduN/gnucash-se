@@ -242,6 +242,9 @@ struct InvoiceSettingsContent
     std::string late_interest = "law";
     std::string late_interest_rate; ///< Percent a year.
     std::string reminder_fee; ///< Empty: none. It takes an agreement.
+    /** Whether a reminder to a business or a public body asks for the
+     *  compensation for late payment that the law gives. */
+    bool late_compensation = false;
     int reminder_days = 10;   ///< To pay when one has been reminded.
     /** Those that the program does not know, or other ones. */
     std::vector<ReferenceRate> reference_rates;
@@ -508,6 +511,9 @@ struct InvoiceSeller
     std::string late_interest; ///< As in the settings; empty: nothing is said.
     std::string late_interest_rate;
     std::string reminder_fee;
+    /** What is asked for of a business that pays late, when the settings
+     *  said so: the amount of the law that day. Empty: nothing is said. */
+    std::string late_compensation;
     std::string logo;      ///< The SHA-256 of its file,
     int64_t logo_size = 0;
     std::string logo_kind; ///< and what it is.

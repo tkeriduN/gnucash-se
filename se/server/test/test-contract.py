@@ -862,6 +862,11 @@ def reminders(client, invoice):
     assert (told["ordinal"], told["interest"], told["total"]) == (1, "10.27", "1310.27"), told
     assert told["remarks"] == ["reminder.fee-not-agreed"], told
     post(f"{path}/reminder-calculation", {"date": "2026-05-07"}, expect=422)
+    # What the law gives of a business that pays late, in the place of a fee.
+    asked = post(f"{path}/reminder-calculation", {"date": "2026-07-05", "compensation": True}, expect=200).json
+    assert (asked["compensation"], asked["total"]) == ("450.00", "1710.27"), asked
+    assert "fee" not in asked and "earlier_compensation" not in asked, asked
+    post(f"{path}/reminder-calculation", {"date": "2026-07-05", "compensation": True, "fee": "50"}, expect=422)
     made = post(f"{path}/reminders", {"date": "2026-07-05", "fee": "50", "text": "Hej!"},
                 headers={"Idempotency-Key": "reminder-0001"})
     at = f"/reminders/{made.json['id']}"

@@ -252,7 +252,7 @@
       reference: get(i, "reference"),
       qr: data.qr,
     )
-    late-payment(seller, currency, data)
+    late-payment(seller, currency, data, business: not buyer.at("person", default: false))
   })
 }
 

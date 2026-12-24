@@ -219,6 +219,12 @@ class TheRegisters(Cli):
         self.assertIn("To pay", self.ok("reminder", "add", "F001", "date=2026-05-01", "--check"))
         plain = self.json("ReminderWorkedOut", "reminder", "add", "F001", "date=2026-05-01", "interest=no", "--check")
         self.assertEqual(plain["total"], "1250.00")
+        asked = self.json("ReminderWorkedOut", "reminder", "add", "F001", "date=2026-05-01", "interest=no",
+                          "compensation=yes", "--check")
+        self.assertEqual((asked["compensation"], asked["total"]), ("450.00", "1700.00"))
+        self.assertIn("Compensation", self.ok("reminder", "add", "F001", "date=2026-05-01", "compensation=yes",
+                                              "--check"))
+        self.assertEqual(self.gcse("reminder", "add", "F001", "compensation=perhaps", "--check")[0], 2)
         reminder = self.json("Reminder", "reminder", "add", "F001", "date=2026-05-01", "fee=60", "text=Hej")
         self.assertIn("1250.00", self.ok("reminder", "show", reminder["id"]))
         shown = self.ok("invoice", "show", "F001")
@@ -227,7 +233,8 @@ class TheRegisters(Cli):
         self.assertEqual(self.gcse("reminder", "pdf", reminder["id"])[0], 2)
         self.assertIn("taken away", self.ok("reminder", "rm", reminder["id"]))
         self.ok("invoicing", "set", "late_interest=agreed", "late_interest_rate=12", "reminder_days=5",
-                "reference_rates.2027-01-01=3")
+                "reference_rates.2027-01-01=3", "late_compensation=yes")
+        self.assertIs(self.json("InvoiceSettings", "invoicing", "show")["late_compensation"], True)
         self.assertIn("2027-01-01", self.ok("invoicing", "show"))
         self.house_work()
         self.cash_method()

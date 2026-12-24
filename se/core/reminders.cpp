@@ -61,6 +61,7 @@ Invoicing::Impl::Held_invoices::take_happened (const GncSeRecord& record)
         one.fee = from_money (kept.worked.fee);
         one.interest = from_money (kept.worked.interest) +
             from_money (kept.worked.interest_paid);
+        one.compensation = from_money (kept.worked.compensation);
         reminders[record.owner].insert (std::move (one));
     }
     happened_to[record.id] = record.owner;
@@ -138,9 +139,13 @@ Invoicing::Impl::claims_on (const std::string& id) const
     if (auto of {invoices.reminders.find (id)}; of != invoices.reminders.end ())
     {
         for (const auto& one : of->second)
+        {
             claims.fee += one.fee;
+            claims.compensation += one.compensation;
+        }
         claims.interest = of->second.rbegin ()->interest;
     }
+    claims.compensated = claims.compensation > 0;
     int64_t fees_paid {0};
     if (auto of {invoices.settled.find (id)}; of != invoices.settled.end ())
         for (const auto& one : of->second)
@@ -155,7 +160,18 @@ Invoicing::Impl::claims_on (const std::string& id) const
         }
     const auto& held {invoices.all.at (id)};
     claims.interest_paid = in_that_of (held, claims.interest_paid);
-    claims.fee = std::max<int64_t> (claims.fee - in_that_of (held, fees_paid), 0);
+    claims.fees_paid = in_that_of (held, fees_paid);
+    /* Fees for reminders are owed only as far as they come to more than the
+     * compensation (§ 5), and no fee does: so they are not owed besides it,
+     * and what was paid of them was paid of it. */
+    if (claims.compensated)
+    {
+        claims.fee = 0;
+        claims.compensation =
+            std::max<int64_t> (claims.compensation - claims.fees_paid, 0);
+    }
+    else
+        claims.fee = std::max<int64_t> (claims.fee - claims.fees_paid, 0);
     claims.interest = std::max<int64_t> (claims.interest - claims.interest_paid, 0);
     return claims;
 }
@@ -239,35 +255,7 @@ Invoicing::Impl::work_out (const Invoice& invoice, const NewReminder& wanted) co
     if (interest)
         worked.interest = money (interest);
 
-    std::string fee;
-    if (wanted.fee)
-        fee = *wanted.fee;
-    else if (worked.ordinal == 1 && worked.currency == company_currency)
-        fee = terms.reminder_fee;
-    if (auto wrong {tidy_number (fee, 2, 2, "fee")})
-        return std::unexpected (*wrong);
-    auto asked {from_money (fee)};
-    if (asked < 0 || (worked.currency == "SEK" && asked > highest_fee))
-        return refused ("reminder.fee-too-high",
-                        "The law sets the fee for a reminder to at most 60 kronor.",
-                        "fee");
-    if (asked)
-        worked.fee = fee;
-    if (claims.fee)
-        worked.earlier_fees = money (claims.fee);
-    if (asked && worked.ordinal > 1)
-        worked.remarks.push_back ("reminder.fee-again");
-    /* It takes an agreement, made at the latest when the debt arose. */
-    if (asked && terms.reminder_fee.empty ())
-        worked.remarks.push_back ("reminder.fee-not-agreed");
-    if (!invoice.existing && !invoices.deliveries.contains (invoice.id))
-        worked.remarks.push_back ("reminder.invoice-not-sent");
-    worked.total = money (open + interest + asked + claims.fee);
-
-    kept.text = trimmed (wanted.text);
-    kept.language = invoice.language;
-    if (invoice.buyer)
-        kept.buyer = *invoice.buyer;
+    kept.buyer = invoice.buyer.value_or (InvoiceBuyer {});
     /* It goes to where the customer is now. */
     if (auto found {customers.find (invoice.customer)}; found != customers.end ())
     {
@@ -276,6 +264,78 @@ Invoicing::Impl::work_out (const Invoice& invoice, const NewReminder& wanted) co
                       customer.organisation_number, customer.vat_number,
                       customer.address, customer.email};
     }
+
+    /* The law gives it between businesses, and to a business of a public
+     * body, in kronor and once for a debt (lag 1981:739 § 4 a). It takes no
+     * agreement. */
+    bool given {!kept.buyer.person && worked.currency == "SEK" &&
+                company_currency == "SEK"};
+    bool compensated {wanted.compensation.value_or (
+        chosen.late_compensation && given && !claims.compensated)};
+    if (compensated)
+    {
+        if (kept.buyer.person)
+            return refused ("reminder.compensation-consumer",
+                            "The compensation for late payment is for businesses "
+                            "and public bodies, and not for private persons.",
+                            "compensation");
+        if (!given)
+            return refused ("reminder.compensation-currency",
+                            "The compensation for late payment is in kronor, for "
+                            "an invoice in kronor.", "compensation");
+        if (claims.compensated)
+            return refused ("reminder.compensation-twice",
+                            "The compensation for late payment has been asked for "
+                            "with an earlier reminder.", "compensation");
+        worked.compensation = money (compensation_by_law);
+    }
+
+    std::string fee;
+    if (wanted.fee)
+        fee = *wanted.fee;
+    else if (worked.ordinal == 1 && worked.currency == company_currency &&
+             !compensated)
+        fee = terms.reminder_fee;
+    if (auto wrong {tidy_number (fee, 2, 2, "fee")})
+        return std::unexpected (*wrong);
+    auto asked {from_money (fee)};
+    if (asked < 0 || (worked.currency == "SEK" && asked > highest_fee))
+        return refused ("reminder.fee-too-high",
+                        "The law sets the fee for a reminder to at most 60 kronor.",
+                        "fee");
+    /* Not both: a fee is owed only as far as it is more than the
+     * compensation (§ 5). */
+    if (asked && (compensated || claims.compensated))
+        return refused ("reminder.fee-with-compensation",
+                        "A fee for the reminder is not owed besides the "
+                        "compensation for late payment.", "fee");
+    if (asked)
+        worked.fee = fee;
+    int64_t compensation {claims.compensation}, fees {claims.fee};
+    if (compensated)
+    {
+        /* What was paid for the reminders before counts. */
+        auto paid {std::min (claims.fees_paid, compensation_by_law)};
+        if (paid)
+            worked.fees_paid = money (paid);
+        compensation = compensation_by_law - paid;
+        fees = 0;
+    }
+    else if (claims.compensation)
+        worked.earlier_compensation = money (claims.compensation);
+    if (fees)
+        worked.earlier_fees = money (fees);
+    if (asked && worked.ordinal > 1)
+        worked.remarks.push_back ("reminder.fee-again");
+    /* It takes an agreement, made at the latest when the debt arose. */
+    if (asked && terms.reminder_fee.empty ())
+        worked.remarks.push_back ("reminder.fee-not-agreed");
+    if (!invoice.existing && !invoices.deliveries.contains (invoice.id))
+        worked.remarks.push_back ("reminder.invoice-not-sent");
+    worked.total = money (open + interest + asked + fees + compensation);
+
+    kept.text = trimmed (wanted.text);
+    kept.language = invoice.language;
     return kept;
 }
 
@@ -325,9 +385,11 @@ Invoicing::Impl::tell_happened (Invoice& invoice) const
         for (const auto& one : of->second)
             invoice.reminders.push_back (told_reminder (*records ().record (one.id)));
         auto claims {claims_on (invoice.id)};
-        if (claims.fee || claims.interest)
+        if (claims.fee || claims.interest || claims.compensation)
             invoice.claimed = {claims.interest ? money (claims.interest) : "",
-                               claims.fee ? money (claims.fee) : ""};
+                               claims.fee ? money (claims.fee) : "",
+                               claims.compensation ? money (claims.compensation)
+                                                   : ""};
     }
 }
 

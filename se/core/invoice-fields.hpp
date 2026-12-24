@@ -184,6 +184,7 @@ template <> struct Fields<InvoiceSettingsContent>
         field ("late_interest", &T::late_interest, 10),
         field ("late_interest_rate", &T::late_interest_rate, 10),
         field ("reminder_fee", &T::reminder_fee, 10),
+        field ("late_compensation", &T::late_compensation),
         field ("reminder_days", &T::reminder_days),
         field ("reference_rates", &T::reference_rates, 100),
         field ("invoice_series", &T::invoice_series, 8),
@@ -389,7 +390,9 @@ template <> struct Fields<InvoiceSeller>
         told ("text", &T::text),
         told ("late_interest", &T::late_interest),
         told ("late_interest_rate", &T::late_interest_rate),
-        told ("reminder_fee", &T::reminder_fee), told ("logo", &T::logo),
+        told ("reminder_fee", &T::reminder_fee),
+        told ("late_compensation", &T::late_compensation),
+        told ("logo", &T::logo),
         told ("logo_size", &T::logo_size), told ("logo_kind", &T::logo_kind));
 };
 

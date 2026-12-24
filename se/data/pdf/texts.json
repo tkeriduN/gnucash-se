@@ -148,7 +148,8 @@
       "of": "av",
       "interest-by-law": "Efter förfallodagen debiteras dröjsmålsränta enligt räntelagen.",
       "interest-agreed": "Efter förfallodagen debiteras dröjsmålsränta med %1 % per år.",
-      "fee-agreed": "För en skriftlig påminnelse debiteras %1."
+      "fee-agreed": "För en skriftlig påminnelse debiteras %1.",
+      "compensation-by-law": "Vid försenad betalning debiteras förseningsersättning med %1 enligt lag."
     },
     "open-items": {
       "titles": {
@@ -200,6 +201,9 @@
       "interest": "Dröjsmålsränta",
       "fee": "Påminnelseavgift",
       "earlier-fees": "Tidigare påminnelseavgifter",
+      "compensation": "Förseningsersättning enligt lag (1981:739)",
+      "earlier-compensation": "Förseningsersättning från en tidigare påminnelse",
+      "fees-paid": "Avgår: betalda påminnelseavgifter",
       "to-pay": "Att betala",
       "interest-days": "Räntan har räknats så här",
       "days": "Dagar",
@@ -359,7 +363,8 @@
       "of": "of",
       "interest-by-law": "Interest on late payment is charged after the due date according to the Swedish Interest Act.",
       "interest-agreed": "Interest on late payment is charged after the due date at %1% a year.",
-      "fee-agreed": "A written reminder costs %1."
+      "fee-agreed": "A written reminder costs %1.",
+      "compensation-by-law": "Late payment is charged with the statutory compensation of %1."
     },
     "open-items": {
       "titles": {
@@ -411,6 +416,9 @@
       "interest": "Interest on late payment",
       "fee": "Fee for the reminder",
       "earlier-fees": "Fees for earlier reminders",
+      "compensation": "Statutory compensation for late payment (Swedish Act 1981:739)",
+      "earlier-compensation": "Compensation for late payment from an earlier reminder",
+      "fees-paid": "Less: reminder fees that have been paid",
       "to-pay": "To pay",
       "interest-days": "How the interest was worked out",
       "days": "Days",

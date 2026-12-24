@@ -256,9 +256,10 @@ const char* usage_text {
     "credit note, which is then changed and issued as an invoice is.\n"
     "\n"
     "\"reminder add\" asks for an invoice again that was not paid in time. The\n"
-    "fields are date, due, fee (empty for none), interest=yes|no and text; what\n"
-    "is not said is as the invoice and the settings have it. With --check it is\n"
-    "only worked out. \"invoice show\" has the reminders, and \"invoice sent\"\n"
+    "fields are date, due, fee (empty for none), interest=yes|no,\n"
+    "compensation=yes|no (what the law gives of a business that pays late) and\n"
+    "text; what is not said is as the invoice and the settings have it. With\n"
+    "--check it is only worked out. \"invoice show\" has the reminders, and \"invoice sent\"\n"
     "says that an invoice was sent, or with reminder=ID that a reminder was.\n"
     "\n"
     "An invoice with ROT or RUT has house_work.kind=rot, house_work.property\n"
@@ -2923,7 +2924,8 @@ private:
             name.erase (0, dot + 1);
         }
         static const std::set<std::string> truths {
-            "person", "hidden", "f_tax", "round_total", "credit", "prices_with_vat"};
+            "person", "hidden", "f_tax", "round_total", "credit", "prices_with_vat",
+            "late_compensation", "compensation"};
         static const std::set<std::string> numbers {"payment_days", "first",
                                                     "reminder_days"};
         if (truths.count (name))
@@ -3503,6 +3505,9 @@ private:
                 {"Interest", sum ("interest")},
                 {"Fee", sum ("fee")},
                 {"Earlier fees", sum ("earlier_fees")},
+                {"Compensation", sum ("compensation")},
+                {"Earlier compensation", sum ("earlier_compensation")},
+                {"Fees paid", sum ("fees_paid")},
                 {"To pay", sum ("total")},
                 {"Sent", text (reminder, "sent")}});
         std::vector<std::vector<std::string>> rows;
