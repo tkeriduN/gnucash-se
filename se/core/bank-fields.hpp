@@ -10,6 +10,7 @@
 
 #include "bank-types.hpp"
 #include "json-fields.hpp"
+#include "payment-fields.hpp"
 
 namespace gcse
 {
@@ -48,6 +49,7 @@ template <> struct Fields<BankAccount>
             told ("account_name", &T::account_name),
             told ("known_as", &T::known_as), told ("layout", &T::layout),
             told ("statements", &T::statements), told ("lines", &T::lines),
+            told ("todo", &T::todo),
             told ("last_date", &T::last_date),
             told ("last_balance", &T::last_balance), told ("etag", &T::etag)));
 };
@@ -70,6 +72,109 @@ template <> struct Fields<BankPart>
         told ("bank_id", &T::bank_id));
 };
 
+/* A voucher as it is asked for (NewVoucher of the API), for the one that a
+ * line is entered as. */
+template <> struct Fields<LineObject>
+{
+    using T = LineObject;
+    static constexpr auto list = std::make_tuple (
+        field ("dimension", &T::dimension, 20), field ("code", &T::code, 100),
+        field ("name", &T::name, 200));
+};
+
+template <> struct Fields<VoucherLine>
+{
+    using T = VoucherLine;
+    static constexpr auto list = std::make_tuple (
+        field ("account", &T::account, 64), field ("amount", &T::amount, 24),
+        field ("foreign_amount", &T::foreign_amount, 24),
+        field ("text", &T::text, 1000), field ("objects", &T::objects, 100));
+};
+
+template <> struct Fields<NewVoucher>
+{
+    using T = NewVoucher;
+    static constexpr auto list = std::make_tuple (
+        field ("date", &T::date, 10), field ("text", &T::text, 1000),
+        field ("series", &T::series, 20),
+        field ("vat_period", &T::vat_period, 20),
+        field ("lines", &T::lines, 1000));
+};
+
+template <> struct Fields<MatchedLine>
+{
+    using T = MatchedLine;
+    static constexpr auto list = std::make_tuple (
+        field ("line", &T::line, 80), field ("amount", &T::amount, 24));
+};
+
+template <> struct Fields<BankPayment>
+{
+    using T = BankPayment;
+    static constexpr auto list = std::make_tuple (
+        field ("parts", &T::parts, 200), field ("charge", &T::charge, 24),
+        field ("interest", &T::interest, 24), field ("fee", &T::fee, 24),
+        field ("note", &T::note, 500));
+};
+
+template <> struct Fields<NewBankMatch>
+{
+    using T = NewBankMatch;
+    static constexpr auto list = std::make_tuple (
+        field ("how", &T::how, 10), field ("lines", &T::lines, 100),
+        field ("voucher", &T::voucher, 64), field ("entry", &T::entry),
+        field ("settles", &T::settles), field ("reason", &T::reason, 500));
+};
+
+template <> struct Fields<BankMatch>
+{
+    using T = BankMatch;
+    static constexpr auto list = std::make_tuple (
+        told ("id", &T::id), told ("how", &T::how), told ("lines", &T::lines),
+        told ("voucher", &T::voucher),
+        told ("voucher_label", &T::voucher_label),
+        told ("voucher_date", &T::voucher_date),
+        told ("voucher_text", &T::voucher_text), told ("payment", &T::payment),
+        told ("reason", &T::reason), told ("made_at", &T::made_at),
+        told ("made_by", &T::made_by), told ("etag", &T::etag));
+};
+
+template <> struct Fields<BankLineMatch>
+{
+    using T = BankLineMatch;
+    static constexpr auto list = std::make_tuple (
+        told ("id", &T::id), told ("how", &T::how), told ("amount", &T::amount),
+        told ("voucher", &T::voucher),
+        told ("voucher_label", &T::voucher_label),
+        told ("voucher_date", &T::voucher_date), told ("payment", &T::payment),
+        told ("reason", &T::reason));
+};
+
+template <> struct Fields<SuggestedInvoice>
+{
+    using T = SuggestedInvoice;
+    static constexpr auto list = std::make_tuple (
+        told ("id", &T::id), told ("supplier", &T::supplier),
+        told ("number", &T::number), told ("name", &T::name),
+        told ("currency", &T::currency), told ("open", &T::open),
+        told ("due", &T::due));
+};
+
+template <> struct Fields<BankSuggestion>
+{
+    using T = BankSuggestion;
+    static constexpr auto list = std::make_tuple (
+        told ("kind", &T::kind), told ("certain", &T::certain),
+        told ("match", &T::match), told ("voucher_label", &T::voucher_label),
+        told ("voucher_date", &T::voucher_date),
+        told ("voucher_text", &T::voucher_text),
+        told ("invoices", &T::invoices), told ("by", &T::by),
+        told ("rounding", &T::rounding), told ("exchange", &T::exchange),
+        told ("other_line", &T::other_line),
+        told ("other_bank_account", &T::other_bank_account),
+        told ("times", &T::times), told ("of", &T::of));
+};
+
 template <> struct Fields<BankLine>
 {
     using T = BankLine;
@@ -83,7 +188,41 @@ template <> struct Fields<BankLine>
         told ("counterparty_account", &T::counterparty_account),
         told ("bank_id", &T::bank_id), told ("balance", &T::balance),
         told ("parts", &T::parts), told ("row", &T::row),
-        told ("state", &T::state));
+        told ("state", &T::state), told ("left", &T::left),
+        told ("matches", &T::matches),
+        told ("suggestions", &T::suggestions));
+};
+
+template <> struct Fields<ReconciliationItem>
+{
+    using T = ReconciliationItem;
+    static constexpr auto list = std::make_tuple (
+        told ("date", &T::date), told ("amount", &T::amount),
+        told ("text", &T::text), told ("line", &T::line),
+        told ("state", &T::state), told ("voucher", &T::voucher),
+        told ("voucher_label", &T::voucher_label), told ("later", &T::later));
+};
+
+template <> struct Fields<BankReconciliation>
+{
+    using T = BankReconciliation;
+    static constexpr auto list = std::make_tuple (
+        told ("bank_account", &T::bank_account), told ("name", &T::name),
+        told ("account_number", &T::account_number),
+        told ("account_name", &T::account_name), told ("date", &T::date),
+        told ("currency", &T::currency),
+        told ("book_balance", &T::book_balance),
+        told ("bank_balance", &T::bank_balance),
+        told ("bank_date", &T::bank_date), told ("difference", &T::difference),
+        told ("first_date", &T::first_date),
+        told ("opening_difference", &T::opening_difference),
+        told ("unread", &T::unread), told ("bank_only", &T::bank_only),
+        told ("bank_only_count", &T::bank_only_count),
+        told ("bank_only_sum", &T::bank_only_sum),
+        told ("book_only", &T::book_only),
+        told ("book_only_count", &T::book_only_count),
+        told ("book_only_sum", &T::book_only_sum),
+        told ("unexplained", &T::unexplained));
 };
 
 template <> struct Fields<BankCheck>

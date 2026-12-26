@@ -135,6 +135,25 @@ struct PaymentQuery
     std::string after;
 };
 
+/** An invoice that something is left to pay of, for what holds payments
+ *  against the invoices (the bank import). Credit notes are not among them. */
+struct UnpaidInvoice
+{
+    std::string id;
+    bool supplier = false;
+    std::string number;    ///< Of one from a supplier: the supplier's.
+    std::string reference; ///< What is said when it is paid.
+    std::string party;     ///< The id of the customer or the supplier,
+    std::string name;      ///< and its name.
+    std::string currency;
+    int64_t open = 0;      ///< In hundredths of its currency.
+    bool foreign = false;  ///< In another currency than the company's.
+    std::string date;
+    std::string due;
+    /** Where a supplier is paid: bankgiro, plusgiro and IBAN, as written. */
+    std::vector<std::string> accounts;
+};
+
 /* --- What is open ------------------------------------------------------ */
 
 struct OpenItem

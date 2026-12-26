@@ -331,7 +331,7 @@ no_statement (const char* field = "")
 
 /* --- What is remembered ----------------------------------------------- */
 
-bool
+int
 Bank::Impl::Held::take (const GncSeRecord& record)
 {
     auto unreadable {[&] { g_warning ("A record of the bank import, %s, cannot "
@@ -346,7 +346,7 @@ Bank::Impl::Held::take (const GncSeRecord& record)
         }
         accounts[record.id] = {std::move (*read),
                                checksum_of (record.id + record.body, 20)};
-        return false;
+        return NOTHING;
     }
     if (record.kind == bank_kinds::statement)
     {
@@ -358,7 +358,7 @@ Bank::Impl::Held::take (const GncSeRecord& record)
         }
         statements[record.id] = {std::move (*read), record.owner, record.number,
                                  record.made, record.made_by};
-        return true;
+        return LINES;
     }
     if (record.kind == bank_kinds::lines)
     {
@@ -369,16 +369,29 @@ Bank::Impl::Held::take (const GncSeRecord& record)
             read.emplace ();
         }
         lines[record.id] = {record.owner, std::move (*read)};
-        return true;
+        return LINES;
     }
-    return false;
+    if (record.kind == bank_kinds::match)
+    {
+        auto read {from_kept<KeptBankMatch> (record.body)};
+        if (!read)
+        {
+            unreadable ();
+            read.emplace ();
+        }
+        matches[record.id] = {std::move (*read), record.trans, record.made,
+                              record.made_by};
+        return MATCHES;
+    }
+    return NOTHING;
 }
 
-bool
+int
 Bank::Impl::Held::forget (const std::string& id)
 {
     accounts.erase (id);
-    return statements.erase (id) + lines.erase (id) > 0;
+    return (statements.erase (id) + lines.erase (id) > 0 ? LINES : NOTHING) |
+           (matches.erase (id) > 0 ? MATCHES : NOTHING);
 }
 
 Bank::Impl::Impl (Books& of, Invoicing& with) : books {of}, invoicing {with}
@@ -387,6 +400,12 @@ Bank::Impl::Impl (Books& of, Invoicing& with) : books {of}, invoicing {with}
      * which passes it on. */
     invoicing.listen ([this] (bool all, const std::vector<std::string>& ids)
                       { changed (all, ids); });
+    /* A payment whose voucher a line is held against is not taken away. */
+    invoicing.guard_vouchers ([this] (const std::string& voucher)
+                              {
+                                  refresh ();
+                                  return kept_voucher (voucher, nullptr);
+                              });
 }
 
 const GncSeRecordStore&
@@ -398,17 +417,23 @@ Bank::Impl::records () const
 void
 Bank::Impl::changed (bool all, const std::vector<std::string>& ids) const
 {
+    int what {Held::NOTHING};
     if (all)
     {
         held = {};
-        lines_changed = true;
+        what = Held::LINES | Held::MATCHES;
     }
     for (const auto& id : ids)
     {
-        lines_changed |= held.forget (id);
+        what |= held.forget (id);
         if (auto record {records ().record (id)})
-            lines_changed |= held.take (*record);
+            what |= held.take (*record);
     }
+    /* What is worked out from them points into them. */
+    if (what & Held::LINES)
+        lines_changed = true;
+    if (what)
+        matches_changed = true;
 }
 
 void
@@ -421,7 +446,7 @@ Bank::Impl::refresh () const
     {
         Held fresh;
         for (auto kind : {bank_kinds::account, bank_kinds::statement,
-                          bank_kinds::lines})
+                          bank_kinds::lines, bank_kinds::match})
             for (auto record : records ().of_kind (kind))
                 fresh.take (*record);
         if (!(fresh == held))
@@ -429,13 +454,19 @@ Bank::Impl::refresh () const
                      "that are stored.");
     }
     if (lines_changed)
+    {
         put_in_order ();
+        matches_changed = true;
+    }
+    if (matches_changed)
+        put_matches_in_order ();
 }
 
 void
 Bank::Impl::put_in_order () const
 {
     lines_changed = false;
+    text_keys.clear ();
     of_account.clear ();
     order.clear ();
     parts_of.clear ();
@@ -483,6 +514,84 @@ Bank::Impl::put_in_order () const
     std::sort (order.begin (), order.end (), before);
 }
 
+const std::string&
+Bank::Impl::text_key (const KeptBankLine& line) const
+{
+    auto [found, fresh] = text_keys.try_emplace (&line);
+    if (fresh)
+        found->second = bank::text_key (line.counterparty, line.text);
+    return found->second;
+}
+
+void
+Bank::Impl::put_matches_in_order () const
+{
+    matches_changed = false;
+    of_line.clear ();
+    of_voucher.clear ();
+    by_text.clear ();
+    accounts_of.clear ();
+    for (const auto& [id, match] : held.matches)
+    {
+        if (!match.voucher.empty ())
+            of_voucher[match.voucher].push_back ({&id, &match});
+        bool struck {match.kept.how == "struck"};
+        const KeptBankLine* only {nullptr};
+        auto& accounts {accounts_of[&match]};
+        for (const auto& taken : match.kept.lines)
+        {
+            auto ref {line_with_id (taken.line)};
+            if (!ref)
+                continue; /* Not as we wrote it. */
+            if (std::ranges::find (accounts, ref->of->account) == accounts.end ())
+                accounts.push_back (ref->of->account);
+            auto& line {of_line[ref->line]};
+            line.taken.push_back ({&id, &match, taken.amount});
+            line.sum += taken.amount;
+            line.struck = line.struck || struck;
+            only = ref->line;
+        }
+        /* How a line was entered says how lines like it can be: when it
+         * was one line, and all of it, as a voucher of its own. */
+        if (only && match.kept.lines.size () == 1 && match.kept.payment.empty () &&
+            !struck && match.kept.lines.front ().amount == only->amount)
+            if (const auto& key {text_key (*only)}; !key.empty ())
+                by_text[key].push_back (&id);
+    }
+    for (auto& [id, account] : of_account)
+    {
+        account.todo = 0;
+        for (const auto& ref : account.order)
+            account.todo += state_of (ref) == std::string_view {"todo"};
+    }
+}
+
+int64_t
+Bank::Impl::left_of (const Ref& ref) const
+{
+    auto done {of_line.find (ref.line)};
+    if (done == of_line.end ())
+        return ref.line->amount;
+    return done->second.struck ? 0 : ref.line->amount - done->second.sum;
+}
+
+const char*
+Bank::Impl::state_of (const Ref& ref) const
+{
+    auto done {of_line.find (ref.line)};
+    if (done == of_line.end ())
+        return ref.line->amount == 0 ? "done" : "todo";
+    if (done->second.struck)
+        return "struck";
+    return ref.line->amount == done->second.sum ? "done" : "todo";
+}
+
+std::optional<bank::Date>
+bank_day (const std::string& text)
+{
+    return day_of (text);
+}
+
 /* --- As it is told ---------------------------------------------------- */
 
 BankAccount
@@ -502,6 +611,7 @@ Bank::Impl::told (const std::string& id, const HeldAccount& account) const
     {
         result.statements = has->second.statements;
         result.lines = static_cast<int> (has->second.order.size ());
+        result.todo = has->second.todo;
         if (!has->second.order.empty ())
         {
             const auto& last {has->second.order.back ()};
@@ -549,6 +659,27 @@ Bank::Impl::told (const Ref& ref) const
     result.statement = *ref.id;
     result.number = ref.number;
     result.bank_account = ref.of->account;
+    result.state = state_of (ref);
+    if (auto left {left_of (ref)})
+        result.left = money (left);
+    if (auto done {of_line.find (ref.line)}; done != of_line.end ())
+        for (const auto& taken : done->second.taken)
+        {
+            BankLineMatch match;
+            match.id = *taken.match;
+            match.how = taken.of->kept.how;
+            match.amount = money (taken.amount);
+            match.voucher = taken.of->voucher;
+            if (!match.voucher.empty ())
+            {
+                match.voucher_label = books.voucher_label (match.voucher);
+                if (auto trans {books.transaction_with_id (match.voucher)})
+                    match.voucher_date = date_of (trans);
+            }
+            match.payment = taken.of->kept.payment;
+            match.reason = taken.of->kept.reason;
+            result.matches.push_back (std::move (match));
+        }
     return result;
 }
 
@@ -651,6 +782,12 @@ void
 Bank::set_formats (std::vector<bank::Format> formats)
 {
     m->formats = std::move (formats);
+}
+
+void
+Bank::set_matching (bank::Matching matching)
+{
+    m->matching = matching;
 }
 
 Result<std::vector<BankAccount>>
@@ -1214,8 +1351,7 @@ Bank::lines (const BankLineQuery& query) const
                {
                    if (!query.statement.empty () && *ref.id != query.statement)
                        return false;
-                   /* Nothing has been done with any of them yet. */
-                   if (!query.state.empty () && query.state != "todo")
+                   if (!query.state.empty () && query.state != m->state_of (ref))
                        return false;
                    if (wanted.empty ())
                        return true;
@@ -1227,6 +1363,9 @@ Bank::lines (const BankLineQuery& query) const
                }};
     auto limit {static_cast<size_t> (std::clamp (query.limit, 1, MOST_ON_A_PAGE))};
     Page<BankLine> page;
+    std::unique_ptr<Impl::Suggesting> with;
+    if (query.suggestions)
+        with = m->suggesting ();
     /* True when the page is full and there is one more. */
     auto take {[&] (const Impl::Ref& ref)
                {
@@ -1238,6 +1377,8 @@ Bank::lines (const BankLineQuery& query) const
                        return true;
                    }
                    page.items.push_back (m->told (ref));
+                   if (with)
+                       page.items.back ().suggestions = m->suggest (*with, ref);
                    return false;
                }};
     if (query.newest_first)
@@ -1264,7 +1405,10 @@ Bank::line (const std::string& id) const
     auto found {m->line_with_id (id)};
     if (!found)
         return refused ("bank-line.not-found", "There is no such line.");
-    return m->told (*found);
+    auto told {m->told (*found)};
+    auto with {m->suggesting ()};
+    told.suggestions = m->suggest (*with, *found);
+    return told;
 }
 
 } // namespace gcse

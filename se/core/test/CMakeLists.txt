@@ -21,7 +21,8 @@ if (WITH_SQL)
     "test-gcse-invoicing.cpp;test-gcse-payments.cpp;test-gcse-claims.cpp;test-gcse-reminders.cpp;test-gcse-supplier-invoices.cpp;test-gcse-cash-method.cpp;core-fixture.hpp;invoicing-fixture.hpp"
     test_gcse_core_INCLUDES test_gcse_core_LIBS)
   # The accounts at banks and their statements, in books.
-  gnc_add_test (test-gcse-bank "test-gcse-bank.cpp;core-fixture.hpp"
+  gnc_add_test (test-gcse-bank
+    "test-gcse-bank.cpp;test-gcse-bank-matching.cpp;core-fixture.hpp;invoicing-fixture.hpp"
     test_gcse_core_INCLUDES test_gcse_core_LIBS)
   target_compile_definitions (test-gcse-bank PRIVATE
     GCSE_DATA_SOURCE_DIR="${CMAKE_SOURCE_DIR}/se/data")
@@ -47,6 +48,9 @@ target_compile_definitions (test-gcse-bank-statement PRIVATE
   GCSE_DATA_SOURCE_DIR="${CMAKE_SOURCE_DIR}/se/data")
 # What a statement becomes for an account that has statements already.
 gnc_add_test (test-gcse-bank-import test-gcse-bank-import.cpp
+  test_gcse_core_INCLUDES test_gcse_rules_LIBS)
+# What a line of a statement could be in the books, without the engine.
+gnc_add_test (test-gcse-bank-match test-gcse-bank-match.cpp
   test_gcse_core_INCLUDES test_gcse_rules_LIBS)
 # Numbers, references and amounts of invoices, without the engine.
 gnc_add_test (test-gcse-invoice-rules test-gcse-invoice-rules.cpp

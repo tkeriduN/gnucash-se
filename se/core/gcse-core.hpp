@@ -393,6 +393,8 @@ struct Voucher
     std::optional<VoucherOf> of;
     std::optional<VoucherOrigin> origin; ///< If it was imported.
     std::string etag;
+    /** The lines of bank statements that it is held against: their ids. */
+    std::vector<std::string> bank_lines {};
 };
 
 struct VoucherQuery

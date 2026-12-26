@@ -1248,6 +1248,12 @@ Invoicing::look () const
     m->refresh ();
 }
 
+void
+Invoicing::guard_vouchers (VoucherGuard guard)
+{
+    m->guard = std::move (guard);
+}
+
 bool
 Invoicing::uses_account (const std::string& id) const
 {

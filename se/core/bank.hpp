@@ -13,6 +13,7 @@
 #ifndef GCSE_BANK_HPP
 #define GCSE_BANK_HPP
 
+#include "bank-match.hpp"
 #include "bank-statement.hpp"
 #include "bank-types.hpp"
 #include "gcse-core.hpp"
@@ -39,6 +40,9 @@ public:
     /** The tables that are known by their headings. Until they are given
      *  a table is read by usual headings, or by what its cells hold. */
     void set_formats (std::vector<bank::Format> formats);
+    /** How lines are held against the books; until it is given, as
+     *  bank::Matching is to begin with. */
+    void set_matching (bank::Matching matching);
 
     /** All of them, those that are hidden too, by name. */
     Result<std::vector<BankAccount>> accounts () const;
@@ -73,7 +77,33 @@ public:
 
     /** By day, and within a day as the bank had them. */
     Result<Page<BankLine>> lines (const BankLineQuery& query) const;
+    /** With what could be done with it, if something is left to do. */
     Result<BankLine> line (const std::string& id) const;
+
+    /* What is done with the lines, in bank-matching.cpp. */
+    /** Hold lines against a voucher that is there, enter a voucher or a
+     *  payment of invoices for them, or strike a line out. What is entered
+     *  and that the lines are done are kept together or not at all. */
+    Result<BankMatch> create_match (const NewBankMatch& wanted);
+    Result<BankMatch> match (const std::string& id) const;
+    /** Take it back: the lines are to do again. A voucher or a payment
+     *  that was entered stays, and is taken away as any other. */
+    Result<void> delete_match (const std::string& id, const std::string& etag);
+
+    /** The bank and the books on a day; an empty one is the day of the
+     *  last line. At most @a most lines and as many vouchers are listed;
+     *  the sums are of all of them. */
+    Result<BankReconciliation> reconciliation (const std::string& account,
+                                               const std::string& date,
+                                               size_t most = 1000) const;
+
+    /** Why a voucher has to stay, or to stay as it is on the bank account:
+     *  a line is held against it. @a wanted is what it would be changed
+     *  into; none when it would be taken away. */
+    std::optional<Error> keeps_voucher (const std::string& id,
+                                        const NewVoucher* wanted) const;
+    /** The lines that a voucher is held against: their ids. */
+    std::vector<std::string> lines_of_voucher (const std::string& id) const;
 
     /** The statement that a document is the file of, or empty. Such a
      *  document is no supporting document waiting for its voucher, and it
