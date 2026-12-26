@@ -13,6 +13,8 @@ set (se_DATA charts.json house-work.json reference-rates.json)
 set (se_LAYOUTS report-layouts/bas-2026.json report-layouts/by-type.json)
 set (se_VAT vat/bas-2026.json)
 set (se_INVOICING invoicing/bas-2026.json)
+# The tables of transactions that the internet banks give: design 17.
+set (se_BANK bank/formats.json)
 # The names of the countries are those of the CLDR (Unicode License v3).
 set (se_PDF pdf/base.typ pdf/countries.json pdf/format.typ pdf/invoice.typ
   pdf/journal.typ pdf/ledger.typ pdf/letter.typ pdf/open-items.typ pdf/reminder.typ pdf/statement.typ pdf/texts.json pdf/trial-balance.typ pdf/vat.typ)
@@ -29,11 +31,12 @@ install (FILES ${se_LAYOUTS}
 install (FILES ${se_VAT} DESTINATION ${CMAKE_INSTALL_DATADIR}/gnucash/se/vat)
 install (FILES ${se_INVOICING}
   DESTINATION ${CMAKE_INSTALL_DATADIR}/gnucash/se/invoicing)
+install (FILES ${se_BANK} DESTINATION ${CMAKE_INSTALL_DATADIR}/gnucash/se/bank)
 install (FILES ${se_PDF} DESTINATION ${CMAKE_INSTALL_DATADIR}/gnucash/se/pdf)
 install (FILES ${se_PDF_FONTS}
   DESTINATION ${CMAKE_INSTALL_DATADIR}/gnucash/se/pdf/fonts)
 foreach (data_file ${se_DATA} ${se_LAYOUTS} ${se_VAT} ${se_INVOICING}
-    ${se_PDF} ${se_PDF_FONTS})
+    ${se_BANK} ${se_PDF} ${se_PDF_FONTS})
   configure_file (${data_file} ${DATADIR_BUILD}/gnucash/se/${data_file} COPYONLY)
 endforeach()
 

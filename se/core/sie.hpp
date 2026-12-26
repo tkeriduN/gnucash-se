@@ -43,6 +43,9 @@ std::optional<Encoding> parse_encoding (std::string_view name);
  *  UTF-8, and otherwise the Swedish letters decide, by which of the other
  *  two has more of them. */
 Encoding guess_encoding (std::string_view bytes);
+/** The bytes as UTF-8, read in a character set. What cannot be a character
+ *  becomes U+FFFD. */
+std::string decode (std::string_view bytes, Encoding encoding);
 /** Whether guess_encoding() is sure: there is nothing beyond ASCII, the text
  *  is UTF-8, or the Swedish letters are only those of one of the others. */
 bool encoding_is_certain (std::string_view bytes);

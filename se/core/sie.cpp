@@ -982,6 +982,12 @@ guess (std::string_view bytes)
 
 } // namespace
 
+std::string
+decode (std::string_view bytes, Encoding encoding)
+{
+    return decoded (bytes, encoding);
+}
+
 Encoding
 guess_encoding (std::string_view bytes)
 {

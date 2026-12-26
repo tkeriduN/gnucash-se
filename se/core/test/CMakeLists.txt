@@ -31,6 +31,15 @@ gnc_add_test (test-gcse-sie test-gcse-sie.cpp
   test_gcse_core_INCLUDES test_gcse_rules_LIBS)
 gnc_add_test (test-gcse-sie-import test-gcse-sie-import.cpp
   test_gcse_core_INCLUDES test_gcse_rules_LIBS)
+# What a bank gives of an account: tables as text, workbooks and ISO 20022.
+# The workbooks are made in the test, with the zip writer of se/common/test.
+set (test_gcse_bank_INCLUDES ${test_gcse_core_INCLUDES}
+  ${CMAKE_SOURCE_DIR}/se/common/test ${ZLIB_INCLUDE_DIRS})
+set (test_gcse_bank_LIBS gcse-core gtest ${ZLIB_LDFLAGS})
+gnc_add_test (test-gcse-bank-statement test-gcse-bank-statement.cpp
+  test_gcse_bank_INCLUDES test_gcse_bank_LIBS)
+target_compile_definitions (test-gcse-bank-statement PRIVATE
+  GCSE_DATA_SOURCE_DIR="${CMAKE_SOURCE_DIR}/se/data")
 # Numbers, references and amounts of invoices, without the engine.
 gnc_add_test (test-gcse-invoice-rules test-gcse-invoice-rules.cpp
   test_gcse_core_INCLUDES test_gcse_rules_LIBS)

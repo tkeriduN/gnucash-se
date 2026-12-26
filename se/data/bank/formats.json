@@ -1,0 +1,107 @@
+{
+  "format": 1,
+  "about": "The tables of transactions that the internet banks give, known by their headings. A format that is not verified was written from what others say of the files, and no file from the bank itself has been read with it. Design: docs/design/17-bank-import.md.",
+  "formats": [
+    {
+      "id": "nordea-csv",
+      "bank": "Nordea",
+      "verified": false,
+      "headers": [
+        "Bokföringsdag",
+        "Belopp",
+        "Namn",
+        "Rubrik",
+        "Saldo"
+      ],
+      "columns": {
+        "date": "Bokföringsdag",
+        "amount": "Belopp",
+        "counterparty": "Namn",
+        "text": "Rubrik",
+        "balance": "Saldo",
+        "currency": "Valuta"
+      }
+    },
+    {
+      "id": "nordea-csv-2018",
+      "bank": "Nordea",
+      "verified": false,
+      "headers": [
+        "Datum",
+        "Transaktion",
+        "Kategori",
+        "Belopp",
+        "Saldo"
+      ],
+      "columns": {
+        "date": "Datum",
+        "text": "Transaktion",
+        "amount": "Belopp",
+        "balance": "Saldo"
+      }
+    },
+    {
+      "id": "swedbank-csv",
+      "bank": "Swedbank",
+      "verified": false,
+      "headers": [
+        "Clearingnummer",
+        "Kontonummer",
+        "Bokföringsdag",
+        "Beskrivning",
+        "Belopp",
+        "Bokfört saldo"
+      ],
+      "columns": {
+        "date": "Bokföringsdag",
+        "value_date": "Valutadag",
+        "text": "Beskrivning",
+        "reference": "Referens",
+        "amount": "Belopp",
+        "balance": "Bokfört saldo",
+        "currency": "Valuta",
+        "account": "Kontonummer",
+        "clearing": "Clearingnummer"
+      }
+    },
+    {
+      "id": "seb-xlsx",
+      "bank": "SEB",
+      "verified": false,
+      "headers": [
+        "Bokföringsdatum",
+        "Valutadatum",
+        "Verifikationsnummer",
+        "Text",
+        "Belopp",
+        "Saldo"
+      ],
+      "columns": {
+        "date": "Bokföringsdatum",
+        "value_date": "Valutadatum",
+        "bank_id": "Verifikationsnummer",
+        "text": "Text",
+        "amount": "Belopp",
+        "balance": "Saldo"
+      }
+    },
+    {
+      "id": "handelsbanken-xlsx",
+      "bank": "Handelsbanken",
+      "verified": false,
+      "headers": [
+        "Reskontradatum",
+        "Transaktionsdatum",
+        "Text",
+        "Belopp",
+        "Saldo"
+      ],
+      "columns": {
+        "date": "Reskontradatum",
+        "text": "Text",
+        "amount": "Belopp",
+        "balance": "Saldo"
+      }
+    }
+  ]
+}
