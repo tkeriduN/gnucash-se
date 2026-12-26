@@ -8,6 +8,10 @@ add_library (gcse-json STATIC json.cpp)
 set_target_properties (gcse-json PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # Boost's own code is not held to this project's warnings.
 target_compile_options (gcse-json PRIVATE -w)
+# Boost.JSON writes and reads numbers with Boost.Charconv, and from Boost
+# 1.93 that part is not in its headers: whatever has gcse-json has to be
+# linked with the library.
+target_link_libraries (gcse-json PUBLIC Boost::charconv)
 
 # gcse-common: a request and an answer, the roles, secrets, the log, the
 # start of another program, the files of the web client and the transport (HTTP/1.1 with Boost.Beast over
