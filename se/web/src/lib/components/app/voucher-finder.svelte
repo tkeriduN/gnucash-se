@@ -2,9 +2,10 @@
 SPDX-License-Identifier: AGPL-3.0-or-later
 SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
-Finds a voucher that exists, to put a document on. Until something is
-searched for, the latest vouchers without a document are there to choose
-among: that is where it most often belongs.
+Finds a voucher that exists, to put a document on or to hold a line of a
+bank statement against. Until something is searched for, the latest
+vouchers that it most often belongs to are there to choose among: those
+without a document, unless the page says otherwise.
 -->
 <script lang="ts">
 	import { untrack } from 'svelte';
@@ -24,12 +25,33 @@ among: that is where it most often belongs.
 		series: readonly string[];
 		/** Changed when the list is to be read again. */
 		version?: number;
+		/** What is asked for until something is searched for; those without a
+		 *  document if none. */
+		standing?: Record<string, string | boolean>;
+		/** Those that are not offered. */
+		skip?: (voucher: Voucher) => boolean;
+		/** The words, when it is not a document that is put on the voucher. */
+		texts?: {
+			find: string;
+			standing: string;
+			found: string;
+			choose: string;
+			chooseOf: (voucher: string) => string;
+		};
 		onchosen: (voucher: Voucher) => void | Promise<void>;
 	};
-	let { companyId, series, version = 0, onchosen }: Props = $props();
+	let { companyId, series, version = 0, standing, skip, texts, onchosen }: Props = $props();
 
 	const t = $derived(i18n.t);
-	const d = $derived(t.documents);
+	const d = $derived(
+		texts ?? {
+			find: t.documents.find,
+			standing: t.documents.withoutDocuments,
+			found: t.documents.foundVouchers,
+			choose: t.documents.link,
+			chooseOf: t.documents.linkTo
+		}
+	);
 
 	let typing = $state('');
 	let search = $state('');
@@ -54,14 +76,14 @@ among: that is where it most often belongs.
 						query: {
 							order: 'desc',
 							limit: 10,
-							...(search ? parseSearch(search, series) : { documents: false })
+							...(search ? parseSearch(search, series) : (standing ?? { documents: false }))
 						}
 					}
 				})
 			);
 			if (mine !== asked) return;
 			// A voided one can have no documents.
-			found = page.items.filter((one) => !one.voided);
+			found = page.items.filter((one) => !one.voided && !skip?.(one));
 			failure = '';
 		} catch (error) {
 			if (mine !== asked) return;
@@ -117,7 +139,7 @@ among: that is where it most often belongs.
 		{:else if loaded && found.length === 0}
 			{t.vouchers.list.noMatch}
 		{:else if loaded}
-			{search ? d.foundVouchers : d.withoutDocuments}
+			{search ? d.found : d.standing}
 		{/if}
 	</p>
 	{#if found.length > 0}
@@ -135,10 +157,10 @@ among: that is where it most often belongs.
 						variant="outline"
 						size="sm"
 						disabled={choosing}
-						aria-label={d.linkTo(labelOf(voucher))}
+						aria-label={d.chooseOf(labelOf(voucher))}
 						onclick={() => choose(voucher)}
 					>
-						{d.link}
+						{d.choose}
 					</Button>
 				</li>
 			{/each}

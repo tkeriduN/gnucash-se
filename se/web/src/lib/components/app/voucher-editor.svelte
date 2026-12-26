@@ -56,6 +56,7 @@ writing: every cell is always written in.
 		series,
 		vatPeriods = [],
 		onsaved,
+		send,
 		actions
 	}: {
 		companyId: string;
@@ -66,6 +67,10 @@ writing: every cell is always written in.
 		vatPeriods?: readonly VatPeriod[];
 		/** Called with the voucher as the server has it, once it is saved. */
 		onsaved: (voucher: Schemas['Voucher']) => void | Promise<void>;
+		/** Sends a new voucher in another way than as a voucher alone: as what
+		 *  a line of a bank statement is, say. It gives the voucher that was
+		 *  made, and fails as the server's answer does. */
+		send?: (voucher: Schemas['NewVoucher']) => Promise<Schemas['Voucher']>;
 		/** More buttons beside "save". */
 		actions?: Snippet;
 	} = $props();
@@ -195,15 +200,17 @@ writing: every cell is always written in.
 							body: voucher
 						})
 					)
-				: await unwrap(
-						api.POST('/companies/{company}/vouchers', {
-							params: {
-								path: { company: companyId },
-								header: { 'Idempotency-Key': idempotencyKey() }
-							},
-							body: voucher
-						})
-					);
+				: send
+					? await send(voucher)
+					: await unwrap(
+							api.POST('/companies/{company}/vouchers', {
+								params: {
+									path: { company: companyId },
+									header: { 'Idempotency-Key': idempotencyKey() }
+								},
+								body: voucher
+							})
+						);
 			await onsaved(saved);
 			return true;
 		} catch (error) {
@@ -417,7 +424,9 @@ writing: every cell is always written in.
 		</div>
 	</div>
 
-	<div class="overflow-x-auto rounded-lg border">
+	<!-- Positioned, so that what is hidden for the eye in the table stays inside the frame
+	     when the table scrolls in it, and does not widen the page. -->
+	<div class="relative overflow-x-auto rounded-lg border">
 		<table class="w-full text-sm">
 			<caption class="sr-only">{v.linesCaption}</caption>
 			<thead class="bg-muted/50 text-left">
