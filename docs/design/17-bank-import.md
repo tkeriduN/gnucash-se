@@ -1,0 +1,221 @@
+# Design 17 – Bank import (step 18)
+
+Status: being built (step 18 in [the roadmap](../roadmap.md)). What has been built is under "As built" in each
+section, and where that differs from the plan above it, "As built" is what holds. Builds on
+[design 07](07-command-layer.md), [design 12](12-supporting-documents.md) (files),
+[design 14](14-sie-import.md) (the two phases of an import) and [design 16](16-invoices.md) (records,
+payments).
+
+## 1. What the step builds
+
+Every payment is typed in by hand today. With this step the statement of the bank account is read in, its
+lines are held against what is in the books already, and the rest get a suggestion that somebody accepts.
+
+Isak's decisions 2026-12-24:
+
+- **The model** is the bank import of iOrdning: a list of the statement's lines with a suggestion for each,
+  matching against what is posted, and suggestions from how lines like it were entered before. Rules that the
+  user writes were not chosen; the history and the voucher templates do that work.
+- **Banks from the start:** Swedbank and the savings banks, SEB, Handelsbanken and Nordea.
+- **Nothing is posted without somebody accepting it.** Suggestions that are certain can be accepted several at
+  a time.
+
+What users of the model say is wrong with it, and what is done about each here:
+
+| Said of the model | Here |
+|---|---|
+| One payment for several invoices cannot be matched | A line can be matched with several invoices, and several lines with one voucher (section 5) |
+| A match needs the very same day | Within a number of days, which is data (five) |
+| Two payments that are alike on the same day become one | A line is known by the bank's own id, or else by day, amount, text and its place among those that are alike (section 4) |
+| The columns have to be pointed out at every import | The bank is known by the headings of its file; a file that is not known has its columns pointed out once, and that is kept with the bank account |
+| The text of the earlier voucher is copied as it was | The text of a suggestion is made from the text of the bank's line |
+
+Not in the step: rules written by the user, OFX (no Swedish bank gives it), the Bankgiro's own files (BgMax,
+Total IN: withdrawn during 2026), a connection to the bank (PSD2), payment files to the bank, and bank
+accounts in another currency than the company's.
+
+## 2. What a bank gives
+
+| Bank | In the internet bank | By a file service that is paid for |
+|---|---|---|
+| Swedbank, the savings banks | CSV | camt.053 |
+| SEB | Excel (xlsx) | camt.053 |
+| Handelsbanken | Excel (xlsx) | camt.053 |
+| Nordea | CSV | camt.053 |
+
+All four also show the transactions as a table on the screen, which can be copied and pasted. The files that
+a small company has are therefore tables: text or Excel. camt.053 (ISO 20022, version .02 at all four) is for
+those who have the banks' file services.
+
+The statement is accounting information, and is kept in the form that it came in (the Swedish Bookkeeping
+Act, chapter 7 section 1; BFNAR 2013:2). The file is therefore stored unchanged among the supporting
+documents, and what is posted from a line points at the file and the line.
+
+No file from a bank has been read while this was written: the headings of the formats in
+`se/data/bank/formats.json` are from what others say of the files, and each format says so (`verified` is
+false). A file that is of no known format is read by its headings, or by what its cells hold, so a format that
+is wrong costs the name of the bank and nothing else.
+
+## 3. The reader
+
+`se/core/bank-statement.*` turns bytes into a `File`: the lines of each account, the oldest first, and a list
+of findings. It knows nothing of the engine or of a company. As for SIE files, a finding has a code that the
+clients have a text for, the row it is about, and a weight (`STOPS`, `CONFIRM`, `REMARK`).
+
+**What kind of file it is** is told from its first bytes, never from its name:
+
+| Begins as | Read as |
+|---|---|
+| A zip archive | A workbook (xlsx): `xl/sharedStrings.xml` and the first sheet that has anything on it |
+| XML | ISO 20022: camt.053 (statement), camt.052 (report) and camt.054 (notification), which are built alike |
+| `%PDF`, or an Excel file of the old kind (xls) | Nothing: the finding says what it is, so that the client can say what to do instead |
+| Anything else | A table as text: CSV, or rows that were pasted |
+
+**A table as text** is UTF-8 (with or without a mark), UTF-16 with a mark (Excel's "Unicode text"), or else
+Windows-1252. The separator is the one of `;`, tab, `,` and `|` that gives the most rows of the same width.
+Quotation marks are those of CSV: a field in them may hold the separator, line ends and a mark written twice.
+
+**Which column is which** is decided in this order, and the file says which it was (`format`):
+
+1. **Somebody said** (`layout`): the columns were pointed out, now or at an earlier import to the same bank
+   account.
+2. **A known format** (its id): a row among the first forty has all the headings that the format asks for.
+3. **Usual headings** (`headings`): a row among the first forty has headings for a day and an amount among
+   those that banks and programs use ("Bokföringsdag", "Datum", "Belopp", "Insättning", "Uttag", "Saldo", …).
+4. **What the cells hold** (`content`), for a table without a heading: the columns where nearly every cell is
+   a day, and those where nearly every cell is money. Of two columns of days, the one that is never the
+   earlier is the day of booking. Of two columns of money, the one that is the running sum of the other is the
+   balance. The text is the column with the most in it of the rest. This is a guess, and has to be confirmed.
+5. Otherwise the file stops with its first thirty rows, for somebody to point the columns out.
+
+**Amounts** are whole hundredths. Blanks (also the ones that do not break), "kr" and "SEK", a minus sign
+before or after or of the typographic kind, and brackets for a negative amount are read. Whether a comma or a
+point stands before the hundredths is told from the amounts of the file together, and is a comma where they do
+not say. An amount with more than hundredths is rounded and has to be confirmed. The numbers of a workbook are
+written with a point whatever the language, and are read so.
+
+**Days** are read as `2026-03-31`, `20260331`, `31.03.2026`, `31/03/2026` and `26-03-31`, with or without a
+time after them. Where a day can be read in more than one way, the days of the file together say which; where
+they do not, a year of two digits comes first, as Swedish days are written, and a year of four digits last
+means day, month, year. A number in a workbook is the number of days since the end of 1899.
+
+**Rows** where neither a day nor an amount can be read hold no transaction (a title, a sum, a heading that
+comes again) and are counted. A row where one of the two can be read and the other not has to be confirmed: a
+line may be missing.
+
+**The order** of the lines is the bank's within a day, and that matters: two payments that are alike on the
+same day are two lines, and the place among them is part of how a line is known again. Banks give the newest
+line first or last. Where the file has a balance after each line, the balance says which way it goes, also
+within a day; otherwise the days do. A balance that does not follow from the one before and the amount has to
+be confirmed. From the balances come the opening and the closing balance of the statement.
+
+**A file with several accounts** (Swedbank's has a column for the account) gives a statement for each.
+
+**ISO 20022** is read without comparing namespaces or versions, since the banks' files differ in them and
+agree in what the elements are called:
+
+- The account is the IBAN, or else the other identification (a BBAN at Swedish banks), digits only.
+- The booked balances are read: at the beginning `OPBD` (or `PRCD`), at the end `CLBD`. They are held against
+  the sum of the entries.
+- Only entries that are booked are lines (`<Sts>BOOK</Sts>` in the older versions, `<Sts><Cd>BOOK</Cd></Sts>`
+  in the newer). The others are counted and said.
+- The sign is the entry's indicator of credit or debit. A reversal is an entry like any other: its indicator
+  already says which way the money went.
+- The bank's id for the line is `AcctSvcrRef`, or else `NtryRef`.
+- An entry with one transaction under it gets that transaction's reference, text and counterparty. An entry
+  with several (payments that the bank booked as one sum) keeps them as its parts, each with its own amount
+  and reference.
+- The reference is looked for where it may be: the structured reference of the creditor (`CdtrRefInf/Ref`),
+  the number of the document (`RfrdDocInf/Nb`), and the end-to-end id unless it is "NOTPROVIDED". What was
+  written freely (`Ustrd`, `AddtlRmtInf`) is text.
+
+**What can go wrong in a file somebody else wrote:**
+
+- A workbook is a zip archive of XML. The archive is read by a reader of our own in `se/common/zip.*`, which
+  takes no zip64, encryption or other method than deflate, checks every size and offset and every checksum,
+  and has a limit on entries and on unpacked bytes (32 MiB), so that a small file cannot unfold into a large
+  one.
+- XML is read with libxml2 through `se/common/xml.*`, with the network off and no entities loaded. A document
+  with a document type declaration is refused before it is parsed.
+- Limits: 100,000 rows, 64 columns, 2,000 bytes in a cell, 500 in a text, 2,000 listed findings, 400,000
+  elements in an XML document.
+
+Findings:
+
+| Code | Weight | Meaning |
+|---|---|---|
+| `bank.not-a-statement` | stops | Not a table with at least two columns, a workbook or one of the three messages |
+| `bank.is-pdf`, `bank.old-workbook` | stops | A PDF, or an Excel file of the old kind |
+| `bank.too-large`, `bank.damaged`, `bank.unsupported` | stops | Beyond a limit; cut short or wrong inside; a kind of archive or XML that is not read |
+| `bank.layout-unknown` | stops | The columns could not be told; the first rows are there to point them out in |
+| `bank.no-lines` | stops | Nothing in the file is a transaction |
+| `bank.layout-guessed` | confirm | The columns were told from what the cells hold |
+| `bank.row-unreadable` | confirm | A row with a day or an amount that cannot be read; the detail is the cell |
+| `bank.amount-rounded` | confirm | An amount with more than hundredths |
+| `bank.balance-broken` | confirm | A balance that does not follow; the detail is the difference |
+| `bank.amount-in-other-currency` | confirm | An entry in another currency than its account |
+| `bank.format-untried` | remark | The format has not been tried with a file from the bank itself |
+| `bank.rows-skipped` | remark | Rows under the heading that hold no transaction; the detail is how many |
+| `bank.dates-out-of-order` | remark | The days go both ways; the lines were put in order |
+| `bank.several-accounts` | remark | The file has more than one account |
+| `bank.entry-not-booked` | remark | An entry that is not booked; the detail is its status |
+| `bank.parts-differ` | remark | The parts of an entry do not add up to it |
+
+### 3.1 As built (`feat/bank-statement-readers`)
+
+- `gcse::bank::read()`, `formats_from_json()`, `heading_key()`; `gcse::zip` and `gcse::xml` in `se/common`
+  (`gcse-common`, which the core now links). `se/data/bank/formats.json` has five formats, none verified.
+- `sie::decode()` is public, for Windows-1252.
+- Tests: `test-gcse-bank-statement` (also 1,600 files that were changed at random, under ASAN in CI) and
+  `test-gcse-common` (the zip and XML readers).
+- Different from the plan: the day order and the decimal sign are told for the file as a whole, not per column.
+  A workbook's styles are not read, so in a workbook without a heading a column of numbers between 20,000 and
+  80,000 is taken for days; with a heading it is not.
+
+## 4. Bank accounts, and reading a statement in
+
+Planned (`feat/bank-statements`):
+
+- **Bank accounts:** a register that says which account of the books (1930, 1940, …) is which account at the
+  bank, with the bank, the account number or IBAN, and the layout that was last used.
+- **Two phases**, as for SIE: the file is checked and what would be done is shown (the period, new lines, lines
+  that are there already, whether the balances agree with the last statement); then exactly that is done, by
+  naming the plan's etag.
+- **Lines that are there already:** statements may overlap. A line is known by the bank's id, or else by day,
+  amount, text and its place among the lines of the day that are alike.
+- **The file** is stored unchanged as a supporting document.
+- **Storage:** records (`se_records`, design 16): `bank-account` (open), `bank-statement` and `bank-line`
+  (sealed, with a checksum in the history). `gnc_se_verify()` holds them already.
+- **Rights:** `bank.read` (all roles) and `bank.write` (administrator, accountant, registrar).
+
+## 5. Matching and suggestions
+
+Planned (`feat/bank-matching`), in `se/core/bank-match.*` without the engine. For each line that is to be
+done, in this order:
+
+1. a voucher on the same bank account with the same amount within five days;
+2. a customer invoice that is not paid: its payment reference or number in the line, or else the amount and
+   the name of the payer;
+3. a supplier invoice that is not paid: amount, name, bankgiro;
+4. several invoices in one payment, and several lines for one voucher;
+5. a transfer between two bank accounts of the company: two lines become one voucher;
+6. how lines with a text like it were entered before: the accounts and their **shares** of the earlier
+   voucher, worked out anew for the amount of the line, with a text made from the line's. The suggestion says
+   how many times it has been entered so.
+
+A payment of an invoice is made with the command that there is (design 16), with rounding, exchange difference
+and fee. A line without a suggestion is entered beside the line, with the quick line, a template or the form.
+Striking a line out needs a reason; a match can be taken back; both are in the history. The reconciliation
+says the balance of the bank, the balance of the books and what explains the difference, on a day, also as a
+PDF.
+
+## 6. The web client
+
+Planned (`feat/web-bank`): `routes/c/[company]/bank`, built as the documents page: reading a file in or pasting
+rows, the review, the list of lines with their suggestions, entering beside the line, the reconciliation, and
+the bank accounts.
+
+## 7. What has not been tried
+
+- A file from any of the four banks. One export from each makes its format verified.
+- camt files from a bank; the tests have files written after the standard and the banks' descriptions.
