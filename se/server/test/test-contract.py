@@ -1435,6 +1435,122 @@ def bank(client, accounts):
     # An account with statements stays, and so does its account of the books.
     call("DELETE", one, headers={"If-Match": get(one).headers["etag"]}, expect=409)
     assert client.call("POST", "/verify", expect=200).json == {"issues": []}
+    bank_matches(client, accounts, account, lines)
+
+
+def bank_matches(client, accounts, account, lines):
+    """What the lines are in the books, and how the bank and the books differ."""
+    get, post, call = client.get, client.post, client.call
+    one = f"/bank-accounts/{account['id']}"
+    rent, paid, card, swish, other_swish = lines
+
+    def match(answer):
+        return {"If-Match": answer.headers["etag"]}
+
+    def line(which):
+        return get(f"/bank-lines/{which['id']}").json
+
+    assert get(one).json["todo"] == 5
+    assert all(each["left"] == each["amount"] and each["matches"] == [] for each in lines), lines
+
+    # A voucher is entered for a line, on the line's day.
+    entry = {"text": "Hyra maj", "lines": [{"account": accounts["1930"], "amount": "-8000.00"},
+                                          {"account": accounts["5010"], "amount": "8000.00"}]}
+    wanted = {"how": "entered", "lines": [{"line": rent["id"]}], "entry": entry}
+    keyed = {"Idempotency-Key": "bank-match-0001"}
+    made = post("/bank-matches", wanted, headers=keyed)
+    assert post("/bank-matches", wanted, headers=keyed).json == made.json
+    entered = made.json
+    assert made.headers["location"].endswith(f"/bank-matches/{entered['id']}")
+    assert (entered["how"], entered["lines"], entered["voucher_date"]) == (
+        "entered", [{"line": rent["id"], "amount": "-8000.00"}], "2026-05-04"), entered
+    kept = get(f"/bank-matches/{entered['id']}")
+    assert kept.json == entered and kept.headers["etag"] == made.headers["etag"]
+    get("/bank-matches/none", expect=404)
+    done = line(rent)
+    assert (done["state"], done.get("left"), [each["id"] for each in done["matches"]]) == (
+        "done", None, [entered["id"]]), done
+    voucher = get(f"/vouchers/{entered['voucher']}")
+    assert voucher.json["bank_lines"] == [rent["id"]], voucher.json
+    # The voucher stays while it is what the line is.
+    call("DELETE", f"/vouchers/{entered['voucher']}", headers=match(voucher), expect=409)
+    post("/bank-matches", wanted, expect=409)
+    post("/bank-matches", wanted | {"lines": [{"line": card["id"]}]}, expect=422)  # 99 is not 8 000.
+    post("/bank-matches", {"how": "entered", "lines": [{"line": "none"}], "entry": entry}, expect=422)
+    post("/bank-matches", {"how": "perhaps", "lines": [{"line": card["id"]}]}, expect=400)
+    post("/bank-matches", {"how": "struck", "lines": [{"line": card["id"]}], "colour": "red"}, expect=400)
+
+    # Nothing is to be entered for a line: somebody says why.
+    post("/bank-matches", {"how": "struck", "lines": [{"line": card["id"]}]}, expect=422)
+    struck = post("/bank-matches", {"how": "struck", "lines": [{"line": card["id"]}],
+                                    "reason": "Privat köp, återbetalt samma dag"})
+    assert (line(card)["state"], struck.json.get("voucher")) == ("struck", None), struck.json
+
+    # A voucher that is there is suggested for the line that it is, and what
+    # is suggested is what is sent.
+    there = post("/vouchers", {"date": "2026-05-12", "text": "Swish",
+                               "lines": [{"account": accounts["1930"], "amount": "250.00"},
+                                         {"account": accounts["3001"], "amount": "-250.00"}]}).json
+    asked = get(f"/bank-lines?bank_account={account['id']}&state=todo&suggestions=true").json["items"]
+    assert [each["id"] for each in asked] == [paid["id"], swish["id"], other_swish["id"]], asked
+    found = [each for each in asked[1]["suggestions"] if each["kind"] == "voucher"]
+    assert [each["match"]["voucher"] for each in found] == [there["id"]], asked[1]
+    assert get("/bank-lines").json["items"][3]["suggestions"] == []  # Only when they are asked for.
+    get("/bank-lines?suggestions=perhaps", expect=400)
+    ticked = post("/bank-matches", found[0]["match"])
+    assert (ticked.json["how"], ticked.json["voucher"]) == ("voucher", there["id"]), ticked.json
+    # The other line of the same day and amount is another payment.
+    post("/bank-matches", {"how": "voucher", "lines": [{"line": other_swish["id"]}], "voucher": there["id"]},
+         expect=409)
+
+    # A payment of an invoice takes a part of a line.
+    owed = get("/invoices?open=true").json["items"][-1]
+    settles = {"parts": [{"invoice": owed["id"], "amount": owed["open"]}], "note": "Ur kontoutdraget"}
+    part = post("/bank-matches", {"how": "payment", "lines": [{"line": paid["id"], "amount": owed["open"]}],
+                                  "settles": settles})
+    assert (part.json["how"], part.json["lines"][0]["amount"]) == ("payment", owed["open"]), part.json
+    half = line(paid)
+    assert half["state"] == "todo" and float(half["left"]) == 12500 - float(owed["open"]), half
+    payment = get(f"/payments/{part.json['payment']}")
+    assert payment.json["voucher"] == part.json["voucher"], payment.json
+    call("POST", f"/payments/{part.json['payment']}/undo", {"reason": "Fel"}, headers=match(payment), expect=409)
+
+    # Taken back, the line is to do again; the payment is as it was, and can
+    # be undone like any other.
+    call("DELETE", f"/bank-matches/{part.json['id']}", expect=428)
+    call("DELETE", f"/bank-matches/{part.json['id']}", headers={"If-Match": '"stale"'}, expect=412)
+    call("DELETE", f"/bank-matches/{part.json['id']}", headers=match(part), expect=204)
+    get(f"/bank-matches/{part.json['id']}", expect=404)
+    assert line(paid)["left"] == "12500.00"
+    call("POST", f"/payments/{part.json['payment']}/undo", {"reason": "Bara ett prov"},
+         headers=match(get(f"/payments/{part.json['payment']}")), expect=200)
+
+    # The bank and the books on a day, and what explains the difference.
+    told = get(f"{one}/reconciliation").json
+    assert (told["date"], told["bank_balance"], told["first_date"]) == ("2026-05-11", "54901.00", "2026-05-04"), told
+    # The voucher of the day after is not in the books on the day: its line
+    # is still the bank's alone then.
+    assert [each["line"] for each in told["bank_only"]] == [
+        paid["id"], card["id"], swish["id"], other_swish["id"]], told
+    assert [each["state"] for each in told["bank_only"]] == ["todo", "struck", "later", "todo"], told
+    assert (told["unexplained"], told["bank_only_sum"], told["book_only"]) == ("0.00", "12901.00", []), told
+    later = get(f"{one}/reconciliation?date=2026-05-31").json
+    assert (later["unexplained"], later["bank_date"], later["bank_only_sum"]) == (
+        "0.00", "2026-05-11", "12651.00"), later
+    assert [each["line"] for each in later["bank_only"]] == [paid["id"], card["id"], other_swish["id"]], later
+    before = get(f"{one}/reconciliation?date=2026-04-30").json
+    assert "bank_balance" not in before and before["bank_only"] == [], before
+    get(f"{one}/reconciliation?date=2026-02-30", expect=400)
+    get("/bank-accounts/none/reconciliation", expect=404)
+    made_pdfs = get("/api/v1/server", login=False).json["pdf"]
+    paper = get(f"{one}/reconciliation?date=2026-05-11&format=pdf&language=en&download=true",
+                expect=200 if made_pdfs else 501)
+    if made_pdfs:
+        assert paper.headers["content-type"] == "application/pdf" and paper.body.startswith(b"%PDF-"), paper
+        named = paper.headers["content-disposition"]
+        assert named.startswith("attachment; filename*=UTF-8''Bank%20reconciliation%20"), named
+    get(f"{one}/reconciliation?language=en", expect=400)
+    assert client.call("POST", "/verify", expect=200).json == {"issues": []}
 
 
 def main():

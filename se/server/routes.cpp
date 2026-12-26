@@ -203,6 +203,7 @@ report_name (const std::string& kind, const std::string& language)
         {"vat", {"Momsrapport", "VAT report"}},
         {"receivables", {"Kundreskontra", "Accounts receivable"}},
         {"payables", {"Leverantörsreskontra", "Accounts payable"}},
+        {"bank-reconciliation", {"Bankavstämning", "Bank reconciliation"}},
     };
     auto found {names.find (kind)};
     if (found == names.end ())

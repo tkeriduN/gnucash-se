@@ -148,7 +148,15 @@ const char* usage_text {
     "  bank statements [--bank-account BANK-ACCOUNT] [--limit N] [--all]\n"
     "  bank lines [--bank-account BANK-ACCOUNT] [--statement N] [--from DATE]\n"
     "             [--to DATE] [--state todo|done|struck] [--text TEXT] [--newest]\n"
-    "             [--limit N] [--all]\n"
+    "             [--suggest] [--limit N] [--all]\n"
+    "  bank suggest LINE\n"
+    "  bank accept LINE [NUMBER]\n"
+    "  bank match LINE[:AMOUNT] ... --voucher ID\n"
+    "  bank pay LINE[:AMOUNT] INVOICE[:AMOUNT] ... [--suppliers] [FIELD=VALUE ...]\n"
+    "  bank strike LINE --reason TEXT\n"
+    "  bank undo LINE|MATCH\n"
+    "  bank reconcile BANK-ACCOUNT [--date DATE]\n"
+    "                 [--pdf --output FILE [--language sv|en]]\n"
     "  customer list [--text TEXT] [--hidden] [--limit N] [--all]\n"
     "  customer show CUSTOMER\n"
     "  customer add NAME [FIELD=VALUE ...]\n"
@@ -261,6 +269,16 @@ const char* usage_text {
     "amount=4 balance=5\", and header_row, first_row, value_date, counterparty,\n"
     "reference, bank_id, paid_in, paid_out, currency, account, clearing,\n"
     "decimal=, date_order=ymd|dmy|mdy and negate=yes.\n"
+    "\n"
+    "A LINE of a statement is the number of the statement, a dash and the\n"
+    "line's place in it, as \"bank lines\" shows it: 2-14. \"bank suggest\"\n"
+    "says what a line could be in the books, the likeliest first, and \"bank\n"
+    "accept\" does the first of that, or the one with the NUMBER. \"bank match\"\n"
+    "says that lines are a voucher that is there, \"bank pay\" enters a payment\n"
+    "of invoices for a line (FIELD is charge, interest, fee or note), and\n"
+    "\"bank strike\" that nothing is to be entered for it. An AMOUNT is a part\n"
+    "of a line, with its sign. \"bank undo\" takes back what was done with a\n"
+    "line; a voucher or a payment that was entered stays in the books.\n"
     "\n"
     "A CUSTOMER, a SUPPLIER and an ARTICLE are a number or an id. A FIELD is\n"
     "named as in the API, with a dot for what is inside another:\n"
@@ -826,6 +844,13 @@ public:
             {"bank import", &Program::bank_import},
             {"bank statements", &Program::bank_statements},
             {"bank lines", &Program::bank_lines},
+            {"bank suggest", &Program::bank_suggest},
+            {"bank accept", &Program::bank_accept},
+            {"bank match", &Program::bank_match},
+            {"bank pay", &Program::bank_pay},
+            {"bank strike", &Program::bank_strike},
+            {"bank undo", &Program::bank_undo},
+            {"bank reconcile", &Program::bank_reconcile},
             {"customer list", &Program::register_list<Register::Customers>},
             {"customer show", &Program::register_show<Register::Customers>},
             {"customer add", &Program::register_add<Register::Customers>},
@@ -1538,6 +1563,7 @@ private:
                 {"Moves the VAT of", text (voucher, "vat_transfer")},
                 {"Imported", origin_of (voucher)},
                 {"Documents", documents_on (voucher)},
+                {"Bank lines", bank_lines_on (voucher)},
                 {"Id", text (voucher, "id")}});
         if (is_voided (voucher))
         {
@@ -3089,7 +3115,7 @@ private:
                              text (one, "bank"), text (one, "number"),
                              text (one, "statements"), text (one, "lines"),
                              text (one, "last_date"), text (one, "last_balance"),
-                             text (one, "hidden") == "true" ? "hidden" : ""});
+                             text (one, "hidden") == "yes" ? "hidden" : ""});
         table ({"Account", "Name", "Bank", "Number", "Statements>", "Lines>",
                 "Through", "Balance>", ""}, rows);
         return exit_ok;
@@ -3247,6 +3273,8 @@ private:
                 query += std::string {"&"} + name + "=" + encoded (option (name));
         if (has ("newest"))
             query += "&order=desc";
+        if (has ("suggest"))
+            query += "&suggestions=true";
         std::vector<std::vector<std::string>> rows;
         std::string after;
         do
@@ -3254,14 +3282,359 @@ private:
             auto page {call ("GET", base () + "/bank-lines" + query +
                                         (after.empty () ? "" : "&after=" + after))};
             raw (page);
-            after = bank_lines_of (page.json, "items", rows);
+            if (!m_json)
+                for (const auto& one : list (page.json, "items"))
+                {
+                    rows.push_back ({bank_line_name (one), text (one, "date"),
+                                     text (one, "amount"), text (one, "balance"),
+                                     text (one, "text"), text (one, "counterparty"),
+                                     text (one, "reference"), text (one, "state")});
+                    if (!has ("suggest"))
+                        continue;
+                    const auto& suggested {list (one, "suggestions")};
+                    rows.back ().push_back (
+                        suggested.empty () ? "" : bank_suggested (suggested[0]));
+                }
+            after = text (page.json, "next");
         } while (!after.empty () && has ("all"));
         if (m_json)
             return exit_ok;
-        table ({"Day", "Amount>", "Balance>", "Text", "Counterparty", "Reference",
-                "State"}, rows);
+        std::vector<std::string> heading {"Line", "Day", "Amount>", "Balance>",
+                                          "Text", "Counterparty", "Reference",
+                                          "State"};
+        if (has ("suggest"))
+            heading.push_back ("Suggested");
+        table (heading, rows);
         if (!after.empty ())
             std::cout << "(There are more; --all shows every one.)\n";
+        return exit_ok;
+    }
+
+    /* What a line is called here: the number of its statement and its place
+     * in it. */
+    std::string bank_line_name (const json::value& line)
+    {
+        return bank_line_called (text (line, "statement"), text (line, "number"),
+                                 text (line, "id"));
+    }
+
+    /* The lines of statements that a voucher is. */
+    std::string bank_lines_on (const json::value& voucher)
+    {
+        std::string all;
+        for (const auto& one : list (voucher, "bank_lines"))
+        {
+            std::string id {one.as_string ()};
+            auto dash {id.rfind ('-')};
+            all += (all.empty () ? "" : ", ") +
+                (dash == std::string::npos
+                     ? id : bank_line_called (id.substr (0, dash),
+                                              id.substr (dash + 1), id));
+        }
+        return all;
+    }
+
+    std::string bank_line_called (const std::string& statement,
+                                  const std::string& number, const std::string& id)
+    {
+        if (m_statement_numbers.empty ())
+        {
+            std::string after;
+            do
+            {
+                auto page {call ("GET", base () + "/bank-statements?limit=1000" +
+                                            (after.empty () ? "" : "&after=" + after))};
+                for (const auto& one : list (page.json, "items"))
+                    m_statement_numbers[text (one, "id")] = text (one, "number");
+                after = text (page.json, "next");
+            } while (!after.empty ());
+        }
+        auto found {m_statement_numbers.find (statement)};
+        return found == m_statement_numbers.end () ? id
+                                                   : found->second + "-" + number;
+    }
+
+    /* The id of the line that is called so, or has this id. */
+    std::string bank_line_id (const std::string& reference)
+    {
+        auto dash {reference.rfind ('-')};
+        if (dash == std::string::npos || dash == 0 || dash + 1 == reference.size ())
+            wrong_use ("A line is the number of its statement, a dash and its "
+                       "place there: 2-14.");
+        return bank_statement_id (reference.substr (0, dash)) +
+            reference.substr (dash);
+    }
+
+    /* "2-14:-250.00": a line, or a part of one. */
+    json::object bank_line_part (const std::string& word)
+    {
+        auto colon {word.find (':')};
+        json::object part {{"line", bank_line_id (word.substr (0, colon))}};
+        if (colon != std::string::npos)
+            part["amount"] = word.substr (colon + 1);
+        return part;
+    }
+
+    /* A suggestion in a few words. */
+    static std::string bank_suggested (const json::value& suggestion)
+    {
+        auto kind {text (suggestion, "kind")};
+        std::string told;
+        if (kind == "voucher")
+        {
+            auto label {text (suggestion, "voucher_label")};
+            told = "voucher " + (label.empty () ? text (suggestion, "voucher_date")
+                                                : label) +
+                " " + text (suggestion, "voucher_text");
+        }
+        else if (kind == "invoice" || kind == "supplier-invoice")
+        {
+            told = kind == "invoice" ? "invoice" : "supplier invoice";
+            const char* between {" "};
+            for (const auto& one : list (suggestion, "invoices"))
+            {
+                told += between + text (one, "number") + " " + text (one, "name");
+                between = ", ";
+            }
+        }
+        else if (kind == "transfer")
+            told = "transfer, " + text (suggestion, "other_bank_account");
+        else
+        {
+            told = "as " + text (suggestion, "times") + " of " +
+                text (suggestion, "of") + " before";
+            if (auto match {suggestion.as_object ().if_contains ("match")})
+                if (auto entry {match->as_object ().if_contains ("entry")})
+                    told += ": " + text (*entry, "text");
+        }
+        return told + (text (suggestion, "certain") == "yes" ? " (certain)" : "");
+    }
+
+    void show_bank_match (const json::value& match)
+    {
+        auto how {text (match, "how")};
+        auto label {text (match, "voucher_label")};
+        auto voucher {(label.empty () ? "the voucher " + text (match, "voucher")
+                                      : "voucher " + label) +
+                      " of " + text (match, "voucher_date")};
+        if (how == "struck")
+            std::cout << "Struck out: " << text (match, "reason") << "\n";
+        else if (how == "payment")
+            std::cout << "Payment " << text (match, "payment") << " entered, "
+                      << voucher << ".\n";
+        else if (how == "entered")
+            std::cout << "Entered as " << voucher << ".\n";
+        else
+            std::cout << "It is " << voucher << ".\n";
+        std::cout << "Match " << text (match, "id") << ".\n";
+    }
+
+    int send_bank_match (const json::value& wanted)
+    {
+        auto made {call ("POST", base () + "/bank-matches", wanted,
+                         {{"Idempotency-Key", random_key ()}})};
+        if (!raw (made))
+            show_bank_match (made.json);
+        return exit_ok;
+    }
+
+    int bank_suggest ()
+    {
+        auto id {bank_line_id (argument (0, "which line"))};
+        no_more (1);
+        auto line {call ("GET", base () + "/bank-lines/" + id)};
+        if (raw (line))
+            return exit_ok;
+        pairs ({{"Day", text (line.json, "date")},
+                {"Amount", text (line.json, "amount")},
+                {"Text", text (line.json, "text")},
+                {"Counterparty", text (line.json, "counterparty")},
+                {"Reference", text (line.json, "reference")},
+                {"State", text (line.json, "state")},
+                {"Left to do", text (line.json, "left")}});
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& one : list (line.json, "matches"))
+            rows.push_back ({text (one, "id"), text (one, "how"),
+                             text (one, "amount"),
+                             text (one, "voucher_label").empty ()
+                                 ? text (one, "voucher_date")
+                                 : text (one, "voucher_label"),
+                             text (one, "reason")});
+        if (!rows.empty ())
+        {
+            std::cout << "\n";
+            table ({"Match", "How", "Amount>", "Voucher", "Reason"}, rows);
+        }
+        rows.clear ();
+        for (const auto& one : list (line.json, "suggestions"))
+            rows.push_back ({std::to_string (rows.size () + 1), text (one, "kind"),
+                             bank_suggested (one)});
+        std::cout << "\n";
+        if (rows.empty ())
+            std::cout << "Nothing is suggested.\n";
+        else
+            table ({"No>", "Kind", "Suggested"}, rows);
+        return exit_ok;
+    }
+
+    int bank_accept ()
+    {
+        auto id {bank_line_id (argument (0, "which line"))};
+        size_t number {1};
+        if (arguments () > 1)
+        {
+            auto word {argument (1, "")};
+            auto end {word.data () + word.size ()};
+            if (auto read {std::from_chars (word.data (), end, number)};
+                read.ec != std::errc {} || read.ptr != end || number == 0)
+                wrong_use ("The NUMBER is that of a suggestion, from 1.");
+        }
+        no_more (2);
+        auto line {call ("GET", base () + "/bank-lines/" + id)};
+        const auto& suggestions {list (line.json, "suggestions")};
+        if (number > suggestions.size ())
+            throw Failure {exit_refused,
+                           suggestions.empty ()
+                               ? "Nothing is suggested for the line."
+                               : "There are " + std::to_string (suggestions.size ()) +
+                                     " suggestions for the line."};
+        return send_bank_match (suggestions[number - 1].as_object ().at ("match"));
+    }
+
+    int bank_match ()
+    {
+        argument (0, "which line");
+        json::array lines;
+        for (size_t i = 0; i < arguments (); ++i)
+            lines.push_back (bank_line_part (argument (i, "")));
+        return send_bank_match (json::object {
+            {"how", "voucher"}, {"lines", std::move (lines)},
+            {"voucher", need ("voucher")}});
+    }
+
+    int bank_pay ()
+    {
+        json::array lines {bank_line_part (argument (0, "which line"))};
+        argument (1, "which invoice");
+        json::object settles;
+        json::array parts;
+        for (size_t i = 1; i < arguments (); ++i)
+        {
+            auto word {argument (i, "")};
+            if (word.find ('=') != std::string::npos)
+            {
+                set_field (settles, word);
+                continue;
+            }
+            auto colon {word.rfind (':')};
+            auto which {word.substr (0, colon)};
+            json::object part {{"invoice", has ("suppliers") ? bill_id (which)
+                                                             : invoice_id (which)}};
+            if (colon != std::string::npos)
+                part["amount"] = word.substr (colon + 1);
+            parts.push_back (std::move (part));
+        }
+        settles["parts"] = std::move (parts);
+        return send_bank_match (json::object {
+            {"how", "payment"}, {"lines", std::move (lines)},
+            {"settles", std::move (settles)}});
+    }
+
+    int bank_strike ()
+    {
+        json::array lines {json::object {
+            {"line", bank_line_id (argument (0, "which line"))}}};
+        no_more (1);
+        return send_bank_match (json::object {
+            {"how", "struck"}, {"lines", std::move (lines)},
+            {"reason", need ("reason")}});
+    }
+
+    int bank_undo ()
+    {
+        auto reference {argument (0, "which line or match")};
+        no_more (1);
+        std::string id {reference};
+        if (reference.find ('-') != std::string::npos)
+        {
+            auto line {call ("GET", base () + "/bank-lines/" +
+                                        bank_line_id (reference))};
+            const auto& matches {list (line.json, "matches")};
+            if (matches.empty ())
+                throw Failure {exit_refused, "Nothing has been done with the line."};
+            if (matches.size () > 1)
+            {
+                std::string all;
+                for (const auto& one : matches)
+                    all += " " + text (one, "id");
+                throw Failure {exit_refused,
+                               "Several things have been done with the line. Name "
+                               "one of the matches:" + all};
+            }
+            id = text (matches[0], "id");
+        }
+        auto path {base () + "/bank-matches/" + encoded (id)};
+        auto current {call ("GET", path)};
+        call ("DELETE", path, nullptr, {{"If-Match", current.header ("etag")}});
+        if (m_json)
+            return exit_ok;
+        std::cout << "Taken back.";
+        if (!text (current.json, "payment").empty ())
+            std::cout << " The payment " << text (current.json, "payment")
+                      << " is as it was.";
+        else if (!text (current.json, "voucher").empty ())
+            std::cout << " The voucher " << text (current.json, "voucher")
+                      << " is as it was.";
+        std::cout << "\n";
+        return exit_ok;
+    }
+
+    int bank_reconcile ()
+    {
+        auto path {base () + "/bank-accounts/" +
+                   bank_account_id (argument (0, "which bank account")) +
+                   "/reconciliation"};
+        no_more (1);
+        if (has ("date"))
+            path += "?date=" + encoded (option ("date"));
+        if (auto done {as_pdf (path)})
+            return *done;
+        auto told {call ("GET", path)};
+        if (raw (told))
+            return exit_ok;
+        const auto& all {told.json};
+        auto at_bank {text (all, "bank_balance")};
+        pairs ({{"Bank account", text (all, "name") + " (" +
+                                     text (all, "account_number") + ")"},
+                {"Day", text (all, "date")},
+                {"In the books", text (all, "book_balance")},
+                {"At the bank", at_bank.empty ()
+                                    ? "" : at_bank + " (" + text (all, "bank_date") + ")"},
+                {"Difference", text (all, "difference")},
+                {"Before the first line", text (all, "opening_difference")},
+                {"In the books only", at_bank.empty () ? "" : text (all, "book_only_sum")},
+                {"At the bank only", at_bank.empty () ? "" : text (all, "bank_only_sum")},
+                {"Not read in", text (all, "unread")},
+                {"Not explained", text (all, "unexplained")}});
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& one : list (all, "bank_only"))
+            rows.push_back ({text (one, "date"), text (one, "amount"),
+                             text (one, "text"), text (one, "state")});
+        if (!rows.empty ())
+        {
+            std::cout << "\nAt the bank and not in the books:\n";
+            table ({"Day", "Amount>", "Text", "State"}, rows);
+        }
+        rows.clear ();
+        for (const auto& one : list (all, "book_only"))
+            rows.push_back ({text (one, "date"), text (one, "amount"),
+                             text (one, "voucher_label"), text (one, "text"),
+                             text (one, "later") == "yes" ? "at the bank later" : ""});
+        if (!rows.empty ())
+        {
+            std::cout << "\nIn the books and not at the bank:\n";
+            table ({"Day", "Amount>", "Voucher", "Text", ""}, rows);
+        }
         return exit_ok;
     }
 
@@ -4983,6 +5356,7 @@ private:
     const po::variables_map& m_given;
     std::vector<std::string> m_words;
     bool m_json;
+    std::map<std::string, std::string> m_statement_numbers; ///< By id.
     Client m_client;
     std::string m_base;
     size_t m_first = 0;
@@ -5027,6 +5401,7 @@ main (int argc, char** argv)
         ("difference-account", value (), "")("lock-date", value (), "")
         ("redate", "")("confirmed", "")("remove", "")
         ("bank-account", value (), "")("statement", value (), "")("newest", "")
+        ("suggest", "")
         ("pdf", "")("language", value (), "")("compare", "")("layout", value (), "")
         ("server-account", "")("host", value (), "")("port", value (), "")
         ("security", value (), "")("username", value (), "")("password-stdin", "")

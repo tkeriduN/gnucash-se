@@ -14,6 +14,7 @@
 #define GCSE_CATALOG_HPP
 
 #include <gcse-core.hpp>
+#include <bank-match.hpp>
 #include <bank-statement.hpp>
 #include <invoice-types.hpp>
 
@@ -98,6 +99,9 @@ public:
      *  pointed out. */
     const std::vector<gcse::bank::Format>& bank_formats () const
     { return m_bank_formats; }
+    /** How the lines of statements are held against the books: what the
+     *  same file says, or as the program has it. */
+    const gcse::bank::Matching& bank_matching () const { return m_bank_matching; }
 
     /** The layout for any chart of accounts. */
     static constexpr const char* default_layout = "by-type";
@@ -108,6 +112,7 @@ private:
     std::vector<VatEntry> m_vat;
     std::vector<gcse::InvoicingRules> m_invoicing;
     std::vector<gcse::bank::Format> m_bank_formats;
+    gcse::bank::Matching m_bank_matching;
 };
 
 } // namespace gcse::http

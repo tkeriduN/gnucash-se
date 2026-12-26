@@ -694,6 +694,7 @@ serve (int argc, char** argv)
         if (auto rules {config.catalog->invoicing ()})
             (*opened)->invoicing ().set_rules (*rules);
         (*opened)->bank ().set_formats (config.catalog->bank_formats ());
+        (*opened)->bank ().set_matching (config.catalog->bank_matching ());
     }
     /* What the first caller would otherwise wait for. */
     (*opened)->warm ();

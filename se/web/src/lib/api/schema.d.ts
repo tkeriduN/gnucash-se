@@ -2519,8 +2519,86 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** One line of a statement */
+        /**
+         * One line of a statement
+         * @description With what has been done with it, and what could be done with what is left of it.
+         */
         get: operations["getBankLine"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/bank-matches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Do something with lines of statements
+         * @description `voucher` holds the lines against a voucher that is there. `entered` enters a voucher for them, and `payment` the payment of invoices, which also takes the right to enter payments (`invoices.issue`). `struck` says, with a reason, that a line is not to be entered. What a line suggests (`BankSuggestion.match`) can be sent as it is.
+         *
+         *     The lines have to come to what the voucher puts on the account of the books of each bank account (422 `bank.amount-differs`). A part of a line can be taken, and the rest later. A voucher has the lines of one match for each bank account (409 `bank.voucher-matched`), and a line that nothing is left of takes no more (409 `bank.line-done`).
+         *
+         *     The voucher and the match are made together or not at all. While the match is there the voucher cannot be deleted, and puts what it did on the bank account (409 `voucher.matched`).
+         */
+        post: operations["createBankMatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/bank-matches/{bank_match}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                bank_match: components["parameters"]["bankMatch"];
+            };
+            cookie?: never;
+        };
+        /** What was done with lines of statements */
+        get: operations["getBankMatch"];
+        put?: never;
+        post?: never;
+        /**
+         * Take back what was done with lines of statements
+         * @description The lines are to do again. A voucher or a payment that was entered stays: it is taken away as any other, if it is to be. That it was done and taken back is in the history.
+         */
+        delete: operations["deleteBankMatch"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/bank-accounts/{bank_account}/reconciliation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                bank_account: components["parameters"]["bankAccount"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The bank's balance and that of the books on a day
+         * @description With what explains the difference: the lines up to the day that are not in the books on it, the vouchers that are not on the statements then, what the books and the bank differed by before the first line that was read in, and what the bank's balances say has moved without a line. What none of that explains is `unexplained`, which is nothing.
+         *
+         *     Before the first line, and for an account whose bank says no balances, only the balance of the books is told.
+         */
+        get: operations["getBankReconciliation"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3146,6 +3224,8 @@ export interface components {
             vat_transfer?: components["schemas"]["VatPeriodKey"];
             origin?: components["schemas"]["VoucherOrigin"];
             of?: components["schemas"]["VoucherOf"];
+            /** @description The lines of bank statements that it is held against. Absent if there are none. */
+            bank_lines?: components["schemas"]["Id"][];
             /** @description The supporting documents, in the order they were put there. Absent if there are none. */
             documents?: components["schemas"]["VoucherDocument"][];
             etag: components["schemas"]["ETagValue"];
@@ -5429,6 +5509,8 @@ export interface components {
             layout?: components["schemas"]["BankLayout"];
             statements: number;
             lines: number;
+            /** @description The lines that something is left to do with. */
+            todo: number;
             /** @description The day of the last line. */
             last_date?: components["schemas"]["Date"];
             /** @description The balance after it, if it is known. */
@@ -5452,7 +5534,7 @@ export interface components {
             detail?: string;
         };
         /**
-         * @description `todo`: nothing has been done with the line yet. `done`: it is in the books. `struck`: somebody has said that it is not to be entered.
+         * @description `todo`: something is left to do with the line. `done`: all of it is in the books. `struck`: somebody has said that it is not to be entered.
          * @enum {unknown}
          */
         BankLineState: "todo" | "done" | "struck";
@@ -5490,6 +5572,12 @@ export interface components {
             /** @description Where it was in the file. */
             row: number;
             state: components["schemas"]["BankLineState"];
+            /** @description What is left to do of it; absent when nothing is. */
+            left?: components["schemas"]["Amount"];
+            /** @description What has been done with it. */
+            matches: components["schemas"]["BankLineMatch"][];
+            /** @description What could be done with what is left of it, the likeliest first: at most five. Empty in a list that was not asked for them. */
+            suggestions: components["schemas"]["BankSuggestion"][];
         };
         /** @description A line of a file that has not been read in; as a `BankLine`, but it is nowhere yet. */
         BankNewLine: {
@@ -5509,11 +5597,183 @@ export interface components {
             /** @description Where it is in the file. */
             row: number;
             state: components["schemas"]["BankLineState"];
+            left?: components["schemas"]["Amount"];
+            /** @description Empty. */
+            matches: components["schemas"]["BankLineMatch"][];
+            /** @description Empty. */
+            suggestions: components["schemas"]["BankSuggestion"][];
         };
         BankLinePage: {
             items: components["schemas"]["BankLine"][];
             /** @description For `after`; absent on the last page. */
             next?: string;
+        };
+        BankMatchedLine: {
+            line: components["schemas"]["Id"];
+            /** @description How much of the line, with its sign. Absent: all that is left of it. */
+            amount?: components["schemas"]["Amount"];
+        };
+        /** @description The payment of invoices that lines are entered as: as a `NewPayment`, whose day is that of the first line, whose account is that of the bank account and whose amount is what is taken of the lines. */
+        BankPayment: {
+            parts: components["schemas"]["NewPaymentPart"][];
+            /** @description What the bank took for it. */
+            charge?: string;
+            /** @description What was paid of interest besides the invoices. */
+            interest?: string;
+            /** @description What was paid for having been reminded. */
+            fee?: string;
+            note?: string;
+        };
+        /** @description The voucher that lines are entered as; as a `NewVoucher`, but its day can be left out. */
+        BankVoucher: {
+            /** @description Absent: the day of the first line. */
+            date?: components["schemas"]["Date"];
+            text?: string;
+            series?: components["schemas"]["SeriesCode"];
+            vat_period?: components["schemas"]["VatPeriodKey"];
+            lines: components["schemas"]["NewVoucherLine"][];
+        };
+        /**
+         * @description `voucher`: held against a voucher that was there. `entered`: a voucher was entered for the lines. `payment`: the payment of invoices was. `struck`: the line is not to be entered.
+         * @enum {unknown}
+         */
+        BankMatchHow: "voucher" | "entered" | "payment" | "struck";
+        NewBankMatch: {
+            how: components["schemas"]["BankMatchHow"];
+            /** @description One when a line is struck out. */
+            lines: components["schemas"]["BankMatchedLine"][];
+            /** @description Of `voucher`, and only then. */
+            voucher?: components["schemas"]["Id"];
+            /** @description Of `entered`, and only then. */
+            entry?: components["schemas"]["BankVoucher"];
+            /** @description Of `payment`, and only then. */
+            settles?: components["schemas"]["BankPayment"];
+            /** @description Of `struck`, where it has to be said. */
+            reason?: string;
+        };
+        BankMatch: {
+            id: components["schemas"]["Id"];
+            how: components["schemas"]["BankMatchHow"];
+            lines: components["schemas"]["BankMatchedLine"][];
+            /** @description The voucher that the lines are in the books as; absent for a line that was struck out. */
+            voucher?: components["schemas"]["Id"];
+            /** @description Series and number, e.g. `A 12`, once it is posted. */
+            voucher_label?: string;
+            voucher_date?: components["schemas"]["Date"];
+            voucher_text?: string;
+            /** @description Of `payment`. */
+            payment?: components["schemas"]["Id"];
+            /** @description Of `struck`. */
+            reason?: string;
+            made_at: components["schemas"]["Time"];
+            made_by?: string;
+            etag: components["schemas"]["ETagValue"];
+        };
+        /** @description What a match is to one of its lines. */
+        BankLineMatch: {
+            /** @description The match. */
+            id: components["schemas"]["Id"];
+            how: components["schemas"]["BankMatchHow"];
+            /** @description How much of the line it took. */
+            amount: components["schemas"]["Amount"];
+            voucher?: components["schemas"]["Id"];
+            voucher_label?: string;
+            voucher_date?: components["schemas"]["Date"];
+            payment?: components["schemas"]["Id"];
+            reason?: string;
+        };
+        BankSuggestedInvoice: {
+            id: components["schemas"]["Id"];
+            /** @description It is from a supplier. */
+            supplier: boolean;
+            number: string;
+            /** @description The customer or the supplier. */
+            name: string;
+            currency: string;
+            /** @description What is not paid of it, in its currency. */
+            open: components["schemas"]["Amount"];
+            due?: components["schemas"]["Date"];
+        };
+        /** @description What could be done with a line. Nothing is done until `match` is sent to `createBankMatch`, as it is or changed. */
+        BankSuggestion: {
+            /**
+             * @description `voucher`: a voucher on the account with the same amount, near the day. `invoice`, `supplier-invoice`: the payment of invoices that are not paid. `transfer`: money between two of the company's accounts, with a line of the other one. `history`: as lines with a text like it were entered before, with the same shares of this amount.
+             * @enum {unknown}
+             */
+            kind: "voucher" | "invoice" | "supplier-invoice" | "transfer" | "history";
+            /** @description It can hardly be anything else: fit to be accepted together with others without each being looked at. */
+            certain: boolean;
+            match: components["schemas"]["NewBankMatch"];
+            /** @description Of `voucher`: its series and number, once posted. */
+            voucher_label?: string;
+            voucher_date?: components["schemas"]["Date"];
+            voucher_text?: string;
+            /** @description Of a payment. */
+            invoices: components["schemas"]["BankSuggestedInvoice"][];
+            /** @description Of a payment: what says that it is for the invoices. */
+            by: ("reference" | "number" | "name" | "account" | "amount")[];
+            /** @description Of a payment: what would be rounded off. */
+            rounding?: components["schemas"]["Amount"];
+            /** @description And what would be a gain or a loss on the exchange. */
+            exchange?: components["schemas"]["Amount"];
+            /** @description Of `transfer`: the line of the other account. */
+            other_line?: components["schemas"]["Id"];
+            /** @description And what that account is called. */
+            other_bank_account?: string;
+            /** @description Of `history`: how many times lines like it were entered so, */
+            times: number;
+            /** @description of this many that were looked at. */
+            of: number;
+        };
+        BankReconciliationItem: {
+            date: components["schemas"]["Date"];
+            amount: components["schemas"]["Amount"];
+            text?: string;
+            /** @description Of a line of a statement. */
+            line?: components["schemas"]["Id"];
+            /**
+             * @description Of a line: `todo`, something is left to do with it; `struck`, it is not to be entered; `later`, it is in the books after the day.
+             * @enum {unknown}
+             */
+            state?: "todo" | "struck" | "later";
+            /** @description Of a voucher. */
+            voucher?: components["schemas"]["Id"];
+            voucher_label?: string;
+            /** @description Of a voucher: a line after the day is held against it. */
+            later: boolean;
+        };
+        BankReconciliation: {
+            bank_account: components["schemas"]["Id"];
+            name: string;
+            /** @description The account of the books. */
+            account_number?: string;
+            account_name?: string;
+            date: components["schemas"]["Date"];
+            currency: string;
+            /** @description What the books have on the account at the end of the day. */
+            book_balance: components["schemas"]["Amount"];
+            /** @description What the bank had then; absent if no statement says. */
+            bank_balance?: components["schemas"]["Amount"];
+            /** @description The day of the last line up to the day. */
+            bank_date?: components["schemas"]["Date"];
+            /** @description The books less the bank. */
+            difference?: components["schemas"]["Amount"];
+            /** @description The day of the first line: the books are held against the bank from then on. */
+            first_date?: components["schemas"]["Date"];
+            /** @description What the books had more than the bank before the first line. */
+            opening_difference?: components["schemas"]["Amount"];
+            /** @description What the bank's balances say has moved up to the day without a line: statements are missing in between. Absent if nothing. */
+            unread?: components["schemas"]["Amount"];
+            /** @description Lines up to the day that are not in the books on it: at most 1000. */
+            bank_only: components["schemas"]["BankReconciliationItem"][];
+            bank_only_count: number;
+            bank_only_sum?: components["schemas"]["Amount"];
+            /** @description Vouchers from the first day to the day that are not on the statements then: at most 1000. */
+            book_only: components["schemas"]["BankReconciliationItem"][];
+            book_only_count: number;
+            book_only_sum?: components["schemas"]["Amount"];
+            /** @description `difference` less `opening_difference`, less `book_only_sum`, plus `bank_only_sum` and `unread`: nothing, as long as the lines of a match come to what its voucher puts on the account. */
+            unexplained?: components["schemas"]["Amount"];
         };
         BankCheck: {
             /** @enum {unknown} */
@@ -5671,6 +5931,7 @@ export interface components {
         bankAccount: components["schemas"]["Id"];
         bankStatement: components["schemas"]["Id"];
         bankLine: components["schemas"]["Id"];
+        bankMatch: components["schemas"]["Id"];
         /** @description Which column of a table holds what, as a JSON object: a `BankLayout`, `{"date": 1, "text": [2], "amount": 3}`. Without it the columns are those of a file that is known by its headings, of the headings themselves, of the last statement read in for the account, or of what the cells hold, in that order. */
         bankLayout: string;
     };
@@ -10541,6 +10802,8 @@ export interface operations {
                 text?: string;
                 /** @description `desc` for the last day first. */
                 order?: "asc" | "desc";
+                /** @description `true`: each line that something is left to do with says what it could be. One line alone always does. */
+                suggestions?: boolean;
                 /** @description The most items wanted; the server may give fewer. */
                 limit?: components["parameters"]["limit"];
                 /** @description The `next` of the page before. */
@@ -10585,6 +10848,122 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BankLine"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createBankMatch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewBankMatch"];
+            };
+        };
+        responses: {
+            /** @description What was done. */
+            201: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankMatch"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getBankMatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                bank_match: components["parameters"]["bankMatch"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description As it was done. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankMatch"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteBankMatch: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` of the resource as the client last read it. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                bank_match: components["parameters"]["bankMatch"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is taken back. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getBankReconciliation: {
+        parameters: {
+            query?: {
+                /** @description Absent: the day of the last line. */
+                date?: components["schemas"]["Date"];
+                /** @description `json`, which is what is answered when nothing is said, or `pdf`. A PDF is the whole report, set for print, in PDF/A-2a and PDF/UA-1. It has no pages of the answer, so `limit` and `after` do not go with it, and a report with more lines than the server sets is refused with 422 `report.too-large`: a shorter period is to be chosen. The answer has a `Content-Disposition` with a name for the file and is not to be kept by anything on the way. A server without Typst answers 501 `pdf.unavailable`, which `pdf` of `GET /server` says beforehand; 503 `pdf.too-slow` and `server.busy` are answered when the report took too long to set and when too many are waiting to be. */
+                format?: components["parameters"]["reportFormat"];
+                /** @description With `format=pdf`: the language of the PDF. The language of the company if it is not said. */
+                language?: components["parameters"]["reportLanguage"];
+                /** @description With `format=pdf`: to be saved, and not shown. */
+                download?: components["parameters"]["reportDownload"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                bank_account: components["parameters"]["bankAccount"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The balances and what is on one side only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankReconciliation"];
+                    "application/pdf": string;
                 };
             };
             default: components["responses"]["Problem"];

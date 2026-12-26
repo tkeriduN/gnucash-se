@@ -481,6 +481,95 @@ class TheBank(Cli):
         self.assertIn("The bank account Plusgirot is removed.", self.ok("bank", "rm", "Plusgirot"))
         self.assertIn("The books are in order.", self.ok("verify"))
 
+    def test_lines_are_said_to_be_something_in_the_books(self):
+        self.add_accounts()
+        self.ok("account", "add", "--number", "1510", "--name", "Kundfordringar", "--type", "receivable")
+        self.ok("bank", "add", "Företagskonto", "1930")
+        self.ok("bank", "import", "1930", "--yes", self.file(
+            "maj.csv", "Datum;Text;Belopp;Saldo\n2026-05-04;Hyra Fastighets AB;-8 000,00;42 000,00\n"
+                       "2026-05-06;Kortköp Biltema;-99,00;41 901,00\n2026-05-11;Swish;250,00;42 151,00\n"
+                       "2026-05-12;Kund AB 4711;500,00;42 651,00\n"
+                       "2026-06-04;Hyra Fastighets AB;-8 000,00;34 651,00\n"))
+        self.assertRegex(self.ok("bank", "lines"), r"1-2 +2026-05-06 +-99.00 +41901.00 +Kortköp Biltema +todo")
+        self.assertIn("Nothing is suggested.", self.ok("bank", "suggest", "1-1"))
+        self.assertEqual(self.gcse("bank", "accept", "1-1")[0], 1)
+
+        # A voucher that is there is suggested for the line that it is.
+        rent = self.json("Voucher", "voucher", "add", "--date", "2026-05-05", "--text", "Hyra maj",
+                         "5010:8000", "1930:-8000")
+        self.assertRegex(self.ok("bank", "lines", "--suggest", "--state", "todo"),
+                         r"1-1 +2026-05-04 .* todo +voucher 2026-05-05 Hyra maj \(certain\)")
+        shown = self.ok("bank", "suggest", "1-1")
+        self.assertRegex(shown, r"Left to do: +-8000.00")
+        self.assertRegex(shown, r"1 +voucher +voucher 2026-05-05 Hyra maj")
+        self.assertEqual(self.gcse("bank", "accept", "1-1", "2")[0], 1)
+        self.assertEqual(self.gcse("bank", "accept", "1-1", "none")[0], 2)
+        done = self.ok("bank", "accept", "1-1")
+        self.assertIn("It is the voucher " + rent["id"] + " of 2026-05-05.", done)
+        self.assertRegex(self.ok("bank", "suggest", "1-1"), r"State: +done\n\n.*\n[0-9a-f]{32} +voucher +-8000.00")
+
+        # The rent of the month after is suggested as that of this month was
+        # entered, with the text of its own line.
+        june = self.json("BankLine", "bank", "suggest", "1-5")
+        self.assertEqual([(each["kind"], each["times"]) for each in june["suggestions"]], [("history", 1)], june)
+        self.assertRegex(self.ok("bank", "lines", "--suggest", "--from", "2026-06-01"),
+                         r"1-5 .* as 1 of 1 before: Hyra Fastighets AB")
+        entered = self.json("BankMatch", "bank", "accept", "1-5")
+        self.assertEqual((entered["how"], entered["voucher_date"]), ("entered", "2026-06-04"), entered)
+        self.assertRegex(self.ok("voucher", "show", entered["voucher"]), r"5010 +Lokalhyra +8000.00")
+
+        # Nothing is to be entered for a line, and somebody says why.
+        self.assertEqual(self.gcse("bank", "strike", "1-2")[0], 2)
+        self.assertIn("Struck out: Privat", self.ok("bank", "strike", "1-2", "--reason", "Privat"))
+        self.assertEqual(self.gcse("bank", "strike", "1-2", "--reason", "Igen")[0], 5)
+
+        # Lines are said to be a voucher, and that is taken back.
+        sale = self.json("Voucher", "voucher", "add", "--date", "2026-05-20", "--text", "Swish", "1930:250",
+                         "3001:-250")
+        self.assertEqual(self.gcse("bank", "match", "1-3")[0], 2)
+        self.assertEqual(self.gcse("bank", "match", "1-3:100", "--voucher", sale["id"])[0], 1)  # 100 is not 250.
+        ticked = self.json("BankMatch", "bank", "match", "1-3", "--voucher", sale["id"])
+        self.assertEqual(ticked["voucher"], sale["id"])
+        self.assertRegex(self.ok("voucher", "show", sale["id"]), r"Bank lines: +1-3\n")
+        self.assertEqual(self.gcse("voucher", "rm", sale["id"])[0], 5)
+        self.assertIn(f"Taken back. The voucher {sale['id']} is as it was.", self.ok("bank", "undo", "1-3"))
+        code, _, error = self.gcse("bank", "undo", "1-3")
+        self.assertEqual(code, 1)
+        self.assertIn("Nothing has been done with the line.", error)
+        self.ok("bank", "match", "1-3", "--voucher", sale["id"])
+        self.ok("bank", "undo", self.json("BankLine", "bank", "suggest", "1-3")["matches"][0]["id"])
+        self.ok("voucher", "rm", sale["id"])
+
+        # A payment of an invoice is entered for a line.
+        self.ok("customer", "add", "Kund AB", "number=7")
+        self.ok("invoice", "existing", "7", "number=4711", "date=2026-04-01", "total=500")
+        self.assertRegex(self.ok("bank", "lines", "--suggest", "--text", "4711"), r"invoice 4711 Kund AB")
+        paid = self.ok("bank", "pay", "1-4", "4711", "note=Ur kontoutdraget")
+        self.assertRegex(paid, r"Payment [0-9a-f]{32} entered, the voucher [0-9a-f]{32} of 2026-05-12\.")
+        self.assertEqual(self.json("InvoicePage", "invoice", "list", "--customer", "7")["items"][0]["open"], "0.00")
+        self.assertEqual(self.gcse("bank", "pay", "1-4", "4711")[0], 5)
+        self.assertEqual(self.gcse("bank", "undo", "9-1")[0], 1)
+        self.assertEqual(self.gcse("bank", "undo", "none")[0], 1)
+
+        # The bank and the books on a day.
+        told = self.ok("bank", "reconcile", "1930", "--date", "2026-06-30")
+        self.assertRegex(told, r"At the bank: +34651.00 \(2026-06-04\)")
+        self.assertRegex(told, r"Not explained: +0.00")
+        self.assertRegex(told, r"At the bank and not in the books:\n.*\n2026-05-06 +-99.00 +Kortköp Biltema +struck\n"
+                               r"2026-05-11 +250.00 +Swish +todo")
+        early = self.json("BankReconciliation", "bank", "reconcile", "1930", "--date", "2026-05-04")
+        self.assertEqual([each["state"] for each in early["bank_only"]], ["later"], early)
+        where = os.path.join(self.host.directory, "bank.pdf")
+        code, _, error = self.gcse("bank", "reconcile", "1930", "--pdf", "--output", where)
+        if self.host.get("/api/v1/server").json["pdf"]:
+            self.assertEqual(code, 0, error)
+            with open(where, "rb") as written:
+                self.assertEqual(written.read(5), b"%PDF-")
+        else:
+            self.assertEqual(code, 6)
+        self.assertEqual(self.gcse("bank", "reconcile", "1930", "--date", "soon")[0], 1)
+        self.assertEqual(self.ok("verify").count("issue"), 0)
+
 
 class TheVat(Cli):
     def test_vat_from_the_boxes_to_the_file(self):

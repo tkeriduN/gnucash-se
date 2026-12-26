@@ -2694,6 +2694,8 @@ export const en: Messages = {
 		'payment.voucher-of-invoice': 'The voucher goes with an invoice already.',
 		'invoice.settled': 'The invoice has payments. Take them back first.',
 		'voucher.linked': 'The voucher is linked to an invoice. Take the link away first.',
+		'voucher.matched':
+			'The voucher is held against lines of a bank statement. Take that back first, or leave what it puts on the bank account as it is.',
 		'payment.loss-of-supplier': 'Only a claim on a customer can be written off.',
 		'voucher.of-supplier-invoice':
 			'The voucher goes with an invoice from a supplier. Change or remove the invoice instead.',

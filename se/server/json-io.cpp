@@ -320,6 +320,13 @@ to_json (const gcse::Voucher& voucher)
     put (object, "reason", voucher.reason);
     put (object, "vat_period", voucher.vat_period);
     put (object, "vat_transfer", voucher.vat_transfer);
+    if (!voucher.bank_lines.empty ())
+    {
+        json::array lines;
+        for (const auto& line : voucher.bank_lines)
+            lines.emplace_back (line);
+        object["bank_lines"] = std::move (lines);
+    }
     if (voucher.origin)
     {
         json::object origin;

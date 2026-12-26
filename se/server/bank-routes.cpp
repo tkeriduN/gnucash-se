@@ -221,6 +221,10 @@ list_lines (const Context& context)
         wanted.newest_first = true;
     else if (!order.empty () && order != "asc")
         return bad_query ("order", "asc or desc is expected.");
+    auto suggestions {yes_or_no (context, "suggestions")};
+    if (!suggestions)
+        return bad_query ("suggestions", "true or false is expected.");
+    wanted.suggestions = suggestions->value_or (false);
     auto limit {limit_of (context, 100)};
     if (!limit)
         return bad_query ("limit", "A number from 1 to 1000 is expected.");
@@ -238,6 +242,101 @@ get_line (const Context& context)
 {
     return [id = context.params[1]] (gcse::Company& company)
     { return answer (company.bank ().line (id)); };
+}
+
+/* What changes when something is done with lines, or that is taken back:
+ * the lines and their accounts, and the voucher and the invoices if there
+ * are any. */
+std::vector<std::string>
+changed_by (const gcse::BankMatch& match)
+{
+    std::vector<std::string> changed {accounts, "bank-lines", "bank-matches",
+                                      "history"};
+    if (!match.voucher.empty ())
+    {
+        changed.push_back ("vouchers");
+        changed.push_back ("vouchers/" + match.voucher);
+    }
+    if (!match.payment.empty ())
+        for (const char* more : {"payments", "invoices", "supplier-invoices"})
+            changed.push_back (more);
+    return changed;
+}
+
+Made
+create_match (const Context& context)
+{
+    auto wanted {gcse::from_request<gcse::NewBankMatch> (context.request.body)};
+    if (!wanted)
+        return refuse (wanted.error ());
+    /* A payment of invoices is entered by one who may enter payments. */
+    if (wanted->how == "payment" &&
+        !role_has (context.identity.role, Permission::InvoicesIssue))
+        return std::unexpected (problem (
+            gcse::Error {"auth.forbidden",
+                         "The caller's role does not allow payments of invoices.",
+                         ""},
+            context.identity.request_id));
+    return [wanted = *wanted, base = context.company] (gcse::Company& company)
+    {
+        auto made {company.bank ().create_match (wanted)};
+        auto response {answer_with_etag (made, 201)};
+        if (made)
+        {
+            response.headers.emplace_back ("Location",
+                                           base + "/bank-matches/" + made->id);
+            response.changed = changed_by (*made);
+        }
+        return response;
+    };
+}
+
+Made
+get_match (const Context& context)
+{
+    return [id = context.params[1]] (gcse::Company& company)
+    { return answer_with_etag (company.bank ().match (id)); };
+}
+
+Made
+delete_match (const Context& context)
+{
+    return [id = context.params[1], etag = context.etag] (gcse::Company& company)
+    {
+        auto before {company.bank ().match (id)};
+        auto response {no_content (company.bank ().delete_match (id, etag))};
+        if (response.status < 300 && before)
+            response.changed = changed_by (*before);
+        return response;
+    };
+}
+
+/* The bank's balance and that of the books on a day, and what explains the
+ * difference. */
+Made
+reconciliation (const Context& context)
+{
+    auto pdf {as_pdf (context)};
+    if (!pdf)
+        return std::unexpected (pdf.error ());
+    return [id = context.params[1], date = query (context, "date"),
+            pdf = *pdf] (gcse::Company& company)
+    {
+        /* On paper all of it is listed; a screen shows the first of each. */
+        auto told {company.bank ().reconciliation (id, date,
+                                                   pdf ? pdf->lines + 1 : 1000)};
+        if (!pdf || !told)
+            return answer (told);
+        if (told->bank_only.size () + told->book_only.size () > pdf->lines)
+            return problem (gcse::Error {"report.too-large",
+                                         "The report has more lines than can be made "
+                                         "in one piece. Do something with the lines "
+                                         "first.", ""});
+        return pdf_answer (company, *pdf,
+                           {"bank-reconciliation", "bank-reconciliation", told->name,
+                            "", told->date},
+                           gcse::to_told (*told), {});
+    };
 }
 
 const Route table[] {
@@ -268,6 +367,15 @@ const Route table[] {
      Permission::BankRead, false, false, false, list_lines},
     {"GET", "/companies/{company}/bank-lines/{bank_line}", "getBankLine",
      Permission::BankRead, false, false, false, get_line},
+    {"POST", "/companies/{company}/bank-matches", "createBankMatch",
+     Permission::BankWrite, false, true, true, create_match},
+    {"GET", "/companies/{company}/bank-matches/{bank_match}", "getBankMatch",
+     Permission::BankRead, false, false, false, get_match},
+    {"DELETE", "/companies/{company}/bank-matches/{bank_match}", "deleteBankMatch",
+     Permission::BankWrite, true, false, false, delete_match},
+    {"GET", "/companies/{company}/bank-accounts/{bank_account}/reconciliation",
+     "getBankReconciliation", Permission::BankRead, false, false, false,
+     reconciliation},
 };
 
 } // namespace
