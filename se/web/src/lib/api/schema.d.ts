@@ -2348,6 +2348,187 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/companies/{company}/bank-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The accounts that the company has at banks
+         * @description Each says which account of the books it is, and how much has been read in for it. Those that are hidden are listed too.
+         */
+        get: operations["listBankAccounts"];
+        put?: never;
+        /**
+         * Add an account at a bank
+         * @description An account of the books belongs to at most one account at a bank, and so does a number at the bank.
+         */
+        post: operations["createBankAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/bank-accounts/{bank_account}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                bank_account: components["parameters"]["bankAccount"];
+            };
+            cookie?: never;
+        };
+        /** One account at a bank */
+        get: operations["getBankAccount"];
+        /**
+         * Change an account at a bank
+         * @description What is not in the request is empty afterwards. The account of the books cannot be another one once a statement has been read in.
+         */
+        put: operations["replaceBankAccount"];
+        post?: never;
+        /**
+         * Remove an account at a bank
+         * @description Only one that no statement has been read in for; another one can be hidden.
+         */
+        delete: operations["deleteBankAccount"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/bank-accounts/{bank_account}/statement-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                bank_account: components["parameters"]["bankAccount"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What reading a statement in would do
+         * @description The body is the file itself, as for `uploadDocument`: a table as text (CSV, or rows copied out of the internet bank), a workbook (xlsx) or ISO 20022 (camt.052, camt.053, camt.054). What is in it, which of its lines are new and what there is to look at; nothing is changed, and the file is not kept. Lines that are there already are known by the bank's own name for them, or else by day, amount, text and how many alike there are that day. `importBankStatement` is given the `etag` of the answer.
+         */
+        post: operations["checkBankStatement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/bank-accounts/{bank_account}/statements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                bank_account: components["parameters"]["bankAccount"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read a statement in
+         * @description The lines that are new are read in, all of them or none. The body is the same file, and the address has the same choice, as when it was checked; `plan_etag` is the `etag` of that answer, and if the same thing would not be done any more, the answer is 412 and nothing is done. The file is kept as it is among the supporting documents. Nothing is entered in the books by this.
+         */
+        post: operations["importBankStatement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/bank-statements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /** The statements that were read in, the last one first */
+        get: operations["listBankStatements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/bank-statements/{bank_statement}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                bank_statement: components["parameters"]["bankStatement"];
+            };
+            cookie?: never;
+        };
+        /** One statement */
+        get: operations["getBankStatement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/bank-lines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The lines of the statements
+         * @description By day, and within a day in the order they were read in.
+         */
+        get: operations["listBankLines"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/bank-lines/{bank_line}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                bank_line: components["parameters"]["bankLine"];
+            };
+            cookie?: never;
+        };
+        /** One line of a statement */
+        get: operations["getBankLine"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/companies/{company}/events": {
         parameters: {
             query?: never;
@@ -3002,6 +3183,8 @@ export interface components {
             import?: number;
             /** @description The invoice that this is the PDF of. It is kept with it, on its voucher. */
             invoice?: components["schemas"]["Id"];
+            /** @description The bank statement that this is the file of. It is kept with it, and it is not in the inbox. */
+            bank_statement?: components["schemas"]["Id"];
             /** @description The vouchers that it is on. Empty in the inbox. */
             vouchers: components["schemas"]["DocumentVoucher"][];
             /** @description Other documents with the very same file. Absent if there are none. */
@@ -5182,6 +5365,236 @@ export interface components {
             /** @description Percent. */
             rate: string;
         };
+        /** @description Which column of a table holds what. Columns and rows are counted from 1, as the table is shown in `preview`; 0 or absent where there is none. There has to be a day, and an amount or one column each for what came in and what went out. */
+        BankLayout: {
+            /** @description The row with the headings. 0 if the table has none. */
+            header_row?: number;
+            /** @description The first row with a transaction. 0 for the one after the headings. */
+            first_row?: number;
+            date?: number;
+            value_date?: number;
+            /** @description The columns that make up the text, joined in this order. */
+            text?: number[];
+            counterparty?: number;
+            reference?: number;
+            /** @description The bank's own name for the line. */
+            bank_id?: number;
+            /** @description With its sign. */
+            amount?: number;
+            paid_in?: number;
+            paid_out?: number;
+            /** @description The balance after the line. */
+            balance?: number;
+            currency?: number;
+            /** @description The number of the account, in a table with more than one. */
+            account?: number;
+            clearing?: number;
+            /**
+             * @description The decimal sign. Empty or absent: told from the amounts.
+             * @enum {unknown}
+             */
+            decimal?: "" | "," | ".";
+            /**
+             * @description Empty or absent: told from the days.
+             * @enum {unknown}
+             */
+            date_order?: "" | "ymd" | "dmy" | "mdy";
+            /** @description The table has what went out above zero. */
+            negate?: boolean;
+        };
+        NewBankAccount: {
+            /** @description What it is called here, e.g. `Företagskonto`. */
+            name: string;
+            /** @description The account of the books that it is. In the company's currency, and not a heading. */
+            account: components["schemas"]["Id"];
+            bank?: string;
+            /** @description The number at the bank: an IBAN, or the clearing number and the number. A statement that names another account is not read in. Blanks and other signs than letters and digits do not count. */
+            number?: string;
+            /** @description It is not offered for new statements. */
+            hidden?: boolean;
+        };
+        BankAccount: {
+            id: components["schemas"]["Id"];
+            name: string;
+            account: components["schemas"]["Id"];
+            bank?: string;
+            number?: string;
+            hidden: boolean;
+            /** @description The number of the account of the books, e.g. `1930`. */
+            account_number: string;
+            account_name?: string;
+            /** @description What files that were read in have called the account. */
+            known_as: string[];
+            /** @description The columns of the last table that was read in, if they were pointed out or told from what the cells hold. They are tried on the next one. */
+            layout?: components["schemas"]["BankLayout"];
+            statements: number;
+            lines: number;
+            /** @description The day of the last line. */
+            last_date?: components["schemas"]["Date"];
+            /** @description The balance after it, if it is known. */
+            last_balance?: components["schemas"]["Amount"];
+            etag: components["schemas"]["ETagValue"];
+        };
+        BankAccountList: {
+            items: components["schemas"]["BankAccount"][];
+        };
+        BankFinding: {
+            /**
+             * @description `stops`: it cannot be read in as it is. `confirm`: somebody has to say that it is right. `remark`: good to know.
+             * @enum {unknown}
+             */
+            weight: "stops" | "confirm" | "remark";
+            /** @description Stable; e.g. `bank.balance-broken`. */
+            code: string;
+            /** @description The row of the file, or 0 if it is about all of it. */
+            row: number;
+            /** @description What it is about. */
+            detail?: string;
+        };
+        /**
+         * @description `todo`: nothing has been done with the line yet. `done`: it is in the books. `struck`: somebody has said that it is not to be entered.
+         * @enum {unknown}
+         */
+        BankLineState: "todo" | "done" | "struck";
+        /** @description One of the payments that the bank put together into a line. */
+        BankLinePart: {
+            amount: components["schemas"]["Amount"];
+            reference?: string;
+            text?: string;
+            counterparty?: string;
+            counterparty_account?: string;
+            bank_id?: string;
+        };
+        BankLine: {
+            id: components["schemas"]["Id"];
+            statement: components["schemas"]["Id"];
+            /** @description Its place among the lines that were read in with the statement, from 1. */
+            number: number;
+            bank_account: components["schemas"]["Id"];
+            /** @description The day it was booked at the bank. */
+            date: components["schemas"]["Date"];
+            value_date?: components["schemas"]["Date"];
+            /** @description Above zero for what came in, below for what went out. */
+            amount: components["schemas"]["Amount"];
+            text?: string;
+            /** @description What the payer gave to know the payment by, e.g. an OCR number. */
+            reference?: string;
+            counterparty?: string;
+            counterparty_account?: string;
+            /** @description The bank's own name for the line. */
+            bank_id?: string;
+            /** @description The balance after the line, if it is known. */
+            balance?: components["schemas"]["Amount"];
+            /** @description What the line is made up of. Empty if the bank does not say. */
+            parts: components["schemas"]["BankLinePart"][];
+            /** @description Where it was in the file. */
+            row: number;
+            state: components["schemas"]["BankLineState"];
+        };
+        /** @description A line of a file that has not been read in; as a `BankLine`, but it is nowhere yet. */
+        BankNewLine: {
+            /** @description Its place among the new lines. */
+            number: number;
+            bank_account: components["schemas"]["Id"];
+            date: components["schemas"]["Date"];
+            value_date?: components["schemas"]["Date"];
+            amount: components["schemas"]["Amount"];
+            text?: string;
+            reference?: string;
+            counterparty?: string;
+            counterparty_account?: string;
+            bank_id?: string;
+            balance?: components["schemas"]["Amount"];
+            parts: components["schemas"]["BankLinePart"][];
+            /** @description Where it is in the file. */
+            row: number;
+            state: components["schemas"]["BankLineState"];
+        };
+        BankLinePage: {
+            items: components["schemas"]["BankLine"][];
+            /** @description For `after`; absent on the last page. */
+            next?: string;
+        };
+        BankCheck: {
+            /** @enum {unknown} */
+            kind: "table" | "workbook" | "camt" | "unknown";
+            /** @description How the columns were found: the `id` of a file that is known by its headings, `headings`, `layout`, `content`, or the kind of ISO 20022 message. */
+            format?: string;
+            /** @description The bank of a file that is known by its headings. */
+            bank?: string;
+            /** @description The character set that a table as text was read in. */
+            encoding?: string;
+            /** @description What the file calls the account. */
+            account?: string;
+            currency?: string;
+            /** @description The first day of the file. */
+            from?: components["schemas"]["Date"];
+            to?: components["schemas"]["Date"];
+            /** @description The balance before the first line, if it is known. */
+            opening?: components["schemas"]["Amount"];
+            /** @description The balance after the last line, if it is known. */
+            closing?: components["schemas"]["Amount"];
+            /** @description Rows of the table, or entries of the message. */
+            rows: number;
+            /** @description Of them, those without a transaction. */
+            skipped: number;
+            /** @description Lines of the account in the file. */
+            lines: number;
+            /** @description Those that would be read in. */
+            new_lines: number;
+            /** @description Those that are there already. */
+            known_lines: number;
+            /** @description What came in on the new lines. */
+            money_in: components["schemas"]["Amount"];
+            /** @description What went out on them, above zero. */
+            money_out: components["schemas"]["Amount"];
+            /** @description The first of the new lines; at most 50. */
+            first_lines: components["schemas"]["BankNewLine"][];
+            /** @description The first rows of a table as they are in the file. Empty for other files. */
+            preview: string[][];
+            /** @description The row of the file that each row of `preview` is. */
+            preview_rows: number[];
+            /** @description The columns that the table was read with. */
+            layout?: components["schemas"]["BankLayout"];
+            findings: components["schemas"]["BankFinding"][];
+            /** @description Findings beyond those that are listed. */
+            more_findings: number;
+            /** @description It cannot be read in as it is. */
+            stopped: boolean;
+            /** @description `confirmed` is needed. */
+            to_confirm: boolean;
+            etag: components["schemas"]["ETagValue"];
+        };
+        BankStatement: {
+            id: components["schemas"]["Id"];
+            /** @description In the order they were read in. */
+            number: number;
+            bank_account: components["schemas"]["Id"];
+            /** @enum {unknown} */
+            kind: "table" | "workbook" | "camt";
+            format?: string;
+            /** @description The bank's own name for the statement, if it has one. */
+            bank_id?: string;
+            from?: components["schemas"]["Date"];
+            to?: components["schemas"]["Date"];
+            opening?: components["schemas"]["Amount"];
+            closing?: components["schemas"]["Amount"];
+            /** @description Lines that were read in. */
+            lines: number;
+            /** @description Lines of the file that were there already. */
+            known_lines: number;
+            file_name: string;
+            sha256: string;
+            /** @description The file among the supporting documents. */
+            document: components["schemas"]["Id"];
+            made_at: components["schemas"]["Time"];
+            made_by?: string;
+        };
+        BankStatementPage: {
+            items: components["schemas"]["BankStatement"][];
+            /** @description For `after`; absent on the last page. */
+            next?: string;
+        };
     };
     responses: {
         /** @description Why the request was refused. */
@@ -5255,6 +5668,11 @@ export interface components {
         claim: components["schemas"]["Id"];
         closing: components["schemas"]["Id"];
         reminder: components["schemas"]["Id"];
+        bankAccount: components["schemas"]["Id"];
+        bankStatement: components["schemas"]["Id"];
+        bankLine: components["schemas"]["Id"];
+        /** @description Which column of a table holds what, as a JSON object: a `BankLayout`, `{"date": 1, "text": [2], "amount": 3}`. Without it the columns are those of a file that is known by its headings, of the headings themselves, of the last statement read in for the account, or of what the cells hold, in that order. */
+        bankLayout: string;
     };
     requestBodies: never;
     headers: {
@@ -9838,6 +10256,335 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["OpenItemsReport"];
                     "application/pdf": string;
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listBankAccounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description All of them, by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankAccountList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createBankAccount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewBankAccount"];
+            };
+        };
+        responses: {
+            /** @description What was made. */
+            201: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankAccount"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getBankAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                bank_account: components["parameters"]["bankAccount"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description As it is now. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankAccount"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    replaceBankAccount: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` of the resource as the client last read it. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                bank_account: components["parameters"]["bankAccount"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewBankAccount"];
+            };
+        };
+        responses: {
+            /** @description As it is now. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankAccount"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteBankAccount: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` of the resource as the client last read it. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                bank_account: components["parameters"]["bankAccount"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    checkBankStatement: {
+        parameters: {
+            query?: {
+                /** @description Which column of a table holds what, as a JSON object: a `BankLayout`, `{"date": 1, "text": [2], "amount": 3}`. Without it the columns are those of a file that is known by its headings, of the headings themselves, of the last statement read in for the account, or of what the cells hold, in that order. */
+                layout?: components["parameters"]["bankLayout"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                bank_account: components["parameters"]["bankAccount"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description What was found, also when the file cannot be read in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankCheck"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    importBankStatement: {
+        parameters: {
+            query: {
+                /** @description The name of the file. A path before it is left out. */
+                name: string;
+                /** @description The `etag` of the check that it was decided on. */
+                plan_etag: components["schemas"]["ETagValue"];
+                /** @description Everything that the check said has to be confirmed is right. Needed if there was such a thing. */
+                confirmed?: boolean;
+                /** @description Which column of a table holds what, as a JSON object: a `BankLayout`, `{"date": 1, "text": [2], "amount": 3}`. Without it the columns are those of a file that is known by its headings, of the headings themselves, of the last statement read in for the account, or of what the cells hold, in that order. */
+                layout?: components["parameters"]["bankLayout"];
+            };
+            header?: {
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                bank_account: components["parameters"]["bankAccount"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description The statement. */
+            201: {
+                headers: {
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankStatement"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listBankStatements: {
+        parameters: {
+            query?: {
+                /** @description Those of this account at a bank. */
+                bank_account?: components["schemas"]["Id"];
+                /** @description The most items wanted; the server may give fewer. */
+                limit?: components["parameters"]["limit"];
+                /** @description The `next` of the page before. */
+                after?: components["parameters"]["after"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of them. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankStatementPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getBankStatement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                bank_statement: components["parameters"]["bankStatement"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was read in. It does not change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankStatement"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listBankLines: {
+        parameters: {
+            query?: {
+                /** @description Those of this account at a bank. */
+                bank_account?: components["schemas"]["Id"];
+                /** @description Those of this statement. */
+                statement?: components["schemas"]["Id"];
+                /** @description Those from this day on. */
+                from?: components["schemas"]["Date"];
+                /** @description Those through this day. */
+                to?: components["schemas"]["Date"];
+                /** @description Those in this state. */
+                state?: components["schemas"]["BankLineState"];
+                /** @description Those that have it in their text, counterparty or reference. */
+                text?: string;
+                /** @description `desc` for the last day first. */
+                order?: "asc" | "desc";
+                /** @description The most items wanted; the server may give fewer. */
+                limit?: components["parameters"]["limit"];
+                /** @description The `next` of the page before. */
+                after?: components["parameters"]["after"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of them. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankLinePage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getBankLine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                bank_line: components["parameters"]["bankLine"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The line. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankLine"];
                 };
             };
             default: components["responses"]["Problem"];

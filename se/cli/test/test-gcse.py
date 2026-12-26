@@ -403,6 +403,85 @@ class TheSie(Cli):
         self.assertEqual(self.gcse("sie", "check", self.file("x.txt", "Hej"))[0], 1)
 
 
+class TheBank(Cli):
+    def file(self, name, content):
+        path = os.path.join(self.host.directory, name)
+        with open(path, "wb") as file:
+            file.write(content.encode())
+        return path
+
+    def test_a_statement_is_looked_at_and_read_in(self):
+        self.add_accounts()
+        self.assertEqual(self.json("BankAccountList", "bank", "list"), {"items": []})
+        made = self.json("BankAccount", "bank", "add", "Företagskonto", "1930", "bank=Nordea",
+                         "number=SE45 5000 0000 0583 9825 7466")
+        self.assertEqual((made["account_number"], made["bank"]), ("1930", "Nordea"))
+        self.assertRegex(self.ok("bank", "list"), r"1930 +Företagskonto +Nordea +SE45 5000 0000 0583 9825 7466 +0 +0")
+        # It is known by the number of its account, by its name and by its id.
+        for reference in ("1930", "Företagskonto", made["id"]):
+            self.assertIn("1930 Företagskonto", self.ok("bank", "show", reference))
+        self.assertEqual(self.gcse("bank", "show", "1940")[0], 1)
+        self.assertEqual(self.json("BankAccount", "bank", "set", "1930", "name=Kontot", "bank=")["name"], "Kontot")
+        self.assertNotIn("Nordea", self.ok("bank", "show", "1930"))
+
+        may = self.file("maj.csv", "Datum;Text;Belopp;Saldo\n2026-05-04;Hyra maj;-8 000,00;42 000,00\n"
+                                   "2026-05-06;Kund AB faktura 12;12 500,00;54 500,00\n")
+        code, out, _ = self.gcse("bank", "check", "1930", may)
+        self.assertEqual(code, 0, out)
+        for part in ("2026-05-04 to 2026-05-06", "2 in the file, 2 new, 0 here already", "50000.00", "54500.00"):
+            self.assertIn(part, out)
+        self.assertRegex(out, r"2026-05-04 +-8000.00 +42000.00 +Hyra maj")
+        self.assertEqual(self.gcse("bank", "import", "1930", may)[0], 2)  # Nobody to ask.
+        self.assertIn("Statement 1 made: 2 lines read in.", self.ok("bank", "import", "1930", may, "--yes"))
+        # The same file again has nothing new.
+        code, out, _ = self.gcse("bank", "check", "1930", may)
+        self.assertEqual(code, 1)
+        self.assertIn("bank.nothing-new", out)
+        code, _, error = self.gcse("bank", "import", "1930", may, "--yes")
+        self.assertEqual(code, 1)
+        self.assertIn("cannot be read in", error)
+
+        # Rows without headings: the table is shown with the numbers of its
+        # columns, and --yes alone does not confirm what was told from them.
+        rows = self.file("rader.txt", "Swish;2026-05-11;2026-05-11;250,00;54 750,00\n"
+                                      "Swish;2026-05-11;2026-05-11;250,00;55 000,00\n")
+        code, out, _ = self.gcse("bank", "check", "1930", rows)
+        self.assertEqual(code, 0, out)
+        self.assertIn("bank.layout-guessed", out)
+        self.assertRegex(out, r"Row +1 +2 +3 +4 +5")
+        code, _, error = self.gcse("bank", "import", "1930", rows, "--yes")
+        self.assertEqual(code, 1)
+        self.assertIn("--confirmed", error)
+        columns = "date=2 text=1 amount=4 balance=5"
+        self.assertNotIn("bank.layout-guessed", self.ok("bank", "check", "1930", rows, "--layout", columns))
+        second = self.json("BankStatement", "bank", "import", "1930", rows, "--layout", columns, "--yes")
+        self.assertEqual((second["number"], second["lines"]), (2, 2))
+        self.assertEqual(self.gcse("bank", "check", "1930", rows, "--layout", "date=two")[0], 2)
+        self.assertEqual(self.gcse("bank", "check", "1930", rows, "--layout", "colour=2")[0], 2)
+
+        self.assertRegex(self.ok("bank", "statements"), r"2 +\S+ +rader.txt +2026-05-11 +2026-05-11 +2 +55000.00")
+        self.assertEqual(len(self.json("BankStatementPage", "bank", "statements", "--bank-account", "1930",
+                                       "--limit", "1")["items"]), 1)
+        lines = self.ok("bank", "lines")
+        self.assertRegex(lines, r"2026-05-06 +12500.00 +54500.00 +Kund AB faktura 12 +todo")
+        self.assertEqual(lines.count("Swish"), 2)
+        of_first = self.json("BankLinePage", "bank", "lines", "--statement", "1", "--bank-account", "1930",
+                             "--from", "2026-05-05", "--to", "2026-05-31", "--state", "todo", "--text", "kund")
+        self.assertEqual([line["amount"] for line in of_first["items"]], ["12500.00"])
+        newest = self.ok("bank", "lines", "--newest", "--limit", "1")
+        self.assertIn("Swish", newest)
+        self.assertIn("(There are more; --all shows every one.)", newest)
+        self.assertEqual(self.gcse("bank", "lines", "--statement", "7")[0], 1)
+
+        # The file is among the documents; an account with statements stays.
+        self.assertIn("maj.csv", self.ok("document", "list"))
+        self.assertEqual(self.gcse("bank", "rm", "1930")[0], 5)
+        self.ok("account", "add", "--number", "1920", "--name", "Plusgiro", "--type", "bank")
+        self.ok("bank", "add", "Plusgirot", "1920")
+        self.assertIn("The bank account Plusgirot is removed.", self.ok("bank", "rm", "Plusgirot"))
+        self.assertIn("The books are in order.", self.ok("verify"))
+
+
 class TheVat(Cli):
     def test_vat_from_the_boxes_to_the_file(self):
         self.add_accounts()

@@ -20,6 +20,7 @@
 #include "pdf.hpp"
 #include "server.hpp"
 
+#include <bank.hpp>
 #include <invoicing.hpp>
 #include <log.hpp>
 #include <secret.hpp>
@@ -689,8 +690,11 @@ serve (int argc, char** argv)
     if (!info)
         return fail (info.error ());
     if (config.catalog)
+    {
         if (auto rules {config.catalog->invoicing ()})
             (*opened)->invoicing ().set_rules (*rules);
+        (*opened)->bank ().set_formats (config.catalog->bank_formats ());
+    }
     /* What the first caller would otherwise wait for. */
     (*opened)->warm ();
     app->set_company (info->id);

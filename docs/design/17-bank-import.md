@@ -174,7 +174,7 @@ Findings:
 
 ## 4. Bank accounts, and reading a statement in
 
-Planned (`feat/bank-statements`):
+As planned:
 
 - **Bank accounts:** a register that says which account of the books (1930, 1940, …) is which account at the
   bank, with the bank, the account number or IBAN, and the layout that was last used.
@@ -187,6 +187,66 @@ Planned (`feat/bank-statements`):
 - **Storage:** records (`se_records`, design 16): `bank-account` (open), `bank-statement` and `bank-line`
   (sealed, with a checksum in the history). `gnc_se_verify()` holds them already.
 - **Rights:** `bank.read` (all roles) and `bank.write` (administrator, accountant, registrar).
+
+What the plan of a statement finds, besides what the reader found in the file:
+
+| Code | Weight | When |
+|---|---|---|
+| `bank.account-unclear` | stops | The file has several accounts and none of them is known as this one |
+| `bank.wrong-account` | stops | The file is of another of the company's bank accounts |
+| `bank.other-currency` | stops | The file is in another currency than the company's |
+| `bank.nothing-new` | stops | Every line of the file is there already |
+| `bank.account-differs` | confirm | The file names an account that is not known as this one |
+| `bank.new-in-read-period` | confirm | New lines on days that an earlier statement covered; the detail is how many |
+| `bank.gap` | confirm | The balance before the first new line is not the one after the last line there was; the detail is the difference |
+| `bank.known-lines` | remark | Lines that are there already; the detail is how many |
+
+### 4.1 As built (`feat/bank-statements`)
+
+- **Command layer:** `gcse::Bank` (`se/core/bank.hpp`), reached through `Company::bank()`; its types are in
+  `bank-types.hpp` and their JSON in `bank-fields.hpp`. The plan is made by `bank::make_plan()`
+  (`bank-import.*`), which knows nothing of the engine: it gets the file as it was read and what the account
+  has already (`bank::Known`).
+- **Records:** `bank-account` (open; entering, changing and deleting each make an event), `bank-statement`
+  (sealed and numbered, owned by the account) and `bank-lines` (sealed, owned by the statement). The lines are
+  kept 500 to a record and not one by one as planned: 30,000 lines are 60 records and 60 events in the history,
+  not 30,000. A line is known by the id of its statement and its place there (`<statement>-<number>`), which
+  never changes.
+- **One reader of what has changed:** the engine tells one consumer per book which records changed, and that
+  is the invoicing. `Invoicing::listen()` passes it on, so that the bank keeps what it remembers in step.
+  With `GCSE_CHECK_REGISTERS` everything that is remembered is held against the storage at every request.
+- **Lines that are there already:** the key of a line is its day, its amount and the bank's id, or else its
+  text (`bank::line_key`). A line of a file is known when the account has at least as many lines with its key
+  as the file has up to and including that line, so two payments that are alike on one day are two lines, and
+  the second file that has them both adds none.
+- **Balances:** a file that says the balance before and after but none per line (ISO 20022) gets the balance
+  after each line worked out, when the lines add up. The balance after the last line there is, and the days
+  that statements have covered, are what the next file is held against.
+- **Which account:** a file that names an account is of the bank account when the name is its number or one
+  that an earlier file used (`known_as`, at most 20). An IBAN and the number it was made from are the same
+  account when at least seven of the last digits agree. A name that is new has to be confirmed, and is then
+  remembered.
+- **Columns:** those that somebody pointed out, or that were told from the cells and confirmed, are kept on
+  the account and tried on the next table that says nothing of its columns.
+- **What was looked at is what is read in:** the etag is over the account and its version, the file's
+  SHA-256, the columns, what the account would remember, which lines are new and every finding. If any of it
+  is different when the file comes again, the answer is 412.
+- **The file** is a supporting document with `bank_statement` set. It is not in the inbox and cannot be
+  deleted (`document.of-bank-statement`). An account of the books that a bank account uses cannot be deleted
+  (`account.in-bank`), and neither can a bank account with statements, nor can it move to another account of
+  the books (`bank.account-in-use`); it can be hidden.
+- **API:** eleven operations (168 in all): `listBankAccounts`, `createBankAccount`, `getBankAccount`,
+  `replaceBankAccount`, `deleteBankAccount`, `checkBankStatement`, `importBankStatement`,
+  `listBankStatements`, `getBankStatement`, `listBankLines` and `getBankLine`. The file is the body, as for a
+  supporting document, and the columns are a JSON object in the address. The book host reads the known
+  formats from the catalog (`Catalog::bank_formats()`).
+- **`gcse bank`** `list`, `show`, `add`, `set`, `rm`, `check`, `import`, `statements` and `lines`. A table
+  whose columns are not known is shown with the numbers of its columns, for `--layout "date=2 text=1
+  amount=4"`.
+- **Tests:** `test-gcse-bank-import` (the plan, without the engine), `test-gcse-bank` (through
+  `gcse::Company`, in SQLite, XML and PostgreSQL), the contract test, `test-gcse` and the role matrix.
+- **Not there yet:** nothing is entered in the books from a line, so every line is `todo`. That is the next
+  branch.
 
 ## 5. Matching and suggestions
 

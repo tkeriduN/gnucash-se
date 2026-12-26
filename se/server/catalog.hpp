@@ -14,6 +14,7 @@
 #define GCSE_CATALOG_HPP
 
 #include <gcse-core.hpp>
+#include <bank-statement.hpp>
 #include <invoice-types.hpp>
 
 #include <expected>
@@ -92,6 +93,12 @@ public:
      *  BAS; nothing if there are none. */
     const gcse::InvoicingRules* invoicing () const;
 
+    /** The files of banks that are known by their headings; there may be
+     *  none, and then the columns of a file are found in what it holds or
+     *  pointed out. */
+    const std::vector<gcse::bank::Format>& bank_formats () const
+    { return m_bank_formats; }
+
     /** The layout for any chart of accounts. */
     static constexpr const char* default_layout = "by-type";
 
@@ -100,6 +107,7 @@ private:
     std::vector<LayoutEntry> m_layouts;
     std::vector<VatEntry> m_vat;
     std::vector<gcse::InvoicingRules> m_invoicing;
+    std::vector<gcse::bank::Format> m_bank_formats;
 };
 
 } // namespace gcse::http

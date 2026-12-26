@@ -96,7 +96,7 @@ TEST (Roles, each_may_do_what_the_one_below_may_and_more)
             EXPECT_TRUE (has (administrator, name) || name == "history.read")
                 << name;
     }
-    EXPECT_EQ (administrator.size (), 18u);
+    EXPECT_EQ (administrator.size (), 20u);
 }
 
 TEST (Roles, the_lower_of_two_is_the_one_that_may_do_less)
@@ -254,7 +254,7 @@ TEST (Messages, keys_and_ids_are_short_and_plain)
     EXPECT_EQ (rfc3339 (1796601600), "2026-12-07T00:00:00Z");
 }
 
-TEST (Messages, only_three_addresses_take_files)
+TEST (Messages, only_a_few_addresses_take_files)
 {
     auto upload {[] (const char* method, const char* path)
                  {
@@ -274,6 +274,19 @@ TEST (Messages, only_three_addresses_take_files)
           "/api/v1/companies/abc/sie", "/api/v1/companies/abc/sie/imports/1",
           "/api/v1/companies/sie/check", "/api/v1/companies//sie/check", ""})
         EXPECT_FALSE (upload ("POST", path)) << path;
+    EXPECT_TRUE (upload ("POST", "/api/v1/companies/abc/bank-accounts/7/statement-check"));
+    EXPECT_TRUE (upload ("POST", "/api/v1/companies/abc/bank-accounts/7/statements"));
+    for (const char* path :
+         {"/api/v1/companies/abc/bank-accounts", "/api/v1/companies/abc/bank-accounts/7",
+          "/api/v1/companies/abc/bank-accounts//statements",
+          "/api/v1/companies/abc/bank-accounts/statements",
+          "/api/v1/companies/abc/bank-accounts/7/statements/",
+          "/api/v1/companies/abc/bank-accounts/7/statements/1",
+          "/api/v1/companies/abc/bank-accounts/7/8/statements",
+          "/api/v1/companies/abc/bank-statements",
+          "/api/v1/companies/bank-accounts/7/statements"})
+        EXPECT_FALSE (upload ("POST", path)) << path;
+    EXPECT_FALSE (upload ("PUT", "/api/v1/companies/abc/bank-accounts/7/statements"));
     EXPECT_TRUE (upload ("PUT", "/api/v1/companies/abc/invoice-settings/logo"));
     EXPECT_FALSE (upload ("PUT", "/api/v1/companies/abc/invoice-settings"));
     EXPECT_FALSE (upload ("POST", "/api/v1/companies/abc/invoice-settings/logo"));

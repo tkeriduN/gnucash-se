@@ -52,6 +52,7 @@ tags:
   - name: vat
   - name: sie
   - name: invoices
+  - name: bank
   - name: events
   - name: account
   - name: administration
@@ -3513,6 +3514,283 @@ paths:
               schema: { type: string, format: binary }
         default: { $ref: "#/components/responses/Problem" }
 
+  /companies/{company}/bank-accounts:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [bank]
+      operationId: listBankAccounts
+      summary: The accounts that the company has at banks
+      description: >
+        Each says which account of the books it is, and how much has been read
+        in for it. Those that are hidden are listed too.
+      responses:
+        "200":
+          description: All of them, by name.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankAccountList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [bank]
+      operationId: createBankAccount
+      summary: Add an account at a bank
+      description: >
+        An account of the books belongs to at most one account at a bank, and
+        so does a number at the bank.
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewBankAccount" }
+      responses:
+        "201":
+          description: What was made.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Location: { $ref: "#/components/headers/Location" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankAccount" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/bank-accounts/{bank_account}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/bankAccount"
+    get:
+      tags: [bank]
+      operationId: getBankAccount
+      summary: One account at a bank
+      responses:
+        "200":
+          description: As it is now.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankAccount" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [bank]
+      operationId: replaceBankAccount
+      summary: Change an account at a bank
+      description: >
+        What is not in the request is empty afterwards. The account of the
+        books cannot be another one once a statement has been read in.
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewBankAccount" }
+      responses:
+        "200":
+          description: As it is now.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankAccount" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [bank]
+      operationId: deleteBankAccount
+      summary: Remove an account at a bank
+      description: >
+        Only one that no statement has been read in for; another one can be
+        hidden.
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      responses:
+        "204": { description: It is gone. }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/bank-accounts/{bank_account}/statement-check:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/bankAccount"
+    post:
+      tags: [bank]
+      operationId: checkBankStatement
+      summary: What reading a statement in would do
+      description: >
+        The body is the file itself, as for `uploadDocument`: a table as text
+        (CSV, or rows copied out of the internet bank), a workbook (xlsx) or
+        ISO 20022 (camt.052, camt.053, camt.054). What is in it, which of its
+        lines are new and what there is to look at; nothing is changed, and the
+        file is not kept. Lines that are there already are known by the bank's
+        own name for them, or else by day, amount, text and how many alike there
+        are that day. `importBankStatement` is given the `etag` of the answer.
+      parameters:
+        - $ref: "#/components/parameters/bankLayout"
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: What was found, also when the file cannot be read in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankCheck" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/bank-accounts/{bank_account}/statements:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/bankAccount"
+    post:
+      tags: [bank]
+      operationId: importBankStatement
+      summary: Read a statement in
+      description: >
+        The lines that are new are read in, all of them or none. The body is the
+        same file, and the address has the same choice, as when it was checked;
+        `plan_etag` is the `etag` of that answer, and if the same thing would
+        not be done any more, the answer is 412 and nothing is done. The file is
+        kept as it is among the supporting documents. Nothing is entered in the
+        books by this.
+      parameters:
+        - name: name
+          in: query
+          required: true
+          description: The name of the file. A path before it is left out.
+          schema: { type: string, minLength: 1, maxLength: 1000 }
+        - name: plan_etag
+          in: query
+          required: true
+          description: The `etag` of the check that it was decided on.
+          schema: { $ref: "#/components/schemas/ETagValue" }
+        - name: confirmed
+          in: query
+          description: >
+            Everything that the check said has to be confirmed is right. Needed
+            if there was such a thing.
+          schema: { type: boolean }
+        - $ref: "#/components/parameters/bankLayout"
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "201":
+          description: The statement.
+          headers:
+            Location: { $ref: "#/components/headers/Location" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankStatement" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/bank-statements:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [bank]
+      operationId: listBankStatements
+      summary: The statements that were read in, the last one first
+      parameters:
+        - name: bank_account
+          in: query
+          description: Those of this account at a bank.
+          schema: { $ref: "#/components/schemas/Id" }
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/after"
+      responses:
+        "200":
+          description: A page of them.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankStatementPage" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/bank-statements/{bank_statement}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/bankStatement"
+    get:
+      tags: [bank]
+      operationId: getBankStatement
+      summary: One statement
+      responses:
+        "200":
+          description: What was read in. It does not change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankStatement" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/bank-lines:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [bank]
+      operationId: listBankLines
+      summary: The lines of the statements
+      description: >
+        By day, and within a day in the order they were read in.
+      parameters:
+        - name: bank_account
+          in: query
+          description: Those of this account at a bank.
+          schema: { $ref: "#/components/schemas/Id" }
+        - name: statement
+          in: query
+          description: Those of this statement.
+          schema: { $ref: "#/components/schemas/Id" }
+        - name: from
+          in: query
+          description: Those from this day on.
+          schema: { $ref: "#/components/schemas/Date" }
+        - name: to
+          in: query
+          description: Those through this day.
+          schema: { $ref: "#/components/schemas/Date" }
+        - name: state
+          in: query
+          description: Those in this state.
+          schema: { $ref: "#/components/schemas/BankLineState" }
+        - name: text
+          in: query
+          description: "Those that have it in their text, counterparty or reference."
+          schema: { type: string, maxLength: 200 }
+        - name: order
+          in: query
+          description: "`desc` for the last day first."
+          schema: { enum: [asc, desc] }
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/after"
+      responses:
+        "200":
+          description: A page of them.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankLinePage" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/bank-lines/{bank_line}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/bankLine"
+    get:
+      tags: [bank]
+      operationId: getBankLine
+      summary: One line of a statement
+      responses:
+        "200":
+          description: The line.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankLine" }
+        default: { $ref: "#/components/responses/Problem" }
+
   /companies/{company}/events:
     parameters:
       - $ref: "#/components/parameters/company"
@@ -3728,6 +4006,20 @@ components:
     claim: { name: claim, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
     closing: { name: closing, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
     reminder: { name: reminder, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+
+    bankAccount: { name: bank_account, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+    bankStatement: { name: bank_statement, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+    bankLine: { name: bank_line, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+    bankLayout:
+      name: layout
+      in: query
+      description: >
+        Which column of a table holds what, as a JSON object: a `BankLayout`,
+        `{"date": 1, "text": [2], "amount": 3}`. Without it the columns are
+        those of a file that is known by its headings, of the headings
+        themselves, of the last statement read in for the account, or of what
+        the cells hold, in that order.
+      schema: { type: string, maxLength: 4000 }
   headers:
     Content-Disposition:
       description: Whether the file is to be shown or saved, and its name (RFC 6266).
@@ -4661,6 +4953,9 @@ components:
         invoice:
           $ref: "#/components/schemas/Id"
           description: The invoice that this is the PDF of. It is kept with it, on its voucher.
+        bank_statement:
+          $ref: "#/components/schemas/Id"
+          description: The bank statement that this is the file of. It is kept with it, and it is not in the inbox.
         vouchers:
           type: array
           description: The vouchers that it is on. Empty in the inbox.
@@ -7392,3 +7687,259 @@ components:
       properties:
         from: { type: string, format: date, description: The first of January or July. }
         rate: { type: string, maxLength: 10, description: Percent. }
+
+    BankLayout:
+      type: object
+      description: >
+        Which column of a table holds what. Columns and rows are counted from
+        1, as the table is shown in `preview`; 0 or absent where there is none.
+        There has to be a day, and an amount or one column each for what came
+        in and what went out.
+      additionalProperties: false
+      properties:
+        header_row: { type: integer, minimum: 0, maximum: 100000, description: The row with the headings. 0 if the table has none. }
+        first_row: { type: integer, minimum: 0, maximum: 100000, description: The first row with a transaction. 0 for the one after the headings. }
+        date: { type: integer, minimum: 0, maximum: 64 }
+        value_date: { type: integer, minimum: 0, maximum: 64 }
+        text:
+          type: array
+          description: The columns that make up the text, joined in this order.
+          maxItems: 64
+          items: { type: integer, minimum: 1, maximum: 64 }
+        counterparty: { type: integer, minimum: 0, maximum: 64 }
+        reference: { type: integer, minimum: 0, maximum: 64 }
+        bank_id: { type: integer, minimum: 0, maximum: 64, description: The bank's own name for the line. }
+        amount: { type: integer, minimum: 0, maximum: 64, description: With its sign. }
+        paid_in: { type: integer, minimum: 0, maximum: 64 }
+        paid_out: { type: integer, minimum: 0, maximum: 64 }
+        balance: { type: integer, minimum: 0, maximum: 64, description: The balance after the line. }
+        currency: { type: integer, minimum: 0, maximum: 64 }
+        account: { type: integer, minimum: 0, maximum: 64, description: "The number of the account, in a table with more than one." }
+        clearing: { type: integer, minimum: 0, maximum: 64 }
+        decimal: { enum: ["", ",", "."], description: "The decimal sign. Empty or absent: told from the amounts." }
+        date_order: { enum: ["", ymd, dmy, mdy], description: "Empty or absent: told from the days." }
+        negate: { type: boolean, description: The table has what went out above zero. }
+
+    NewBankAccount:
+      type: object
+      required: [name, account]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100, description: "What it is called here, e.g. `Företagskonto`." }
+        account: { $ref: "#/components/schemas/Id", description: "The account of the books that it is. In the company's currency, and not a heading." }
+        bank: { type: string, maxLength: 60 }
+        number:
+          type: string
+          maxLength: 40
+          description: >
+            The number at the bank: an IBAN, or the clearing number and the
+            number. A statement that names another account is not read in.
+            Blanks and other signs than letters and digits do not count.
+        hidden: { type: boolean, description: It is not offered for new statements. }
+
+    BankAccount:
+      type: object
+      required: [id, name, account, hidden, account_number, known_as, statements, lines, etag]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        name: { type: string }
+        account: { $ref: "#/components/schemas/Id" }
+        bank: { type: string }
+        number: { type: string }
+        hidden: { type: boolean }
+        account_number: { type: string, description: "The number of the account of the books, e.g. `1930`." }
+        account_name: { type: string }
+        known_as:
+          type: array
+          description: What files that were read in have called the account.
+          items: { type: string }
+        layout:
+          $ref: "#/components/schemas/BankLayout"
+          description: "The columns of the last table that was read in, if they were pointed out or told from what the cells hold. They are tried on the next one."
+        statements: { type: integer, minimum: 0 }
+        lines: { type: integer, minimum: 0 }
+        last_date: { $ref: "#/components/schemas/Date", description: The day of the last line. }
+        last_balance: { $ref: "#/components/schemas/Amount", description: "The balance after it, if it is known." }
+        etag: { $ref: "#/components/schemas/ETagValue" }
+
+    BankAccountList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/BankAccount" }
+
+    BankFinding:
+      type: object
+      required: [weight, code, row]
+      additionalProperties: false
+      properties:
+        weight:
+          enum: [stops, confirm, remark]
+          description: >
+            `stops`: it cannot be read in as it is. `confirm`: somebody has to
+            say that it is right. `remark`: good to know.
+        code: { type: string, description: "Stable; e.g. `bank.balance-broken`." }
+        row: { type: integer, minimum: 0, description: "The row of the file, or 0 if it is about all of it." }
+        detail: { type: string, description: What it is about. }
+
+    BankLineState:
+      enum: [todo, done, struck]
+      description: >
+        `todo`: nothing has been done with the line yet. `done`: it is in the
+        books. `struck`: somebody has said that it is not to be entered.
+
+    BankLinePart:
+      type: object
+      description: One of the payments that the bank put together into a line.
+      required: [amount]
+      additionalProperties: false
+      properties:
+        amount: { $ref: "#/components/schemas/Amount" }
+        reference: { type: string }
+        text: { type: string }
+        counterparty: { type: string }
+        counterparty_account: { type: string }
+        bank_id: { type: string }
+
+    BankLine:
+      type: object
+      required: [id, statement, number, bank_account, date, amount, parts, row, state]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        statement: { $ref: "#/components/schemas/Id" }
+        number: { type: integer, minimum: 1, description: "Its place among the lines that were read in with the statement, from 1." }
+        bank_account: { $ref: "#/components/schemas/Id" }
+        date: { $ref: "#/components/schemas/Date", description: The day it was booked at the bank. }
+        value_date: { $ref: "#/components/schemas/Date" }
+        amount: { $ref: "#/components/schemas/Amount", description: "Above zero for what came in, below for what went out." }
+        text: { type: string }
+        reference: { type: string, description: "What the payer gave to know the payment by, e.g. an OCR number." }
+        counterparty: { type: string }
+        counterparty_account: { type: string }
+        bank_id: { type: string, description: The bank's own name for the line. }
+        balance: { $ref: "#/components/schemas/Amount", description: "The balance after the line, if it is known." }
+        parts:
+          type: array
+          description: What the line is made up of. Empty if the bank does not say.
+          items: { $ref: "#/components/schemas/BankLinePart" }
+        row: { type: integer, minimum: 0, description: Where it was in the file. }
+        state: { $ref: "#/components/schemas/BankLineState" }
+
+    BankNewLine:
+      type: object
+      description: A line of a file that has not been read in; as a `BankLine`, but it is nowhere yet.
+      required: [number, bank_account, date, amount, parts, row, state]
+      additionalProperties: false
+      properties:
+        number: { type: integer, minimum: 1, description: Its place among the new lines. }
+        bank_account: { $ref: "#/components/schemas/Id" }
+        date: { $ref: "#/components/schemas/Date" }
+        value_date: { $ref: "#/components/schemas/Date" }
+        amount: { $ref: "#/components/schemas/Amount" }
+        text: { type: string }
+        reference: { type: string }
+        counterparty: { type: string }
+        counterparty_account: { type: string }
+        bank_id: { type: string }
+        balance: { $ref: "#/components/schemas/Amount" }
+        parts:
+          type: array
+          items: { $ref: "#/components/schemas/BankLinePart" }
+        row: { type: integer, minimum: 0, description: Where it is in the file. }
+        state: { $ref: "#/components/schemas/BankLineState" }
+
+    BankLinePage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/BankLine" }
+        next: { type: string, description: For `after`; absent on the last page. }
+
+    BankCheck:
+      type: object
+      required:
+        [kind, rows, skipped, lines, new_lines, known_lines, money_in, money_out,
+         first_lines, preview, preview_rows, findings, more_findings, stopped,
+         to_confirm, etag]
+      additionalProperties: false
+      properties:
+        kind: { enum: [table, workbook, camt, unknown] }
+        format: { type: string, description: "How the columns were found: the `id` of a file that is known by its headings, `headings`, `layout`, `content`, or the kind of ISO 20022 message." }
+        bank: { type: string, description: The bank of a file that is known by its headings. }
+        encoding: { type: string, description: The character set that a table as text was read in. }
+        account: { type: string, description: What the file calls the account. }
+        currency: { type: string }
+        from: { $ref: "#/components/schemas/Date", description: The first day of the file. }
+        to: { $ref: "#/components/schemas/Date" }
+        opening: { $ref: "#/components/schemas/Amount", description: "The balance before the first line, if it is known." }
+        closing: { $ref: "#/components/schemas/Amount", description: "The balance after the last line, if it is known." }
+        rows: { type: integer, minimum: 0, description: "Rows of the table, or entries of the message." }
+        skipped: { type: integer, minimum: 0, description: "Of them, those without a transaction." }
+        lines: { type: integer, minimum: 0, description: Lines of the account in the file. }
+        new_lines: { type: integer, minimum: 0, description: Those that would be read in. }
+        known_lines: { type: integer, minimum: 0, description: Those that are there already. }
+        money_in: { $ref: "#/components/schemas/Amount", description: What came in on the new lines. }
+        money_out: { $ref: "#/components/schemas/Amount", description: "What went out on them, above zero." }
+        first_lines:
+          type: array
+          description: The first of the new lines; at most 50.
+          items: { $ref: "#/components/schemas/BankNewLine" }
+        preview:
+          type: array
+          description: The first rows of a table as they are in the file. Empty for other files.
+          items:
+            type: array
+            items: { type: string }
+        preview_rows:
+          type: array
+          description: The row of the file that each row of `preview` is.
+          items: { type: integer, minimum: 1 }
+        layout: { $ref: "#/components/schemas/BankLayout", description: The columns that the table was read with. }
+        findings:
+          type: array
+          items: { $ref: "#/components/schemas/BankFinding" }
+        more_findings: { type: integer, minimum: 0, description: Findings beyond those that are listed. }
+        stopped: { type: boolean, description: It cannot be read in as it is. }
+        to_confirm: { type: boolean, description: "`confirmed` is needed." }
+        etag: { $ref: "#/components/schemas/ETagValue" }
+
+    BankStatement:
+      type: object
+      required: [id, number, bank_account, kind, lines, known_lines, file_name, sha256, document, made_at]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        number: { type: integer, minimum: 1, description: In the order they were read in. }
+        bank_account: { $ref: "#/components/schemas/Id" }
+        kind: { enum: [table, workbook, camt] }
+        format: { type: string }
+        bank_id: { type: string, description: "The bank's own name for the statement, if it has one." }
+        from: { $ref: "#/components/schemas/Date" }
+        to: { $ref: "#/components/schemas/Date" }
+        opening: { $ref: "#/components/schemas/Amount" }
+        closing: { $ref: "#/components/schemas/Amount" }
+        lines: { type: integer, minimum: 0, description: Lines that were read in. }
+        known_lines: { type: integer, minimum: 0, description: Lines of the file that were there already. }
+        file_name: { type: string }
+        sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+        document: { $ref: "#/components/schemas/Id", description: The file among the supporting documents. }
+        made_at: { $ref: "#/components/schemas/Time" }
+        made_by: { type: string }
+
+    BankStatementPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/BankStatement" }
+        next: { type: string, description: For `after`; absent on the last page. }

@@ -15,7 +15,7 @@ const std::vector<Permission> read_everything {
     Permission::CompanyRead,     Permission::AccountsRead,
     Permission::VouchersRead,    Permission::FiscalYearsRead,
     Permission::ReportsRead,     Permission::EventsRead,
-    Permission::InvoicesRead};
+    Permission::InvoicesRead,    Permission::BankRead};
 
 /* Every permission that belongs to a company, in the order they are
  * told to a client. */
@@ -28,7 +28,8 @@ const std::vector<Permission> in_a_company {
     Permission::FiscalYearsWrite, Permission::HistoryRead,
     Permission::BooksVerify,     Permission::ReportsRead,
     Permission::EventsRead,      Permission::InvoicesRead,
-    Permission::InvoicesWrite,   Permission::InvoicesIssue};
+    Permission::InvoicesWrite,   Permission::InvoicesIssue,
+    Permission::BankRead,        Permission::BankWrite};
 
 int
 rank (Role role)
@@ -92,6 +93,8 @@ permission_name (Permission permission)
     case Permission::InvoicesRead: return "invoices.read";
     case Permission::InvoicesWrite: return "invoices.write";
     case Permission::InvoicesIssue: return "invoices.issue";
+    case Permission::BankRead: return "bank.read";
+    case Permission::BankWrite: return "bank.write";
     case Permission::Session: return "session";
     }
     return "";
@@ -109,6 +112,7 @@ role_has (Role role, Permission permission)
     {
     case Permission::VouchersWrite:
     case Permission::InvoicesWrite:
+    case Permission::BankWrite:
         return role != Role::Reader;
     case Permission::AccountsWrite:
     case Permission::TemplatesWrite:

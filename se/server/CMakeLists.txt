@@ -8,6 +8,7 @@
 # tested by calling it. What it shares with the gateway is in gcse-common.
 add_library (gcse-http STATIC
   app.cpp
+  bank-routes.cpp
   catalog.cpp
   invoicing-routes.cpp
   json-io.cpp

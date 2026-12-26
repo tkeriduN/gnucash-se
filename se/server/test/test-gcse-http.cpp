@@ -377,7 +377,7 @@ TEST (Http, Journal)
 TEST (Http, RouteTable)
 {
     auto routes {App::routes ()};
-    EXPECT_EQ (routes.size (), 128U);
+    EXPECT_EQ (routes.size (), 139U);
     std::set<std::string> operations;
     for (const auto& route : routes)
     {
@@ -491,11 +491,11 @@ TEST_F (HttpTest, ServerInformation)
     /* The caller's role here and what it lets them do: no more is said
      * of the company in the list. */
     EXPECT_EQ (company.at ("role").as_string (), "administrator");
-    EXPECT_EQ (company.at ("permissions").as_array ().size (), 18U);
+    EXPECT_EQ (company.at ("permissions").as_array ().size (), 20U);
     EXPECT_FALSE (company.contains ("etag"));
     EXPECT_FALSE (company.contains ("lock_date"));
     for (const auto& [role, count] : std::map<std::string, size_t> {
-             {"accountant", 17}, {"clerk", 9}, {"reader", 8}})
+             {"accountant", 19}, {"clerk", 11}, {"reader", 9}})
     {
         auto seen = call ("GET", "/api/v1/companies", "", {}, role)
                         .items ()[0].as_object ();
@@ -732,6 +732,12 @@ TEST_F (HttpTest, RoleMatrix)
         {"getSupplierInvoice", "arcl"}, {"replaceSupplierInvoice", "ar"},
         {"withdrawSupplierInvoice", "ar"}, {"calculateSupplierInvoice", "arcl"},
         {"createExistingSupplierInvoice", "ar"},
+        {"listBankAccounts", "arcl"}, {"createBankAccount", "arc"},
+        {"getBankAccount", "arcl"},   {"replaceBankAccount", "arc"},
+        {"deleteBankAccount", "arc"}, {"checkBankStatement", "arc"},
+        {"importBankStatement", "arc"}, {"listBankStatements", "arcl"},
+        {"getBankStatement", "arcl"}, {"listBankLines", "arcl"},
+        {"getBankLine", "arcl"},
         {"getHealth", "arcl"},       {"getServer", "arcl"},
         {"getOpenApi", "arcl"},      {"createSession", "arcl"},
         {"createSessionCode", "arcl"}, {"getSession", "arcl"},

@@ -112,6 +112,14 @@ status_for (const gcse::Error& error)
         {"document.struck", 409},
         {"document.of-import", 409},
         {"document.of-invoice", 409},
+        {"document.of-bank-statement", 409},
+        {"account.in-bank", 409},
+        {"bank.account-taken", 409},
+        {"bank.number-taken", 409},
+        {"bank.account-in-use", 409},
+        {"bank.stopped", 409},
+        {"bank.not-confirmed", 409},
+        {"bank.failed", 503},
         {"invoice.existing", 409},
         {"sie.stopped", 409},
         {"sie.chart-missing", 503},
@@ -1639,7 +1647,7 @@ const std::array<Route, 66> routes_table {{
      Permission::EventsRead, false, false, false, nullptr},
 }};
 
-/* These, and those of the invoicing. */
+/* These, those of the invoicing and those of the bank. */
 const std::vector<Route>&
 all_routes ()
 {
@@ -1648,6 +1656,8 @@ all_routes ()
         std::vector<Route> routes {routes_table.begin (), routes_table.end ()};
         auto more {invoicing_routes ()};
         routes.insert (routes.end (), more.begin (), more.end ());
+        auto bank {bank_routes ()};
+        routes.insert (routes.end (), bank.begin (), bank.end ());
         return routes;
     } ()};
     return all;
