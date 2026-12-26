@@ -225,6 +225,7 @@ void
 Invoicing::Impl::refresh () const
 {
     auto changed {gnc_se_take_changed_records (books.engine_book ())};
+    bool all {changed.all};
     if (changed.all)
     {
         customers.clear ();
@@ -269,6 +270,8 @@ Invoicing::Impl::refresh () const
         else if (record->kind == kinds::cash_closing)
             invoices.take_closing (*record);
     }
+    if (listener && (all || !changed.ids.empty ()))
+        listener (all, changed.ids);
     /* As for the registers of the books (gcse-core.cpp): in the tests what
      * is remembered is held against what is stored, every time. */
     if (g_getenv ("GCSE_CHECK_REGISTERS"))
@@ -1231,6 +1234,18 @@ Invoicing::delete_article (const std::string& id, const std::string& etag)
             return refused ("invoicing.failed", "It was not deleted.");
         return {};
     });
+}
+
+void
+Invoicing::listen (RecordListener listener)
+{
+    m->listener = std::move (listener);
+}
+
+void
+Invoicing::look () const
+{
+    m->refresh ();
 }
 
 bool

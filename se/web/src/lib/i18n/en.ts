@@ -2510,6 +2510,8 @@ export const en: Messages = {
 		'document.struck': 'The document is struck out there already.',
 		'document.of-import': 'The file belongs to a SIE import and is kept with it.',
 		'document.of-invoice': 'The file is the PDF of an invoice and is kept with it.',
+		'document.of-bank-statement':
+			'The file is a bank statement that was read in, and it is kept with it.',
 		'sie.encoding-unknown': 'There is no such character set to choose.',
 		'sie.kind-unknown': "A SIE file is read as the company's books or as vouchers.",
 		'sie.stopped': 'The file cannot be imported as it is. Check it again to see why.',
@@ -2568,6 +2570,7 @@ export const en: Messages = {
 		'date.invalid': 'The date is not a date.',
 		'amount.invalid': 'The amount is not a number.',
 		'amount.too-many-decimals': 'The amount has too many decimals.',
+		'account.in-bank': 'The account belongs to a bank account under Bank.',
 		'account.in-invoicing':
 			'The invoicing uses the account: in its settings, on a supplier or on an article.',
 		'address.country-invalid': 'A country is written with two letters, such as SE or DE.',

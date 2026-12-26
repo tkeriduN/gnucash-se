@@ -9,6 +9,7 @@
 #include <config.h>
 
 #include "gcse-core.hpp"
+#include "bank.hpp"
 #include "books.hpp"
 #include "invoicing.hpp"
 #include "sie-import.hpp"
@@ -1039,6 +1040,7 @@ struct Company::Impl final : Books
      * which every answer begins with. */
     mutable bool checking {false};
     std::unique_ptr<Invoicing> invoicing {std::make_unique<Invoicing> (*this)};
+    std::unique_ptr<Bank> banking {std::make_unique<Bank> (*this, *invoicing)};
 
     /* --- For the parts that are in files of their own (books.hpp) --- */
 
@@ -1398,6 +1400,7 @@ struct Company::Impl final : Books
         if (auto import {files_of_imports ().find (found.id)};
             import != files_of_imports ().end ())
             result.import = import->second;
+        result.bank_statement = banking->statement_of_document (found.id);
         const auto& store {gnc_se_book_get_documents (book)};
         for (auto link : store.links_of_document (found.id))
         {
@@ -5021,6 +5024,8 @@ Company::delete_account (const std::string& id, const std::string& etag)
         return refuse ("account.in-invoicing",
                        "The settings of the invoices or one of their registers "
                        "uses the account.");
+    if (m->banking->uses_account (id))
+        return refuse ("account.in-bank", "A bank account uses the account.");
 
     return m->run ([&] () -> Result<void> {
         xaccAccountBeginEdit (found);
@@ -5487,7 +5492,8 @@ Company::documents (const DocumentQuery& query) const
         if (query.inbox && *query.inbox !=
                 (store.links_of_document (id).empty () &&
                  !m->invoicing->is_of_bill (id) &&
-                 !m->files_of_imports ().contains (id)))
+                 !m->files_of_imports ().contains (id) &&
+                 m->banking->statement_of_document (id).empty ()))
             continue;
         if (!wanted.empty () &&
             folded (document.name).find (wanted) == std::string::npos &&
@@ -5617,6 +5623,10 @@ Company::delete_document (const std::string& id, const std::string& etag)
         return refuse ("document.of-supplier-invoice",
                        "The document goes with an invoice from a supplier that has "
                        "not been paid.");
+    if (!was->bank_statement.empty ())
+        return refuse ("document.of-bank-statement",
+                       "The document is the file of a bank statement, and it is "
+                       "kept with it.");
     auto done {m->run ([&] () -> Result<void> {
         if (auto fault {gnc_se_document_remove (m->book, id)};
             fault != GncSeDocumentFault::NONE)
@@ -5685,6 +5695,12 @@ Invoicing&
 Company::invoicing ()
 {
     return *m->invoicing;
+}
+
+Bank&
+Company::bank ()
+{
+    return *m->banking;
 }
 
 /* --- Voucher templates ------------------------------------------------ */

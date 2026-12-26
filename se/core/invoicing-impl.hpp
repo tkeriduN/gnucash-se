@@ -406,6 +406,7 @@ struct Invoicing::Impl
 
     Books& books;
     InvoicingRules rules;
+    RecordListener listener; ///< See Invoicing::listen().
 
     /* The registers as they were read; brought up to date when something is
      * asked. */

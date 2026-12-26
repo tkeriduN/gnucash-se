@@ -2495,6 +2495,7 @@ export const sv = {
 		'document.struck': 'Underlaget är redan markerat som felaktigt där.',
 		'document.of-import': 'Filen hör till en SIE-import och sparas med den.',
 		'document.of-invoice': 'Filen är fakturans PDF och sparas med den.',
+		'document.of-bank-statement': 'Filen är ett inläst kontoutdrag och sparas med det.',
 		'sie.encoding-unknown': 'Teckenkoden finns inte att välja.',
 		'sie.kind-unknown': 'En SIE-fil läses som företagets bokföring eller som verifikationer.',
 		'sie.stopped': 'Filen kan inte importeras som den är. Granska den igen för att se varför.',
@@ -2553,6 +2554,7 @@ export const sv = {
 		'date.invalid': 'Datumet är inte ett datum.',
 		'amount.invalid': 'Beloppet är inte ett tal.',
 		'amount.too-many-decimals': 'Beloppet har för många decimaler.',
+		'account.in-bank': 'Kontot hör till ett bankkonto under Bank.',
 		'account.in-invoicing':
 			'Kontot används i faktureringen: i inställningarna, på en leverantör eller på en artikel.',
 		'address.country-invalid': 'Landet skrivs med två bokstäver, som SE eller DE.',

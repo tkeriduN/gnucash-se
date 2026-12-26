@@ -22,7 +22,8 @@ add_library (gcse-core STATIC gcse-core.cpp gcse-core.hpp books.hpp
   reminder-fields.hpp reminder-types.hpp reminders.cpp
   supplier-invoice-fields.hpp supplier-invoice-types.hpp supplier-invoices.cpp
   ${CMAKE_SOURCE_DIR}/se/third-party/qrcodegen/qrcodegen.cpp
-  bank-statement.cpp bank-statement.hpp
+  bank.cpp bank.hpp bank-impl.hpp bank-fields.hpp bank-types.hpp
+  bank-import.cpp bank-import.hpp bank-statement.cpp bank-statement.hpp
   document-files.cpp document-files.hpp sie.cpp sie.hpp
   sie-import.cpp sie-import.hpp vat.cpp vat.hpp)
 set_target_properties (gcse-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
