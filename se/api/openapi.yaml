@@ -2847,8 +2847,13 @@ paths:
         It asks for what is open, with interest from the day after the due date
         up to the date of the reminder, and a fee. Both go by what the invoice
         said when it was issued. The fee is at most 60 kronor, and suggested
-        only on the first reminder. Nothing is posted: interest and fee are
-        posted when they are paid.
+        only on the first reminder. A business or a public body can be asked
+        for the compensation for late payment that the law gives, 450 kronor,
+        once for an invoice and in the place of the fee
+        (`reminder.compensation-consumer`, `reminder.compensation-currency`,
+        `reminder.compensation-twice`, `reminder.fee-with-compensation`).
+        Nothing is posted: interest, fee and compensation are posted when they
+        are paid.
       parameters:
         - $ref: "#/components/parameters/idempotencyKey"
       requestBody:
@@ -5819,6 +5824,7 @@ components:
         late_interest: { enum: [law, agreed, none], description: "On what is paid too late: the reference rate and 8 percent more, the rate below, or none. It stands on the invoices, and holds for those issued from then on." }
         late_interest_rate: { type: string, maxLength: 10, description: "Percent a year, if it is agreed." }
         reminder_fee: { type: string, maxLength: 10, description: "At most 60 kronor. Absent: none. It has to be agreed on, and stands on the invoices." }
+        late_compensation: { type: boolean, description: "A reminder to a business or a public body asks for the compensation for late payment that the law gives (förseningsersättning, 450 kronor), once for an invoice. It takes no agreement; the invoices say it. No fee for a reminder is asked for besides it." }
         reminder_days: { type: integer, minimum: 0, maximum: 365, description: To pay when one has been reminded; 10 if it is not chosen. }
         reference_rates:
           type: array
@@ -5892,6 +5898,7 @@ components:
         late_interest: { enum: [law, agreed, none], description: "On what is paid too late: the reference rate and 8 percent more, the rate below, or none. It stands on the invoices, and holds for those issued from then on." }
         late_interest_rate: { type: string, maxLength: 10, description: "Percent a year, if it is agreed." }
         reminder_fee: { type: string, maxLength: 10, description: "At most 60 kronor. Absent: none. It has to be agreed on, and stands on the invoices." }
+        late_compensation: { type: boolean, description: "A reminder to a business or a public body asks for the compensation for late payment that the law gives (förseningsersättning, 450 kronor), once for an invoice. It takes no agreement; the invoices say it. No fee for a reminder is asked for besides it." }
         reminder_days: { type: integer, minimum: 0, maximum: 365, description: To pay when one has been reminded; 10 if it is not chosen. }
         reference_rates:
           type: array
@@ -6584,6 +6591,7 @@ components:
         late_interest: { enum: [law, agreed, none] }
         late_interest_rate: { type: string }
         reminder_fee: { type: string }
+        late_compensation: { $ref: "#/components/schemas/Amount", description: "The compensation for late payment that a business is asked for, if the settings said so then." }
         logo: { type: string, description: The SHA-256 of the file. }
         logo_size: { type: integer }
         logo_kind: { type: string }
@@ -6704,6 +6712,7 @@ components:
           properties:
             interest: { $ref: "#/components/schemas/Amount" }
             fee: { $ref: "#/components/schemas/Amount" }
+            compensation: { $ref: "#/components/schemas/Amount", description: "For late payment. A payment says it as `fee`." }
         house_work_status: { $ref: "#/components/schemas/HouseWorkStatus" }
         etag: { $ref: "#/components/schemas/ETagValue" }
 
@@ -6792,7 +6801,7 @@ components:
         account_amount: { type: string, maxLength: 24, description: "The same in the currency of the account, if that is another one." }
         charge: { type: string, maxLength: 24, description: "What the bank took for it." }
         interest: { type: string, maxLength: 24, description: "What was paid of interest besides the invoices." }
-        fee: { type: string, maxLength: 24, description: "What was paid for having been reminded." }
+        fee: { type: string, maxLength: 24, description: "What was paid for having been reminded: fees, and compensation for late payment." }
         voucher: { $ref: "#/components/schemas/Id", description: "Of a linked one." }
         note: { type: string, maxLength: 500 }
         claim: { $ref: "#/components/schemas/Id", description: "The request that the tax agency has decided on." }
@@ -7277,8 +7286,9 @@ components:
       properties:
         date: { type: string, format: date, description: "Absent: today." }
         due: { type: string, format: date, description: "Absent: by the days in the settings." }
-        fee: { type: string, maxLength: 24, description: "Absent: what the invoice says, on the first reminder. Empty: none." }
+        fee: { type: string, maxLength: 24, description: "Absent: what the invoice says, on the first reminder, unless compensation for late payment is asked for. Empty: none." }
         interest: { type: boolean, description: "Absent: if the invoice asks for it." }
+        compensation: { type: boolean, description: "The compensation for late payment that the law gives. Absent: if the settings say so, the customer is no private person, the invoice is in kronor and no reminder has asked for it before." }
         text: { type: string, maxLength: 1000, description: "Absent: a standing one." }
 
     InterestPeriod:
@@ -7313,6 +7323,9 @@ components:
         interest_paid: { $ref: "#/components/schemas/Amount" }
         fee: { $ref: "#/components/schemas/Amount" }
         earlier_fees: { $ref: "#/components/schemas/Amount", description: "Of the reminders before, and not paid." }
+        compensation: { $ref: "#/components/schemas/Amount", description: "For late payment, asked for with this reminder." }
+        earlier_compensation: { $ref: "#/components/schemas/Amount", description: "Asked for with a reminder before, and not paid." }
+        fees_paid: { $ref: "#/components/schemas/Amount", description: "Paid of fees for reminders before the compensation was asked for. It is taken off the compensation." }
         total: { $ref: "#/components/schemas/Amount" }
         remarks:
           type: array
@@ -7352,6 +7365,9 @@ components:
         interest_paid: { $ref: "#/components/schemas/Amount" }
         fee: { $ref: "#/components/schemas/Amount" }
         earlier_fees: { $ref: "#/components/schemas/Amount", description: "Of the reminders before, and not paid." }
+        compensation: { $ref: "#/components/schemas/Amount", description: "For late payment, asked for with this reminder." }
+        earlier_compensation: { $ref: "#/components/schemas/Amount", description: "Asked for with a reminder before, and not paid." }
+        fees_paid: { $ref: "#/components/schemas/Amount", description: "Paid of fees for reminders before the compensation was asked for. It is taken off the compensation." }
         total: { $ref: "#/components/schemas/Amount" }
         remarks:
           type: array

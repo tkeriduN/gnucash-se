@@ -439,6 +439,11 @@ start" is no longer a measure of its own.
 **The memory limit (Isak 2026-11-27):** at most 200 MB at 10,000 vouchers and at most 500 MB at 50,000
 applies as the starting point. Measured after step 2: 108 MB and 456 MB respectively.
 
+**Raised on 2026-12-24 (Isak):** at most **750 MB at 50,000 vouchers**. A company of that size may take that
+much; the 200 MB at 10,000 vouchers stand. What has been measured since is within it: 536 MB at K1 (7.1) and
+515 to 592 MB with 20,000 invoices among the vouchers (7.4). The tables below say what was measured against
+the limit that held then.
+
 ### 7.1 Measured at K1 (2026-12-09)
 
 Measured through the gateway with `util/se/k1-measure` (optimised build, the same books as in section 2, a
@@ -721,12 +726,13 @@ about 50,000 vouchers of which 20,000 are invoices; one user alone, medians, and
 | The same commands among twenty users, the engine, 95th percentile | 221 and 200 ms | 80 and 37 ms | 76 and 38 ms | 150 ms |
 | Queue wait with twenty users, 95th percentile | 135 ms | 57 ms | 36 ms | 100 ms |
 | Filling the company through the API | 80 min | 34 min | 31 min | |
-| Memory of the book host after the twenty users | 579 MB | 579 MB | 515 MB | 500 MB |
+| Memory of the book host after the twenty users | 579 MB | 579 MB | 515 MB | 750 MB (500 MB until 2026-12-24) |
 
 Before, PostgreSQL was not measured to the end: the run was cut off by a restart of the server.
 
-- **All the limits for time are met.** What is read is as before, as is the memory, which is over its limit
-  with both ways of storing (it was 536 MB with SQLite and 462 MB with PostgreSQL without invoices, 7.1).
+- **All the limits for time are met.** What is read is as before, as is the memory, which was over the limit
+  of 500 MB that held then with both ways of storing (it was 536 MB with SQLite and 462 MB with PostgreSQL
+  without invoices, 7.1). The limit has since been raised to 750 MB (section 7), which it is within.
 - Most of what issuing an invoice takes now is its PDF, which is made outside the engine thread. A sample of
   the engine thread while the company was filled in PostgreSQL showed it waiting for the database in seven
   samples of eight.

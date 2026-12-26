@@ -38,6 +38,7 @@ template <> struct Fields<NewReminder>
     static constexpr auto list = std::make_tuple (
         field ("date", &T::date, 10), field ("due", &T::due, 10),
         field ("fee", &T::fee, 24), field ("interest", &T::interest),
+        field ("compensation", &T::compensation),
         field ("text", &T::text, 1000));
 };
 
@@ -59,7 +60,10 @@ template <> struct Fields<ReminderWorkedOut>
         told ("open", &T::open), told ("periods", &T::periods),
         told ("interest", &T::interest),
         told ("interest_paid", &T::interest_paid), told ("fee", &T::fee),
-        told ("earlier_fees", &T::earlier_fees), told ("total", &T::total),
+        told ("earlier_fees", &T::earlier_fees),
+        told ("compensation", &T::compensation),
+        told ("earlier_compensation", &T::earlier_compensation),
+        told ("fees_paid", &T::fees_paid), told ("total", &T::total),
         told ("remarks", &T::remarks));
 };
 
@@ -79,7 +83,8 @@ template <> struct Fields<Claimed>
 {
     using T = Claimed;
     static constexpr auto list = std::make_tuple (
-        told ("interest", &T::interest), told ("fee", &T::fee));
+        told ("interest", &T::interest), told ("fee", &T::fee),
+        told ("compensation", &T::compensation));
 };
 
 } // namespace gcse

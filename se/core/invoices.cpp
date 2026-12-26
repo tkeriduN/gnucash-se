@@ -453,6 +453,8 @@ Invoicing::Impl::seller_now (const InvoiceSettings& chosen) const
     seller.late_interest = chosen.late_interest;
     seller.late_interest_rate = chosen.late_interest_rate;
     seller.reminder_fee = chosen.reminder_fee;
+    if (chosen.late_compensation)
+        seller.late_compensation = money (compensation_by_law);
     if (auto logo {current_logo ()})
     {
         seller.logo = logo->sha256;

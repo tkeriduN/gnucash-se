@@ -1842,7 +1842,7 @@ export interface paths {
         put?: never;
         /**
          * Ask for an invoice again that was not paid in time
-         * @description It asks for what is open, with interest from the day after the due date up to the date of the reminder, and a fee. Both go by what the invoice said when it was issued. The fee is at most 60 kronor, and suggested only on the first reminder. Nothing is posted: interest and fee are posted when they are paid.
+         * @description It asks for what is open, with interest from the day after the due date up to the date of the reminder, and a fee. Both go by what the invoice said when it was issued. The fee is at most 60 kronor, and suggested only on the first reminder. A business or a public body can be asked for the compensation for late payment that the law gives, 450 kronor, once for an invoice and in the place of the fee (`reminder.compensation-consumer`, `reminder.compensation-currency`, `reminder.compensation-twice`, `reminder.fee-with-compensation`). Nothing is posted: interest, fee and compensation are posted when they are paid.
          */
         post: operations["createReminder"];
         delete?: never;
@@ -3794,6 +3794,8 @@ export interface components {
             late_interest_rate?: string;
             /** @description At most 60 kronor. Absent: none. It has to be agreed on, and stands on the invoices. */
             reminder_fee?: string;
+            /** @description A reminder to a business or a public body asks for the compensation for late payment that the law gives (förseningsersättning, 450 kronor), once for an invoice. It takes no agreement; the invoices say it. No fee for a reminder is asked for besides it. */
+            late_compensation?: boolean;
             /** @description To pay when one has been reminded; 10 if it is not chosen. */
             reminder_days?: number;
             /** @description Those that the program does not know, or other ones; see `reference_rates` of the rules. */
@@ -3852,6 +3854,8 @@ export interface components {
             late_interest_rate?: string;
             /** @description At most 60 kronor. Absent: none. It has to be agreed on, and stands on the invoices. */
             reminder_fee?: string;
+            /** @description A reminder to a business or a public body asks for the compensation for late payment that the law gives (förseningsersättning, 450 kronor), once for an invoice. It takes no agreement; the invoices say it. No fee for a reminder is asked for besides it. */
+            late_compensation?: boolean;
             /** @description To pay when one has been reminded; 10 if it is not chosen. */
             reminder_days: number;
             /** @description Those that the program does not know, or other ones; see `reference_rates` of the rules. */
@@ -4445,6 +4449,8 @@ export interface components {
             late_interest?: "law" | "agreed" | "none";
             late_interest_rate?: string;
             reminder_fee?: string;
+            /** @description The compensation for late payment that a business is asked for, if the settings said so then. */
+            late_compensation?: components["schemas"]["Amount"];
             /** @description The SHA-256 of the file. */
             logo?: string;
             logo_size?: number;
@@ -4578,6 +4584,8 @@ export interface components {
             claimed?: {
                 interest?: components["schemas"]["Amount"];
                 fee?: components["schemas"]["Amount"];
+                /** @description For late payment. A payment says it as `fee`. */
+                compensation?: components["schemas"]["Amount"];
             };
             house_work_status?: components["schemas"]["HouseWorkStatus"];
             etag: components["schemas"]["ETagValue"];
@@ -4659,7 +4667,7 @@ export interface components {
             charge?: string;
             /** @description What was paid of interest besides the invoices. */
             interest?: string;
-            /** @description What was paid for having been reminded. */
+            /** @description What was paid for having been reminded: fees, and compensation for late payment. */
             fee?: string;
             /** @description Of a linked one. */
             voucher?: components["schemas"]["Id"];
@@ -5081,10 +5089,12 @@ export interface components {
              * @description Absent: by the days in the settings.
              */
             due?: string;
-            /** @description Absent: what the invoice says, on the first reminder. Empty: none. */
+            /** @description Absent: what the invoice says, on the first reminder, unless compensation for late payment is asked for. Empty: none. */
             fee?: string;
             /** @description Absent: if the invoice asks for it. */
             interest?: boolean;
+            /** @description The compensation for late payment that the law gives. Absent: if the settings say so, the customer is no private person, the invoice is in kronor and no reminder has asked for it before. */
+            compensation?: boolean;
             /** @description Absent: a standing one. */
             text?: string;
         };
@@ -5115,6 +5125,12 @@ export interface components {
             fee?: components["schemas"]["Amount"];
             /** @description Of the reminders before, and not paid. */
             earlier_fees?: components["schemas"]["Amount"];
+            /** @description For late payment, asked for with this reminder. */
+            compensation?: components["schemas"]["Amount"];
+            /** @description Asked for with a reminder before, and not paid. */
+            earlier_compensation?: components["schemas"]["Amount"];
+            /** @description Paid of fees for reminders before the compensation was asked for. It is taken off the compensation. */
+            fees_paid?: components["schemas"]["Amount"];
             total: components["schemas"]["Amount"];
             /** @description Codes for what may be wrong but does not stop it: `reference-rate.unknown`, `reminder.fee-again`, `reminder.fee-not-agreed`, `reminder.invoice-not-sent`. */
             remarks: string[];
@@ -5135,6 +5151,12 @@ export interface components {
             fee?: components["schemas"]["Amount"];
             /** @description Of the reminders before, and not paid. */
             earlier_fees?: components["schemas"]["Amount"];
+            /** @description For late payment, asked for with this reminder. */
+            compensation?: components["schemas"]["Amount"];
+            /** @description Asked for with a reminder before, and not paid. */
+            earlier_compensation?: components["schemas"]["Amount"];
+            /** @description Paid of fees for reminders before the compensation was asked for. It is taken off the compensation. */
+            fees_paid?: components["schemas"]["Amount"];
             total: components["schemas"]["Amount"];
             /** @description Codes for what may be wrong but does not stop it: `reference-rate.unknown`, `reminder.fee-again`, `reminder.fee-not-agreed`, `reminder.invoice-not-sent`. */
             remarks: string[];

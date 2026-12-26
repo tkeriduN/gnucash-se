@@ -58,6 +58,9 @@
 }
 #{ rows += row(t.fee, get(r, "fee")) }
 #{ rows += row(t.earlier-fees, get(r, "earlier_fees")) }
+#{ rows += row(t.compensation, get(r, "compensation")) }
+#{ rows += row(t.earlier-compensation, get(r, "earlier_compensation")) }
+#if get(r, "fees_paid") != "" { rows += (t.fees-paid, money("-" + r.fees_paid)) }
 #let head(body) = text(weight: 600, body)
 #block(breakable: false, width: 100%, table(
   columns: (1fr, 34mm),

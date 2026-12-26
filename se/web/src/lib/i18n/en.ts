@@ -1711,6 +1711,8 @@ export const en: Messages = {
 			fee: 'Reminder fee',
 			feeHelp: 'Empty: no fee.',
 			withInterest: 'Ask for late payment interest',
+			withCompensation:
+				'Ask for the statutory compensation for late payment (businesses and public bodies)',
 			textHelp: 'Empty: a standing text in the language of the invoice.',
 			comesTo: (ordinal: number) => `Reminder ${ordinal}`,
 			open: 'Left to pay of the invoice',
@@ -1718,6 +1720,9 @@ export const en: Messages = {
 				`Interest ${from} – ${to}, ${rate} on ${amount}`,
 			interestPaid: 'Interest already paid',
 			earlierFees: 'Fees for earlier reminders',
+			compensation: 'Compensation for late payment',
+			earlierCompensation: 'Compensation for late payment from an earlier reminder',
+			feesPaid: 'Reminder fees already paid',
 			make: 'Create',
 			makeAndSend: 'Create and send …',
 			made: 'The reminder is created',
@@ -1855,7 +1860,7 @@ export const en: Messages = {
 			nothingOpen: 'The customer owes nothing.',
 			chargeHelp: 'What the bank took from the payment.',
 			interestHelp: 'What the customer paid in interest.',
-			feeHelp: 'What the customer paid for a reminder.'
+			feeHelp: 'What the customer paid as a reminder fee or as compensation for late payment.'
 		},
 		supplier: {
 			of: 'To suppliers',
@@ -1913,11 +1918,12 @@ export const en: Messages = {
 		more: 'Bank charge, interest and reminder fee',
 		charge: 'Bank charge',
 		interest: 'Interest',
-		fee: 'Reminder fee',
-		claimed: (interest: string, fee: string) =>
+		fee: 'Reminder fee or compensation for late payment',
+		claimed: (interest: string, fee: string, compensation: string) =>
 			`The reminders have also asked for ${[
 				interest && `${interest} in interest`,
-				fee && `${fee} in fees`
+				fee && `${fee} in fees`,
+				compensation && `${compensation} in compensation for late payment`
 			]
 				.filter(Boolean)
 				.join(' and ')}.`,
@@ -2125,6 +2131,10 @@ export const en: Messages = {
 		reminderFee: (currency: string) => `Reminder fee, ${currency}`,
 		reminderFeeHelp:
 			'At most SEK 60. It has to be agreed with the customer before the debt arises. Empty: no fee.',
+		lateCompensation:
+			'Ask for compensation for late payment in reminders to businesses and public bodies',
+		lateCompensationHelp:
+			'Swedish law gives SEK 450 an invoice when a business or a public body pays late. It takes no agreement, and the invoices say it. No reminder fee is charged besides the compensation, and private persons are not concerned.',
 		reminderDays: 'Days to pay after a reminder',
 		rates: 'Reference rate of the central bank',
 		ratesHelp: (known: string) =>
@@ -2647,6 +2657,14 @@ export const en: Messages = {
 		'reference-rate.twice': 'The same half year is there twice.',
 		'reminder.before-last': 'There is a reminder with a later date.',
 		'reminder.fee-too-high': 'A reminder fee may be at most SEK 60.',
+		'reminder.fee-with-compensation':
+			'A reminder fee may not be charged besides the compensation for late payment.',
+		'reminder.compensation-consumer':
+			'Compensation for late payment may only be asked of businesses and public bodies, not of private persons.',
+		'reminder.compensation-currency':
+			'The compensation for late payment is in kronor, and can only be asked for an invoice in kronor.',
+		'reminder.compensation-twice':
+			'The compensation for late payment has been asked for in an earlier reminder.',
 		'reminder.not-found': 'There is no such reminder.',
 		'reminder.not-last': 'There is a later reminder.',
 		'reminder.not-overdue': 'The invoice is not overdue on that day.',

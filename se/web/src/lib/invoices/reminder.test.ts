@@ -19,11 +19,24 @@ describe('a reminder that is written', () => {
 	it('has what the server suggested, and only the first time', () => {
 		const form = emptyReminder();
 		beginReminder(form, worked, 'sv');
-		expect(form).toMatchObject({ fee: '60,00', interest: true });
-		expect(toNewReminder(form).reminder).toMatchObject({ fee: '60.00', interest: true });
+		expect(form).toMatchObject({ fee: '60,00', interest: true, compensation: false });
+		expect(toNewReminder(form).reminder).toMatchObject({
+			fee: '60.00',
+			interest: true,
+			compensation: false
+		});
 		form.fee = '';
 		beginReminder(form, worked, 'sv');
 		expect(toNewReminder(form).reminder.fee).toBe('');
+	});
+
+	it('asks for the compensation when the server suggested it, until it is unticked', () => {
+		const form = emptyReminder();
+		beginReminder(form, { ...worked, fee: undefined, compensation: '450.00' }, 'sv');
+		expect(form).toMatchObject({ fee: '', compensation: true });
+		expect(toNewReminder(form).reminder).toMatchObject({ fee: '', compensation: true });
+		form.compensation = false;
+		expect(toNewReminder(form).reminder.compensation).toBe(false);
 	});
 
 	it('names the field that is no number', () => {

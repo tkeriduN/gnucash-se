@@ -168,6 +168,7 @@ status_for (const gcse::Error& error)
         {"reminder.nothing-open", 409},
         {"reminder.sent", 409},
         {"reminder.not-last", 409},
+        {"reminder.compensation-twice", 409},
         {"house-work.claim-not-found", 404},
         {"house-work.claim-decided", 409},
         {"house-work.not-claimable", 409},

@@ -52,6 +52,9 @@ struct NewReminder
      *  Empty: none. */
     std::optional<std::string> fee;
     std::optional<bool> interest; ///< Not said: as on the invoice.
+    /** The compensation for late payment that the law gives between
+     *  businesses. Not said: as the settings say, once for an invoice. */
+    std::optional<bool> compensation;
     std::string text;
 };
 
@@ -79,6 +82,12 @@ struct ReminderWorkedOut
     std::string interest_paid; ///< That has been taken away from it.
     std::string fee;
     std::string earlier_fees; ///< Of the reminders before, not paid.
+    std::string compensation; ///< For late payment, asked for with this one.
+    /** Asked for with a reminder before, and not paid. */
+    std::string earlier_compensation;
+    /** Paid of fees for reminders before the compensation was asked for:
+     *  it is taken off the compensation. */
+    std::string fees_paid;
     std::string total;
     std::vector<std::string> remarks;
 };
@@ -101,6 +110,7 @@ struct Claimed
 {
     std::string interest;
     std::string fee;
+    std::string compensation; ///< For late payment.
 };
 
 } // namespace gcse

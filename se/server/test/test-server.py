@@ -912,6 +912,56 @@ class ThePdfs(unittest.TestCase):
         self.assertEqual(host.get(f"/reminders/{first.json['id']}/pdf?download=perhaps").status, 400)
         self.assertEqual(host.stop(), 0)
 
+    def test_the_pdfs_say_the_compensation_for_late_payment(self):
+        self.needs_typst()
+        host = self.host
+        host.start()
+        path = self.an_invoice()
+        now = host.get("/invoice-settings")
+        wanted = {name: value for name, value in now.json.items()
+                  if name not in ("etag", "logo", "remarks", "numbers_begun")}
+        kept = host.request("PUT", "/invoice-settings", headers={"If-Match": now.headers["etag"]},
+                            body=wanted | {"reminder_fee": "60", "late_compensation": True})
+        self.assertEqual((kept.status, kept.json.get("late_compensation")), (200, True), kept)
+        draft = host.get(path)
+        issued = host.post(f"{path}/issue", None, headers={"If-Match": draft.headers["etag"]})
+        self.assertEqual((issued.status, issued.json["seller"].get("late_compensation")), (200, "450.00"), issued)
+        # A business is told of the compensation, and not of a fee besides it.
+        text = text_of(host.get(f"{path}/pdf").body)
+        self.assertIn("förseningsersättning med 450,00 SEK", text)
+        self.assertNotIn("påminnelse debiteras", text)
+        # Due on 3 June; thirty days at 10 percent of 1 250, and 450.
+        first = host.post(f"{path}/reminders", {"date": "2026-07-03", "due": "2026-07-13"})
+        self.assertEqual((first.status, first.json.get("compensation"), first.json.get("total")),
+                         (201, "450.00", "1710.27"), first)
+        self.assertNotIn("fee", first.json)
+        text = text_of(host.get(f"/reminders/{first.json['id']}/pdf").body)
+        for part in ("Förseningsersättning enligt lag (1981:739)", "450,00", "1 710,27"):
+            self.assertIn(part, text)
+        self.assertEqual(host.get(path).json["claimed"], {"interest": "10.27", "compensation": "450.00"})
+        # Once: the next reminder has what was asked for, and cannot ask again.
+        again = host.post(f"{path}/reminders", {"date": "2026-08-03", "compensation": True})
+        self.assertEqual((again.status, again.json.get("code")), (409, "reminder.compensation-twice"), again)
+        second = host.post(f"{path}/reminders", {"date": "2026-08-03"})
+        self.assertEqual((second.status, second.json.get("earlier_compensation")), (201, "450.00"), second)
+        text = text_of(host.get(f"/reminders/{second.json['id']}/pdf").body)
+        self.assertIn("Förseningsersättning från en tidigare påminnelse", text)
+        self.assertNotIn("Förseningsersättning enligt lag", text)
+        # A private person is told of the fee that was agreed on.
+        person = host.post("/customers", {"name": "Per Persson", "person": True, "address": {
+            "street": "Gatan 2", "postal_code": "222 22", "city": "Lund"}})
+        self.assertEqual(person.status, 201, person)
+        other = host.post("/invoices", {"customer": person.json["id"], "date": "2026-05-04", "lines": [
+            {"text": "Rådgivning", "quantity": "1", "price": "500", "vat": "25"}]})
+        issued = host.post(f"/invoices/{other.json['id']}/issue", None, headers={"If-Match": other.headers["etag"]})
+        self.assertEqual(issued.status, 200, issued)
+        text = text_of(host.get(f"/invoices/{other.json['id']}/pdf").body)
+        self.assertIn("påminnelse debiteras 60", text)
+        self.assertNotIn("förseningsersättning", text)
+        refused = host.post(f"/invoices/{other.json['id']}/reminders", {"date": "2026-07-03", "compensation": True})
+        self.assertEqual((refused.status, refused.json.get("code")), (422, "reminder.compensation-consumer"), refused)
+        self.assertEqual(host.stop(), 0)
+
     def test_the_pdf_of_an_invoice_with_rot(self):
         self.needs_typst()
         host = self.host

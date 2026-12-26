@@ -150,7 +150,7 @@
 }
 
 // What it costs to pay too late, if the company says anything of it.
-#let late-payment(seller, currency, data) = {
+#let late-payment(seller, currency, data, business: true) = {
   let t = texts-of(data.language).invoice
   let said = ()
   let how = get(seller, "late_interest")
@@ -158,7 +158,11 @@
   if how == "agreed" {
     said.push(t.interest-agreed.replace("%1", written(seller.late_interest_rate, data.language)))
   }
-  if get(seller, "reminder_fee") != "" and currency == data.company_currency {
+  // The law gives the compensation between businesses, in kronor, and no
+  // fee for a reminder is owed besides it.
+  if get(seller, "late_compensation") != "" and business and currency == "SEK" {
+    said.push(t.compensation-by-law.replace("%1", written(seller.late_compensation, data.language) + " " + currency))
+  } else if get(seller, "reminder_fee") != "" and currency == data.company_currency {
     said.push(t.fee-agreed.replace("%1", written(seller.reminder_fee, data.language) + " " + currency))
   }
   if said.len() > 0 { block(above: 4mm, small(said.join(" "))) }
