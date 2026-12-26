@@ -25,6 +25,8 @@ add_library (gcse-common STATIC
   secret.cpp
   static.cpp
   transport.cpp
+  xml.cpp
+  zip.cpp
   http-message.hpp
   log.hpp
   process.hpp
@@ -32,6 +34,8 @@ add_library (gcse-common STATIC
   secret.hpp
   static.hpp
   transport.hpp
+  xml.hpp
+  zip.hpp
 )
 set_target_properties (gcse-common PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories (gcse-common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -39,6 +43,11 @@ target_compile_definitions (gcse-common PRIVATE
   BOOST_JSON_NO_LIB # Boost.JSON is compiled in gcse-json, from its headers.
   BOOST_ASIO_NO_DEPRECATED
 )
-target_link_libraries (gcse-common PUBLIC gcse-json Threads::Threads)
+# libxml2 and zlib for what is read of other programs' files (xml.hpp,
+# zip.hpp); the build asks for both already, for the engine.
+target_include_directories (gcse-common PRIVATE
+  ${LIBXML2_INCLUDE_DIRS} ${ZLIB_INCLUDE_DIRS})
+target_link_libraries (gcse-common PUBLIC gcse-json Threads::Threads
+  PRIVATE ${LIBXML2_LDFLAGS} ${ZLIB_LDFLAGS})
 
 add_subdirectory (test)
