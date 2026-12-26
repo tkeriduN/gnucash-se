@@ -46,6 +46,8 @@ describe('the languages', () => {
 function serverCodes(): string[] {
 	const sources = [
 		'../core/gcse-core.cpp',
+		'../core/bank.cpp',
+		'../core/bank-matching.cpp',
 		'../core/cash-method.cpp',
 		'../core/claims.cpp',
 		'../core/invoicing.cpp',
@@ -98,6 +100,11 @@ function serverCodes(): string[] {
 		'amount',
 		'vat',
 		'sie',
+		'bank',
+		'bank-account',
+		'bank-statement',
+		'bank-line',
+		'bank-match',
 		'currency',
 		'upstream',
 		'link',
@@ -225,6 +232,29 @@ describe("the server's error codes", () => {
 	it('are the only codes with a text', () => {
 		const known = new Set([...codes, 'unknown', 'network']);
 		expect(Object.keys(sv.errors).filter((code) => !known.has(code))).toEqual([]);
+	});
+});
+
+describe('what is found in a statement from a bank', () => {
+	const found = new Set<string>();
+	for (const source of ['core/bank-statement.cpp', 'core/bank-import.cpp'])
+		for (const match of readFileSync(
+			new URL(`../../../../${source}`, import.meta.url),
+			'utf8'
+		).matchAll(/"(bank\.[a-z]+(?:-[a-z]+)*)"/g))
+			if (match[1] !== 'bank.hpp') found.add(match[1]);
+
+	it('is found in the source', () => {
+		expect(found.size).toBeGreaterThan(20);
+	});
+
+	it.each([...found].sort())('%s has a text in both languages', (code) => {
+		expect(sv.bank.import.findings, 'sv').toHaveProperty([code]);
+		expect(en.bank.import.findings, 'en').toHaveProperty([code]);
+	});
+
+	it('is all that has a text', () => {
+		expect(Object.keys(sv.bank.import.findings).filter((code) => !found.has(code))).toEqual([]);
 	});
 });
 

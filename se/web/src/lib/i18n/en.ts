@@ -43,6 +43,7 @@ export const en: Messages = {
 		journal: 'Journal',
 		history: 'Processing history',
 		fiscalYears: 'Fiscal years',
+		bank: 'Bank',
 		sie: 'SIE import',
 		sent: 'Sent',
 		groups: {
@@ -643,6 +644,310 @@ export const en: Messages = {
 			leftOutTitle: 'Accounts without a suggestion',
 			leftOutHelp: 'They have to do with VAT or sales but get no box by themselves.',
 			backToAccounts: 'To the chart of accounts'
+		}
+	},
+	bank: {
+		title: 'Bank',
+		intro:
+			'Read in statements from the bank, hold their lines against the books and enter what is missing. Nothing is entered until somebody has accepted it.',
+		noAccounts: 'There is no bank account yet.',
+		noAccountsHelp:
+			'Add a bank account and say which account of the books it is. Statements can be read in after that.',
+		addAccount: 'New bank account',
+		editAccount: 'Change the bank account',
+		account: 'Bank account',
+		readIn: 'Read in a statement',
+		reconcile: 'Reconciliation',
+		toDo: (count: number) => (count === 1 ? '1 line to do' : `${count} lines to do`),
+		through: (date: string, balance: string) =>
+			balance ? `read in through ${date}, balance ${balance}` : `read in through ${date}`,
+		nothingRead: 'No statement has been read in for the account.',
+		show: 'Show',
+		states: { todo: 'To do', done: 'Done', struck: 'Struck out' },
+		allStates: 'All',
+		search: 'Search in text, counterparty and reference',
+		lines: (count: string) => `Lines (${count})`,
+		empty: 'No lines to do. Read in a statement to get more.',
+		noMatch: 'No lines match.',
+		day: 'Day',
+		amount: 'Amount',
+		text: 'Text',
+		state: 'State',
+		balance: 'Balance after',
+		counterparty: 'Counterparty',
+		reference: 'Reference',
+		left: 'Left to do',
+		ofStatement: (row: number) => `Row ${row} of the file`,
+		choosePrompt: 'Choose a line in the list.',
+		acceptAll: (count: number) =>
+			count === 1 ? 'Accept 1 certain suggestion' : `Accept ${count} certain suggestions`,
+		acceptAllHelp:
+			'A suggestion is certain when the line can hardly be anything else: a voucher with the same amount near the day, an invoice that the line names, or a line that has always been entered in the same way.',
+		acceptedAll: (done: number) => (done === 1 ? '1 line is done.' : `${done} lines are done.`),
+		acceptedSome: (done: number, failed: number) =>
+			`${done} lines are done. ${failed} suggestions could not be accepted; they are still there.`,
+		accepting: 'Accepting …',
+		doneHeading: 'This is what the line is in the books',
+		how: {
+			voucher: 'Held against a voucher',
+			entered: 'Entered from the line',
+			payment: 'Payment of invoices',
+			struck: 'Struck out'
+		},
+		unposted: 'preliminary',
+		takeBack: 'Take back',
+		takeBackOf: (what: string) => `Take back: ${what}`,
+		takeBackHelp: 'The voucher or the payment stays in the books when something is taken back.',
+		tookBack: 'Taken back. The line is to do again.',
+		suggestions: 'Suggestions',
+		noSuggestions: 'No suggestion for this line.',
+		accept: 'Accept',
+		acceptOf: (what: string) => `Accept: ${what}`,
+		accepted: 'The line is done.',
+		certain: 'Certain',
+		kinds: {
+			voucher: 'A voucher that is there',
+			invoice: 'Payment of a customer invoice',
+			'supplier-invoice': 'Payment of a supplier invoice',
+			transfer: 'Transfer between own accounts',
+			history: 'As before'
+		},
+		transferWith: (account: string) => `The other line is on ${account}.`,
+		history: (times: number, of: number) =>
+			of === 1
+				? 'One line with the same text has been entered like this.'
+				: `Lines with the same text have been entered like this ${times} times out of ${of}.`,
+		by: {
+			reference: 'the reference is in the line',
+			number: 'the invoice number is in the line',
+			name: 'the name agrees',
+			account: "the payee's account agrees",
+			amount: 'the amount agrees'
+		},
+		rounding: (amount: string) => `Rounding ${amount}`,
+		exchange: (amount: string) => `Exchange difference ${amount}`,
+		open: (amount: string) => `unpaid ${amount}`,
+		needsIssue: 'Payments of invoices are entered by those who may register payments.',
+		ways: {
+			enter: 'Enter',
+			existing: 'A voucher that is there',
+			invoices: 'Invoices',
+			strike: 'Not to be entered'
+		},
+		waysLabel: 'What the line is',
+		enterHelp:
+			'The line on the bank account is filled in. Fill in the other account, or use the quick line or a template. The voucher is saved and held against the line in one step.',
+		existingHelp:
+			'Look up the voucher that the line is. What it puts on the bank account has to be the amount of the line.',
+		invoicesHelp:
+			'Choose the invoices that the payment is for. What is rounded off is worked out by the program.',
+		invoiceSearch: 'Search for an invoice or a name',
+		noOpenInvoices: 'No unpaid invoices match.',
+		invoice: 'Invoice',
+		party: 'Name',
+		due: 'Due',
+		openAmount: 'Unpaid',
+		chooseInvoice: (number: string) => `Choose invoice ${number}`,
+		chosenSum: (chosen: string, left: string) => `Chosen ${chosen} of the ${left} of the line`,
+		enterPayment: 'Enter the payment',
+		strikeHelp:
+			'A line that is not to be entered, such as a correction by the bank that takes out another line, is struck out with a reason. It stays in the reconciliation as struck out.',
+		reason: 'Reason',
+		strike: 'Strike the line out',
+		struck: 'The line is struck out.',
+		invoiceSideLabel: 'Invoices of',
+		invoiceSides: { customers: 'Customers', suppliers: 'Suppliers' },
+		foreignLeftOut:
+			'Invoices in another currency are not shown here. Register the payment on the invoice, and then hold the line against its voucher.',
+		partAmount: (number: string) => `Amount for invoice ${number}`,
+		finder: {
+			find: 'Search for a voucher',
+			standing: 'Vouchers with the amount of the line:',
+			found: 'Vouchers that match:',
+			choose: 'Hold against',
+			chooseOf: (voucher: string) => `Hold against ${voucher}`
+		},
+		change: 'Change first',
+		changeOf: (what: string) => `Change first: ${what}`,
+		more: 'Show more lines',
+		lineHeading: 'The line',
+		part: 'Made up of',
+		entryLines: 'Entry',
+		hasSuggestion: 'Suggestion',
+		accountOf: (number: string, name: string) => `Entered on ${number} ${name}`,
+		hiddenAccount: 'hidden',
+		accountDialog: {
+			newTitle: 'New bank account',
+			editTitle: 'Change bank account',
+			description: 'An account at a bank, and which account of the books it is.',
+			name: 'Name',
+			nameHelp: 'For example Business account.',
+			bookAccount: 'Account of the books',
+			bookAccountHelp:
+				'The account that the bank account is entered on, for example 1930. It cannot be another one once statements have been read in.',
+			noAccount: 'No account matches.',
+			accountMissing: 'Choose an account of the books.',
+			bankName: 'Bank',
+			number: 'Account number or IBAN',
+			numberHelp: 'Used to know the account in the files of the bank.',
+			hidden: 'Hide the bank account',
+			saved: 'The bank account is saved.',
+			remove: 'Remove',
+			removed: 'The bank account is removed.'
+		},
+		import: {
+			title: 'Read in a statement',
+			intro:
+				'Choose the file that you fetched in the internet bank (CSV, Excel or ISO 20022), or paste the rows. You see what would be read in before anything is kept, and nothing is entered in the books by reading it in.',
+			choose: 'Choose a file',
+			chooseOther: 'Choose another file',
+			dropHelp: 'or drop the file anywhere on the page.',
+			dropNow: 'Drop the file to read it.',
+			paste: 'Paste rows',
+			pasteHelp: 'Mark the rows in the internet bank, copy them and paste them here.',
+			pasteLook: 'Look at the rows',
+			pastedName: 'pasted.txt',
+			checking: 'Reading the file …',
+			file: 'File',
+			kind: 'Kind',
+			kinds: {
+				table: 'Table (CSV or pasted rows)',
+				workbook: 'Excel',
+				camt: 'ISO 20022 (camt)',
+				unknown: 'Unknown'
+			},
+			bank: 'Bank',
+			accountInFile: 'Account according to the file',
+			period: 'Period',
+			periodValue: (from: string, to: string) => `${from} to ${to}`,
+			opening: 'Balance before',
+			closing: 'Balance after',
+			linesLabel: 'Lines',
+			linesValue: (lines: number, fresh: number, known: number) =>
+				`${lines} in the file, ${fresh} new, ${known} are there already`,
+			moneyIn: 'In',
+			moneyOut: 'Out',
+			stops: 'This keeps the file from being read in',
+			confirm: 'This you have to confirm',
+			remarks: 'Good to know',
+			row: (row: number) => `row ${row}`,
+			rowHeading: 'Row',
+			noAnswer:
+				'The server did not answer. The statement may have been read in all the same: try again, and it is not read in twice.',
+			moreFindings: (count: number) => `And ${count} more.`,
+			columns: 'Which column is which?',
+			columnsHelp:
+				'Choose for each column what it holds. The choice is kept on the bank account until next time.',
+			column: (number: number) => `Column ${number}`,
+			roles: {
+				'': 'Not used',
+				date: 'Day',
+				text: 'Text',
+				amount: 'Amount',
+				paid_in: 'Paid in',
+				paid_out: 'Paid out',
+				balance: 'Balance',
+				counterparty: 'Counterparty',
+				reference: 'Reference',
+				value_date: 'Value date',
+				bank_id: "The bank's id"
+			},
+			missing: {
+				date: 'Point out the column with the day.',
+				amount: 'Point out the column with the amount, or those with what was paid in and out.'
+			},
+			lookAgain: 'Read again with these columns',
+			firstLines: 'The new lines',
+			firstLinesMore: (shown: number, all: number) => `The first ${shown} of ${all} are shown.`,
+			confirmBox: 'I have seen what is to be confirmed, and it is right.',
+			readIn: (count: number) => (count === 1 ? 'Read in 1 line' : `Read in ${count} lines`),
+			reading: 'Reading in …',
+			done: (count: number, number: number) =>
+				count === 1
+					? `1 line is read in (statement ${number}).`
+					: `${count} lines are read in (statement ${number}).`,
+			toLines: 'To the lines',
+			changed:
+				'Something has changed since the file was looked at, so it has been read again. Look it over once more.',
+			statements: 'Statements that are read in',
+			noStatements: 'No statement has been read in for the account.',
+			number: 'No.',
+			readAt: 'Read in',
+			known: 'There already',
+			findings: {
+				'bank.not-a-statement':
+					'The file is no statement that can be read: neither a table, an Excel file nor ISO 20022.',
+				'bank.is-pdf':
+					'The file is a PDF. Fetch the statement as CSV or Excel in the internet bank.',
+				'bank.old-workbook':
+					'The file is an Excel file of the old kind (.xls). Save it as .xlsx or CSV.',
+				'bank.too-large': 'The file is too large.',
+				'bank.damaged': 'The file is damaged or cut off.',
+				'bank.unsupported': 'The file is of a kind that is not read.',
+				'bank.layout-unknown': 'It cannot be told which column is which. Point them out below.',
+				'bank.no-lines': 'The file holds no transactions.',
+				'bank.layout-guessed':
+					'The columns were told from what they hold, as the file has no known headings. Check below that they are right.',
+				'bank.row-unreadable': (detail: string) =>
+					`A row has a day or an amount that cannot be read: ${detail}`,
+				'bank.amount-rounded': (detail: string) =>
+					`An amount has more than two decimals and has been rounded: ${detail}`,
+				'bank.balance-broken': (detail: string) =>
+					`The balance does not follow from the lines. The difference is ${detail}.`,
+				'bank.amount-in-other-currency': (detail: string) =>
+					`An entry is in another currency than the account: ${detail}`,
+				'bank.format-untried':
+					'The format has not been tried with a file from the bank itself. Look the lines over with extra care.',
+				'bank.rows-skipped': (detail: string) =>
+					`Rows without a transaction have been skipped: ${detail}.`,
+				'bank.dates-out-of-order':
+					'The lines were not in the order of their days and have been sorted.',
+				'bank.several-accounts': 'The file holds several accounts.',
+				'bank.entry-not-booked': (detail: string) =>
+					`An entry is not booked at the bank (status ${detail}).`,
+				'bank.parts-differ': 'The parts of an entry do not come to the entry.',
+				'bank.account-unclear':
+					'The file holds several accounts, and none of them is known as this bank account.',
+				'bank.wrong-account': (detail: string) =>
+					`The file belongs to another of the company's bank accounts: ${detail}`,
+				'bank.other-currency': (detail: string) =>
+					`The file is in another currency than that of the company: ${detail}`,
+				'bank.nothing-new': 'All the lines of the file are read in already.',
+				'bank.account-differs': (detail: string) =>
+					`The file names an account that is not known as this bank account: ${detail}`,
+				'bank.new-in-read-period': (detail: string) =>
+					`New lines are on days that an earlier statement covered: ${detail}.`,
+				'bank.gap': (detail: string) =>
+					`The balance before the first new line is not the balance after the last one that was read in: a statement may be missing in between. The difference is ${detail}.`,
+				'bank.known-lines': (detail: string) =>
+					`Lines that are read in already are skipped: ${detail}.`
+			}
+		},
+		reconciliation: {
+			title: 'Bank reconciliation',
+			intro:
+				'The balance of the bank against that of the books on a day, and what explains the difference.',
+			date: 'Day',
+			dateHelp: 'Empty: the day of the last line that was read in.',
+			atBank: (date: string) => `Balance according to the bank ${date}`,
+			inBooks: (date: string) => `Balance according to the books ${date}`,
+			difference: 'Difference (the books less the bank)',
+			noBank: 'No statement that says the balance of the bank has been read in for this day.',
+			agrees: 'The bank and the books agree.',
+			explained: 'The difference is explained by',
+			beforeFirst: (date: string) => `Difference before the first line that was read in ${date}`,
+			booksOnly: 'In the books but not at the bank',
+			bankOnly: 'At the bank but not in the books',
+			lines: (count: number) => (count === 1 ? '1 line' : `${count} lines`),
+			vouchers: (count: number) => (count === 1 ? '1 voucher' : `${count} vouchers`),
+			unread: 'Movements at the bank that are not read in',
+			unexplained: 'Unexplained',
+			states: { todo: 'To do', struck: 'Struck out', later: 'Entered later' },
+			atBankLater: 'At the bank later',
+			voucher: 'Voucher',
+			sum: 'Sum',
+			cut: (shown: number, all: number) =>
+				`The first ${shown} of ${all} are shown. The PDF has all.`
 		}
 	},
 	sie: {
@@ -2696,6 +3001,30 @@ export const en: Messages = {
 		'voucher.linked': 'The voucher is linked to an invoice. Take the link away first.',
 		'voucher.matched':
 			'The voucher is held against lines of a bank statement. Take that back first, or leave what it puts on the bank account as it is.',
+		'bank-account.not-found': 'There is no such bank account.',
+		'bank-line.not-found': 'There is no such line.',
+		'bank-statement.not-found': 'There is no such statement.',
+		'bank-match.not-found':
+			'What was done with the line is not there any more. Read the page again.',
+		'bank.account-currency': 'The account is not in the currency of the company.',
+		'bank.account-in-use':
+			'Statements have been read in for the bank account, so its account of the books cannot be another one and it cannot be removed. It can be hidden.',
+		'bank.account-taken': 'Another bank account has that account of the books already.',
+		'bank.failed': 'It could not be kept.',
+		'bank.layout-invalid': 'The columns that were chosen do not go with the file.',
+		'bank.layout-unknown': 'It cannot be told which column is which. Point them out.',
+		'bank.name-missing': 'The bank account needs a name.',
+		'bank.not-confirmed': 'There is something in the file that has to be confirmed first.',
+		'bank.number-invalid': 'It is not the number of an account at a bank.',
+		'bank.number-taken': 'Another bank account has that number already.',
+		'bank.stopped': 'The file cannot be read in as it is.',
+		'bank.amount-differs':
+			'What the voucher puts on the bank account is not what is taken of the lines.',
+		'bank.amount-too-large': 'It is more than is left of the line, or the other way.',
+		'bank.line-done': 'The line is done already. Read the page again.',
+		'bank.reason-missing': 'Say why the line is struck out.',
+		'bank.several-accounts': 'A payment is of one bank account.',
+		'bank.voucher-matched': 'A line of the bank account is held against the voucher already.',
 		'payment.loss-of-supplier': 'Only a claim on a customer can be written off.',
 		'voucher.of-supplier-invoice':
 			'The voucher goes with an invoice from a supplier. Change or remove the invoice instead.',

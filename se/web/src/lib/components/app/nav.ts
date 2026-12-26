@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
+import ArrowLeftRightIcon from '@lucide/svelte/icons/arrow-left-right';
 import BanknoteIcon from '@lucide/svelte/icons/banknote';
 import BellRingIcon from '@lucide/svelte/icons/bell-ring';
 import BookOpenIcon from '@lucide/svelte/icons/book-open';
@@ -91,6 +92,14 @@ export function destinations(company: string): Destination[] {
 			href: resolve('/c/[company]/documents', { company }),
 			icon: InboxIcon,
 			permission: 'vouchers.read'
+		},
+		{
+			id: 'bank',
+			group: 'books',
+			label: (t) => t.nav.bank,
+			href: resolve('/c/[company]/bank', { company }),
+			icon: ArrowLeftRightIcon,
+			permission: 'bank.read'
 		},
 		{
 			id: 'templates',
