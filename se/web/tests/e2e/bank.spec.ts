@@ -351,11 +351,20 @@ test('the reconciliation says what the difference is made up of', async ({
 	await expect(told).toContainText(`Saldo enligt banken ${year}-06-03`);
 	await expect(told).toContainText('51 402,00');
 	await expect(told).toContainText('2 948,00');
+	// The rent was entered two days before the first line that was read in,
+	// and is a line of the statement: it is on both sides, and not a
+	// difference from before the bank was read in.
+	const main = page.getByRole('main');
+	await expect(main).toContainText('Hos banken men inte i bokföringen (4 rader)');
+	await expect(main).not.toContainText('Skillnad före första inlästa raden');
 	const bankOnly = page.getByTestId('bank-only');
+	await expect(bankOnly.getByRole('row')).toHaveCount(6);
+	await expect(bankOnly).not.toContainText('Hyra maj');
 	await expect(bankOnly).toContainText('Swish 46700000000');
 	await expect(bankOnly).toContainText('Att göra');
 	await expect(bankOnly).toContainText('Struken');
 	await expect(bankOnly).toContainText('Kortköp Kontorsmaterial');
+	await expect(bankOnly).toContainText('−2 948,00');
 	await expect(page.getByRole('button', { name: 'PDF' })).toBeVisible();
 	await expectAccessible(page);
 	await picture(page, 'bank-reconciliation');

@@ -977,7 +977,9 @@ Bank::reconciliation (const std::string& account, const std::string& date,
     result.difference = money (difference);
     auto before {m->books.balance_on (kept.account,
                                       days_after (result.first_date, -1))};
-    auto opening {before - *reconciled.bank_opening};
+    /* Less what has been found at the bank since: a voucher from before
+     * the first line that a line is held against. */
+    auto opening {before - *reconciled.bank_opening - reconciled.early};
     result.opening_difference = money (opening);
     result.unexplained =
         money (difference - (opening + reconciled.book_only_sum -

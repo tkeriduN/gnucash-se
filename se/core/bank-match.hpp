@@ -213,6 +213,10 @@ struct Reconciliation
     /** What the bank's balances say has moved up to the day that no line
      *  says: statements are missing in between. */
     int64_t unread {0};
+    /** What lines up to the day took of vouchers from before the first
+     *  line: it was in the books before the bank was held against them,
+     *  and has been found at the bank since. */
+    int64_t early {0};
     /** Lines up to the day that are not in the books on it: a place in the
      *  list, and how much of the line. */
     struct Left
@@ -230,10 +234,11 @@ struct Reconciliation
 
 /** Hold the lines of an account, in their order, against the vouchers on
  *  the account of the books, on a day. A match counts when all of it is
- *  there: its lines up to the day and its voucher from the first day to
- *  the day. Then
+ *  there: its lines and its voucher up to the day. The voucher may be from
+ *  before the first line; what its lines took is then @a early, and not
+ *  a difference that was there before the bank was read in. Then
  *
- *      books (day) - bank (day) = books (before first) - bank_opening
+ *      books (day) - bank (day) = books (before first) - bank_opening - early
  *                                 + book_only_sum - bank_only_sum - unread
  *
  *  for as long as a match's lines come to what its voucher puts on the

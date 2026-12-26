@@ -338,6 +338,10 @@ PDF.
   (also those held against a later line), and what the bank's balances say has moved without a line
   (`unread`: a statement is missing in between). `unexplained` is what none of that explains, and is nothing;
   a test enters, matches, strikes and takes back at random and asks for it every time.
+- **A voucher from before the first line** that a line is held against is on both sides: the line is not
+  listed, and what it took is taken off `opening_difference`. The rent that was entered two days before the
+  first statement begins is then not a difference to explain, which it was for every new user when the match
+  counted only with a voucher from the first day on (changed in `feat/web-bank`, where the page showed it).
 - Before the first line, and for an account whose bank says no balances, only the balance of the books is
   told. The lists are cut at 1,000 for a screen, with their counts and sums whole; the PDF
   (`se/data/pdf/bank-reconciliation.typ`) has all of them, up to the limit for a report.

@@ -5760,7 +5760,7 @@ export interface components {
             difference?: components["schemas"]["Amount"];
             /** @description The day of the first line: the books are held against the bank from then on. */
             first_date?: components["schemas"]["Date"];
-            /** @description What the books had more than the bank before the first line. */
+            /** @description What the books had more than the bank before the first line, less the vouchers from before it that lines up to the day are held against. */
             opening_difference?: components["schemas"]["Amount"];
             /** @description What the bank's balances say has moved up to the day without a line: statements are missing in between. Absent if nothing. */
             unread?: components["schemas"]["Amount"];

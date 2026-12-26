@@ -565,6 +565,37 @@ TEST (Balances, AVoucherTheDayBeforeItsLineIsInTheBooksOnly)
     EXPECT_EQ (result.book_only_sum, 400'00);
 }
 
+TEST (Balances, AVoucherFromBeforeTheFirstLineIsOnBothSides)
+{
+    /* The rent was entered two days before the first line that was read
+     * in, which is the rent at the bank. */
+    std::vector<ReconciledLine> lines {
+        {day (2026, 3, 2), -150'00, 850'00, {{0, -150'00}}},
+        {day (2026, 3, 5), 400'00, 1250'00, {}}};
+    std::vector<ReconciledMatch> matches {
+        {{day (2026, 3, 2)}, day (2026, 2, 28)}};
+    std::vector<ReconciledVoucher> vouchers {{day (2026, 2, 28), -150'00, 0}};
+    auto result {reconcile (lines, matches, vouchers, day (2026, 3, 31))};
+    ASSERT_EQ (result.bank_only.size (), 1u);
+    EXPECT_EQ (result.bank_only[0].line, 1u);
+    EXPECT_EQ (result.bank_only_sum, 400'00);
+    EXPECT_TRUE (result.book_only.empty ());
+    EXPECT_EQ (result.early, -150'00);
+
+    /* With a line that is not there yet the match is not, and the line is
+     * at the bank only as before. */
+    lines[1].taken.push_back ({0, 400'00});
+    matches[0].lines.push_back (day (2026, 3, 5));
+    vouchers[0].amount = 250'00;
+    result = reconcile (lines, matches, vouchers, day (2026, 3, 4));
+    ASSERT_EQ (result.bank_only.size (), 1u);
+    EXPECT_EQ (result.bank_only[0].line, 0u);
+    EXPECT_EQ (result.early, 0);
+    result = reconcile (lines, matches, vouchers, day (2026, 3, 5));
+    EXPECT_TRUE (result.bank_only.empty ());
+    EXPECT_EQ (result.early, 250'00);
+}
+
 TEST (Balances, WhatNothingWasDoneWithIsAtTheBankOnly)
 {
     std::vector<ReconciledLine> lines {
@@ -729,7 +760,7 @@ TEST (Balances, TheDifferenceIsAlwaysWhatIsListed)
                 << "round " << round << ", day " << past;
             EXPECT_EQ (result.bank_opening, bank_opening);
             EXPECT_EQ (books - bank,
-                       books_opening - *result.bank_opening +
+                       books_opening - *result.bank_opening - result.early +
                            result.book_only_sum - result.bank_only_sum -
                            result.unread)
                 << "round " << round << ", day " << past;

@@ -542,15 +542,17 @@ reconcile (const std::vector<ReconciledLine>& lines,
         return result;
     result.first = lines.front ().date;
 
-    /* The matches that are all there on the day. */
+    /* The matches that are all there on the day, and those of them whose
+     * voucher was in the books before the first line. */
     std::vector<bool> there (matches.size (), false);
+    std::vector<bool> early (matches.size (), false);
     for (size_t i {0}; i < matches.size (); ++i)
     {
         const auto& match {matches[i]};
-        there[i] = match.voucher && *match.voucher >= *result.first &&
-                   *match.voucher <= day &&
+        there[i] = match.voucher && *match.voucher <= day &&
                    std::all_of (match.lines.begin (), match.lines.end (),
                                 [&] (const Date& date) { return date <= day; });
+        early[i] = there[i] && *match.voucher < *result.first;
     }
 
     /* A line that says the balance after it says what there was before
@@ -583,7 +585,11 @@ reconcile (const std::vector<ReconciledLine>& lines,
         auto left {line.amount};
         for (const auto& taken : line.taken)
             if (taken.match < there.size () && there[taken.match])
+            {
                 left -= taken.amount;
+                if (early[taken.match])
+                    result.early += taken.amount;
+            }
         if (left != 0)
         {
             result.bank_only.push_back ({i, left});

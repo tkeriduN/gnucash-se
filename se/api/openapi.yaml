@@ -8199,7 +8199,7 @@ components:
         bank_date: { $ref: "#/components/schemas/Date", description: The day of the last line up to the day. }
         difference: { $ref: "#/components/schemas/Amount", description: The books less the bank. }
         first_date: { $ref: "#/components/schemas/Date", description: "The day of the first line: the books are held against the bank from then on." }
-        opening_difference: { $ref: "#/components/schemas/Amount", description: What the books had more than the bank before the first line. }
+        opening_difference: { $ref: "#/components/schemas/Amount", description: "What the books had more than the bank before the first line, less the vouchers from before it that lines up to the day are held against." }
         unread: { $ref: "#/components/schemas/Amount", description: "What the bank's balances say has moved up to the day without a line: statements are missing in between. Absent if nothing." }
         bank_only:
           type: array
