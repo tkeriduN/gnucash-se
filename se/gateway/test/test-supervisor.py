@@ -24,6 +24,7 @@ import sqlite3
 import struct
 import subprocess
 import sys
+import threading
 import time
 import unittest
 
@@ -127,6 +128,8 @@ class WithTheStandIn(unittest.TestCase):
         self.assertNotIn("--typst", arguments)
         # Stopped in good order the last time (it never ran): nothing to break.
         self.assertNotIn("--break-lock", arguments)
+        # From now on it is not, and that was remembered before it was started.
+        self.assertEqual(start["clean_stop"], 0)
         # Where the books are is said in the environment, never as an argument.
         self.assertEqual(start["environment"]["GCSE_STORAGE_URI"], f"sqlite3://{directory}/book.gnucash")
         self.assertNotIn("book.gnucash", " ".join(arguments))
@@ -284,6 +287,7 @@ class WithTheStandIn(unittest.TestCase):
         gateway.wait_state(company["id"], "ready")
         pid = self.starts(company)[0]["pid"]
         self.assertTrue(alive(pid))
+        self.assertEqual(self.starts(company)[0]["clean_stop"], 0)
         gateway.kill()
         self.assertTrue(wait_until(lambda: not alive(pid)), "the book host outlived the gateway")
         # The gateway did not get to say that it was stopped in good order.
@@ -291,6 +295,38 @@ class WithTheStandIn(unittest.TestCase):
         gateway.wait_state(company["id"], "ready")
         self.assertIn("--break-lock", self.starts(company)[1]["arguments"])
         self.assertEqual(gateway.stop(), 0)
+
+    def test_that_a_book_host_runs_is_remembered_before_it_does(self):
+        gateway = self.gateway
+        company = self.company()
+        gateway.start()
+        gateway.wait_state(company["id"], "ready")
+        self.assertEqual(gateway.stop(), 0)
+        # Nothing can be written in the control database for a while.
+        control = sqlite3.connect(os.path.join(gateway.data, "control.sqlite"), isolation_level=None,
+                                  check_same_thread=False)
+        self.addCleanup(control.close)
+        control.execute("BEGIN IMMEDIATE")
+        gateway.start()
+        gateway.wait_state(company["id"], "waiting")
+        time.sleep(0.7)
+        self.assertEqual(len(self.starts(company)), 1, "it was started before that was remembered")
+        control.execute("ROLLBACK")
+        gateway.wait_state(company["id"], "ready")
+        self.assertEqual(self.starts(company)[1]["clean_stop"], 0)
+        self.assertEqual(gateway.stop(), 0)
+        self.assertEqual(control.execute("SELECT clean_stop FROM companies").fetchall(), [(1,)])
+
+        # Told to stop before it was started: there is nothing to break.
+        control.execute("BEGIN IMMEDIATE")
+        gateway.start()
+        gateway.wait_state(company["id"], "waiting")
+        release = threading.Timer(0.3, control.execute, ["ROLLBACK"])
+        release.start()
+        self.assertEqual(gateway.stop(), 0)
+        release.join()
+        self.assertEqual(len(self.starts(company)), 2)
+        self.assertEqual(control.execute("SELECT clean_stop FROM companies").fetchall(), [(1,)])
 
     def test_a_book_host_that_was_left_behind_is_put_out(self):
         gateway = self.gateway

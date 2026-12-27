@@ -186,10 +186,23 @@ command_serve (int argc, char** argv)
     settings.first_backoff = std::chrono::milliseconds {config->book_hosts.first_backoff};
     settings.log = !quiet;
     SupervisorEvents events;
-    events.clean_stop = [&store_thread] (const std::string& id, bool clean)
+    events.starting = [&store_thread] (const std::string& id,
+                                       std::function<void ()> then)
     {
-        store_thread.note ([id, clean] (Store& database)
-                           { database.set_clean_stop (id, clean); });
+        /* A control database that fails is in the log, and keeps no books
+         * from being served. */
+        store_thread.ask ([id] (Store& database)
+                          {
+                              database.set_clean_stop (id, false);
+                              return true;
+                          },
+                          [then = std::move (then)] (std::optional<bool>)
+                          { then (); });
+    };
+    events.clean_stop = [&store_thread] (const std::string& id)
+    {
+        store_thread.note ([id] (Store& database)
+                           { database.set_clean_stop (id, true); });
     };
     events.loaded = [&store_thread] (const std::string& id, int64_t milliseconds)
     {

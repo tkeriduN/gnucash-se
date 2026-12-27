@@ -89,6 +89,7 @@ struct Host
     Clock::time_point started;
     bool said_ready = false;   ///< In this run.
     bool break_lock = false;   ///< The next start breaks the engine's lock.
+    bool noting = false;       ///< Started when it is remembered that it is.
     bool loading = false;      ///< Counted among those that load.
     int failures = 0;          ///< In a row; decides how long to wait.
     int never_ready = 0;       ///< In a row, without getting ready.
@@ -282,14 +283,50 @@ struct Supervisor::Impl : std::enable_shared_from_this<Supervisor::Impl>
     {
         if (stopping)
             return;
-        auto socket {socket_path (host->spec.slug)};
-        host->status.socket = socket;
         /* A stop that was not in good order may have left the engine's
          * lock in the storage. Holding the company's own lock, the gateway
          * knows that no book host of its own has the books open, so what
          * is left can only be left over. After a stop in good order there
          * is nothing of ours to break: a lock then is someone else's. */
-        bool break_lock {host->break_lock || !host->spec.clean_stop};
+        if (!host->spec.clean_stop)
+            host->break_lock = true;
+        else if (events.starting)
+        {
+            /* Until it is stopped in good order, it has not been. The next
+             * gateway has to know that also if this one ends right after
+             * the book host has begun, so it is remembered first. */
+            host->noting = true;
+            events.starting (
+                host->spec.id,
+                [self = shared_from_this (), host]
+                {
+                    /* The company may have been taken out meanwhile, or the
+                     * gateway told to stop. */
+                    if (!host->noting || self->stopping)
+                        return;
+                    host->noting = false;
+                    self->start (host);
+                });
+            return;
+        }
+        start (host);
+    }
+
+    /* The host is not started after all: nothing of ours is left in the
+     * storage, and the next start has nothing to break. */
+    void not_started (Host& host)
+    {
+        if (!host.noting)
+            return;
+        host.noting = false;
+        if (!host.break_lock && events.clean_stop)
+            events.clean_stop (host.spec.id);
+    }
+
+    void start (const std::shared_ptr<Host>& host)
+    {
+        auto socket {socket_path (host->spec.slug)};
+        host->status.socket = socket;
         Spawn what;
         what.program = settings.server_binary;
         what.arguments = {"serve",          "--listen",   "unix:" + socket,
@@ -311,17 +348,14 @@ struct Supervisor::Impl : std::enable_shared_from_this<Supervisor::Impl>
             what.arguments.push_back ("--typst");
             what.arguments.push_back (settings.typst);
         }
-        if (break_lock)
+        if (host->break_lock)
             what.arguments.push_back ("--break-lock");
         what.environment =
             child_environment ({{"GCSE_STORAGE_URI", host->spec.storage_uri}});
         what.keep = host->lock;
 
-        /* Until it is stopped in good order, it has not been. */
         host->spec.clean_stop = false;
         host->break_lock = false;
-        if (events.clean_stop)
-            events.clean_stop (host->spec.id, false);
 
         auto child {spawn (what)};
         if (!child)
@@ -533,7 +567,7 @@ struct Supervisor::Impl : std::enable_shared_from_this<Supervisor::Impl>
             {
                 host->spec.clean_stop = true;
                 if (events.clean_stop)
-                    events.clean_stop (host->spec.id, true);
+                    events.clean_stop (host->spec.id);
             }
             change (*host, HostState::Stopped);
             loaded_or_gone (*host);
@@ -668,6 +702,7 @@ struct Supervisor::Impl : std::enable_shared_from_this<Supervisor::Impl>
         host->steady.cancel ();
         if (host->child.pid > 0)
             return ask_to_stop (host);
+        not_started (*host);
         change (*host, HostState::Stopped);
         loaded_or_gone (*host);
         unlock (*host);
@@ -698,6 +733,7 @@ struct Supervisor::Impl : std::enable_shared_from_this<Supervisor::Impl>
             host->steady.cancel ();
             if (host->child.pid <= 0)
             {
+                not_started (*host);
                 if (host->status.state != HostState::Failed &&
                     host->status.state != HostState::Locked)
                     change (*host, HostState::Stopped);

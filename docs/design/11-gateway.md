@@ -347,6 +347,10 @@ user's page.
   our previous stop was not clean (`clean_stop = 0`): then the lock left behind by the engine can only be
   ours. If the previous stop was clean, someone else has the book open (an ordinary GnuCash reviewing it):
   the company becomes `locked` and the lock is never broken by itself.
+- That the stop was not clean is written to the control database **before** the book host is started, and the
+  start waits for it. (Until 2026-12-27 it was written at the same time as the book host was started. A gateway
+  that was killed in that moment left a lock behind that the next one took for someone else's.) If the start is
+  called off in between, the note is taken back.
 
 ### 6.4 Starting a book host
 

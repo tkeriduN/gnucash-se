@@ -28,13 +28,16 @@ last entry is used again when the list is out):
     {"hang": true}                     never get ready
 
 Every start is written to "starts.jsonl" in the same directory: the
-arguments, the environment, and whether descriptor 3 was open.
+arguments, the environment, whether descriptor 3 was open, and what the
+gateway's control database said at that moment of how the company was last
+stopped (1: in good order).
 """
 
 import json
 import os
 import signal
 import socket
+import sqlite3
 import sys
 import time
 import uuid
@@ -65,6 +68,21 @@ def fail(code, error, detail):
     sys.exit(code)
 
 
+def remembered(directory):
+    """What a gateway that is started after this moment would go by."""
+    path = os.path.join(directory, "..", "..", "control.sqlite")
+    try:
+        control = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+        try:
+            row = control.execute("SELECT clean_stop FROM companies WHERE slug = ?",
+                                  (os.path.basename(directory),)).fetchone()
+        finally:
+            control.close()
+    except sqlite3.Error:
+        return None
+    return row[0] if row else None
+
+
 def record(directory):
     try:
         os.fstat(3)
@@ -77,6 +95,7 @@ def record(directory):
             "arguments": sys.argv[1:],
             "environment": dict(os.environ),
             "descriptor_3": has_lock,
+            "clean_stop": remembered(directory),
             "descriptors": sorted(int(name) for name in os.listdir("/proc/self/fd")),
         }) + "\n")
 
