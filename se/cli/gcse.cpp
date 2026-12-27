@@ -16,6 +16,7 @@
 #include <boost/json.hpp>
 #include <boost/program_options.hpp>
 
+#include <fcntl.h>
 #include <spawn.h>
 #include <sys/random.h>
 #include <sys/wait.h>
@@ -697,6 +698,45 @@ vouchers (const std::string& count)
 }
 
 /* How many places the text takes on a line: its characters, not its bytes. */
+/* What the server or a file said, for a terminal. Control characters could
+ * move the cursor or change what has been written, so each is a "?": the
+ * ones below the space, delete, and U+0080 to U+009F as they are in UTF-8.
+ * A new line and a tab are a space. */
+std::string
+shown (std::string value)
+{
+    for (size_t i = 0; i < value.size (); ++i)
+    {
+        auto c {static_cast<unsigned char> (value[i])};
+        if (c == '\n' || c == '\t')
+            value[i] = ' ';
+        else if (c < 0x20 || c == 0x7f)
+            value[i] = '?';
+        else if (c == 0xc2 && i + 1 < value.size () &&
+                 static_cast<unsigned char> (value[i + 1]) >= 0x80 &&
+                 static_cast<unsigned char> (value[i + 1]) < 0xa0)
+            value.replace (i, 2, "?");
+    }
+    return value;
+}
+
+/* The same for a text of several lines. */
+std::string
+shown_lines (const std::string& value)
+{
+    std::string text;
+    for (size_t from = 0;;)
+    {
+        auto to {value.find ('\n', from)};
+        text += shown (value.substr (from, to == std::string::npos
+                                              ? to : to - from));
+        if (to == std::string::npos)
+            return text;
+        text += '\n';
+        from = to + 1;
+    }
+}
+
 size_t
 width (const std::string& value)
 {
@@ -707,8 +747,11 @@ width (const std::string& value)
 
 /* Rows in columns. A column whose name ends in ">" is set to the right. */
 void
-table (std::vector<std::string> names, const std::vector<std::vector<std::string>>& rows)
+table (std::vector<std::string> names, std::vector<std::vector<std::string>> rows)
 {
+    for (auto& row : rows)
+        for (auto& cell : row)
+            cell = shown (std::move (cell));
     std::vector<bool> right (names.size ());
     std::vector<size_t> widths (names.size ());
     for (size_t i = 0; i < names.size (); ++i)
@@ -743,8 +786,10 @@ table (std::vector<std::string> names, const std::vector<std::vector<std::string
 }
 
 void
-pairs (const std::vector<std::pair<std::string, std::string>>& fields)
+pairs (std::vector<std::pair<std::string, std::string>> fields)
 {
+    for (auto& field : fields)
+        field.second = shown_lines (field.second);
     size_t longest = 0;
     for (const auto& [name, value] : fields)
         if (!value.empty ())
@@ -2201,7 +2246,8 @@ private:
     }
 
     /* A file that the server gave, to where it was asked for. */
-    int write_out (const std::string& content, const std::string& where) const
+    int write_out (const std::string& content, const std::string& where,
+                   bool for_this_user = false) const
     {
         if (where == "-")
         {
@@ -2209,7 +2255,10 @@ private:
             return exit_ok;
         }
         /* Nothing that is there is written over. */
-        auto out {std::fopen (where.c_str (), "wbx")};
+        auto file {::open (where.c_str (),
+                           O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC,
+                           for_this_user ? 0600 : 0666)};
+        auto out {file < 0 ? nullptr : ::fdopen (file, "wb")};
         if (!out)
             throw Failure {exit_usage, where + " is there already, or cannot be "
                                                "written."};
@@ -3088,8 +3137,13 @@ private:
          * two together, with these names. */
         auto info {call ("GET", path + "/files/INFO.SRU").body};
         auto forms {call ("GET", path + "/files/BLANKETTER.SRU").body};
-        write_out (info, where + "/INFO.SRU");
-        return write_out (forms, where + "/BLANKETTER.SRU");
+        /* Both or none; and they can hold the personal identity number of
+         * the owner, so that they are for this user alone. */
+        for (auto name : {"/INFO.SRU", "/BLANKETTER.SRU"})
+            if (::access ((where + name).c_str (), F_OK) == 0)
+                throw Failure {exit_usage, where + name + " is there already."};
+        write_out (info, where + "/INFO.SRU", true);
+        return write_out (forms, where + "/BLANKETTER.SRU", true);
     }
 
     /* --- SIE --- */
@@ -5821,7 +5875,7 @@ main (int argc, char** argv)
     catch (const Failure& failure)
     {
         if (!failure.message.empty ())
-            std::cerr << "gcse: " << failure.message << "\n";
+            std::cerr << "gcse: " << shown_lines (failure.message) << "\n";
         return failure.code;
     }
     catch (const std::exception& error)

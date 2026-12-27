@@ -18,6 +18,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <map>
 #include <set>
 
@@ -533,6 +534,10 @@ parse_amount (const Cell& cell, char decimal, bool& rounded)
         if (fraction[2] >= '5')
             ++value;
     }
+    /* The same limit as for a number: what is read is added up, and the
+     * sums must have room. */
+    if (value > MOST_AMOUNT)
+        return std::nullopt;
     return bare.negative ? -value : value;
 }
 
@@ -542,7 +547,9 @@ void
 note (File& file, Weight weight, std::string code, int row = 0,
       std::string detail = {})
 {
-    if (file.findings.size () >= MOST_FINDINGS)
+    /* What stops the file is always kept: it is what the answer to whether
+     * the file can be read in is made of, and there is at most a handful. */
+    if (weight != Weight::STOPS && file.findings.size () >= MOST_FINDINGS)
     {
         ++file.more_findings;
         return;
@@ -775,7 +782,10 @@ sheet_table (std::string_view part, const std::vector<std::string>& strings)
                 if (said)
                     std::from_chars (said->data (),
                                      said->data () + said->size (), number);
-                row_number = number > row_number ? number : row_number + 1;
+                if (number > row_number)
+                    row_number = number;
+                else if (row_number < std::numeric_limits<int>::max ())
+                    ++row_number;
             }
             else if (in_row && reader.name () == "c")
             {
@@ -1761,7 +1771,7 @@ read_report (File& file, const xml::Node& report, int& number)
         {
             int64_t together {0};
             for (const auto& part : parts)
-                together += part.amount;
+                together = added (together, part.amount);
             if (together != line.amount)
                 note (file, Weight::REMARK, "bank.parts-differ", number,
                       plain (together - line.amount));
@@ -1780,9 +1790,9 @@ read_report (File& file, const xml::Node& report, int& number)
                       { return a.date < b.date; });
     if (statement.opening && statement.closing && all_read)
     {
-        auto difference {*statement.closing - *statement.opening};
+        auto difference {added (*statement.closing, -*statement.opening)};
         for (const auto& line : lines)
-            difference -= line.amount;
+            difference = added (difference, -line.amount);
         if (difference != 0)
             note (file, Weight::CONFIRM, "bank.balance-broken", 0,
                   plain (difference));

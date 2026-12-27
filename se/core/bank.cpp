@@ -178,9 +178,19 @@ tidy (std::string& text)
         text = valid;
         g_free (valid);
     }
-    for (auto& c : text)
-        if (static_cast<unsigned char> (c) < 0x20 || c == 0x7f)
-            c = ' ';
+    for (size_t i {0}; i < text.size (); ++i)
+    {
+        auto c {static_cast<unsigned char> (text[i])};
+        if (c < 0x20 || c == 0x7f)
+            text[i] = ' ';
+        /* U+0080 to U+009F are control characters as well, in two bytes. */
+        else if (c == 0xc2 && i + 1 < text.size () &&
+                 static_cast<unsigned char> (text[i + 1]) < 0xa0)
+        {
+            text[i] = ' ';
+            text.erase (i + 1, 1);
+        }
+    }
 }
 
 void
@@ -1227,7 +1237,8 @@ Bank::Impl::to_check (const Planned& planned, const std::string& account) const
     for (auto index : plan.fresh)
     {
         const auto& line {statement.lines[static_cast<size_t> (index)]};
-        (line.amount > 0 ? in : out) += line.amount;
+        auto& sum {line.amount > 0 ? in : out};
+        sum = bank::added (sum, line.amount);
         if (check.first_lines.size () < FIRST_LINES)
         {
             auto told {told_line (kept_line (line))};

@@ -38,6 +38,38 @@ is_wide (std::string_view bytes)
         bytes.starts_with ("\0\0"sv);
 }
 
+/* Whether the character set that the declaration names is one that is read.
+ * The search for a document type below is over the bytes, and says nothing
+ * of a document in a character set where the same text is other bytes. */
+bool
+in_a_read_character_set (std::string_view bytes)
+{
+    using namespace std::string_view_literals;
+    if (bytes.starts_with ("\xef\xbb\xbf"sv))
+        bytes.remove_prefix (3);
+    if (!bytes.starts_with ("<?xml"sv))
+        return true;
+    auto head {bytes.substr (0, bytes.find ("?>"sv))};
+    auto at {head.find ("encoding"sv)};
+    if (at == std::string_view::npos)
+        return true;
+    auto from {head.find_first_of ("\"'"sv, at)};
+    if (from == std::string_view::npos)
+        return false;
+    auto to {head.find (head[from], from + 1)};
+    if (to == std::string_view::npos)
+        return false;
+    std::string named {head.substr (from + 1, to - from - 1)};
+    for (auto& c : named)
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<char> (c - 'A' + 'a');
+    for (auto known : {"utf-8"sv, "iso-8859-1"sv, "iso-8859-15"sv,
+                       "windows-1252"sv, "us-ascii"sv})
+        if (named == known)
+            return true;
+    return false;
+}
+
 std::string
 of (const xmlChar* text)
 {
@@ -74,7 +106,11 @@ Reader::Reader (std::string_view bytes) : m {std::make_unique<Impl> ()}
     static std::once_flag once;
     std::call_once (once, [] { xmlInitParser (); });
 
-    if (is_wide (bytes) || bytes.size () > INT_MAX)
+    /* A document begins with "<". One in EBCDIC does not, and the parser
+     * would read it. */
+    if (is_wide (bytes) || bytes.size () > INT_MAX ||
+        !trimmed (without_mark (bytes)).starts_with ('<') ||
+        !in_a_read_character_set (bytes))
     {
         m->failed = true;
         return;

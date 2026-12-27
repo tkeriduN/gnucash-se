@@ -680,8 +680,14 @@ class TheTaxForms(Cli):
         self.assertIn("\r\n#UPPGIFT 7281 600\r\n", blocks)
         with open(os.path.join(where, "INFO.SRU"), encoding="iso-8859-1", newline="") as file:
             self.assertIn("\r\n#ORGNR 165560000175\r\n", file.read())
-        # What is there is not written over.
+        # They are for this user alone, and what is there is not written over.
+        for name in ("INFO.SRU", "BLANKETTER.SRU"):
+            self.assertEqual(os.stat(os.path.join(where, name)).st_mode & 0o777, 0o600)
         self.assertEqual(self.gcse("sru", "files", "1", "--output", where)[0], 2)
+        # Both or none.
+        os.remove(os.path.join(where, "INFO.SRU"))
+        self.assertEqual(self.gcse("sru", "files", "1", "--output", where)[0], 2)
+        self.assertFalse(os.path.exists(os.path.join(where, "INFO.SRU")))
         self.assertEqual(self.gcse("sru", "files", "2", "--output", where)[0], 1)
         self.assertEqual(self.gcse("sru", "files", "1")[0], 2)
 

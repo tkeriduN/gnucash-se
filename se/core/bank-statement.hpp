@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cstdint>
 #include <expected>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -25,6 +26,20 @@ namespace gcse::bank
 {
 
 using Date = std::chrono::year_month_day;
+
+/** The sum of two amounts. Amounts come from files, and a sum of them that
+ *  no number has room for stays at the largest there is, with its sign, and
+ *  is never something else. */
+inline int64_t
+added (int64_t sum, int64_t amount)
+{
+    int64_t result {0};
+    if (__builtin_add_overflow (sum, amount, &result))
+        return amount > 0 ? std::numeric_limits<int64_t>::max ()
+                          : -std::numeric_limits<int64_t>::max ();
+    return result == std::numeric_limits<int64_t>::min ()
+        ? -std::numeric_limits<int64_t>::max () : result;
+}
 
 /** How much something found in a file matters. */
 enum class Weight

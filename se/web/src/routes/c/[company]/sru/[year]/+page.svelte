@@ -237,7 +237,7 @@ is filled in and signed. Design 18.
 				<ReportOutput
 					companyId={params.company}
 					address={pdfAddress(
-						`/sru/years/${params.year}`,
+						`/sru/years/${encodeURIComponent(params.year)}`,
 						{ accounts: accounts ? undefined : false },
 						i18n.language
 					)}

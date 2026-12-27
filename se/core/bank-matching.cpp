@@ -596,7 +596,7 @@ Bank::create_match (const NewBankMatch& wanted)
                             "All that is left of a line is struck out.",
                             at ("amount"));
         kept.lines.push_back ({line.line, amount});
-        total += amount;
+        total = bank::added (total, amount);
         if (first_date.empty () || ref->line->date < first_date)
             first_date = ref->line->date;
         const auto& bank_account {ref->of->account};
@@ -612,7 +612,7 @@ Bank::create_match (const NewBankMatch& wanted)
         if (sum == needed.end ())
             needed.emplace_back (account, amount);
         else
-            sum->second += amount;
+            sum->second = bank::added (sum->second, amount);
     }
     /* What the lines come to on an account, and what a voucher does. */
     auto differs {[&] (const std::function<int64_t (const std::string&)>& puts,
@@ -677,7 +677,7 @@ Bank::create_match (const NewBankMatch& wanted)
                     int64_t sum {0};
                     for (const auto& line : voucher_wanted.lines)
                         if (line.account == account)
-                            sum += from_money (line.amount);
+                            sum = bank::added (sum, from_money (line.amount));
                     return sum;
                 },
                 "entry")})
@@ -719,7 +719,7 @@ Bank::create_match (const NewBankMatch& wanted)
                     int64_t sum {0};
                     for (const auto& line : (*ready)->told.lines)
                         if (line.account == account)
-                            sum += from_money (line.amount);
+                            sum = bank::added (sum, from_money (line.amount));
                     return sum;
                 },
                 "settles")})
@@ -785,7 +785,7 @@ Bank::delete_match (const std::string& id, const std::string& etag)
     const auto& kept {m->held.matches.at (id).kept};
     int64_t total {0};
     for (const auto& line : kept.lines)
-        total += line.amount;
+        total = bank::added (total, line.amount);
     /* Translators: the lines, as the numbers of their statements and of
      * themselves ("3/12, 3/13"), and what they come to. */
     auto event {said (_("What was done with bank lines was taken back: %s, %s."),
@@ -815,13 +815,16 @@ Bank::Impl::kept_voucher (const std::string& id, const NewVoucher* wanted) const
             if (auto ref {line_with_id (taken.line)})
                 if (auto account {held.accounts.find (ref->of->account)};
                     account != held.accounts.end ())
-                    needed[account->second.kept.account] += taken.amount;
+                {
+                    auto& sum {needed[account->second.kept.account]};
+                    sum = bank::added (sum, taken.amount);
+                }
     for (const auto& [account, amount] : needed)
     {
         int64_t sum {0};
         for (const auto& line : wanted->lines)
             if (line.account == account)
-                sum += from_money (line.amount);
+                sum = bank::added (sum, from_money (line.amount));
         if (sum != amount)
             return Error {"voucher.matched",
                           "A line of a bank statement is held against the "
@@ -1002,17 +1005,21 @@ Bank::reconciliation (const std::string& account, const std::string& date,
         return result;
 
     result.bank_balance = money (*reconciled.bank_balance);
-    auto difference {in_books - *reconciled.bank_balance};
+    /* No amount here is the smallest number there is, so that each can have
+     * its sign changed. */
+    auto difference {bank::added (in_books, -*reconciled.bank_balance)};
     result.difference = money (difference);
     auto before {m->books.balance_on (kept.account,
                                       days_after (result.first_date, -1))};
     /* Less what has been found at the bank since: a voucher from before
      * the first line that a line is held against. */
-    auto opening {before - *reconciled.bank_opening - reconciled.early};
+    auto opening {bank::added (bank::added (before, -*reconciled.bank_opening),
+                               -reconciled.early)};
     result.opening_difference = money (opening);
-    result.unexplained =
-        money (difference - (opening + reconciled.book_only_sum -
-                             reconciled.bank_only_sum - reconciled.unread));
+    auto explained {bank::added (
+        bank::added (opening, reconciled.book_only_sum),
+        -bank::added (reconciled.bank_only_sum, reconciled.unread))};
+    result.unexplained = money (bank::added (difference, -explained));
     return result;
 }
 

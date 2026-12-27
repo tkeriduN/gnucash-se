@@ -13,6 +13,7 @@
 #include <gtest/gtest.h>
 
 #include <fstream>
+#include <limits>
 #include <random>
 #include <set>
 #include <sstream>
@@ -294,6 +295,40 @@ TEST (BankTable, WhatIsNoAmountIsNotMadeIntoOne)
     EXPECT_TRUE (found (file, "bank.amount-rounded", Weight::CONFIRM, 2));
 }
 
+TEST (BankTable, AnAmountHasALimitHoweverItIsWritten)
+{
+    auto file {read ("Datum;Text;Belopp\n2026-01-01;x;999999999999,99\n"
+                     "2026-01-02;y;1000000000000,00\n")};
+    ASSERT_EQ (file.lines (), 1) << codes (file);
+    EXPECT_EQ (only (file).lines[0].amount, 99'999'999'999'999);
+    EXPECT_TRUE (found (file, "bank.row-unreadable", Weight::CONFIRM, 3,
+                        "1000000000000,00")) << codes (file);
+}
+
+TEST (BankTable, WhatStopsAFileIsSaidHoweverMuchElseIs)
+{
+    /* More rows that cannot be read than there is room to tell of. */
+    std::string text {"Datum;Text;Belopp\n"};
+    for (int i {0}; i < 2500; ++i)
+        text += "2026-01-01;x;12,5x\n";
+    auto file {read (text)};
+    EXPECT_EQ (file.lines (), 0);
+    EXPECT_GT (file.more_findings, 0);
+    EXPECT_TRUE (file.stopped ());
+    EXPECT_TRUE (found (file, "bank.no-lines", Weight::STOPS));
+}
+
+TEST (BankAmounts, ASumThatThereIsNoRoomForStaysAtTheLargest)
+{
+    constexpr auto most {std::numeric_limits<int64_t>::max ()};
+    EXPECT_EQ (added (150, -200), -50);
+    EXPECT_EQ (added (most - 1, 1), most);
+    EXPECT_EQ (added (most, 1), most);
+    EXPECT_EQ (added (-most, -1), -most);
+    EXPECT_EQ (added (-most, -most), -most);
+    EXPECT_EQ (added (most, -most), 0);
+}
+
 TEST (BankTable, DaysAreReadAsBanksWriteThem)
 {
     struct
@@ -511,13 +546,16 @@ TEST (BankTable, AFileHasALimit)
     EXPECT_LE (file.preview.rows[0].size (), 64u);
     EXPECT_LE (file.preview.rows[1][1].text.size (), 120u);
 
-    /* Findings too. */
+    /* Findings too, but what stops the file is always among them: here, that
+     * no row could be read. */
     std::string wrong {"Datum;Text;Belopp\n"};
     for (int i = 0; i < 3000; ++i)
         wrong += "2026-01-02;x;fel\n";
     file = read (wrong);
-    EXPECT_EQ (file.findings.size (), 2000u);
+    EXPECT_EQ (file.findings.size (), 2001u);
     EXPECT_GE (file.more_findings, 1000);
+    EXPECT_TRUE (file.stopped ());
+    EXPECT_TRUE (found (file, "bank.no-lines", Weight::STOPS, 0));
 }
 
 /* --- Workbooks --------------------------------------------------------- */

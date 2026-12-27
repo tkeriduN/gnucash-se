@@ -41,7 +41,8 @@ void
 note (Plan& plan, Weight weight, std::string code, int row = 0,
       std::string detail = {})
 {
-    if (plan.findings.size () >= MOST_FINDINGS)
+    /* What stops the import is always kept, as in the reader. */
+    if (weight != Weight::STOPS && plan.findings.size () >= MOST_FINDINGS)
     {
         ++plan.more_findings;
         return;
