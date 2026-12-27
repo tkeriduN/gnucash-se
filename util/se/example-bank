@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+"""Give a company with example data bank accounts and statements, for looking
+at.
+
+    GCSE_KEY=KEY util/se/example-bank http://127.0.0.1:8743 COMPANY
+
+The key is one to the gateway's API (gcse-gateway key add), and COMPANY is the
+id of the company, which has a chart of accounts from BAS. A company that has
+a bank account already is left as it is.
+
+Two statements are written for the account 1930, out of what is in the books
+for the last ten weeks and some things that are not: the bank's fees, card
+purchases, payments of open invoices and a transfer to a savings account. The
+older statement is read in and dealt with, as somebody would have done it, so
+that there is something to learn from; the newer one is read in and left to
+do, with a line of every kind. Best after example-invoices, whose open
+invoices are then paid by lines of the statement. For example companies only:
+what is entered stays there. Only Python's standard library.
+"""
+
+import datetime
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from decimal import Decimal
+
+TODAY = datetime.date.today()
+WEEKS = 10
+
+
+def ago(days):
+    return (TODAY - datetime.timedelta(days=days)).isoformat()
+
+
+def swedish(amount):
+    """1234.5 as a Swedish bank writes it: 1 234,50."""
+    whole, _, part = f"{abs(amount):.2f}".partition(".")
+    groups = []
+    while whole:
+        groups.insert(0, whole[-3:])
+        whole = whole[:-3]
+    return ("-" if amount < 0 else "") + " ".join(groups) + "," + part
+
+
+class Api:
+    def __init__(self, address, key, company):
+        self.address = f"{address.rstrip('/')}/api/v1/companies/{company}"
+        self.key = key
+
+    def call(self, method, path, body=None, query=None, file=None):
+        address = self.address + path
+        if query:
+            address += "?" + urllib.parse.urlencode(query)
+        data = file if file is not None else None if body is None else json.dumps(body).encode()
+        request = urllib.request.Request(address, method=method, data=data)
+        request.add_header("Authorization", "Bearer " + self.key)
+        if data is not None:
+            request.add_header("Content-Type", "application/json" if file is None else "application/octet-stream")
+        if method == "POST":
+            request.add_header("Idempotency-Key", uuid.uuid4().hex)
+        try:
+            with urllib.request.urlopen(request, timeout=120) as answer:
+                return json.load(answer)
+        except urllib.error.HTTPError as error:
+            sys.exit(f"example-bank: {method} {path}: {error.code} {error.read().decode()}")
+
+    def read_in(self, account, name, rows, opening):
+        """Write the rows as the file of an internet bank, look at what it
+        would do and read it in. Gives the statement."""
+        balance = opening
+        text = "Datum;Text;Belopp;Saldo\n"
+        for day, what, amount in sorted(rows, key=lambda row: row[0]):
+            balance += amount
+            text += f"{day};{what};{swedish(amount)};{swedish(balance)}\n"
+        file = text.encode()
+        check = self.call("POST", f"/bank-accounts/{account}/statement-check", file=file)
+        if check["stopped"]:
+            sys.exit(f"example-bank: {name} cannot be read in: {json.dumps(check['findings'])}")
+        query = {"name": name, "plan_etag": check["etag"]}
+        if check["to_confirm"]:
+            query["confirmed"] = "true"
+        return self.call("POST", f"/bank-accounts/{account}/statements", query=query, file=file)
+
+    def lines(self, account, **query):
+        return self.call("GET", "/bank-lines", query={"bank_account": account, "limit": 1000, **query})["items"]
+
+
+def fill(api):
+    if api.call("GET", "/bank-accounts")["items"]:
+        print("example-bank: there is a bank account already")
+        return
+    accounts = {account["number"]: account["id"] for account in api.call("GET", "/accounts")["items"]
+                if account.get("number")}
+    first = ago(7 * WEEKS)
+    cut = ago(30)  # The older statement ends the day before.
+
+    def books(number):
+        return api.call("GET", "/reports/ledger", query={
+            "account": accounts[number], "from": first, "to": TODAY.isoformat(), "limit": 1000})
+    main_books = books("1930")
+    main = api.call("POST", "/bank-accounts", {
+        "name": "Företagskonto", "account": accounts["1930"], "bank": "Provbanken", "number": "8000-1 234 567 890-1"})["id"]
+
+    # What is in the books is at the bank a day or two later.
+    rows = []
+    for place, line in enumerate(main_books["lines"]):
+        day = datetime.date.fromisoformat(line["date"]) + datetime.timedelta(days=place % 3)
+        if Decimal(line["amount"]) != 0:
+            rows.append((min(day, TODAY).isoformat(), (line["text"] or "Betalning").replace(";", ","),
+                         Decimal(line["amount"])))
+
+    # What the bank does by itself, and what has not been entered yet.
+    for days in (62, 32, 2):
+        rows.append((ago(days), "Månadsavgift företagspaket", Decimal("-150.00")))
+    # The same place with another amount each time: what was entered before
+    # is suggested with the same shares of the new amount.
+    rows.append((ago(54), "Kortköp 4821 Circle K Uppsala", Decimal("-498.00")))
+    rows.append((ago(40), "Kortköp 4821 Circle K Uppsala", Decimal("-612.00")))
+    rows.append((ago(8), "Kortköp 4821 Circle K Uppsala", Decimal("-540.50")))
+    rows.append((ago(6), "Kortköp 4821 Bauhaus", Decimal("-349.00")))
+    open_invoices = [invoice for invoice in api.call("GET", "/invoices", query={
+        "state": "issued", "open": "true", "limit": 50})["items"]
+        if invoice.get("currency", "SEK") == "SEK" and Decimal(invoice["open"]) > 0]
+    for place, invoice in enumerate(open_invoices):
+        reference = api.call("GET", f"/invoices/{invoice['id']}").get("reference")
+        # One customer pays with the reference, the next with only a name.
+        what = f"Bg 991-2346 {reference}" if reference and place % 2 == 0 else invoice.get("name", "Inbetalning").upper()
+        rows.append((ago(1 + place % 3), what, Decimal(invoice["open"])))
+    for invoice in api.call("GET", "/supplier-invoices", query={"open": "true", "limit": 50})["items"]:
+        if invoice.get("currency", "SEK") == "SEK" and Decimal(invoice["open"]) > 0 and invoice.get("due", "") <= ago(0):
+            rows.append((ago(1), f"Bg-betalning {invoice.get('name', '')}".strip(), -Decimal(invoice["open"])))
+    savings = None
+    if "1940" in accounts:
+        savings = api.call("POST", "/bank-accounts", {
+            "name": "Sparkonto", "account": accounts["1940"], "bank": "Provbanken", "number": "8000-1 987 654 321-0"})["id"]
+        rows.append((ago(7), "Överföring till sparkonto", Decimal("-20000.00")))
+
+    opening = Decimal(main_books["opening"])
+    older = [row for row in rows if row[0] < cut]
+    newer = [row for row in rows if row[0] >= cut]
+    api.read_in(main, f"kontoutdrag-{first}-{ago(31)}.csv", older, opening)
+
+    # The older one is dealt with: what is in the books is accepted, and the
+    # rest is entered as somebody would have.
+    done = 0
+    for line in api.lines(main, state="todo", suggestions="true"):
+        suggestion = next((one for one in line["suggestions"] if one["certain"]), None)
+        entry = None
+        if suggestion:
+            match = suggestion["match"]
+        elif line["text"].startswith("Månadsavgift") and "6570" in accounts:
+            entry = [("6570", -Decimal(line["amount"]))]
+        elif line["text"].startswith("Kortköp") and "5611" in accounts and "2640" in accounts:
+            paid = -Decimal(line["amount"])
+            vat = (paid / 5).quantize(Decimal("0.01"))
+            entry = [("5611", paid - vat), ("2640", vat)]
+        else:
+            continue
+        if entry:
+            match = {"how": "entered", "lines": [{"line": line["id"]}], "entry": {"lines": [
+                *({"account": accounts[number], "amount": str(amount)} for number, amount in entry),
+                {"account": accounts["1930"], "amount": line["amount"]}]}}
+        api.call("POST", "/bank-matches", match)
+        done += 1
+
+    api.read_in(main, f"kontoutdrag-{cut}-{ago(0)}.csv", newer, opening + sum(row[2] for row in older))
+    if savings:
+        api.read_in(savings, f"sparkonto-{cut}-{ago(0)}.csv",
+                    [(ago(7), "Överföring från företagskonto", Decimal("20000.00"))],
+                    Decimal(books("1940")["closing"]))
+    print(f"example-bank: {'two bank accounts' if savings else 'a bank account'}, a statement with {len(older)} "
+          f"lines of which {done} are dealt with, and one with {len(newer)} lines to do")
+
+
+def main():
+    key = os.environ.get("GCSE_KEY")
+    if len(sys.argv) != 3 or not key:
+        sys.exit(__doc__)
+    fill(Api(sys.argv[1], key, sys.argv[2]))
+
+
+if __name__ == "__main__":
+    main()
