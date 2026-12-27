@@ -136,6 +136,11 @@ const char* usage_text {
     "  vat file PERIOD --output FILE [--return N]   (- for standard out)\n"
     "  vat return PERIOD [--without-transfer] [--yes]\n"
     "  vat suggest [--accept ACCOUNT ... | --accept --all]\n"
+    "  sru years\n"
+    "  sru show YEAR [--pdf --output FILE [--language sv|en]]\n"
+    "  sru suggest [--accept ACCOUNT ... | --accept --all]\n"
+    "  sru make YEAR [--yes]\n"
+    "  sru files FILING --output DIRECTORY\n"
     "  sie check FILE [CHOICE ...]\n"
     "  sie import FILE [CHOICE ...] [--confirmed] [--yes]\n"
     "  sie list\n"
@@ -241,6 +246,13 @@ const char* usage_text {
     "\"vat file\" writes is uploaded and signed at Skatteverket; without\n"
     "--return it is a draft. On a voucher, --vat-period says that it belongs to\n"
     "a period that has been reported and not to that of its date.\n"
+    "\n"
+    "\"sru\" is the rows of a fiscal year in the tax form: INK2R for a limited\n"
+    "company, the balance sheet and the income statement of NE for a sole\n"
+    "trader. A YEAR is the key of a fiscal year, as \"year list\" has it. \"sru\n"
+    "make\" makes INFO.SRU and BLANKETTER.SRU of the rows and keeps them; \"sru\n"
+    "files\" writes them to a directory, to be uploaded at Skatteverket, where\n"
+    "the rest of the tax return is filled in and signed.\n"
     "\n"
     "A report, \"vat report\" and \"voucher list\" are written as a PDF with\n"
     "--pdf --output FILE [--language sv|en], and then in the language of the\n"
@@ -833,6 +845,11 @@ public:
             {"vat file", &Program::vat_file},
             {"vat return", &Program::vat_return},
             {"vat suggest", &Program::vat_suggest},
+            {"sru years", &Program::sru_years},
+            {"sru show", &Program::sru_show},
+            {"sru suggest", &Program::sru_suggest},
+            {"sru make", &Program::sru_make},
+            {"sru files", &Program::sru_files},
             {"sie check", &Program::sie_check},
             {"sie import", &Program::sie_import},
             {"sie list", &Program::sie_list},
@@ -2722,6 +2739,192 @@ private:
                   << argument (0, "") << " --return " << number
                   << " --output FILE\n";
         return exit_ok;
+    }
+
+    /* --- Tax forms --- */
+
+    std::string sru_year_path (size_t place = 0) const
+    {
+        return "/sru/years/" + encoded (argument (place, "which fiscal year"));
+    }
+
+    int sru_years ()
+    {
+        no_more (0);
+        auto years {call ("GET", base () + "/sru/years")};
+        if (raw (years))
+            return exit_ok;
+        auto legal_form {text (years.json, "legal_form")};
+        if (legal_form.empty ())
+        {
+            std::cout << "Nobody has said what kind of company it is: \"gcse "
+                         "company set --legal-form\".";
+            if (auto suggested {text (years.json, "suggested_legal_form")};
+                !suggested.empty ())
+                std::cout << " Its number and its chart of accounts point to "
+                          << suggested << ".";
+            std::cout << "\n";
+        }
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& year : list (years.json, "items"))
+        {
+            auto filings {text (year, "filings")};
+            rows.push_back ({text (year, "year"), text (year, "start"),
+                             text (year, "end"),
+                             text (year, "form") + " " + text (year, "period"),
+                             text (year, "state") +
+                                 (filings == "0" || filings == "1"
+                                      ? std::string {}
+                                      : " " + filings + " times"),
+                             text (year, "filed_at")});
+        }
+        if (rows.empty ())
+            std::cout << "The company has no fiscal years.\n";
+        else
+            table ({"Year", "From", "To", "Form", "State", "Files made"}, rows);
+        return exit_ok;
+    }
+
+    void show_sru_statement (const json::value& rows)
+    {
+        std::cout << text (rows, "form") << " " << text (rows, "period") << ", "
+                  << text (rows, "start") << " to " << text (rows, "end") << ", "
+                  << text (rows, "state") << "\n\n";
+        std::vector<std::vector<std::string>> lines;
+        for (const auto& row : list (rows, "rows"))
+        {
+            const auto& accounts {list (row, "accounts")};
+            if (accounts.empty () && text (row, "amount") == "0")
+                continue;
+            lines.push_back ({text (row, "code"), text (row, "row"),
+                              text (row, "sign"), text (row, "title"),
+                              text (row, "amount"), ""});
+            for (const auto& account : accounts)
+                lines.push_back ({"", "", "", "  " + text (account, "number") +
+                                                  " " + text (account, "name"),
+                                  "", text (account, "amount")});
+            if (auto added {text (row, "result_added")}; !added.empty ())
+                lines.push_back ({"", "", "", "  (the result of the year)", "",
+                                  added});
+        }
+        if (!lines.empty ())
+            table ({"Field", "Row", "", "", "Kronor>", "Accounts>"}, lines);
+        for (const auto& finding : list (rows, "findings"))
+        {
+            std::cout << "\n" << (text (finding, "stops") == "yes" ? "Stops: "
+                                                                   : "Note: ")
+                      << text (finding, "text") << " (" << text (finding, "id");
+            if (auto amount {text (finding, "amount")}; !amount.empty ())
+                std::cout << ", " << amount;
+            std::cout << ")\n";
+            std::string named;
+            for (const char* which : {"accounts", "fields"})
+                for (const auto& one : list (finding, which))
+                    if (one.is_string ())
+                        named += " " + std::string {one.as_string ().data (),
+                                                    one.as_string ().size ()};
+            if (!named.empty ())
+                std::cout << " " << named << "\n";
+        }
+        for (const auto& filing : list (rows, "filings"))
+            std::cout << "\nFiles " << text (filing, "number") << " made "
+                      << text (filing, "made_at") << " by "
+                      << text (filing, "made_by") << ".\n";
+    }
+
+    int sru_show ()
+    {
+        auto address {base () + sru_year_path ()};
+        no_more (1);
+        if (auto written {as_pdf (address)})
+            return *written;
+        auto rows {call ("GET", address)};
+        if (!raw (rows))
+            show_sru_statement (rows.json);
+        return exit_ok;
+    }
+
+    int sru_suggest ()
+    {
+        auto found {call ("GET", base () + "/sru/suggestions")};
+        const auto& items {list (found.json, "items")};
+        if (!has ("accept"))
+        {
+            no_more (0);
+            if (raw (found))
+                return exit_ok;
+            std::vector<std::vector<std::string>> rows;
+            for (const auto& item : items)
+                rows.push_back ({text (item, "number"), text (item, "name"),
+                                 text (item, "current"), text (item, "suggested"),
+                                 text (item, "review")});
+            if (rows.empty ())
+                std::cout << "The accounts have the reporting codes that their "
+                             "numbers suggest.\n";
+            else
+                table ({"Account", "Name", "Code", "Suggested", "To look at"}, rows);
+            return exit_ok;
+        }
+        if (has ("all") == (arguments () > 0))
+            wrong_use ("--accept takes the accounts, or --all.");
+        json::array chosen;
+        if (has ("all"))
+            for (const auto& item : items)
+                chosen.emplace_back (text (item, "account"));
+        for (size_t i = 0; i < arguments (); ++i)
+            chosen.emplace_back (account_id (argument (i, "")));
+        if (chosen.empty ())
+        {
+            if (!m_json)
+                std::cout << "There is nothing to accept.\n";
+            return exit_ok;
+        }
+        auto done {call ("POST", base () + "/sru/suggestions",
+                         json::object {{"accounts", std::move (chosen)},
+                                       {"etag", text (found.json, "etag")}})};
+        if (!raw (done))
+            std::cout << text (done.json, "changed") << " accounts changed.\n";
+        return exit_ok;
+    }
+
+    int sru_make ()
+    {
+        auto path {base () + sru_year_path ()};
+        no_more (1);
+        auto rows {call ("GET", path)};
+        if (!m_json)
+            show_sru_statement (rows.json);
+        /* Nobody is asked about what cannot be done; but the server is, and
+         * it is the one that says so. */
+        if (text (rows.json, "stopped") != "yes" &&
+            text (rows.json, "state") != "filed")
+            confirm ("Make the files of these rows?");
+        /* The rows that were shown are the rows that the files are made of. */
+        auto done {call ("POST", path + "/filings",
+                         json::object {
+                             {"statement_etag", text (rows.json, "etag")}},
+                         {{"Idempotency-Key", random_key ()}})};
+        if (raw (done))
+            return exit_ok;
+        auto number {text (done.json, "number")};
+        std::cout << "\nFiles " << number << " made. They are filed when they "
+                     "have been uploaded at Skatteverket:\n  gcse sru files "
+                  << number << " --output DIRECTORY\n";
+        return exit_ok;
+    }
+
+    int sru_files ()
+    {
+        auto path {base () + "/sru/filings/" +
+                   encoded (argument (0, "which filing"))};
+        no_more (1);
+        auto where {need ("output")};
+        /* Both are fetched before either is written: Skatteverket takes the
+         * two together, with these names. */
+        auto info {call ("GET", path + "/files/INFO.SRU").body};
+        auto forms {call ("GET", path + "/files/BLANKETTER.SRU").body};
+        write_out (info, where + "/INFO.SRU");
+        return write_out (forms, where + "/BLANKETTER.SRU");
     }
 
     /* --- SIE --- */

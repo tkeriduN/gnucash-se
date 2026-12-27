@@ -58,6 +58,8 @@ struct Route
 std::span<const Route> invoicing_routes ();
 /** The routes of the accounts at banks (bank-routes.cpp). */
 std::span<const Route> bank_routes ();
+/** The routes of the tax forms (tax-form-routes.cpp). */
+std::span<const Route> tax_form_routes ();
 
 /* An answer made of a result of the command layer. */
 template <typename T>

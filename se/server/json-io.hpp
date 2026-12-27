@@ -123,6 +123,12 @@ struct VatReturnRequest
 };
 Read<VatReturnRequest> read_vat_return_request (const std::string& body);
 
+struct TaxFormFilingRequest
+{
+    std::string statement_etag; ///< Of the rows that were looked at.
+};
+Read<TaxFormFilingRequest> read_tax_form_filing_request (const std::string& body);
+
 struct NewFiscalYear
 {
     std::string start;

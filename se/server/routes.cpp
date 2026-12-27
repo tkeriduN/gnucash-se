@@ -137,7 +137,7 @@ std::expected<std::optional<AsPdf>, Response>
 as_pdf (const Context& context, bool has_headings)
 {
     /* Only the balance report and the result report have headings to show
-     * alone, and the VAT report its boxes. */
+     * alone, the VAT report its boxes and the rows of a tax form its fields. */
     if (!has_headings && !query (context, "accounts").empty ())
         return bad_query ("accounts", "This report is not shown without its accounts.");
     auto format {query (context, "format")};
@@ -204,6 +204,7 @@ report_name (const std::string& kind, const std::string& language)
         {"receivables", {"Kundreskontra", "Accounts receivable"}},
         {"payables", {"Leverantörsreskontra", "Accounts payable"}},
         {"bank-reconciliation", {"Bankavstämning", "Bank reconciliation"}},
+        {"sru", {"Räkenskapsschema", "Tax form rows"}},
     };
     auto found {names.find (kind)};
     if (found == names.end ())

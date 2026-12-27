@@ -830,6 +830,92 @@ TEST (Typst, sets_the_vat_report_of_a_period_that_is_not_reported_in_english)
     EXPECT_NOT_SAID (text, "Reported 2026");
 }
 
+/* The rows of a year in INK2R: two fields with accounts, one that is empty,
+ * the result of the year, a finding of each kind and files that were made. */
+const std::string tax_form_rows {R"json({"year":"2026","start":"2026-01-01","end":"2026-12-31",
+"currency":"SEK","legal_form":"limited-company","form":"INK2R","period":"2026P4","fields_of":"2026P4",
+"rows":[
+{"code":"7281","row":"2.26","part":"assets","title":"Kassa, bank och redovisningsmedel","amount":150000,
+ "exact":"150000.40","accounts":[{"id":"a1","number":"1930","name":"Företagskonto","amount":"150000.40"}]},
+{"code":"7301","row":"2.27","part":"equity-liabilities","title":"Bundet eget kapital","amount":25000,
+ "exact":"25000.00","accounts":[{"id":"a2","number":"2081","name":"Aktiekapital","amount":"25000.00"}]},
+{"code":"7302","row":"2.28","part":"equity-liabilities","title":"Fritt eget kapital","amount":125000,
+ "exact":"125000.40","accounts":[],"result_added":"125000.40"},
+{"code":"7410","row":"3.1","part":"result","sign":"+","title":"Nettoomsättning","amount":200000,
+ "exact":"200000.40","accounts":[{"id":"a3","number":"3001","name":"Försäljning inom Sverige, 25 % moms","amount":"200000.40"}]},
+{"code":"7513","row":"3.7","part":"result","sign":"-","title":"Övriga externa kostnader","amount":75000,
+ "exact":"75000.00","accounts":[{"id":"a4","number":"5010","name":"Lokalhyra","amount":"75000.00"}]},
+{"code":"7514","row":"3.8","part":"result","sign":"-","title":"Personalkostnader","amount":0,
+ "exact":"0.00","accounts":[]},
+{"code":"7450","row":"3.26","part":"year","sign":"+","title":"Årets resultat, vinst","amount":125000,
+ "exact":"125000.40","accounts":[]}],
+"result":"125000.40",
+"findings":[
+{"id":"sru.account-without-code","stops":true,"text":"Konton med belopp saknar redovisningskod.",
+ "accounts":["1790"],"fields":[]},
+{"id":"sru.changed","stops":false,"text":"Bokföringen säger något annat än de senaste filerna.",
+ "accounts":[],"fields":["7281"]}],
+"stopped":true,"state":"changed",
+"filings":[{"number":3,"year":"2026","start":"2026-01-01","end":"2026-12-31","form":"INK2R",
+ "period":"2026P4","fields_of":"2026P4","made_at":"2027-03-01T09:30:00Z","made_local":"2027-03-01 10:30",
+ "made_by":"anna","result":"125000.40","rows":[{"code":"7281","amount":150000}],
+ "files":[{"name":"INFO.SRU","size":120,"sha256":"ab"},{"name":"BLANKETTER.SRU","size":300,"sha256":"cd"}]}],
+"etag":"e"})json"};
+
+TEST (Typst, sets_the_rows_of_a_tax_form)
+{
+    NEEDS_TYPST (program);
+    Scratch scratch;
+    auto renderer {Renderer::make (settings_for (scratch, program))};
+    ASSERT_TRUE (renderer) << renderer.error ();
+    SET_AND_READ (text, *renderer, scratch,
+                  {"sru", framed ("sv", tax_form_rows), 1797615600});
+    EXPECT_SAID (text, "Räkenskapsschema INK2R", "Period 2026-01-01 – 2026-12-31",
+                 "Beskattningsperiod 2026P4", "Belopp i SEK",
+                 "Filer gjorda 2027-03-01 10:30 av anna (nummer 3)", "Fält", "Punkt",
+                 "Bokfört", "Lämnas", "hela kronor", "Tillgångar",
+                 "7281 2.26 Kassa, bank och redovisningsmedel 150 000,40 150 000",
+                 "1930 Företagskonto 150 000,40", "Eget kapital och skulder",
+                 "7302 2.28 Fritt eget kapital 125 000,40 125 000",
+                 "Årets resultat, inte omfört 125 000,40", "Resultaträkning",
+                 "7410 3.1 (+) Nettoomsättning 200 000,40 200 000",
+                 "7513 3.7 (−) Övriga externa kostnader 75 000,00 75 000",
+                 "7450 3.26 (+) Årets resultat, vinst 125 000,40 125 000", "Att se över",
+                 "Hindrar filerna: Konton med belopp saknar redovisningskod.", "1790",
+                 "Bokföringen säger något annat än de senaste filerna.");
+    /* A field that nothing is in is not in the file, and not here. */
+    EXPECT_NOT_SAID (text, "Personalkostnader", "Fält enligt blanketten för",
+                     "Inga filer är gjorda");
+
+    SET_AND_READ (short_one, *renderer, scratch,
+                  {"sru", framed ("sv", tax_form_rows, R"({"accounts":false})"), 1797615600});
+    EXPECT_SAID (short_one, "7281 2.26 Kassa, bank och redovisningsmedel 150 000,40 150 000");
+    EXPECT_NOT_SAID (short_one, "1930 Företagskonto", "Årets resultat, inte omfört");
+}
+
+TEST (Typst, sets_the_rows_of_a_tax_form_without_files_in_english)
+{
+    NEEDS_TYPST (program);
+    Scratch scratch;
+    auto renderer {Renderer::make (settings_for (scratch, program))};
+    ASSERT_TRUE (renderer) << renderer.error ();
+    auto rows {with (tax_form_rows, R"("fields_of":"2026P4")", R"("fields_of":"2025P4")")};
+    auto from {rows.find (R"("filings":[)")};
+    auto to {rows.find (R"("etag")")};
+    ASSERT_NE (from, std::string::npos);
+    ASSERT_NE (to, std::string::npos);
+    rows.replace (from, to - from, R"("filings":[],)");
+    SET_AND_READ (text, *renderer, scratch, {"sru", framed ("en", rows), 1797615600});
+    EXPECT_SAID (text, "Tax form rows INK2R", "Period of taxation 2026P4",
+                 "Fields as in the form for 2025P4", "Amounts in SEK",
+                 "No files have been made of the year.", "Field", "Item", "In the books",
+                 "Filed", "whole kronor", "Assets", "Equity and liabilities",
+                 "Income statement", "Result of the year", "150,000.40 150,000",
+                 "The result of the year, not carried 125,000.40", "To look over",
+                 "Keeps the files from being made:");
+    EXPECT_NOT_SAID (text, "Files made 2027");
+}
+
 TEST (Typst, sets_a_text_in_any_script_and_with_any_character)
 {
     NEEDS_TYPST (program);

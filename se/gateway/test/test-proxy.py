@@ -30,7 +30,7 @@ from bookhost import LANGUAGE, Answer, EventStream  # noqa: E402
 BINARY = ""
 BOOK_HOST = ""
 
-ALL = 23  # The permissions of an administrator in a company: the books, its members and its mail.
+ALL = 24  # The permissions of an administrator in a company: the books, its members and its mail.
 
 
 class Served(unittest.TestCase):
