@@ -24,6 +24,7 @@
 #define GCSE_CORE_HPP
 
 #include "document-files.hpp"
+#include "reminder-types.hpp"
 #include "sru.hpp"
 
 #include <cstdint>
@@ -1016,6 +1017,40 @@ struct TaxFormFinding
     std::string amount;      ///< Where there is one.
 };
 
+/** One of the two files that were made of the rows. */
+struct TaxFormFile
+{
+    std::string name;        ///< "INFO.SRU" or "BLANKETTER.SRU".
+    int64_t size;
+    std::string sha256;
+};
+
+struct TaxFormFiledRow
+{
+    std::string code;
+    int64_t amount;          ///< In whole units.
+    bool operator== (const TaxFormFiledRow&) const = default;
+};
+
+/** The files that were made of the rows of a year, and the rows as they
+ *  were then. It is kept as it is: a new one is made when the books say
+ *  something else. */
+struct TaxFormFiling
+{
+    int64_t number;          ///< In the series of the company's filings.
+    std::string year;        ///< The key of the fiscal year.
+    std::string start;
+    std::string end;
+    std::string form;
+    std::string period;
+    std::string fields_of;
+    Moment made_at;
+    std::string made_by;
+    std::string result;      ///< Of the year, exact.
+    std::vector<TaxFormFiledRow> rows; ///< Those that are not zero.
+    std::vector<TaxFormFile> files;
+};
+
 /** The rows of a fiscal year in the tax form of the company: INK2R for a
  *  limited company, the balance sheet and the income statement of NE for a
  *  sole trader. Without a form (nobody has said what the company is, or it
@@ -1037,7 +1072,64 @@ struct TaxFormStatement
     std::string result;      ///< Of the year; a profit is positive.
     std::vector<TaxFormFinding> findings;
     bool stopped;            ///< A finding stops.
+    /** "open": no files have been made of the year; "filed": the last files
+     *  say what the books say; "changed": they do not. "none" without a
+     *  form. */
+    std::string state;
+    std::vector<TaxFormFiling> filings; ///< Of the year, the first first.
     std::string etag;
+};
+
+/** A fiscal year and how far its tax form has come. */
+struct TaxFormYear
+{
+    std::string year;        ///< The key of the fiscal year.
+    std::string start;
+    std::string end;
+    bool closed;
+    std::string form;        ///< "INK2R", "NE", or empty.
+    std::string period;
+    std::string state;       ///< As in TaxFormStatement.
+    int filings;
+    Moment filed_at;         ///< When the last files were made, if any were.
+};
+
+struct TaxFormYears
+{
+    std::string legal_form;  ///< What the company is said to be, or empty.
+    /** What its organisation number and its chart of accounts say, or
+     *  empty; for the one who is to say. */
+    std::string suggested_legal_form;
+    std::vector<TaxFormYear> items; ///< The latest first.
+};
+
+/** An account whose number has another field in the table than the
+ *  account has. */
+struct TaxFormSuggestion
+{
+    std::string account;
+    std::string number;
+    std::string name;
+    std::string current;     ///< The codes that the account has; may be empty.
+    std::string suggested;
+    /** The number does not settle it: why somebody should look at it, in
+     *  the company's language. Empty otherwise. */
+    std::string review;
+};
+
+struct TaxFormSuggestions
+{
+    std::string form;        ///< The form that the codes are fields of.
+    std::string table;       ///< The id of the table.
+    std::vector<TaxFormSuggestion> items; ///< In the order of the chart.
+    std::string etag;
+};
+
+/** One of the two files, as it is fetched. */
+struct TaxFormFileContent
+{
+    std::string name;
+    std::string content;     ///< In ISO 8859-1.
 };
 
 /* --- SIE import (design 14) ------------------------------------------- */
@@ -1398,6 +1490,35 @@ public:
     Result<TaxFormStatement>
     tax_form_statement (std::span<const sru::Form> forms,
                         const std::string& year) const;
+    /** The fiscal years, the latest first, and how far the tax form of
+     *  each has come. */
+    Result<TaxFormYears> tax_form_years (std::span<const sru::Form> forms) const;
+    /** The accounts whose codes are not those that @a table gives their
+     *  numbers: what a company that had its chart of accounts before it had
+     *  the table is offered. */
+    Result<TaxFormSuggestions> tax_form_suggestions (const sru::Table& table) const;
+    /** Give the accounts with the ids @a accounts the codes that are
+     *  suggested for them; @a etag is that of the suggestions ("conflict").
+     *  One entry in the processing history. Returns how many. */
+    Result<int> accept_tax_form_codes (const sru::Table& table,
+                                       const std::vector<std::string>& accounts,
+                                       const std::string& etag);
+    /** Make the two files of the rows of a year, and keep them with the
+     *  rows as they are. @a etag is that of the statement that was looked
+     *  at ("conflict"); @a program is the name and the version that
+     *  INFO.SRU says made it. Refused when a finding stops ("sru.stopped")
+     *  and when the last files of the year say what the books say
+     *  ("sru.unchanged"). */
+    Result<TaxFormFiling> file_tax_form (std::span<const sru::Form> forms,
+                                         const std::string& year,
+                                         const std::string& etag,
+                                         const std::string& program);
+    /** What was made with a number ("sru-filing.not-found"). */
+    Result<TaxFormFiling> tax_form_filing (int64_t number) const;
+    /** One of its files, "INFO.SRU" or "BLANKETTER.SRU", as it was made
+     *  ("sru-file.not-found"). */
+    Result<TaxFormFileContent> tax_form_file (int64_t number,
+                                              const std::string& name) const;
 
     /** The VAT periods from the day that VAT is reported from here through
      *  the one that it is today. None if the company does not report VAT. */

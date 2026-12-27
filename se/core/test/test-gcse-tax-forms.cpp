@@ -13,6 +13,9 @@
 #include <invoicing.hpp>
 #include <sru.hpp>
 
+#include <glib.h>
+
+#include <algorithm>
 #include <fstream>
 #include <sstream>
 
@@ -150,6 +153,49 @@ protected:
             all += (all.empty () ? "" : " ") +
                 (finding.stops ? "stop:"s : ""s) + finding.id;
         return all;
+    }
+
+    Result<TaxFormFiling> make_files (const std::string& year = "2025")
+    {
+        auto looked_at {rows (year)};
+        if (!looked_at)
+            return std::unexpected (looked_at.error ());
+        return m_company->file_tax_form (shipped_forms (), year, looked_at->etag,
+                                         "Provprogram 1.0");
+    }
+
+    static std::string sha256 (const std::string& content)
+    {
+        auto sum {g_compute_checksum_for_data (
+            G_CHECKSUM_SHA256, reinterpret_cast<const guchar*> (content.data ()),
+            content.size ())};
+        std::string text {sum};
+        g_free (sum);
+        return text;
+    }
+
+    /* The amount of a field among the rows that were filed; nothing if it
+     * is not there. */
+    static std::optional<int64_t> filed (const TaxFormFiling& filing,
+                                         const std::string& code)
+    {
+        for (const auto& one : filing.rows)
+            if (one.code == code)
+                return one.amount;
+        return std::nullopt;
+    }
+
+    static bool has_line (const std::string& file, const std::string& line)
+    {
+        return ("\r\n" + file).find ("\r\n" + line + "\r\n") != std::string::npos;
+    }
+
+    int events_about (const std::string& words) const
+    {
+        int count {0};
+        for (const auto& event : m_company->history (1000)->items)
+            count += event.text.find (words) != std::string::npos;
+        return count;
     }
 
     static const TaxFormRow& row (const TaxFormStatement& statement,
@@ -478,6 +524,327 @@ TEST_P (TaxFormTest, a_year_that_has_not_ended_has_rows_and_no_files)
         << ids (*year);
     EXPECT_EQ (ids (*year).find ("sru.year-not-posted"), std::string::npos);
     EXPECT_EQ (row (*year, "7410").amount, 10);
+}
+
+TEST_P (TaxFormTest, the_files_of_a_year_are_made_and_kept_as_they_were)
+{
+    ASSERT_NO_FATAL_FAILURE (a_year ());
+    ASSERT_TRUE (lock ("2025-12-31"));
+    auto before {rows ()};
+    ASSERT_TRUE (before.has_value ()) << code (before);
+    EXPECT_EQ (before->state, "open");
+    EXPECT_TRUE (before->filings.empty ());
+
+    /* Somebody who looked at other rows makes nothing. */
+    EXPECT_EQ (code (m_company->file_tax_form (shipped_forms (), "2025", "other",
+                                               "Provprogram 1.0")),
+               "conflict");
+    EXPECT_EQ (code (m_company->tax_form_filing (1)), "sru-filing.not-found");
+    EXPECT_EQ (code (m_company->tax_form_file (1, "INFO.SRU")),
+               "sru-filing.not-found");
+
+    auto made {m_company->file_tax_form (shipped_forms (), "2025", before->etag,
+                                         "Provprogram 1.0")};
+    ASSERT_TRUE (made.has_value ()) << code (made);
+    EXPECT_EQ (made->number, 1);
+    EXPECT_EQ (made->year, "2025");
+    EXPECT_EQ (made->start, "2025-01-01");
+    EXPECT_EQ (made->end, "2025-12-31");
+    EXPECT_EQ (made->form, "INK2R");
+    EXPECT_EQ (made->period, "2025P4");
+    EXPECT_EQ (made->fields_of, "2026P4");
+    EXPECT_EQ (made->made_by, "anna");
+    EXPECT_GT (made->made_at.seconds, 0);
+    EXPECT_EQ (made->result, "600.25");
+    /* The fields that are not zero, and no others. */
+    EXPECT_EQ (made->rows.size (), 5u);
+    EXPECT_EQ (filed (*made, "7281"), 600);
+    EXPECT_EQ (filed (*made, "7302"), 600);
+    EXPECT_EQ (filed (*made, "7410"), 1000);
+    EXPECT_EQ (filed (*made, "7513"), 400);
+    EXPECT_EQ (filed (*made, "7450"), 600);
+    EXPECT_EQ (filed (*made, "7550"), std::nullopt);
+    ASSERT_EQ (made->files.size (), 2u);
+    EXPECT_EQ (made->files[0].name, "INFO.SRU");
+    EXPECT_EQ (made->files[1].name, "BLANKETTER.SRU");
+
+    auto info {m_company->tax_form_file (1, "INFO.SRU")};
+    ASSERT_TRUE (info.has_value ()) << code (info);
+    EXPECT_EQ (info->name, "INFO.SRU");
+    EXPECT_EQ (static_cast<int64_t> (info->content.size ()), made->files[0].size);
+    EXPECT_EQ (sha256 (info->content), made->files[0].sha256);
+    for (const char* line :
+         {"#PRODUKT SRU", "#PROGRAM Provprogram 1.0", "#FILNAMN BLANKETTER.SRU",
+          "#ORGNR 165560000175", "#NAMN Testbolaget AB", "#ADRESS Storgatan 1",
+          "#POSTNR 11122", "#POSTORT Stockholm"})
+        EXPECT_TRUE (has_line (info->content, line)) << line << "\n" << info->content;
+
+    auto blocks {m_company->tax_form_file (1, "BLANKETTER.SRU")};
+    ASSERT_TRUE (blocks.has_value ()) << code (blocks);
+    EXPECT_EQ (static_cast<int64_t> (blocks->content.size ()), made->files[1].size);
+    EXPECT_EQ (sha256 (blocks->content), made->files[1].sha256);
+    for (const char* line :
+         {"#BLANKETT INK2R-2025P4", "#NAMN Testbolaget AB", "#UPPGIFT 7011 20250101",
+          "#UPPGIFT 7012 20251231", "#UPPGIFT 7281 600", "#UPPGIFT 7302 600",
+          "#UPPGIFT 7410 1000", "#UPPGIFT 7513 400", "#UPPGIFT 7450 600",
+          "#BLANKETTSLUT", "#FIL_SLUT"})
+        EXPECT_TRUE (has_line (blocks->content, line)) << line << "\n"
+                                                        << blocks->content;
+    EXPECT_NE (blocks->content.find ("\r\n#IDENTITET 165560000175 20"),
+               std::string::npos);
+    EXPECT_EQ (blocks->content.find ("#UPPGIFT 7550"), std::string::npos);
+    EXPECT_EQ (code (m_company->tax_form_file (1, "ANNAN.SRU")),
+               "sru-file.not-found");
+    EXPECT_EQ (code (m_company->tax_form_file (1, "info.sru")),
+               "sru-file.not-found");
+
+    /* The history says that they were made, with the checksum of the file. */
+    EXPECT_EQ (events_about (made->files[1].sha256), 1);
+    EXPECT_TRUE (m_company->verify ()->empty ());
+
+    /* The rows say that they are filed, and the same rows are not made into
+     * files again. */
+    auto after {rows ()};
+    ASSERT_TRUE (after.has_value ()) << code (after);
+    EXPECT_EQ (after->state, "filed");
+    EXPECT_NE (after->etag, before->etag);
+    ASSERT_EQ (after->filings.size (), 1u);
+    EXPECT_EQ (after->filings[0].number, 1);
+    EXPECT_EQ (after->filings[0].rows, made->rows);
+    EXPECT_EQ (ids (*after).find ("sru.changed"), std::string::npos);
+    EXPECT_EQ (code (make_files ()), "sru.unchanged");
+    /* The etag that made them makes nothing more. */
+    EXPECT_EQ (code (m_company->file_tax_form (shipped_forms (), "2025",
+                                               before->etag, "Provprogram 1.0")),
+               "conflict");
+
+    /* They are the same after a new start, byte for byte. */
+    ASSERT_NO_FATAL_FAILURE (reopen ());
+    auto again {m_company->tax_form_filing (1)};
+    ASSERT_TRUE (again.has_value ()) << code (again);
+    EXPECT_EQ (again->rows, made->rows);
+    EXPECT_EQ (again->made_at.seconds, made->made_at.seconds);
+    EXPECT_EQ (again->files[1].sha256, made->files[1].sha256);
+    EXPECT_EQ (m_company->tax_form_file (1, "BLANKETTER.SRU")->content,
+               blocks->content);
+    EXPECT_EQ (m_company->tax_form_file (1, "INFO.SRU")->content, info->content);
+    EXPECT_EQ (rows ()->etag, after->etag);
+}
+
+TEST_P (TaxFormTest, new_files_are_made_when_the_books_say_something_else)
+{
+    ASSERT_NO_FATAL_FAILURE (a_year ());
+    ASSERT_TRUE (lock ("2025-12-31"));
+    auto first {make_files ()};
+    ASSERT_TRUE (first.has_value ()) << code (first);
+
+    /* The rent is moved to another field of the costs. */
+    std::string other;
+    for (const auto& field : shipped_forms ()[0].fields)
+        if (field.part == "result" && field.sign == '-' && field.code != "7513" &&
+            other.empty ())
+            other = field.code;
+    ASSERT_FALSE (other.empty ());
+    auto rent {m_company->account (m_accounts["5010"])};
+    ASSERT_TRUE (rent.has_value ()) << code (rent);
+    ASSERT_TRUE (m_company->update_account (m_accounts["5010"],
+                                            {.reporting_code = other}, rent->etag));
+
+    auto changed {rows ()};
+    ASSERT_TRUE (changed.has_value ()) << code (changed);
+    EXPECT_EQ (changed->state, "changed");
+    EXPECT_NE (ids (*changed).find ("sru.changed"), std::string::npos)
+        << ids (*changed);
+    EXPECT_FALSE (changed->stopped);
+    EXPECT_EQ (row (*changed, other).amount, 400);
+
+    auto second {make_files ()};
+    ASSERT_TRUE (second.has_value ()) << code (second);
+    EXPECT_EQ (second->number, 2);
+    EXPECT_EQ (filed (*second, other), 400);
+    EXPECT_EQ (filed (*second, "7513"), std::nullopt);
+    /* The first ones are as they were. */
+    auto kept {m_company->tax_form_filing (1)};
+    ASSERT_TRUE (kept.has_value ()) << code (kept);
+    EXPECT_EQ (kept->rows, first->rows);
+    EXPECT_EQ (filed (*kept, "7513"), 400);
+    EXPECT_TRUE (has_line (m_company->tax_form_file (1, "BLANKETTER.SRU")->content,
+                           "#UPPGIFT 7513 400"));
+    EXPECT_TRUE (has_line (m_company->tax_form_file (2, "BLANKETTER.SRU")->content,
+                           "#UPPGIFT " + other + " 400"));
+
+    auto after {rows ()};
+    EXPECT_EQ (after->state, "filed");
+    ASSERT_EQ (after->filings.size (), 2u);
+    EXPECT_EQ (after->filings[0].number, 1);
+    EXPECT_EQ (after->filings[1].number, 2);
+    EXPECT_EQ (code (make_files ()), "sru.unchanged");
+    EXPECT_TRUE (m_company->verify ()->empty ());
+}
+
+TEST_P (TaxFormTest, no_files_are_made_while_something_stops)
+{
+    ASSERT_TRUE (m_company->define_fiscal_year ("2025-01-01", "2025-12-31"));
+    ASSERT_TRUE (enter ("2025-03-01", "Försäljning", "1000.50", "1930", "3001"));
+    ASSERT_NO_FATAL_FAILURE (give_address ());
+    /* Not posted. */
+    EXPECT_EQ (code (make_files ()), "sru.stopped");
+    EXPECT_EQ (code (make_files ("2031")), "fiscal-year.not-found");
+    EXPECT_EQ (code (m_company->tax_form_filing (1)), "sru-filing.not-found");
+    EXPECT_EQ (rows ()->state, "open");
+    EXPECT_EQ (events_about ("BLANKETTER.SRU"), 0);
+
+    /* Nobody has said what the company is. */
+    ASSERT_TRUE (lock ("2025-12-31"));
+    ASSERT_TRUE (m_company->update_company ({.legal_form = ""},
+                                            m_company->info ()->etag));
+    EXPECT_EQ (rows ()->state, "none");
+    EXPECT_EQ (code (make_files ()), "sru.stopped");
+    ASSERT_TRUE (m_company->update_company ({.legal_form = "limited-company"},
+                                            m_company->info ()->etag));
+    EXPECT_TRUE (make_files ().has_value ());
+}
+
+TEST_P (TaxFormTest, the_years_say_how_far_each_has_come)
+{
+    auto none {m_company->tax_form_years (shipped_forms ())};
+    ASSERT_TRUE (none.has_value ()) << code (none);
+    EXPECT_TRUE (none->items.empty ());
+    EXPECT_EQ (none->legal_form, "limited-company");
+    EXPECT_EQ (none->suggested_legal_form, "limited-company");
+
+    ASSERT_NO_FATAL_FAILURE (a_year ());
+    ASSERT_TRUE (m_company->define_fiscal_year ("2026-01-01", "2026-03-31"));
+    ASSERT_TRUE (enter ("2026-02-01", "Hyra", "100.00", "5010", "1930"));
+    ASSERT_TRUE (lock ("2026-03-31"));
+    ASSERT_TRUE (make_files ().has_value ());
+
+    auto years {m_company->tax_form_years (shipped_forms ())};
+    ASSERT_TRUE (years.has_value ()) << code (years);
+    ASSERT_EQ (years->items.size (), 2u);
+    /* The latest first. */
+    const auto& later {years->items[0]};
+    EXPECT_EQ (later.year, "2026");
+    EXPECT_EQ (later.start, "2026-01-01");
+    EXPECT_EQ (later.end, "2026-03-31");
+    EXPECT_EQ (later.form, "INK2R");
+    EXPECT_EQ (later.period, "2026P1");
+    EXPECT_EQ (later.state, "open");
+    EXPECT_EQ (later.filings, 0);
+    EXPECT_EQ (later.filed_at.seconds, 0);
+    const auto& earlier {years->items[1]};
+    EXPECT_EQ (earlier.year, "2025");
+    EXPECT_EQ (earlier.period, "2025P4");
+    EXPECT_EQ (earlier.state, "filed");
+    EXPECT_EQ (earlier.filings, 1);
+    EXPECT_GT (earlier.filed_at.seconds, 0);
+
+    /* What the books say of the first year is something else by now. */
+    auto rent {m_company->account (m_accounts["5010"])};
+    ASSERT_TRUE (m_company->update_account (m_accounts["5010"],
+                                            {.reporting_code = "7410"}, rent->etag));
+    years = m_company->tax_form_years (shipped_forms ());
+    EXPECT_EQ (years->items[1].state, "changed");
+    EXPECT_EQ (years->items[1].filings, 1);
+
+    /* Without a form the years are there, and nothing more is said of them. */
+    ASSERT_TRUE (m_company->update_company ({.legal_form = ""},
+                                            m_company->info ()->etag));
+    years = m_company->tax_form_years (shipped_forms ());
+    ASSERT_EQ (years->items.size (), 2u);
+    EXPECT_EQ (years->legal_form, "");
+    EXPECT_EQ (years->suggested_legal_form, "limited-company");
+    EXPECT_EQ (years->items[1].form, "");
+    EXPECT_EQ (years->items[1].state, "none");
+    EXPECT_EQ (years->items[1].filings, 1);
+}
+
+TEST_P (TaxFormTest, accounts_are_offered_the_codes_of_their_numbers)
+{
+    /* The accounts of the fixture have what the table gives them. */
+    auto nothing {m_company->tax_form_suggestions (company_table ())};
+    ASSERT_TRUE (nothing.has_value ()) << code (nothing);
+    EXPECT_TRUE (nothing->items.empty ());
+    EXPECT_EQ (nothing->form, "INK2R");
+    EXPECT_EQ (nothing->table, "test-ink2r");
+
+    /* One without a code, one with another, and one that the table has
+     * nothing for. */
+    ASSERT_NO_FATAL_FAILURE (with_code ("1940", "Sparkonto", "bank", ""));
+    ASSERT_NO_FATAL_FAILURE (with_code ("6110", "Kontorsmaterial", "expense", "7410"));
+    ASSERT_NO_FATAL_FAILURE (with_code ("1510", "Kundfordringar", "receivable", ""));
+    auto found {m_company->tax_form_suggestions (company_table ())};
+    ASSERT_TRUE (found.has_value ()) << code (found);
+    ASSERT_EQ (found->items.size (), 2u);
+    EXPECT_EQ (found->items[0].account, m_accounts["1940"]);
+    EXPECT_EQ (found->items[0].number, "1940");
+    EXPECT_EQ (found->items[0].name, "Sparkonto");
+    EXPECT_EQ (found->items[0].current, "");
+    EXPECT_EQ (found->items[0].suggested, "7281");
+    EXPECT_EQ (found->items[0].review, "");
+    EXPECT_EQ (found->items[1].number, "6110");
+    EXPECT_EQ (found->items[1].current, "7410");
+    EXPECT_EQ (found->items[1].suggested, "7513");
+    EXPECT_NE (found->etag, nothing->etag);
+
+    /* A table says which accounts somebody should look at. */
+    auto read {sru::table_from_json (R"({"format": 1, "id": "test-review", "form": "INK2R",
+        "title": {"sv": "Prov", "en": "Trial"}, "codes": {"7281": ["1900-1999"]},
+        "review": [{"accounts": ["1940-1949"], "why": {"sv": "Titta", "en": "Look"}}]})")};
+    ASSERT_TRUE (read.has_value ()) << read.error ();
+    auto looked {m_company->tax_form_suggestions (*read)};
+    ASSERT_TRUE (looked.has_value ()) << code (looked);
+    ASSERT_EQ (looked->items.size (), 1u);
+    EXPECT_EQ (looked->items[0].review, test_language == "en" ? "Look" : "Titta");
+    EXPECT_NE (looked->etag, found->etag);
+
+    /* Nothing is done for one who looked at other suggestions, who chose
+     * nothing, or who names an account that has none. */
+    auto all {std::vector<std::string> {m_accounts["1940"], m_accounts["6110"]}};
+    EXPECT_EQ (code (m_company->accept_tax_form_codes (company_table (), all,
+                                                       nothing->etag)),
+               "conflict");
+    EXPECT_EQ (code (m_company->accept_tax_form_codes (company_table (), {},
+                                                       found->etag)),
+               "sru.nothing-chosen");
+    for (const auto& wrong :
+         {std::vector<std::string> {m_accounts["1940"], m_accounts["1930"]},
+          std::vector<std::string> {m_accounts["1940"], m_accounts["1510"]},
+          std::vector<std::string> {m_accounts["1940"], m_accounts["1940"]},
+          std::vector<std::string> {"no-such-account"}})
+        EXPECT_EQ (code (m_company->accept_tax_form_codes (company_table (), wrong,
+                                                           found->etag)),
+                   "account.not-found");
+    EXPECT_EQ (m_company->account (m_accounts["1940"])->reporting_code, "");
+    EXPECT_EQ (events_about ("test-ink2r"), 0);
+
+    auto done {m_company->accept_tax_form_codes (company_table (),
+                                                 {m_accounts["1940"]}, found->etag)};
+    ASSERT_TRUE (done.has_value ()) << code (done);
+    EXPECT_EQ (*done, 1);
+    EXPECT_EQ (m_company->account (m_accounts["1940"])->reporting_code, "7281");
+    EXPECT_EQ (m_company->account (m_accounts["6110"])->reporting_code, "7410");
+    /* One entry in the history, which names the account and the list. */
+    EXPECT_EQ (events_about ("test-ink2r"), 1);
+    EXPECT_EQ (events_about ("1940 7281"), 1);
+
+    auto left {m_company->tax_form_suggestions (company_table ())};
+    ASSERT_EQ (left->items.size (), 1u);
+    EXPECT_EQ (left->items[0].number, "6110");
+    EXPECT_EQ (code (m_company->accept_tax_form_codes (company_table (),
+                                                       {m_accounts["6110"]},
+                                                       found->etag)),
+               "conflict");
+    done = m_company->accept_tax_form_codes (company_table (), {m_accounts["6110"]},
+                                             left->etag);
+    ASSERT_TRUE (done.has_value ()) << code (done);
+    EXPECT_EQ (m_company->account (m_accounts["6110"])->reporting_code, "7513");
+    /* What the account had is said too. */
+    EXPECT_EQ (events_about ("6110 7410\u21927513"), 1);
+    EXPECT_TRUE (m_company->tax_form_suggestions (company_table ())->items.empty ());
+    ASSERT_NO_FATAL_FAILURE (reopen ());
+    EXPECT_EQ (m_company->account (m_accounts["6110"])->reporting_code, "7513");
+    EXPECT_TRUE (m_company->verify ()->empty ());
 }
 
 INSTANTIATE_TEST_SUITE_P (Storage, TaxFormTest,
