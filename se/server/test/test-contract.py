@@ -274,6 +274,119 @@ def charts(host, client, storage):
     assert result["rows"][-1]["amounts"] == ["-12000.00", "-12000.00"]
     vat_codes(client, number)
     voided(client)
+    chart_edition(client, number)
+
+
+def chart_edition(client, number):
+    """The chart is changed to another edition: here to the whole BAS chart, which has every
+    account that the company has and some more."""
+    get, post = client.get, client.post
+    get("/chart-edition?template=bas-2026", expect=400)
+    get("/chart-edition?template=bas-2026&from=2027-02-01", expect=422)
+    get("/chart-edition?template=bas-2019-k2&from=2027-01-01", expect=422)
+    plan = get("/chart-edition?template=bas-2026&from=2027-01-01").json
+    assert (plan["template"], plan["from"], plan["from_known"], plan["balances_movable"]) == (
+        "bas-2026", "2027-01-01", True, True), plan
+    assert len(plan["added"]) > 50 and plan["gone"] == [] and plan["own"] == [], (
+        len(plan["added"]), plan["gone"], plan["own"])
+    wanted = {"template": "bas-2026", "from": "2027-01-01", "plan_etag": plan["etag"], "all_names": True}
+    post("/chart-edition", dict(wanted, plan_etag="0" * 64), expect=412)
+    post("/chart-edition", dict(wanted, names=["1234"]), expect=422)
+    accounts = len(get("/accounts").json["items"])
+    events = len(get("/history?limit=1000").json["items"])
+    done = post("/chart-edition", wanted, expect=200, headers={"Idempotency-Key": "edition-0001"}).json
+    assert (done["template"], done["from"], done["added"], done["left"], done["back"]) == (
+        "bas-2026", "2027-01-01", len(plan["added"]), 0, 0), done
+    assert "voucher" not in done, done
+    assert len(get("/accounts").json["items"]) == accounts + done["added"]
+    # The same request again is the same answer, and nothing is done twice.
+    assert post("/chart-edition", wanted, expect=200,
+                headers={"Idempotency-Key": "edition-0001"}).json == done
+    post("/chart-edition", wanted, expect=409)
+    company = get("").json
+    assert company["chart_template"] == "bas-2026-ab-k2", company
+    assert company["chart_editions"] == [{"from": "2027-01-01", "chart_template": "bas-2026"}], company
+    # One entry in the history for all the accounts, and one for the setting; the layout of the
+    # reports is what it was.
+    assert len(get("/history?limit=1000").json["items"]) == events + 2
+    assert client.call("POST", "/verify", expect=200).json == {"issues": []}
+
+
+def older_chart(client):
+    """A company with an older BAS chart and books on it gets the chart of this year: what was
+    said of the year before is said as before."""
+    get, post = client.get, client.post
+    loaded = post("/chart", {"template": "bas-2019-k2"}).json
+    assert loaded["template"] == "bas-2019-k2" and loaded["accounts"] > 300, loaded
+    number = {account["number"]: account["id"] for account in get("/accounts").json["items"]
+              if account.get("number")}
+
+    def voucher(date, amount, debit, credit):
+        post("/vouchers", {"date": date, "text": "Bokfört", "lines": [
+            {"account": number[debit], "amount": amount},
+            {"account": number[credit], "amount": "-" + amount}]})
+
+    voucher("2026-02-01", "5000.00", "1930", "2081")
+    voucher("2026-03-01", "250.00", "1580", "1930")
+    voucher("2026-04-01", "100.00", "6410", "1930")
+    voucher("2026-05-01", "400.00", "5010", "1930")
+    reports = ["/reports/trial-balance?from=2026-01-01&to=2026-12-31",
+               "/reports/general-ledger?from=2026-01-01&to=2026-12-31",
+               "/vouchers?from=2026-01-01&to=2026-12-31"]
+    before = [get(report).json for report in reports]
+
+    plan = get("/chart-edition?template=bas-2026-ab-k2&from=2027-01-01").json
+    assert plan["from_known"] and plan["balances_movable"], plan
+    assert len(plan["added"]) > 100 and len(plan["names"]) > 50, (len(plan["added"]), len(plan["names"]))
+    gone = {one["key"]: one for one in plan["gone"]}
+    # The two that were used and are gone, with what the server suggests instead and what stands on one.
+    assert gone["1580"]["used"] and gone["1580"]["balance"] == "250.00", gone["1580"]
+    assert gone["1580"]["suggested"] == {"by": "1686", "because": "same-name", "look": False}, gone["1580"]
+    assert gone["6410"]["used"] and "balance" not in gone["6410"], gone["6410"]
+    assert gone["6410"]["suggested"]["by"] == "7240", gone["6410"]
+    assert not gone["1249"]["used"] and "suggested" not in gone["1249"], gone["1249"]
+
+    wanted = {"template": "bas-2026-ab-k2", "from": "2027-01-01", "plan_etag": plan["etag"],
+              "all_names": True, "hide_own_unused": True,
+              "replacements": [{"account": "1580", "by": "1686"}, {"account": "6410", "by": "7240"}]}
+    post("/chart-edition", dict(wanted, replacements=[{"account": "1580", "by": "7240"}]), expect=422)
+    done = post("/chart-edition", wanted, expect=200).json
+    assert done["added"] == len(plan["added"]) and done["left"] == 2 and done["voucher"], done
+    moved = get("/vouchers/" + done["voucher"]).json
+    assert moved["date"] == "2027-01-01", moved
+    assert sorted((line["account_number"], line["amount"]) for line in moved["lines"]) == [
+        ("1580", "-250.00"), ("1686", "250.00")], moved
+
+    accounts = {account["number"]: account for account in get("/accounts").json["items"]
+                if account.get("number")}
+    assert accounts["1580"]["left_chart"] == "2027-01-01", accounts["1580"]
+    assert accounts["1580"]["replaced_by"] == accounts["1686"]["id"], accounts["1580"]
+    assert not accounts["1580"]["hidden"] and accounts["1249"]["hidden"]
+    assert "left_chart" not in accounts["1249"] and "left_chart" not in accounts["1930"]
+    # An account that got another name remembers the one it had.
+    renamed = [account for account in accounts.values() if account.get("earlier_names")]
+    assert len(renamed) > 50 and all(
+        one["earlier_names"][-1]["until"] == "2027-01-01" for one in renamed), len(renamed)
+
+    # What was said of the year before is said as it was, to the letter, but for what an account
+    # says of itself today.
+    def of_then(said):
+        if isinstance(said, dict):
+            return {key: of_then(value) for key, value in said.items()
+                    if key not in ("etag", "earlier_names", "left_chart", "replaced_by")}
+        return [of_then(one) for one in said] if isinstance(said, list) else said
+
+    before = [of_then(one) for one in before]
+    after = [of_then(get(report).json) for report in reports]
+    for report, was, now in zip(reports, before, after):
+        assert was == now, (report, was, now)
+    company = get("").json
+    assert (company["chart_template"], company["report_layout"]) == ("bas-2019-k2", "bas-2026"), company
+    assert company["chart_editions"] == [{"from": "2027-01-01", "chart_template": "bas-2026-ab-k2"}], company
+    # The books are whole, and the next year has the accounts of the new chart.
+    assert get("/reports/balance?from=2027-01-01&to=2027-12-31").json["layout"] == "bas-2026"
+    voucher("2027-02-01", "100.00", "7240", "1930")
+    assert client.call("POST", "/verify", expect=200).json == {"issues": []}
 
 
 SIE_YEAR_BEFORE = """#FLAGGA 0
@@ -1730,6 +1843,17 @@ def main():
             host.create("Mallbolaget AB")
             host.start()
             charts(host, Client(host, contract), storage)
+            assert host.stop() == 0
+        finally:
+            log = host.read_log() if os.path.exists(host.log_file) else log
+            host.close()
+
+        # A company with the chart of an earlier year gets the one of this year.
+        host = BookHost(binary, postgres=storage == "postgres")
+        try:
+            host.create("Äldre bolaget AB")
+            host.start()
+            older_chart(Client(host, contract))
             assert host.stop() == 0
         finally:
             log = host.read_log() if os.path.exists(host.log_file) else log

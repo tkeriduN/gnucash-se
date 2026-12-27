@@ -128,6 +128,12 @@ public:
     const gcse::sru::Table* tax_form_table (const std::string& chart,
                                             std::string_view form) const;
 
+    /** What is suggested for the accounts of the chart @a from that the
+     *  chart @a to does not have (se/data/charts/replacements/FROM--TO.json);
+     *  nothing if there is no such file. Design 19. */
+    std::vector<gcse::chart::Replacement>
+    replacements (const std::string& from, const std::string& to) const;
+
     /** The layout for any chart of accounts. */
     static constexpr const char* default_layout = "by-type";
 
@@ -140,6 +146,8 @@ private:
     gcse::bank::Matching m_bank_matching;
     std::vector<gcse::sru::Form> m_tax_forms;
     std::vector<gcse::sru::Table> m_tax_form_tables;
+    std::map<std::pair<std::string, std::string>,
+             std::vector<gcse::chart::Replacement>> m_replacements;
 };
 
 } // namespace gcse::http

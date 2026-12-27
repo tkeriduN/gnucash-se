@@ -60,6 +60,14 @@ std::span<const Route> invoicing_routes ();
 std::span<const Route> bank_routes ();
 /** The routes of the tax forms (tax-form-routes.cpp). */
 std::span<const Route> tax_form_routes ();
+/** The routes of the change of the chart to another edition
+ *  (chart-edition-routes.cpp). */
+std::span<const Route> chart_edition_routes ();
+
+/** The chart of accounts that a company has now: the one of its last
+ *  change to another edition, or the one it began with. Empty if it began
+ *  with none. */
+std::string chart_now (const gcse::CompanyInfo& info);
 
 /* An answer made of a result of the command layer. */
 template <typename T>

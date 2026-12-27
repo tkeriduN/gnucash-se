@@ -2921,6 +2921,25 @@ export const sv = {
 		'chart.template-unknown': 'Den kontoplanen finns inte att läsa in.',
 		'chart.template-unreadable': 'Kontoplanens fil går inte att läsa på servern.',
 		'chart.template-invalid': 'Kontoplanens fil innehåller något som inte går att läsa in.',
+		'chart-edition.day-invalid': 'Kontoplanen byts från första dagen i ett räkenskapsår.',
+		'chart-edition.year-closed': 'Räkenskapsåret är avslutat. Välj ett år som inte är avslutat.',
+		'chart-edition.day-before-edition':
+			'Kontoplanen har redan bytts från den dagen eller en senare. Nästa byte måste gälla från en senare dag.',
+		'chart-edition.name-not-in-plan':
+			'Ett konto som valts för nytt namn har inget nytt namn i planen. Läs in planen igen.',
+		'chart-edition.replacement-not-in-plan':
+			'Ett konto som valts att ersättas finns inte bland de konton som kan ersättas. Läs in planen igen.',
+		'chart-edition.replacement-invalid':
+			'Ersättningskontot går inte att använda. Välj ett konto som finns kvar efter bytet, som inte är en rubrik och som är av samma slag (balans eller resultat).',
+		'chart-edition.replacement-vat':
+			'Saldot kan inte flyttas, för kontona hör till olika rutor i momsdeklarationen och beloppet skulle räknas som moms. Lämna ersättningskontot tomt och för om saldot för hand.',
+		'chart-edition.names-too-long':
+			'Kontots tidigare namn är för långa för att sparas. Låt kontot behålla sitt namn.',
+		'chart-edition.replacement-currency':
+			'Ett konto i en annan valuta än företagets kan inte ersättas här.',
+		'chart-edition.balances-posted':
+			'Dagen för bytet är redan bokförd, så saldon kan inte flyttas den dagen. Byt utan ersättningskonton för konton med saldo, eller välj ett senare år.',
+		'chart-edition.failed': 'Kontoplanen kunde inte bytas. Ingenting ändrades.',
 		'documents.unavailable': 'Företaget har ingen plats för underlag på servern.',
 		'document.not-found': 'Underlaget finns inte.',
 		'document.name-missing': 'Underlaget behöver ett namn.',

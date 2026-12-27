@@ -46,6 +46,7 @@ describe('the languages', () => {
 function serverCodes(): string[] {
 	const sources = [
 		'../core/gcse-core.cpp',
+		'../core/chart-edition.cpp',
 		'../core/bank.cpp',
 		'../core/bank-matching.cpp',
 		'../core/cash-method.cpp',
@@ -58,6 +59,7 @@ function serverCodes(): string[] {
 		'../core/number-format.cpp',
 		'../server/invoicing-routes.cpp',
 		'../server/tax-form-routes.cpp',
+		'../server/chart-edition-routes.cpp',
 		'../server/routes.cpp',
 		'../server/app.cpp',
 		'../server/json-io.cpp',
@@ -85,6 +87,7 @@ function serverCodes(): string[] {
 		'company',
 		'account',
 		'chart',
+		'chart-edition',
 		'report-layout',
 		'report',
 		'pdf',

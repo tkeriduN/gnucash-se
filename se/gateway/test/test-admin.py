@@ -44,7 +44,7 @@ A = None
 B = None
 KEYS = {}
 
-ADMINISTRATOR = 24  # Those of its administrator: all, its members and its mail.
+ADMINISTRATOR = 25  # Those of its administrator: all, its members and its mail.
 
 
 def browser():

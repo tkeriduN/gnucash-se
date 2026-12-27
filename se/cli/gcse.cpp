@@ -76,6 +76,9 @@ const char* usage_text {
     "  series add CODE [--description TEXT] [--continuous]\n"
     "  chart list\n"
     "  chart load ID\n"
+    "  chart plan ID --from DATE\n"
+    "  chart change ID --from DATE [--all-names] [--suggested] [--hide-own]\n"
+    "               [ACCOUNT ...] [GONE=INSTEAD ...]\n"
     "  account list\n"
     "  account show ACCOUNT\n"
     "  account add --name NAME --type TYPE [--number NUMBER] [--currency CODE]\n"
@@ -799,6 +802,8 @@ public:
             {"series add", &Program::series_add},
             {"chart list", &Program::chart_list},
             {"chart load", &Program::chart_load},
+            {"chart plan", &Program::chart_plan},
+            {"chart change", &Program::chart_change},
             {"account list", &Program::account_list},
             {"account show", &Program::account_show},
             {"account add", &Program::account_add},
@@ -1326,6 +1331,165 @@ private:
             rows.push_back ({text (chart, "id"), text (chart, "title"),
                              text (chart, "begin_with")});
         table ({"Id", "Chart of accounts", "To begin with"}, rows);
+        return exit_ok;
+    }
+
+    /* What a change of the chart to another edition would do. */
+    Reply chart_edition_plan (const std::string& id)
+    {
+        return call ("GET", base () + "/chart-edition?template=" + encoded (id) +
+                                "&from=" + encoded (need ("from")));
+    }
+
+    void show_chart_edition_plan (const json::value& plan)
+    {
+        std::cout << "The chart of accounts " << text (plan, "template")
+                  << " from " << text (plan, "from") << ".\n";
+        if (text (plan, "from_known") != "yes")
+            std::cout << "The server does not know the chart that the company "
+                         "has now, so no account is said to be gone.\n";
+        std::cout << list (plan, "added").size () << " accounts are added, "
+                  << list (plan, "places").size () << " moved.\n";
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& one : list (plan, "names"))
+            rows.push_back ({text (one, "key"), text (one, "old_name"),
+                             text (one, "new_name")});
+        if (!rows.empty ())
+        {
+            std::cout << "\nOther names in the chart:\n";
+            table ({"Account", "Name now", "Name in the chart"}, rows);
+        }
+        rows.clear ();
+        for (const auto& one : list (plan, "types"))
+            rows.push_back ({text (one, "key"), text (one, "old_type"),
+                             text (one, "new_type"),
+                             text (one, "changed") == "yes" ? "" : "kept"});
+        if (!rows.empty ())
+        {
+            std::cout << "\nOther types in the chart:\n";
+            table ({"Account", "Type now", "Type in the chart", ""}, rows);
+        }
+        rows.clear ();
+        for (const auto& one : list (plan, "gone"))
+        {
+            if (text (one, "heading") == "yes")
+                continue;
+            std::string instead;
+            if (auto suggested {one.as_object ().if_contains ("suggested")})
+                instead = text (*suggested, "by") +
+                    (text (*suggested, "look") == "yes" ? " (look)" : "");
+            rows.push_back ({text (one, "key"), text (one, "name"),
+                             text (one, "used") == "yes" ? "kept" : "hidden",
+                             text (one, "balance"), instead});
+        }
+        if (!rows.empty ())
+        {
+            std::cout << "\nNo longer in the chart:\n";
+            table ({"Account", "Name", "", "Balance>", "Suggested instead"}, rows);
+        }
+        rows.clear ();
+        for (const auto& one : list (plan, "back"))
+            rows.push_back ({text (one, "key"), text (one, "name")});
+        if (!rows.empty ())
+        {
+            std::cout << "\nIn the chart again:\n";
+            table ({"Account", "Name"}, rows);
+        }
+        size_t own = 0, own_unused = 0;
+        for (const auto& one : list (plan, "own"))
+            if (text (one, "heading") != "yes")
+            {
+                ++own;
+                if (text (one, "used") != "yes")
+                    ++own_unused;
+            }
+        if (own > 0)
+            std::cout << "\n" << own << " accounts are the company's own, "
+                      << own_unused << " of them without vouchers.\n";
+        rows.clear ();
+        for (const auto& one : list (plan, "look"))
+            rows.push_back ({text (one, "kind"), text (one, "name").empty ()
+                                                     ? text (one, "id")
+                                                     : text (one, "name"),
+                             text (one, "account")});
+        if (!rows.empty ())
+        {
+            std::cout << "\nTo look at afterwards, as they name accounts that "
+                         "are no longer in the chart:\n";
+            table ({"What", "Which", "Account"}, rows);
+        }
+    }
+
+    int chart_plan ()
+    {
+        auto id {argument (0, "which chart of accounts")};
+        no_more (1);
+        auto plan {chart_edition_plan (id)};
+        if (!raw (plan))
+            show_chart_edition_plan (plan.json);
+        return exit_ok;
+    }
+
+    /* The words after the chart are the accounts that get their new names,
+     * and GONE=INSTEAD for an account that takes the place of another. */
+    int chart_change ()
+    {
+        auto id {argument (0, "which chart of accounts")};
+        auto plan {chart_edition_plan (id)};
+        json::array names, replacements;
+        std::set<std::string> replaced;
+        for (size_t i = 1; i < arguments (); ++i)
+        {
+            auto word {argument (i, "")};
+            auto equals {word.find ('=')};
+            if (equals == std::string::npos)
+            {
+                names.emplace_back (word);
+                continue;
+            }
+            replaced.insert (word.substr (0, equals));
+            replacements.push_back (json::object {
+                {"account", word.substr (0, equals)},
+                {"by", word.substr (equals + 1)}});
+        }
+        /* What the server suggests and is certain of, where nothing else
+         * was said. */
+        if (has ("suggested"))
+            for (const auto& one : list (plan.json, "gone"))
+                if (auto suggested {one.as_object ().if_contains ("suggested")};
+                    suggested && text (*suggested, "look") != "yes" &&
+                    text (one, "used") == "yes" &&
+                    replaced.insert (text (one, "key")).second)
+                    replacements.push_back (json::object {
+                        {"account", text (one, "key")},
+                        {"by", text (*suggested, "by")}});
+        if (!m_json)
+            show_chart_edition_plan (plan.json);
+        confirm ("Change the chart of accounts?");
+        json::object request {{"template", id},
+                              {"from", need ("from")},
+                              {"plan_etag", text (plan.json, "etag")},
+                              {"all_names", has ("all-names")},
+                              {"hide_own_unused", has ("hide-own")},
+                              {"names", std::move (names)},
+                              {"replacements", std::move (replacements)}};
+        auto done {call ("POST", base () + "/chart-edition", request,
+                         {{"Idempotency-Key", random_key ()}})};
+        m_accounts.reset ();
+        if (raw (done))
+            return exit_ok;
+        std::cout << "\nThe chart of accounts is " << text (done.json, "template")
+                  << " from " << text (done.json, "from") << ": "
+                  << text (done.json, "added") << " accounts added, "
+                  << text (done.json, "renamed") << " given other names, "
+                  << text (done.json, "moved") << " moved, "
+                  << text (done.json, "retyped") << " given another type, "
+                  << text (done.json, "hidden") << " hidden, "
+                  << text (done.json, "left")
+                  << " marked as no longer in the chart and "
+                  << text (done.json, "back") << " in it again.\n";
+        if (auto voucher {text (done.json, "voucher")}; !voucher.empty ())
+            std::cout << "Balances were moved by a voucher on that day.\n";
         return exit_ok;
     }
 
@@ -5605,6 +5769,7 @@ main (int argc, char** argv)
         ("vat-rounding-account", value (), "")("return", value (), "")
         ("legal-form", value (), "")
         ("without-transfer", "")("accept", "")
+        ("all-names", "")("suggested", "")("hide-own", "")
         ("kind", value (), "")("encoding", value (), "")
         ("difference-account", value (), "")("lock-date", value (), "")
         ("redate", "")("confirmed", "")("remove", "")

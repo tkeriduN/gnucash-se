@@ -420,6 +420,73 @@ read_house_work (const std::string& path)
     return std::move (*rules);
 }
 
+/* What one chart's accounts are replaced by in another, as its file says:
+ * the two charts, and what was read. */
+struct ReplacementFile
+{
+    std::string from;
+    std::string to;
+    std::vector<gcse::chart::Replacement> replacements;
+};
+
+std::expected<ReplacementFile, std::string>
+read_replacements (const std::string& path)
+{
+    std::ifstream in {path};
+    std::stringstream content;
+    content << in.rdbuf ();
+    std::error_code failure;
+    auto document = json::parse (content.str (), failure);
+    if (!in || failure || !document.is_object ())
+        return std::unexpected ("not a JSON object");
+    const auto& object {document.as_object ()};
+    auto format {object.if_contains ("format")};
+    if (!format || !format->is_int64 () || format->as_int64 () != 1)
+        return std::unexpected ("\"format\" is not 1");
+    auto word {[] (const json::object& in_this, const char* name)
+               -> std::optional<std::string>
+               {
+                   auto value {in_this.if_contains (name)};
+                   if (!value || !value->is_string () ||
+                       value->as_string ().empty () ||
+                       value->as_string ().size () > 60)
+                       return std::nullopt;
+                   return std::string {value->as_string ()};
+               }};
+    ReplacementFile file;
+    auto from {word (object, "from")}, to {word (object, "to")};
+    if (!from || !to)
+        return std::unexpected ("\"from\" or \"to\" is missing");
+    file.from = *from;
+    file.to = *to;
+    auto list {object.if_contains ("replacements")};
+    if (!list || !list->is_array ())
+        return std::unexpected ("\"replacements\" is missing");
+    std::set<std::string> seen;
+    for (const auto& entry : list->as_array ())
+    {
+        if (!entry.is_object ())
+            return std::unexpected ("a replacement is not an object");
+        const auto& one {entry.as_object ()};
+        auto account {word (one, "account")}, by {word (one, "by")},
+            because {word (one, "because")};
+        if (!account || !by || !because || *account == *by)
+            return std::unexpected ("a replacement lacks \"account\", \"by\" or "
+                                    "\"because\"");
+        if (!seen.insert (*account).second)
+            return std::unexpected (*account + " is there twice");
+        bool look {false};
+        if (auto said {one.if_contains ("look")})
+        {
+            if (!said->is_bool ())
+                return std::unexpected (*account + ": \"look\" is true or false");
+            look = said->as_bool ();
+        }
+        file.replacements.push_back ({*account, *by, *because, look});
+    }
+    return file;
+}
+
 /* Every JSON file in a directory, by name; it may not be there. */
 std::vector<std::filesystem::path>
 json_files (const std::string& directory)
@@ -656,6 +723,22 @@ Catalog::load (const std::string& directory)
     if (auto charts {read_charts ()}; !charts)
         return std::unexpected (charts.error ());
 
+    /* What replaces what from one chart to another. */
+    for (const auto& file : json_files (directory + "/charts/replacements"))
+    {
+        auto read {read_replacements (file.string ())};
+        if (!read)
+            return std::unexpected (file.string () + ": " + read.error ());
+        if (file.stem ().string () != read->from + "--" + read->to)
+            return std::unexpected (file.string () + ": the name of the file is "
+                                    "not that of the two charts");
+        if (!catalog->chart (read->from) || !catalog->chart (read->to))
+            return std::unexpected (file.string () + ": one of the charts is "
+                                    "not in charts.json");
+        catalog->m_replacements[{read->from, read->to}] =
+            std::move (read->replacements);
+    }
+
     /* The layouts of the reports: every file in report-layouts. */
     for (const auto& file : json_files (directory + "/report-layouts"))
     {
@@ -702,6 +785,14 @@ Catalog::invoicing_by_id () const
     for (const auto& one : m_invoicing)
         rules.emplace (one.id, one);
     return rules;
+}
+
+std::vector<gcse::chart::Replacement>
+Catalog::replacements (const std::string& from, const std::string& to) const
+{
+    auto found {m_replacements.find ({from, to})};
+    return found == m_replacements.end ()
+        ? std::vector<gcse::chart::Replacement> {} : found->second;
 }
 
 std::vector<gcse::chart::Facts>

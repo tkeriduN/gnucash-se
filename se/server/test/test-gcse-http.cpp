@@ -377,7 +377,7 @@ TEST (Http, Journal)
 TEST (Http, RouteTable)
 {
     auto routes {App::routes ()};
-    EXPECT_EQ (routes.size (), 150U);
+    EXPECT_EQ (routes.size (), 152U);
     std::set<std::string> operations;
     for (const auto& route : routes)
     {
@@ -491,11 +491,11 @@ TEST_F (HttpTest, ServerInformation)
     /* The caller's role here and what it lets them do: no more is said
      * of the company in the list. */
     EXPECT_EQ (company.at ("role").as_string (), "administrator");
-    EXPECT_EQ (company.at ("permissions").as_array ().size (), 21U);
+    EXPECT_EQ (company.at ("permissions").as_array ().size (), 22U);
     EXPECT_FALSE (company.contains ("etag"));
     EXPECT_FALSE (company.contains ("lock_date"));
     for (const auto& [role, count] : std::map<std::string, size_t> {
-             {"accountant", 20}, {"clerk", 11}, {"reader", 9}})
+             {"accountant", 21}, {"clerk", 11}, {"reader", 9}})
     {
         auto seen = call ("GET", "/api/v1/companies", "", {}, role)
                         .items ()[0].as_object ();
@@ -744,6 +744,7 @@ TEST_F (HttpTest, RoleMatrix)
         {"listSruYears", "arcl"},     {"getSruStatement", "arcl"},
         {"createSruFiling", "ar"},    {"getSruFiling", "arcl"},
         {"getSruFile", "arcl"},
+        {"getChartEditionPlan", "arcl"}, {"changeChartEdition", "ar"},
         {"getHealth", "arcl"},       {"getServer", "arcl"},
         {"getOpenApi", "arcl"},      {"createSession", "arcl"},
         {"createSessionCode", "arcl"}, {"getSession", "arcl"},
@@ -3186,6 +3187,149 @@ TEST_F (HttpTest, TheRowsOfATaxFormAndTheirFiles)
     EXPECT_FALSE (years.body.as_object ().contains ("legal_form"));
     EXPECT_EQ (years.text ("suggested_legal_form"), "limited-company");
     EXPECT_EQ (years.items ()[0].at ("state").as_string (), "none");
+}
+
+/* The chart of accounts is changed to another edition as it was looked at
+ * (design 19). What the change does to books is tested in the command
+ * layer. */
+TEST_F (HttpTest, TheChartIsChangedToAnotherEdition)
+{
+    const std::string plan_of {"/chart-edition?template=bas-2026-ab-k2&from="};
+    /* What is asked for has to be said. */
+    for (const char* query : {"", "?template=bas-2026-ab-k2", "?from=2027-01-01",
+                              "?template=bas-2026-ab-k2&from=soon",
+                              "?template=bas-2026-ab-k2&from=2027-1-1"})
+    {
+        auto wrong {get (std::string {"/chart-edition"} + query)};
+        EXPECT_EQ (wrong.status (), 400) << query;
+        EXPECT_EQ (wrong.code (), "request.invalid") << query;
+    }
+    /* A chart that is not there, and an older edition, which is there to be
+     * changed from. */
+    for (const char* chart : {"bas-1976", "bas-2019-k2"})
+    {
+        auto unknown {get (std::string {"/chart-edition?template="} + chart +
+                           "&from=2027-01-01")};
+        EXPECT_EQ (unknown.status (), 422) << chart;
+        EXPECT_EQ (unknown.code (), "chart.template-unknown") << chart;
+        EXPECT_EQ (unknown.text ("field"), "template");
+    }
+    auto midyear {get (plan_of + "2027-02-01")};
+    EXPECT_EQ (midyear.status (), 422);
+    EXPECT_EQ (midyear.code (), "chart-edition.day-invalid");
+    EXPECT_EQ (midyear.text ("field"), "from");
+
+    /* The company began with no chart: the server says of no account that
+     * it is gone. */
+    auto plan {get (plan_of + "2027-01-01")};
+    ASSERT_EQ (plan.status (), 200) << plan.response.body;
+    const auto& planned {plan.body.as_object ()};
+    EXPECT_EQ (plan.text ("template"), "bas-2026-ab-k2");
+    EXPECT_EQ (plan.text ("from"), "2027-01-01");
+    EXPECT_EQ (plan.text ("checksum").size (), 64U);
+    EXPECT_EQ (plan.text ("report_layout"), "bas-2026");
+    EXPECT_EQ (plan.text ("currency"), "SEK");
+    EXPECT_FALSE (planned.at ("from_known").as_bool ());
+    EXPECT_TRUE (planned.at ("balances_movable").as_bool ());
+    EXPECT_EQ (planned.at ("added").as_array ().size (), 1275U);
+    EXPECT_EQ (planned.at ("places").as_array ().size (), 5U);
+    EXPECT_TRUE (planned.at ("gone").as_array ().empty ());
+    EXPECT_TRUE (planned.at ("own").as_array ().empty ());
+    EXPECT_TRUE (planned.at ("look").as_array ().empty ());
+    const auto& first {planned.at ("added").as_array ().at (0).as_object ()};
+    EXPECT_EQ (first.at ("key").as_string (), first.at ("number").as_string ());
+    EXPECT_TRUE (first.at ("heading").as_bool ());
+    auto etag {plan.text ("etag")};
+    EXPECT_EQ (get (plan_of + "2027-01-01").text ("etag"), etag);
+    EXPECT_EQ (get ("/accounts").items ().size (), 5U);
+
+    json::object wanted {{"template", "bas-2026-ab-k2"},
+                         {"from", "2027-01-01"},
+                         {"plan_etag", etag},
+                         {"all_names", true}};
+    auto change {[&] (json::object body, const std::string& role = "administrator")
+                 {
+                     return call ("POST", "/chart-edition", json::serialize (body),
+                                  {}, role);
+                 }};
+    /* Not everybody may. */
+    for (const char* role : {"clerk", "reader"})
+    {
+        auto refused {change (wanted, role)};
+        EXPECT_EQ (refused.status (), 403) << role;
+        EXPECT_EQ (refused.code (), "auth.forbidden") << role;
+    }
+    /* What the request has to say, and what it cannot. */
+    for (const char* field : {"template", "from", "plan_etag"})
+    {
+        auto without {wanted};
+        without.erase (field);
+        auto refused {change (without)};
+        EXPECT_EQ (refused.status (), 400) << field;
+        EXPECT_EQ (refused.text ("field"), field);
+    }
+    auto more {wanted};
+    more["file"] = "x";
+    EXPECT_EQ (change (more).text ("field"), "file");
+    more = wanted;
+    more["replacements"] = json::array {json::object {{"account", "1930"}}};
+    EXPECT_EQ (change (more).text ("field"), "replacements[0].by");
+    more = wanted;
+    more["names"] = json::array {7};
+    EXPECT_EQ (change (more).text ("field"), "names");
+    /* A choice that the plan does not have. */
+    more = wanted;
+    more["names"] = json::array {"1234"};
+    auto no_such {change (more)};
+    EXPECT_EQ (no_such.status (), 422);
+    EXPECT_EQ (no_such.code (), "chart-edition.name-not-in-plan");
+    EXPECT_EQ (no_such.text ("field"), "names");
+    /* Another plan than the one that was looked at. */
+    more = wanted;
+    more["plan_etag"] = std::string (64, 'e');
+    auto stale {change (more)};
+    EXPECT_EQ (stale.status (), 412) << stale.response.body;
+    more = wanted;
+    more["template"] = "bas-2026-ef";
+    EXPECT_EQ (change (more).status (), 412);
+    more["template"] = "bas-2019-k1";
+    EXPECT_EQ (change (more).code (), "chart.template-unknown");
+    EXPECT_EQ (get ("/accounts").items ().size (), 5U);
+
+    auto done {change (wanted, "accountant")};
+    ASSERT_EQ (done.status (), 200) << done.response.body;
+    const auto& did {done.body.as_object ()};
+    EXPECT_EQ (done.text ("template"), "bas-2026-ab-k2");
+    EXPECT_EQ (done.text ("from"), "2027-01-01");
+    EXPECT_EQ (did.at ("added").as_int64 (), 1275);
+    EXPECT_EQ (did.at ("moved").as_int64 (), 5);
+    EXPECT_EQ (did.at ("left").as_int64 (), 0);
+    EXPECT_FALSE (did.contains ("voucher"));
+    EXPECT_EQ (done.response.changed,
+               (std::vector<std::string> {"accounts", "company", "vouchers",
+                                          "voucher-templates", "vat", "sru",
+                                          "history"}));
+    EXPECT_EQ (get ("/accounts").items ().size (), 1280U);
+
+    /* The company says which chart it has from then on, and the server
+     * suggests from that one. */
+    auto company {get ("")};
+    const auto& editions {company.body.as_object ().at ("chart_editions").as_array ()};
+    ASSERT_EQ (editions.size (), 1U);
+    EXPECT_EQ (editions[0].as_object ().at ("from").as_string (), "2027-01-01");
+    EXPECT_EQ (editions[0].as_object ().at ("chart_template").as_string (),
+               "bas-2026-ab-k2");
+    EXPECT_EQ (company.text ("report_layout"), "bas-2026");
+    EXPECT_EQ (get ("/vat/suggestions").status (), 200);
+
+    /* It is done once: the plan is another one now, and the next change is
+     * from a later day. */
+    EXPECT_EQ (change (wanted).code (), "chart-edition.day-before-edition");
+    EXPECT_EQ (get (plan_of + "2027-01-01").status (), 409);
+    auto next {get (plan_of + "2028-01-01")};
+    ASSERT_EQ (next.status (), 200) << next.response.body;
+    EXPECT_TRUE (next.body.as_object ().at ("from_known").as_bool ());
+    EXPECT_TRUE (next.body.as_object ().at ("added").as_array ().empty ());
 }
 
 TEST_F (HttpTest, AClerkEntersNoPaymentFromTheBank)

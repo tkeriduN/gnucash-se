@@ -2942,6 +2942,26 @@ export const en: Messages = {
 		'chart.template-unknown': 'There is no such chart of accounts to read.',
 		'chart.template-unreadable': 'The file of the chart cannot be read on the server.',
 		'chart.template-invalid': 'The file of the chart holds something that cannot be read.',
+		'chart-edition.day-invalid':
+			'The chart of accounts is changed from the first day of a fiscal year.',
+		'chart-edition.year-closed': 'The fiscal year is closed. Choose a year that is not closed.',
+		'chart-edition.day-before-edition':
+			'The chart of accounts has already been changed from that day or a later one. The next change has to be from a later day.',
+		'chart-edition.name-not-in-plan':
+			'An account that was chosen for a new name has no new name in the plan. Read the plan again.',
+		'chart-edition.replacement-not-in-plan':
+			'An account that was chosen to be replaced is not among those that can be. Read the plan again.',
+		'chart-edition.replacement-invalid':
+			'The account to replace with cannot be used. Choose an account that is there after the change, that is no heading and that is of the same kind (balance sheet or result).',
+		'chart-edition.replacement-vat':
+			'The balance cannot be moved, because the accounts belong to different boxes of the VAT return and the amount would be counted as VAT. Leave the replacement empty and move the balance by hand.',
+		'chart-edition.names-too-long':
+			'The names that the account has had are too long to be kept. Let the account keep its name.',
+		'chart-edition.replacement-currency':
+			"An account in another currency than the company's cannot be replaced here.",
+		'chart-edition.balances-posted':
+			'The day of the change is posted already, so balances cannot be moved on it. Change without replacements for accounts with a balance, or choose a later year.',
+		'chart-edition.failed': 'The chart of accounts could not be changed. Nothing was changed.',
 		'documents.unavailable': 'The company has no place for documents on the server.',
 		'document.not-found': 'There is no such document.',
 		'document.name-missing': 'The document needs a name.',

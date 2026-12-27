@@ -53,6 +53,13 @@ refuse (const gcse::Error& error)
     return std::unexpected (problem (error));
 }
 
+std::string
+chart_now (const gcse::CompanyInfo& info)
+{
+    return info.chart_editions.empty () ? info.chart_template
+                                        : info.chart_editions.back ().chart;
+}
+
 std::unexpected<Response>
 bad_query (const char* name, const char* detail)
 {

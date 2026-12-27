@@ -646,6 +646,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/companies/{company}/chart-edition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * What a change of the chart of accounts to another edition would do
+         * @description The company's accounts are held against those of the template, account by account on the number, and the answer says what the change would do, group by group: accounts that are added, accounts that get the name, the place and the type they have in the template, accounts that are no longer in the chart, the company's own accounts, and what names an account that is no longer in the chart and ought to be looked at afterwards. Nothing is changed.
+         *
+         *     The change is in force from the first day of a fiscal year that is not closed, and after the last such change (422 `chart-edition.day-invalid`, 409 `chart-edition.year-closed`, 409 `chart-edition.day-before-edition`). The template is one that a company can begin with (422 `chart.template-unknown`). When the server does not know the chart that the company has now, `from_known` is false and no account is said to be gone.
+         */
+        get: operations["getChartEditionPlan"];
+        put?: never;
+        /**
+         * Change the chart of accounts to another edition
+         * @description Does what the plan said, all of it or nothing, and the processing history gets one entry for the accounts. The request names the `etag` of the plan that was looked at; if the plan would be another now, the answer is 412 and nothing is done.
+         *
+         *     Accounts are added, moved and given the type of the template without being asked about. An account gets its new name only when the request says so (`all_names`, or its key in `names`); it then remembers the name it had, and what is said of a day before `from` has that name. An account that is no longer in the chart is hidden when it has no vouchers, and is otherwise kept and marked. It can be given an account that takes its place (`replacements`); what stands on an account of the balance sheet is then moved there by a voucher on the day `from`, which is refused when that day is posted already (409 `chart-edition.balances-posted`) and for an account in another currency than the company's (422 `chart-edition.replacement-currency`). An account with vouchers never changes its number.
+         *
+         *     From `from` on the company has the layout of the reports, the suggestions for the boxes of the VAT return and for the reporting codes, and the rules of invoicing that go with the template; reports of earlier days keep theirs.
+         */
+        post: operations["changeChartEdition"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/companies/{company}/accounts": {
         parameters: {
             query?: never;
@@ -3257,6 +3289,13 @@ export interface components {
                 until: string;
                 name: string;
             }[];
+            /**
+             * Format: date
+             * @description The first day that the account is not in the chart of accounts: a change of the chart to another edition did not have it, and it is kept as it has vouchers. Absent for an account that is in the chart.
+             */
+            left_chart?: string;
+            /** @description The `id` of the account that took its place then. Absent if none did. */
+            replaced_by?: string;
             etag: components["schemas"]["ETagValue"];
         };
         NewAccount: {
@@ -3308,6 +3347,153 @@ export interface components {
             accounts: number;
             /** @description Account numbers that the template has more than once; each was read once. */
             skipped: string[];
+        };
+        /** @description What a change of the chart of accounts to another edition would do. A `key` is what an account is known by in the change: its number, or, for a heading without one, the digits that its name begins with, or its name. */
+        ChartEditionPlan: {
+            /** @description The `id` of the chart template. */
+            template: string;
+            from: components["schemas"]["Date"];
+            /** @description SHA-256 of the file of the template. */
+            checksum: string;
+            /** @description Whether the server knows the chart that the company has now. Without it no account is in `gone`; those that the template lacks are all in `own`. */
+            from_known: boolean;
+            /** @description False when the day `from` is posted already, so that no balance can be moved on it. */
+            balances_movable: boolean;
+            /** @description The currency of `balance`. */
+            currency: string;
+            /** @description The layout of the reports from then on, when it is another. */
+            report_layout?: string;
+            /** @description Names this plan in the request that carries it out. */
+            etag: string;
+            /** @description Accounts of the template that the company does not have, those that others are under first. */
+            added: {
+                key: string;
+                number?: string;
+                name: string;
+                type: components["schemas"]["AccountType"];
+                heading: boolean;
+                /** @description The key of the account that it is under. */
+                parent?: string;
+                vat_box?: string;
+                reporting_code?: string;
+            }[];
+            /** @description Accounts that have another name in the template. */
+            names: {
+                /** @description The `id` of the account. */
+                account: string;
+                key: string;
+                old_name: string;
+                new_name: string;
+                /** @description The number that a heading without one gets. */
+                number?: string;
+                /** @description The old name is the new one with the number of the account in front of it. */
+                only_number: boolean;
+            }[];
+            /** @description Accounts that are under another account in the template. */
+            places: {
+                account: string;
+                key: string;
+                /** @description The key of what it is under now; nothing at the top. */
+                from?: string;
+                /** @description The key of what it will be under. */
+                to?: string;
+            }[];
+            /** @description Accounts that are of another type in the template. */
+            types: {
+                account: string;
+                key: string;
+                old_type: components["schemas"]["AccountType"];
+                new_type: components["schemas"]["AccountType"];
+                /** @description False for an account with vouchers, which keeps its type. */
+                changed: boolean;
+            }[];
+            /** @description Accounts of the chart that the company has now that the template does not have. */
+            gone: {
+                account: string;
+                key: string;
+                name: string;
+                heading: boolean;
+                /** @description It has vouchers, and is kept and marked. */
+                used: boolean;
+                /** @description It is hidden already. */
+                hidden: boolean;
+                /** @description For an account of the balance sheet, what stands on it at the end of the day before `from`, debit as positive. */
+                balance?: components["schemas"]["Amount"];
+                /** @description The account that the server suggests in its place. Nothing is replaced unless the request says so. */
+                suggested?: {
+                    /** @description The key of the account. */
+                    by: string;
+                    /** @description A word of why: `same-name`, `moved`, `narrower` and the like. */
+                    because: string;
+                    /** @description It is not certain; somebody ought to look. */
+                    look: boolean;
+                };
+            }[];
+            /** @description Accounts that an earlier change marked as no longer in the chart and that the template has again. The mark is taken away; one that is hidden stays so. */
+            back: {
+                account: string;
+                key: string;
+                name: string;
+            }[];
+            /** @description The company's own accounts, which are in neither chart. */
+            own: {
+                account: string;
+                key: string;
+                name: string;
+                heading: boolean;
+                used: boolean;
+                hidden: boolean;
+            }[];
+            /** @description What names an account in `gone`, outside the vouchers, and is not changed here. */
+            look: {
+                /** @enum {unknown} */
+                kind: "voucher-template" | "setting" | "invoice-setting" | "article" | "customer" | "supplier" | "bank-account";
+                id: string;
+                name?: string;
+                /** @description The key of the account. */
+                account: string;
+            }[];
+        };
+        ChartEditionRequest: {
+            /** @description The `id` of the chart template. */
+            template: string;
+            from: components["schemas"]["Date"];
+            /** @description The `etag` of the plan that was looked at. */
+            plan_etag: string;
+            /**
+             * @description Every account gets the name it has in the template.
+             * @default false
+             */
+            all_names?: boolean;
+            /** @description Without `all_names`, the keys of the accounts that get their new names. */
+            names?: string[];
+            /** @description Accounts in `gone` and the account that takes the place of each. */
+            replacements?: {
+                /** @description The key of the account that is gone. */
+                account: string;
+                /** @description The key of the account in its place. */
+                by: string;
+            }[];
+            /**
+             * @description The company's own accounts without vouchers are hidden as well.
+             * @default false
+             */
+            hide_own_unused?: boolean;
+        };
+        ChartEditionDone: {
+            template: string;
+            from: components["schemas"]["Date"];
+            added: number;
+            renamed: number;
+            moved: number;
+            retyped: number;
+            hidden: number;
+            /** @description Accounts that are kept and marked as no longer in the chart. */
+            left: number;
+            /** @description Accounts that were marked so before and are in the chart again. */
+            back: number;
+            /** @description The `id` of the voucher that moved balances, when there is one. */
+            voucher?: string;
         };
         AccountList: {
             items: components["schemas"]["Account"][];
@@ -7383,6 +7569,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChartLoaded"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getChartEditionPlan: {
+        parameters: {
+            query: {
+                /** @description The `id` of a chart template. */
+                template: string;
+                /** @description The first day that the new edition is in force. */
+                from: components["schemas"]["Date"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The plan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChartEditionPlan"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    changeChartEdition: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChartEditionRequest"];
+            };
+        };
+        responses: {
+            /** @description What was done. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChartEditionDone"];
                 };
             };
             default: components["responses"]["Problem"];
