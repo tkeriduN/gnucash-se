@@ -1,0 +1,306 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- SPDX-FileCopyrightText: 2026 Isak Adamssvärd -->
+<!-- An older edition of a small chart of accounts, for the tests of the
+     change to a newer one. Its first heading has its number in its name, as
+     the headings of older BAS charts have. -->
+<gnc-account-example
+  xmlns="http://www.gnucash.org/XML/"
+  xmlns:act="http://www.gnucash.org/XML/act"
+  xmlns:addr="http://www.gnucash.org/XML/addr"
+  xmlns:bgt="http://www.gnucash.org/XML/bgt"
+  xmlns:billterm="http://www.gnucash.org/XML/billterm"
+  xmlns:book="http://www.gnucash.org/XML/book"
+  xmlns:bt-days="http://www.gnucash.org/XML/bt-days"
+  xmlns:bt-prox="http://www.gnucash.org/XML/bt-prox"
+  xmlns:cd="http://www.gnucash.org/XML/cd"
+  xmlns:cmdty="http://www.gnucash.org/XML/cmdty"
+  xmlns:cust="http://www.gnucash.org/XML/cust"
+  xmlns:employee="http://www.gnucash.org/XML/employee"
+  xmlns:entry="http://www.gnucash.org/XML/entry"
+  xmlns:fs="http://www.gnucash.org/XML/fs"
+  xmlns:gnc="http://www.gnucash.org/XML/gnc"
+  xmlns:gnc-act="http://www.gnucash.org/XML/gnc-act"
+  xmlns:invoice="http://www.gnucash.org/XML/invoice"
+  xmlns:job="http://www.gnucash.org/XML/job"
+  xmlns:lot="http://www.gnucash.org/XML/lot"
+  xmlns:order="http://www.gnucash.org/XML/order"
+  xmlns:owner="http://www.gnucash.org/XML/owner"
+  xmlns:price="http://www.gnucash.org/XML/price"
+  xmlns:recurrence="http://www.gnucash.org/XML/recurrence"
+  xmlns:slot="http://www.gnucash.org/XML/slot"
+  xmlns:split="http://www.gnucash.org/XML/split"
+  xmlns:sx="http://www.gnucash.org/XML/sx"
+  xmlns:taxtable="http://www.gnucash.org/XML/taxtable"
+  xmlns:trn="http://www.gnucash.org/XML/trn"
+  xmlns:ts="http://www.gnucash.org/XML/ts"
+  xmlns:tte="http://www.gnucash.org/XML/tte"
+  xmlns:vendor="http://www.gnucash.org/XML/vendor">
+    <gnc-act:title>
+      Äldre testkontoplan
+    </gnc-act:title>
+    <gnc-act:short-description>
+      Äldre testkontoplan
+    </gnc-act:short-description>
+    <gnc-act:long-description>
+      Äldre testkontoplan
+    </gnc-act:long-description>
+    <gnc-act:exclude-from-select-all>1</gnc-act:exclude-from-select-all>
+  <gnc:account version="2.0.0">
+    <act:name>Root Account</act:name>
+    <act:id type="new">c7597feb9d0e03bca015a112431cacc2</act:id>
+    <act:type>ROOT</act:type>
+    <act:commodity-scu>0</act:commodity-scu>
+  </gnc:account>
+  <gnc:account version="2.0.0">
+    <act:name>19 Kassa och bank</act:name>
+    <act:id type="new">e588736e0d39bc91fd617de4076bd6a9</act:id>
+    <act:type>ASSET</act:type>
+    <act:commodity>
+      <cmdty:space>ISO4217</cmdty:space>
+      <cmdty:id>SEK</cmdty:id>
+    </act:commodity>
+    <act:commodity-scu>100</act:commodity-scu>
+    <act:slots>
+      <slot>
+        <slot:key>placeholder</slot:key>
+        <slot:value type="string">true</slot:value>
+      </slot>
+    </act:slots>
+    <act:parent type="new">c7597feb9d0e03bca015a112431cacc2</act:parent>
+  </gnc:account>
+  <gnc:account version="2.0.0">
+    <act:name>Kassa</act:name>
+    <act:id type="new">c4e5d11894522389908aea7bb99abb87</act:id>
+    <act:type>CASH</act:type>
+    <act:commodity>
+      <cmdty:space>ISO4217</cmdty:space>
+      <cmdty:id>SEK</cmdty:id>
+    </act:commodity>
+    <act:commodity-scu>100</act:commodity-scu>
+    <act:code>1910</act:code>
+    <act:parent type="new">e588736e0d39bc91fd617de4076bd6a9</act:parent>
+  </gnc:account>
+  <gnc:account version="2.0.0">
+    <act:name>Checkräkningskonto</act:name>
+    <act:id type="new">ed1aea641cfe968cd729d2a522e1fbb9</act:id>
+    <act:type>BANK</act:type>
+    <act:commodity>
+      <cmdty:space>ISO4217</cmdty:space>
+      <cmdty:id>SEK</cmdty:id>
+    </act:commodity>
+    <act:commodity-scu>100</act:commodity-scu>
+    <act:code>1930</act:code>
+    <act:parent type="new">e588736e0d39bc91fd617de4076bd6a9</act:parent>
+  </gnc:account>
+  <gnc:account version="2.0.0">
+    <act:name>Övriga bankkonton</act:name>
+    <act:id type="new">9598d2bdb236464253d62eccc8ef7ec7</act:id>
+    <act:type>BANK</act:type>
+    <act:commodity>
+      <cmdty:space>ISO4217</cmdty:space>
+      <cmdty:id>SEK</cmdty:id>
+    </act:commodity>
+    <act:commodity-scu>100</act:commodity-scu>
+    <act:code>1940</act:code>
+    <act:parent type="new">e588736e0d39bc91fd617de4076bd6a9</act:parent>
+  </gnc:account>
+  <gnc:account version="2.0.0">
+    <act:name>Eget kapital</act:name>
+    <act:id type="new">7017d23cdf37cd4f48a2cabeb84e07df</act:id>
+    <act:type>EQUITY</act:type>
+    <act:commodity>
+      <cmdty:space>ISO4217</cmdty:space>
+      <cmdty:id>SEK</cmdty:id>
+    </act:commodity>
+    <act:commodity-scu>100</act:commodity-scu>
+    <act:code>20</act:code>
+    <act:slots>
+      <slot>
+        <slot:key>placeholder</slot:key>
+        <slot:value type="string">true</slot:value>
+      </slot>
+    </act:slots>
+    <act:parent type="new">c7597feb9d0e03bca015a112431cacc2</act:parent>
+  </gnc:account>
+  <gnc:account version="2.0.0">
+    <act:name>Eget kapital</act:name>
+    <act:id type="new">07f6f277ea89ac4eb7489bd57aa25781</act:id>
+    <act:type>EQUITY</act:type>
+    <act:commodity>
+      <cmdty:space>ISO4217</cmdty:space>
+      <cmdty:id>SEK</cmdty:id>
+    </act:commodity>
+    <act:commodity-scu>100</act:commodity-scu>
+    <act:code>2010</act:code>
+    <act:parent type="new">7017d23cdf37cd4f48a2cabeb84e07df</act:parent>
+  </gnc:account>
+  <gnc:account version="2.0.0">
+    <act:name>Årets resultat</act:name>
+    <act:id type="new">7ba655ade77b579fb24db431f61deb57</act:id>
+    <act:type>EQUITY</act:type>
+    <act:commodity>
+      <cmdty:space>ISO4217</cmdty:space>
+      <cmdty:id>SEK</cmdty:id>
+    </act:commodity>
+    <act:commodity-scu>100</act:commodity-scu>
+    <act:code>2099</act:code>
+    <act:parent type="new">7017d23cdf37cd4f48a2cabeb84e07df</act:parent>
+  </gnc:account>
+  <gnc:account version="2.0.0">
+    <act:name>Moms</act:name>
+    <act:id type="new">a82337233b235527062119df1aea2eb6</act:id>
+    <act:type>LIABILITY</act:type>
+    <act:commodity>
+      <cmdty:space>ISO4217</cmdty:space>
+      <cmdty:id>SEK</cmdty:id>
+    </act:commodity>
+    <act:commodity-scu>100</act:commodity-scu>
+    <act:code>26</act:code>
+    <act:slots>
+      <slot>
+        <slot:key>placeholder</slot:key>
+        <slot:value type="string">true</slot:value>
+      </slot>
+    </act:slots>
+    <act:parent type="new">c7597feb9d0e03bca015a112431cacc2</act:parent>
+  </gnc:account>
+  <gnc:account version="2.0.0">
+    <act:name>Utgående moms</act:name>
+    <act:id type="new">fb21195fd71820ecff3dfde97e7311d9</act:id>
+    <act:type>LIABILITY</act:type>
+    <act:commodity>
+      <cmdty:space>ISO4217</cmdty:space>
+      <cmdty:id>SEK</cmdty:id>
+    </act:commodity>
+    <act:commodity-scu>100</act:commodity-scu>
+    <act:code>2611</act:code>
+    <act:parent type="new">a82337233b235527062119df1aea2eb6</act:parent>
+  </gnc:account>
+  <gnc:account version="2.0.0">
+    <act:name>Redovisningskonto för moms</act:name>
+    <act:id type="new">758c7b3c36958a67da914cd06148c164</act:id>
+    <act:type>LIABILITY</act:type>
+    <act:commodity>
+      <cmdty:space>ISO4217</cmdty:space>
+      <cmdty:id>SEK</cmdty:id>
+    </act:commodity>
+    <act:commodity-scu>100</act:commodity-scu>
+    <act:code>2650</act:code>
+    <act:parent type="new">a82337233b235527062119df1aea2eb6</act:parent>
+  </gnc:account>
+  <gnc:account version="2.0.0">
+    <act:name>Försäljning</act:name>
+    <act:id type="new">f9b089a3af65e84aae864966cd4c89ef</act:id>
+    <act:type>INCOME</act:type>
+    <act:commodity>
+      <cmdty:space>ISO4217</cmdty:space>
+      <cmdty:id>SEK</cmdty:id>
+    </act:commodity>
+    <act:commodity-scu>100</act:commodity-scu>
+    <act:code>30</act:code>
+    <act:slots>
+      <slot>
+        <slot:key>placeholder</slot:key>
+        <slot:value type="string">true</slot:value>
+      </slot>
+    </act:slots>
+    <act:parent type="new">c7597feb9d0e03bca015a112431cacc2</act:parent>
+  </gnc:account>
+  <gnc:account version="2.0.0">
+    <act:name>Försäljning</act:name>
+    <act:id type="new">82fda620f49ff8ea35432d1167cd655d</act:id>
+    <act:type>INCOME</act:type>
+    <act:commodity>
+      <cmdty:space>ISO4217</cmdty:space>
+      <cmdty:id>SEK</cmdty:id>
+    </act:commodity>
+    <act:commodity-scu>100</act:commodity-scu>
+    <act:code>3001</act:code>
+    <act:parent type="new">f9b089a3af65e84aae864966cd4c89ef</act:parent>
+  </gnc:account>
+  <gnc:account version="2.0.0">
+    <act:name>Försäljning, äldre</act:name>
+    <act:id type="new">fa17a63a22c2eea75070ee346e40e61d</act:id>
+    <act:type>INCOME</act:type>
+    <act:commodity>
+      <cmdty:space>ISO4217</cmdty:space>
+      <cmdty:id>SEK</cmdty:id>
+    </act:commodity>
+    <act:commodity-scu>100</act:commodity-scu>
+    <act:code>3050</act:code>
+    <act:parent type="new">f9b089a3af65e84aae864966cd4c89ef</act:parent>
+  </gnc:account>
+  <gnc:account version="2.0.0">
+    <act:name>Lokalkostnader</act:name>
+    <act:id type="new">e4a815f5fccb82adf525f24028506c2a</act:id>
+    <act:type>EXPENSE</act:type>
+    <act:commodity>
+      <cmdty:space>ISO4217</cmdty:space>
+      <cmdty:id>SEK</cmdty:id>
+    </act:commodity>
+    <act:commodity-scu>100</act:commodity-scu>
+    <act:code>50</act:code>
+    <act:slots>
+      <slot>
+        <slot:key>placeholder</slot:key>
+        <slot:value type="string">true</slot:value>
+      </slot>
+    </act:slots>
+    <act:parent type="new">c7597feb9d0e03bca015a112431cacc2</act:parent>
+  </gnc:account>
+  <gnc:account version="2.0.0">
+    <act:name>Lokalhyra</act:name>
+    <act:id type="new">3aaea66efab3f301b100a225f1b89fae</act:id>
+    <act:type>EXPENSE</act:type>
+    <act:commodity>
+      <cmdty:space>ISO4217</cmdty:space>
+      <cmdty:id>SEK</cmdty:id>
+    </act:commodity>
+    <act:commodity-scu>100</act:commodity-scu>
+    <act:code>5010</act:code>
+    <act:parent type="new">e4a815f5fccb82adf525f24028506c2a</act:parent>
+  </gnc:account>
+  <gnc:account version="2.0.0">
+    <act:name>Övriga lokalkostnader</act:name>
+    <act:id type="new">609b76c19d6de2a72af3d7606c50a2f0</act:id>
+    <act:type>EXPENSE</act:type>
+    <act:commodity>
+      <cmdty:space>ISO4217</cmdty:space>
+      <cmdty:id>SEK</cmdty:id>
+    </act:commodity>
+    <act:commodity-scu>100</act:commodity-scu>
+    <act:code>5090</act:code>
+    <act:parent type="new">e4a815f5fccb82adf525f24028506c2a</act:parent>
+  </gnc:account>
+  <gnc:account version="2.0.0">
+    <act:name>Resultat</act:name>
+    <act:id type="new">18836d63fe514290305020fd590528d2</act:id>
+    <act:type>EXPENSE</act:type>
+    <act:commodity>
+      <cmdty:space>ISO4217</cmdty:space>
+      <cmdty:id>SEK</cmdty:id>
+    </act:commodity>
+    <act:commodity-scu>100</act:commodity-scu>
+    <act:code>89</act:code>
+    <act:slots>
+      <slot>
+        <slot:key>placeholder</slot:key>
+        <slot:value type="string">true</slot:value>
+      </slot>
+    </act:slots>
+    <act:parent type="new">c7597feb9d0e03bca015a112431cacc2</act:parent>
+  </gnc:account>
+  <gnc:account version="2.0.0">
+    <act:name>Årets resultat</act:name>
+    <act:id type="new">a9accdd6c67f9bac1aea45370c932f0b</act:id>
+    <act:type>EXPENSE</act:type>
+    <act:commodity>
+      <cmdty:space>ISO4217</cmdty:space>
+      <cmdty:id>SEK</cmdty:id>
+    </act:commodity>
+    <act:commodity-scu>100</act:commodity-scu>
+    <act:code>8999</act:code>
+    <act:parent type="new">18836d63fe514290305020fd590528d2</act:parent>
+  </gnc:account>
+</gnc-account-example>

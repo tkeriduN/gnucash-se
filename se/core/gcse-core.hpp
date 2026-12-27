@@ -23,6 +23,7 @@
 #ifndef GCSE_CORE_HPP
 #define GCSE_CORE_HPP
 
+#include "chart-edition.hpp"
 #include "chart-roles.hpp"
 #include "document-files.hpp"
 #include "reminder-types.hpp"
@@ -122,6 +123,53 @@ struct ChartLoaded
     std::string template_id;
     int accounts;
     std::vector<std::string> skipped;
+};
+
+/** What a change of the chart of accounts to another edition is asked with
+ *  (design 19): the template to change to; the template of the chart that
+ *  the company has now, when the server knows it, without which no account
+ *  can be said to be gone; and what the server has to suggest for accounts
+ *  that the new chart does not have. */
+struct ChartEditionSource
+{
+    ChartSource to;
+    std::optional<ChartSource> from {};
+    std::vector<chart::Replacement> replacements {};
+};
+
+/** What the change would do, group by group. Nothing of it is done until
+ *  it is asked for with the @a etag. */
+struct ChartEditionPlan
+{
+    std::string chart;         ///< The id of the template.
+    std::string from;          ///< The first day of the new edition.
+    std::string checksum;      ///< SHA-256 of the template file.
+    /** The layout of the reports that the company has from then on; empty
+     *  if it keeps the one it has. */
+    std::string report_layout;
+    chart::Plan plan;
+    /** Whether what stands on an account that is replaced can be moved:
+     *  not when the day is posted already. */
+    bool balances_movable;
+    std::string currency;
+    std::string etag;
+};
+
+/** What a change did. */
+struct ChartEditionDone
+{
+    std::string chart;
+    std::string from;
+    int added;
+    int renamed;
+    int moved;
+    int retyped;
+    int hidden;
+    int left;                  ///< Kept, and marked as not in the chart.
+    int back;                  ///< Marked before, and in the chart again.
+    /** The voucher that moved what stood on accounts that were replaced;
+     *  empty if nothing was moved. */
+    std::string voucher;
 };
 
 struct NewCompany
@@ -269,6 +317,13 @@ struct Account
         std::string name;
     };
     std::vector<EarlierName> earlier_names {};
+    /** The first day that the account is not in the chart of accounts,
+     *  after a change of the chart to an edition that does not have it;
+     *  empty for an account that is in the chart. It is kept as it has
+     *  vouchers. */
+    std::string left_chart {};
+    /** The id of the account that took its place then; empty if none did. */
+    std::string replaced_by {};
 };
 
 struct NewAccount
@@ -1379,6 +1434,27 @@ public:
      *  that the company has chosen, or, before a change of the chart to
      *  another edition, the one it had then. Empty if it had none. */
     Result<std::string> report_layout_on (const std::string& day) const;
+
+    /** What it would take to change the chart of accounts to another
+     *  edition from @a day, which is the first day of a fiscal year that
+     *  is not closed and is after every earlier change
+     *  ("chart-edition.day-invalid", "chart-edition.year-closed",
+     *  "chart-edition.day-before-edition"). Design 19. */
+    Result<ChartEditionPlan> chart_edition_plan (const ChartEditionSource& source,
+                                                 const std::string& day) const;
+    /** Make the change: all of it or nothing, and one event in the
+     *  processing history. @a etag is that of the plan that was looked at
+     *  ("conflict" if it is not what would be done now), and @a choices
+     *  what was chosen in it ("chart-edition.name-not-in-plan",
+     *  "chart-edition.replacement-not-in-plan",
+     *  "chart-edition.replacement-invalid",
+     *  "chart-edition.replacement-currency" for an account in another
+     *  currency than the company's, "chart-edition.balances-posted" when
+     *  something would be moved on a day that is posted). */
+    Result<ChartEditionDone> change_chart_edition (const ChartEditionSource& source,
+                                                   const std::string& day,
+                                                   const chart::Choices& choices,
+                                                   const std::string& etag);
 
     Result<std::vector<Account>> accounts () const;
     Result<Account> account (const std::string& id) const;

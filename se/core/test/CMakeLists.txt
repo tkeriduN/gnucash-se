@@ -14,7 +14,7 @@ set (test_gcse_core_LIBS gcse-core gnc-engine PkgConfig::GLIB2 gtest)
 # them also changes the books with the engine, to see that it is found out.
 if (WITH_SQL)
   gnc_add_test (test-gcse-core
-    "test-gcse-core.cpp;test-gcse-tax-forms.cpp;test-gcse-chart-editions.cpp;core-fixture.hpp"
+    "test-gcse-core.cpp;test-gcse-tax-forms.cpp;test-gcse-chart-editions.cpp;test-gcse-chart-change.cpp;core-fixture.hpp"
     test_gcse_core_INCLUDES test_gcse_core_LIBS)
   # The fields of the tax forms are read where they are kept.
   target_compile_definitions (test-gcse-core PRIVATE
@@ -62,8 +62,10 @@ gnc_add_test (test-gcse-invoice-rules test-gcse-invoice-rules.cpp
 # What ROT and RUT come to, and the file for the tax agency.
 gnc_add_test (test-gcse-house-work test-gcse-house-work.cpp
   test_gcse_core_INCLUDES test_gcse_rules_LIBS)
-# The editions of a company's chart of accounts, by day.
-gnc_add_test (test-gcse-chart-edition test-gcse-chart-roles.cpp
+# The editions of a company's chart of accounts, by day, and the plan of a
+# change to another edition.
+gnc_add_test (test-gcse-chart-edition
+  "test-gcse-chart-roles.cpp;test-gcse-chart-edition.cpp"
   test_gcse_core_INCLUDES test_gcse_rules_LIBS)
 # The rows of a tax form from the accounts of a year, and the files for the
 # tax agency.
@@ -75,9 +77,10 @@ target_compile_definitions (test-gcse-sru PRIVATE
 target_compile_definitions (test-gcse-sie-import PRIVATE
   GCSE_CORE_SOURCE_DIR="${CMAKE_SOURCE_DIR}/se/core")
 
-# Two small account templates for the tests, where the engine looks for
+# Small account templates for the tests, where the engine looks for
 # templates in the build tree. They are not installed.
-foreach (chart chart-test.gnucash-xea chart-bad.gnucash-xea)
+foreach (chart chart-test.gnucash-xea chart-bad.gnucash-xea
+    chart-edition-old.gnucash-xea chart-edition-new.gnucash-xea)
   configure_file (data/${chart}
     ${DATADIR_BUILD}/gnucash/accounts/se-test/${chart} COPYONLY)
 endforeach()

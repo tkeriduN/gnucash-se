@@ -164,6 +164,7 @@ are held together **by number**.
 | Type | In both, as another type of account | Changed if the account has no vouchers; else left and listed, for the company to know |
 | Gone, unused | In the chart the company has now, not in the new one, without vouchers | Hidden |
 | Gone, used | The same, with vouchers | Kept, and marked as not in the chart from the day of the change. A replacement is suggested when the file of replacements has one; taken only if confirmed |
+| Back | In the new chart, and marked as not in the chart by an earlier change | The mark is taken away. One that is hidden stays hidden |
 | Own | In neither chart | Left as they are |
 | To look at | Voucher templates, accounts chosen in the settings of invoicing and VAT, articles, customers and suppliers, bank accounts and unpaid invoices that point at an account that is gone | Listed. Nothing is changed in them |
 
@@ -182,19 +183,82 @@ are held together **by number**.
   suggestions.
 - The plan has an `etag` over everything that would be done.
 
+**As built (branch 11, `feat/chart-edition-change`).** `chart::plan()` in `se/core/chart-edition.*` gets a
+`chart::Given` and answers with a `chart::Plan`; `chart::settle()` holds what was chosen against the plan and
+answers with the work to do, or with the choice that the plan does not allow.
+
+- **What holds accounts together** is a key: the number; for a heading without one, the digits that its name
+  begins with (the headings of the older BAS charts are written "10 Immateriella anläggningstillgångar"); and
+  without them the name. Such a heading gets its number with the change, whether its new name is taken or not.
+- **The balance** of an account that is gone is what stands on it at the end of the day before the change,
+  posted or not. The plan shows it for each account; it does not show the voucher itself, which has one line
+  for each account that is replaced and one for each replacement.
+- **A replacement** has to be an account that is there after the change, no heading, not the account itself,
+  and of the same kind (balance sheet or result) as the one it replaces. An account in another currency than
+  the company's is neither replaced nor a replacement (422 `chart-edition.replacement-currency`): its balance
+  is in that currency, and moving it is a transaction between currencies that somebody has to make. A balance
+  is not moved between accounts of different boxes of the VAT return either (422
+  `chart-edition.replacement-vat`): it would be VAT of the first period of the year.
+- **A free number:** the newer BAS charts write "(Fritt konto 1240 för …)" where a number is free for the company to
+  use as it likes. That is not a name to take, and the account keeps what the company calls it.
+- **Names** that the list of an account has no room for (3,500 bytes) are refused before anything is done (422
+  `chart-edition.names-too-long`); the change can be made with the account's own name kept. Control characters
+  in a name that an account had are remembered as spaces.
+- **Balances are counted in hundredths**, which is right for the currencies that a company's books are kept in
+  here (SEK and EUR).
+- **When the day of the change is posted already** (the company posted through it before changing), the plan
+  says that balances cannot be moved (`balances_movable`), and a replacement of an account that something
+  stands on is refused (409 `chart-edition.balances-posted`). The change can be made without it, and the
+  balance moved by hand on a later day.
+- **A heading that is gone** is hidden when nothing that shows is left under it.
+- **To look at** are voucher templates, the accounts chosen for VAT and for invoicing, articles, customers,
+  suppliers and bank accounts. Drafts of invoices and unpaid invoices are not listed: an invoice that is
+  issued is posted on the accounts it names, which are kept as they have vouchers, and a draft says so when it
+  is issued.
+- **The plan's `etag`** is over the day, the template and the SHA-256 of its file, whether the day is posted,
+  and every line of the plan with the balances. A voucher that changes a balance of an account that is gone
+  makes it another plan.
+- **The files of replacements** that are there: `bas-2019-k2--bas-2026-ab-k2.json` and
+  `bas-2019-k1--bas-2026-ef.json`. `se/data/test/check-charts.py` (the test `test-gcse-chart-data`) holds them
+  against both templates: every account that is replaced is in the older chart and not in the newer, every
+  replacement is in the newer, and the accounts with a part to play (section 3) are in the charts that a
+  company can begin with.
+
 ## 6. The change
 
 One command: the template, the day, the `etag` of the plan that was looked at, and what was confirmed (the
 names to take, the replacements, whether unused accounts of the company's own are hidden).
 
 - The plan is worked out again. If it is not what was looked at, nothing is done (412, as for a SIE import).
-- All of it or nothing, in one database transaction, and **one event** in the processing history that says what
-  was done, with the template and the SHA-256 of its file.
+- All of it or nothing, in one database transaction, and **one event** in the processing history for the
+  accounts, that says what was done, with the template and the SHA-256 of its file.
 - In this order: new accounts; names (each with the old name remembered from the day); places and types; what
   is hidden and marked; the vouchers that move balances; the settings (`chart-editions`, `report-layout`).
 - VAT boxes and reporting codes of accounts that the company already had are not touched: the suggestions that
   are there for them (design 13 and 18) show what the new chart would give.
 - Permission: a new one, `chart.change`, for the administrator and the accountant.
+
+**As built (branch 11).** `Company::chart_edition_plan()` and `Company::change_chart_edition()` in
+`se/core/gcse-core.cpp`; both see the company through the same function, so that what is done is what the plan
+said.
+
+- The change is one command (one database transaction) with the history held, so that all the accounts get one
+  event: "The chart of accounts was changed to the template … (SHA-256 …) from …: N accounts added, …". A
+  setting that changes (`chart-editions`, `report-layout`) is recorded by itself, as always.
+- **One voucher** moves the balances, on the day of the change, with a text that says what it is. It is an
+  ordinary voucher, not posted, and can be corrected like any other.
+- **`chart-template` is not changed**: it is the chart the company began with. The setting `chart-editions`
+  gets a line with the day, the template, the checksum and the layout of the reports that the company had
+  until then; `report-layout` becomes the one of the new template. What the server suggests for the boxes of
+  the VAT return and for the reporting codes, and the chart that accounts of a SIE file get their types from,
+  follow the last edition from then on.
+- **Something that the plan should have kept from happening** (an account that is not there, a name that the
+  engine refuses) stops the change: nothing of it is kept, the books are read again, and the answer is 503
+  `chart-edition.failed`.
+- **An account says** when it left the chart and what took its place (`left_chart`, `replaced_by`), beside the
+  names it had (section 4).
+- Not built: undoing a change. A change that was made by mistake is followed by another one, from a later
+  year; the names are remembered with their days, so nothing is lost by it.
 
 ## 7. The API, `gcse` and the web client
 
@@ -207,6 +271,24 @@ names to take, the replacements, whether unused accounts of the company's own ar
 - `gcse chart plan|change`.
 - The web client: Update the chart of accounts, from the page of the accounts: choose the chart and the year,
   look at each group, choose names, confirm replacements, and see what there is to look at afterwards.
+
+**As built (branch 11).** Two operations, which makes 181 in all, in `se/server/chart-edition-routes.cpp`.
+
+- `GET /companies/{company}/chart-edition?template=ID&from=DAY` (`getChartEditionPlan`, for whoever may read
+  the accounts): the plan, group by group, with its `etag`. The parameter is `template`, as in the request that
+  reads a chart into an empty company.
+- `POST /companies/{company}/chart-edition` (`changeChartEdition`, permission `chart.change`): `template`,
+  `from`, `plan_etag`, and the choices `all_names`, `names`, `replacements` and `hide_own_unused`. It takes an
+  `Idempotency-Key`, and names the plan in the body, as the other requests that carry out something that was
+  looked at; a plan that is no longer the plan is 412.
+- The template to change to is one that a company can begin with; an older edition is refused (422
+  `chart.template-unknown`). The chart to change from is the one of the last edition, or the one the company
+  began with; when the server's catalog does not know it, `from_known` is false.
+- `gcse chart plan ID --from DAY` shows the plan. `gcse chart change ID --from DAY [--all-names] [--suggested]
+  [--hide-own] [ACCOUNT ...] [GONE=INSTEAD ...]` shows it, asks, and makes the change: a word is the key of an
+  account that gets its new name, `GONE=INSTEAD` a replacement, and `--suggested` takes the suggestions that
+  the server is certain of.
+- The gateway passes both on. Its own list of chart templates says `begin_with` as the book host's does.
 
 ## 8. What has not been tried
 

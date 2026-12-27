@@ -21,6 +21,10 @@ set (se_BANK bank/formats.json)
 # a chart belongs to: design 18.
 set (se_SRU sru/bas-2026-ink2r.json sru/bas-2026-ne.json)
 set (se_SRU_FORMS sru/forms/ink2r-2026p4.json sru/forms/ne-2026p4.json)
+# What is suggested for the accounts that a newer chart does not have, from
+# one chart to another: design 19.
+set (se_REPLACEMENTS charts/replacements/bas-2019-k1--bas-2026-ef.json
+  charts/replacements/bas-2019-k2--bas-2026-ab-k2.json)
 # The names of the countries are those of the CLDR (Unicode License v3).
 set (se_PDF pdf/base.typ pdf/countries.json pdf/format.typ pdf/invoice.typ
   pdf/bank-reconciliation.typ pdf/journal.typ pdf/ledger.typ pdf/letter.typ pdf/open-items.typ pdf/reminder.typ pdf/sru.typ pdf/statement.typ pdf/texts.json pdf/trial-balance.typ pdf/vat.typ)
@@ -41,11 +45,14 @@ install (FILES ${se_BANK} DESTINATION ${CMAKE_INSTALL_DATADIR}/gnucash/se/bank)
 install (FILES ${se_SRU} DESTINATION ${CMAKE_INSTALL_DATADIR}/gnucash/se/sru)
 install (FILES ${se_SRU_FORMS}
   DESTINATION ${CMAKE_INSTALL_DATADIR}/gnucash/se/sru/forms)
+install (FILES ${se_REPLACEMENTS}
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/gnucash/se/charts/replacements)
 install (FILES ${se_PDF} DESTINATION ${CMAKE_INSTALL_DATADIR}/gnucash/se/pdf)
 install (FILES ${se_PDF_FONTS}
   DESTINATION ${CMAKE_INSTALL_DATADIR}/gnucash/se/pdf/fonts)
 foreach (data_file ${se_DATA} ${se_LAYOUTS} ${se_VAT} ${se_INVOICING}
-    ${se_BANK} ${se_SRU} ${se_SRU_FORMS} ${se_PDF} ${se_PDF_FONTS})
+    ${se_BANK} ${se_SRU} ${se_SRU_FORMS} ${se_REPLACEMENTS} ${se_PDF}
+    ${se_PDF_FONTS})
   configure_file (${data_file} ${DATADIR_BUILD}/gnucash/se/${data_file} COPYONLY)
 endforeach()
 
@@ -59,5 +66,10 @@ if (Python3_Interpreter_FOUND)
   # charts.
   add_test (NAME test-gcse-sru-data
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/check-sru.py
+            ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/data/accounts)
+  # What the charts are said to have, and what replaces what between two of
+  # them, are held against the templates.
+  add_test (NAME test-gcse-chart-data
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/check-charts.py
             ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/data/accounts)
 endif()

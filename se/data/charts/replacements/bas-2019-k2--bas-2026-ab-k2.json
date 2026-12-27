@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "comment": "Accounts of the older chart that the newer one does not have, and the account that the program suggests instead. Every suggestion has to be confirmed; an account that is not among them gets none. Under 'without' are accounts that were looked at and have no successor, with a word of why.",
+  "from": "bas-2019-k2",
+  "to": "bas-2026-ab-k2",
+  "replacements": [
+    { "account": "1580", "by": "1686", "because": "same-name" },
+    { "account": "6410", "by": "7240", "because": "moved" }
+  ],
+  "without": [
+    { "account": "1249", "because": "not-in-selection" },
+    { "account": "1259", "because": "not-in-selection" },
+    { "account": "2113", "because": "ended" },
+    { "account": "2128", "because": "ended" },
+    { "account": "7520", "because": "ended" }
+  ]
+}

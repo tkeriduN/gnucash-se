@@ -33066,3 +33066,20 @@ msgstr ", inte i kontoplanen från %s"
 #, c-format
 msgid ", replaced by %s"
 msgstr ", ersatt av %s"
+
+#. Translators: the text of a voucher that moves what stood on
+#. accounts that a newer chart of accounts does not have.
+msgid "Balances moved to the accounts of the new chart of accounts"
+msgstr "Saldon flyttade till kontona i den nya kontoplanen"
+
+#. Translators: the name of a template for a chart of accounts, a
+#. checksum of its file, a date, and how many accounts.
+#, c-format
+msgid ""
+"The chart of accounts was changed to the template %s (SHA-256 %s) from %s: "
+"%d accounts added, %d given other names, %d moved, %d given another type, %d "
+"hidden, %d marked as no longer in the chart and %d in it again."
+msgstr ""
+"Kontoplanen byttes till mallen %s (SHA-256 %s) från %s: %d konton tillagda, "
+"%d fick andra namn, %d flyttade, %d fick en annan typ, %d dolda, %d märkta "
+"som inte längre i kontoplanen och %d tillbaka i den."

@@ -12,9 +12,10 @@
 # sie-import plans what they become here, and vat has the rules of the VAT
 # return; none of them knows anything of the engine. chart-roles has the
 # accounts of a chart that have a part to play and the editions of a
-# company's chart (docs/design/19-chart-editions.md), also without it.
+# company's chart, and chart-edition plans the change to another edition
+# (docs/design/19-chart-editions.md), also without it.
 add_library (gcse-core STATIC gcse-core.cpp gcse-core.hpp books.hpp
-  chart-roles.cpp chart-roles.hpp
+  chart-roles.cpp chart-roles.hpp chart-edition.cpp chart-edition.hpp
   cash-fields.hpp cash-method.cpp cash-types.hpp
   claim-fields.hpp claim-types.hpp claims.cpp house-work.cpp house-work.hpp
   invoicing.cpp invoicing.hpp invoicing-impl.hpp invoice-fields.hpp
