@@ -26,7 +26,8 @@ the memory, --calls of each question and each command by one user alone, among
 them what a line is suggested to be, and twenty users at work on vouchers for
 --seconds (se/tools/gcse-load.py) while one more takes lines from the top.
 
-The result is written as text on standard out and as JSON in --out.
+The result is written as text on standard out and as JSON in --out, where the
+gateway's log is kept too.
 Design: docs/design/17-bank-import.md section 8.
 """
 
@@ -37,6 +38,7 @@ import importlib.util
 import json
 import os
 import random
+import shutil
 import subprocess
 import sys
 import threading
@@ -310,6 +312,23 @@ def from_the_top(company, accounts, bank, stop, spent):
         stop.wait(2)
 
 
+def loaded_since(log, start, company):
+    """The milliseconds it took to load the company, from what the gateway
+    wrote in its log after the first `start` bytes of it; None when it does
+    not say."""
+    found = None
+    with open(log, "rb") as file:
+        file.seek(start)
+        for line in file:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if entry.get("event") == "company" and entry.get("company") == company and entry.get("state") == "ready":
+                found = entry.get("load_ms")
+    return found
+
+
 def measure(storage, arguments, build):
     gateway = k1.Gateway(build, storage)
     try:
@@ -325,8 +344,9 @@ def measure(storage, arguments, build):
         print(f"made in {time.monotonic() - began:.0f} s", flush=True)
         gateway.stop()
 
+        before = os.path.getsize(gateway.log)
         gateway.start()
-        loaded = gateway.load_times().get(company["id"])
+        loaded = loaded_since(gateway.log, before, company["id"])
         memory = gateway.memory(company)[0]
         print(f"loaded in {loaded} ms, memory {memory} MB (Rss)", flush=True)
         result = {"load_ms": loaded, "rss_mb": memory}
@@ -356,6 +376,8 @@ def measure(storage, arguments, build):
               f"at most {result['peak_mb']} MB since it was started", flush=True)
         return result
     finally:
+        gateway.stop()
+        shutil.copyfile(gateway.log, os.path.join(arguments.out, f"{storage}-gateway.log"))
         gateway.close()
 
 
