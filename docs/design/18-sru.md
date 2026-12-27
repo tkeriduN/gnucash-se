@@ -254,6 +254,37 @@ there, and neither are the two fields of a pair that is one row.
 - **`gcse`**: `sru years`, `sru show YEAR`, `sru suggest [--accept …]`, `sru make YEAR` and
   `sru files FILING --output DIRECTORY`, which writes both files with their names and writes over nothing.
 
+### As built (`feat/web-sru`)
+
+- **Tax return** ("Deklaration") is a page of its own in the menu, for whoever reads reports: the fiscal years,
+  the latest first, each with the form and the period of taxation that its block is named after
+  (`INK2R-2026P4`) and how its files stand (the year is not over, no files made, files made, changed since the
+  files). A company that nobody has said what it is is told so, with what its organisation number and its chart
+  point to and the way to the setting; accounts whose codes are not those that are suggested are counted, with
+  the way to look at them.
+- **The form of the company** is a field among the company's details in the settings: limited company, sole
+  trader, or another form, which has no tax form here.
+- **Reporting codes** is a page under the chart of accounts, built as the one for the boxes of the VAT return:
+  the accounts whose code is not the suggested one, with what they have and what is suggested. Those whose
+  number settles the field are chosen beforehand; one that somebody has to look at says why and is not.
+  Nothing is changed until the chosen ones are accepted.
+- **A year** shows the rows under the parts of the form, each field with its amount in whole kronor and, when
+  asked for, the accounts behind it with what stands on each and a way into the general ledger. Fields that
+  nothing is in are left out unless all are asked for; both choices are in the address, so that a page can be
+  sent to somebody. What stops the files is said where they are made, with where it is put right; remarks
+  come after the rows.
+- **The files** are made with a button, in a dialog that says what making them means: they are kept as they
+  are made, and nothing is sent. The request names the rows that were looked at; when they are no longer those
+  (412), the page reads them again and says so. Each filing is listed with who made it and when, and its two
+  files to fetch, with their checksums. The page says what comes after, for the form that the company has. For
+  a sole trader: the files are read into the e-service of the income tax return, where the rest is filled in
+  and signed. For a limited company: the files hold only INK2R, the main form and INK2S are not made here, and
+  that Skatteverket takes INK2R by itself has not been tried (section 2), so the page asks the reader to find
+  out from Skatteverket how the rest is filed before uploading.
+- **The PDF** of the rows is fetched from the year, with or without the accounts, as the page shows them.
+- What a row holds is worked out by the server; `src/lib/sru/statement.ts` only orders the rows under the
+  parts, names the block and says which year there is to take care of next.
+
 ## 8. What has not been tried
 
 - **No file has been uploaded at Skatteverket.** The entrance for test files for 2026P4 opened 2026-12-15 and
