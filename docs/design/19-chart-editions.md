@@ -320,9 +320,40 @@ is worked out in `src/lib/chart-edition/plan.ts`.
 - An account's name is shown without the number that the older charts write in front of it, where the number
   is shown beside it anyway.
 
-## 8. What has not been tried
+## 8. Measured, and what has not been tried
 
-(Filled in as the step is built.)
+`util/se/chart-measure`, 2026-12-27, in an optimised build through the gateway: a company with BAS 2019 (K2) and
+50,000 vouchers over five years on some sixty accounts, updated to BAS 2026 for limited companies (K2) from the
+first day of the latest year, with every name taken and every suggested replacement.
+
+| | SQLite | PostgreSQL |
+|---|---|---|
+| The plan (median of five) | 94 ms | 96 ms |
+| The change: 900 accounts added, 380 renamed, 88 moved, 26 hidden, one voucher | 1.5 s | 2.2 s |
+| Memory of the book host after loading / at most, with the change | 411 / 424 MB | not known / 371 MB |
+| The check of the books afterwards | 1.5 s, nothing found | 1.2 s, nothing found |
+
+| Median of twenty, before → after the change | SQLite | PostgreSQL |
+|---|---|---|
+| Trial balance, the year before | 2.2 → 4.4 ms | 2.3 → 2.8 ms |
+| Balance report, this year | 2.7 → 4.7 ms | 2.4 → 3.9 ms |
+| Result report, the year before | 3.9 → 5.8 ms | 3.1 → 4.8 ms |
+| General ledger of the bank account (50,000 lines, 200 shown) | 162 → 157 ms | 109 → 112 ms |
+| Voucher list, the 50 latest | 4.0 → 2.8 ms | 2.9 → 2.9 ms |
+| The accounts | 11 → 39 ms | 8.4 → 36 ms |
+
+The reports take a few milliseconds longer. There are three times as many accounts afterwards, which is the likely
+reason; it was not looked into. The trial balance
+of an earlier year is the same row by row, with names and amounts, in both.
+
+The memory right after loading was read wrongly with PostgreSQL (20 MB; the reason is in design 17, section 8). The
+limit is 750 MB.
+
+The change is one command and holds up the company's other requests while it is made. It is made once a year at
+most.
+
+Not tried: BAS 2027, which was not published when this was built; a chart that somebody has changed in many ways of
+their own over the years; and a company whose accounts are in several currencies, for which there are only the tests.
 
 ## 9. Security review
 
