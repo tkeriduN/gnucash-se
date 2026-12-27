@@ -1,0 +1,184 @@
+{
+ "//": "SPDX-License-Identifier: AGPL-3.0-or-later. SPDX-FileCopyrightText: 2026 Isak Adamssvärd. Which field of NE an account of BAS 2026 belongs to, by its number; ranges are inclusive. A code with a slash is the field for income and the field for a cost. Written from the names of the fields and of the accounts, and held against the table that BAS publishes for a sole trader who does not make a simplified annual closing (BAS 2023, 2023-10-02); where they differ is in docs/design/18-sru.md, section 4. The accounts under \"review\" cannot be settled by their number, for the reason given.",
+ "format": 1,
+ "id": "bas-2026-ne",
+ "form": "NE",
+ "title": {
+  "sv": "BAS 2026, NE",
+  "en": "BAS 2026, NE"
+ },
+ "codes": {
+  "7200": [
+   "1000-1099"
+  ],
+  "7210": [
+   "1100-1129",
+   "1150-1179",
+   "1190-1199"
+  ],
+  "7211": [
+   "1130-1149",
+   "1180-1189",
+   "1291"
+  ],
+  "7212": [
+   "1200-1290",
+   "1292-1299"
+  ],
+  "7213": [
+   "1300-1399"
+  ],
+  "7240": [
+   "1400-1499"
+  ],
+  "7250": [
+   "1500-1599"
+  ],
+  "7260": [
+   "1600-1899"
+  ],
+  "7280": [
+   "1900-1999"
+  ],
+  "7300": [
+   "2000-2099"
+  ],
+  "7320": [
+   "2100-2199"
+  ],
+  "7330": [
+   "2200-2299"
+  ],
+  "7380": [
+   "2300-2419",
+   "2480-2489"
+  ],
+  "7381": [
+   "2500-2599"
+  ],
+  "7382": [
+   "2440-2449",
+   "2460-2479"
+  ],
+  "7383": [
+   "2420-2439",
+   "2450-2459",
+   "2490-2499",
+   "2600-2999"
+  ],
+  "7400": [
+   "3000-3003",
+   "3005-3403",
+   "3405-3799",
+   "3900-3969",
+   "3990-3992",
+   "3995-3996",
+   "3999"
+  ],
+  "7401": [
+   "3004",
+   "3404",
+   "3970-3989",
+   "3993-3994",
+   "3997-3998"
+  ],
+  "7403": [
+   "3800-3899",
+   "8010-8019",
+   "8110-8119",
+   "8200-8219",
+   "8250-8269",
+   "8300-8319",
+   "8340-8349",
+   "8360-8369",
+   "8390-8399",
+   "8440-8449"
+  ],
+  "7403/7503": [
+   "8020-8039",
+   "8120-8139",
+   "8220-8249",
+   "8290-8299",
+   "8320-8339",
+   "8350-8359",
+   "8430-8439",
+   "8450-8459",
+   "8490-8499",
+   "8810-8819",
+   "8860-8869",
+   "8880-8899"
+  ],
+  "7500": [
+   "4000-4999"
+  ],
+  "7501": [
+   "5000-6999"
+  ],
+  "7502": [
+   "7000-7699"
+  ],
+  "7503": [
+   "7740-7749",
+   "7790-7799",
+   "7900-7999",
+   "8070-8089",
+   "8170-8189",
+   "8270-8289",
+   "8370-8389",
+   "8400-8429",
+   "8460-8489",
+   "8900-8989"
+  ],
+  "7504": [
+   "7720-7729",
+   "7770-7779",
+   "7820-7829",
+   "7840-7849",
+   "8852"
+  ],
+  "7505": [
+   "7700-7719",
+   "7730-7739",
+   "7750-7769",
+   "7780-7789",
+   "7800-7819",
+   "7830-7839",
+   "7850-7899",
+   "8850-8851",
+   "8853-8859"
+  ],
+  "7440": [
+   "8990-8999"
+  ]
+ },
+ "review": [
+  {
+   "accounts": [
+    "3000-3799",
+    "3900-3999"
+   ],
+   "why": {
+    "sv": "Intäkter som är undantagna från moms hör till R2, övriga till R1. Kontots nummer avgör inte alltid vilket.",
+    "en": "Income that is exempt from VAT belongs to R2, the rest to R1. The number of the account does not always say which."
+   }
+  },
+  {
+   "accounts": [
+    "8850"
+   ],
+   "why": {
+    "sv": "Överavskrivningar på byggnader och markanläggningar hör till R9, övriga till R10.",
+    "en": "Excess depreciation of buildings and land improvements belongs to R9, the rest to R10."
+   }
+  },
+  {
+   "accounts": [
+    "8820", "8830", "8840"
+   ],
+   "why": {
+    "sv": "En enskild firma har inga koncernbidrag och ingen gottgörelse till medlemmar, och blanketten har ingen rad för dem.",
+    "en": "A sole trader has no group contributions and no refunds to members, and the form has no row for them."
+   }
+  }
+ ]
+}

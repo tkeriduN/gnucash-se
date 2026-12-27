@@ -4,10 +4,12 @@
 # The data files of GnuCash SE: which charts of accounts a company can start
 # from, the layouts of the balance report and the result report, the boxes of
 # the VAT return for the accounts of a chart, what invoices are posted on, the
-# reference rates for interest, and the rates of ROT and RUT. They are read by the book host when it starts, from share/gnucash/se. In pdf/ are the templates that Typst
-# sets the reports with, and the typeface of the PDFs.
-# Design: docs/design/10-reports-and-closing.md, docs/design/13-vat.md and
-# docs/design/15-pdf-and-mail.md.
+# reference rates for interest, the rates of ROT and RUT, and the fields of
+# the tax forms with the accounts that belong to them. They are read by the
+# book host when it starts, from share/gnucash/se. In pdf/ are the templates
+# that Typst sets the reports with, and the typeface of the PDFs.
+# Design: docs/design/10-reports-and-closing.md, docs/design/13-vat.md,
+# docs/design/15-pdf-and-mail.md and docs/design/18-sru.md.
 
 set (se_DATA charts.json house-work.json reference-rates.json)
 set (se_LAYOUTS report-layouts/bas-2026.json report-layouts/by-type.json)
@@ -15,6 +17,10 @@ set (se_VAT vat/bas-2026.json)
 set (se_INVOICING invoicing/bas-2026.json)
 # The tables of transactions that the internet banks give: design 17.
 set (se_BANK bank/formats.json)
+# The fields of INK2R and NE from a period on, and which field an account of
+# a chart belongs to: design 18.
+set (se_SRU sru/bas-2026-ink2r.json sru/bas-2026-ne.json)
+set (se_SRU_FORMS sru/forms/ink2r-2026p4.json sru/forms/ne-2026p4.json)
 # The names of the countries are those of the CLDR (Unicode License v3).
 set (se_PDF pdf/base.typ pdf/countries.json pdf/format.typ pdf/invoice.typ
   pdf/bank-reconciliation.typ pdf/journal.typ pdf/ledger.typ pdf/letter.typ pdf/open-items.typ pdf/reminder.typ pdf/statement.typ pdf/texts.json pdf/trial-balance.typ pdf/vat.typ)
@@ -32,11 +38,14 @@ install (FILES ${se_VAT} DESTINATION ${CMAKE_INSTALL_DATADIR}/gnucash/se/vat)
 install (FILES ${se_INVOICING}
   DESTINATION ${CMAKE_INSTALL_DATADIR}/gnucash/se/invoicing)
 install (FILES ${se_BANK} DESTINATION ${CMAKE_INSTALL_DATADIR}/gnucash/se/bank)
+install (FILES ${se_SRU} DESTINATION ${CMAKE_INSTALL_DATADIR}/gnucash/se/sru)
+install (FILES ${se_SRU_FORMS}
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/gnucash/se/sru/forms)
 install (FILES ${se_PDF} DESTINATION ${CMAKE_INSTALL_DATADIR}/gnucash/se/pdf)
 install (FILES ${se_PDF_FONTS}
   DESTINATION ${CMAKE_INSTALL_DATADIR}/gnucash/se/pdf/fonts)
 foreach (data_file ${se_DATA} ${se_LAYOUTS} ${se_VAT} ${se_INVOICING}
-    ${se_BANK} ${se_PDF} ${se_PDF_FONTS})
+    ${se_BANK} ${se_SRU} ${se_SRU_FORMS} ${se_PDF} ${se_PDF_FONTS})
   configure_file (${data_file} ${DATADIR_BUILD}/gnucash/se/${data_file} COPYONLY)
 endforeach()
 
@@ -45,5 +54,10 @@ find_package (Python3 COMPONENTS Interpreter)
 if (Python3_Interpreter_FOUND)
   add_test (NAME test-gcse-vat-data
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/check-vat.py
+            ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/data/accounts)
+  # The tables from account to field are held against the forms and the
+  # charts.
+  add_test (NAME test-gcse-sru-data
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/check-sru.py
             ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/data/accounts)
 endif()

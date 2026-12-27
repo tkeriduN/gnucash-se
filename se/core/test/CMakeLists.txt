@@ -58,6 +58,12 @@ gnc_add_test (test-gcse-invoice-rules test-gcse-invoice-rules.cpp
 # What ROT and RUT come to, and the file for the tax agency.
 gnc_add_test (test-gcse-house-work test-gcse-house-work.cpp
   test_gcse_core_INCLUDES test_gcse_rules_LIBS)
+# The rows of a tax form from the accounts of a year, and the files for the
+# tax agency.
+gnc_add_test (test-gcse-sru test-gcse-sru.cpp
+  test_gcse_core_INCLUDES test_gcse_rules_LIBS)
+target_compile_definitions (test-gcse-sru PRIVATE
+  GCSE_DATA_SOURCE_DIR="${CMAKE_SOURCE_DIR}/se/data")
 # It reads the codes of findings in the sources.
 target_compile_definitions (test-gcse-sie-import PRIVATE
   GCSE_CORE_SOURCE_DIR="${CMAKE_SOURCE_DIR}/se/core")

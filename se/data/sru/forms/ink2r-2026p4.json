@@ -1,0 +1,977 @@
+{
+ "//": "SPDX-License-Identifier: AGPL-3.0-or-later. SPDX-FileCopyrightText: 2026 Isak Adamssvärd. The fields of INK2R (pages 2 and 3 of Inkomstdeklaration 2) from the period 2026P4: the code, the row of the form, the part it is in, whether it takes a negative amount (the type Numeriskt_A) and the sign that the form prints, from Skatteverket's table INK2R_SKV2002-34-01-26-04. The pairs are the two fields of one row. The titles in English are our own. Design: docs/design/18-sru.md.",
+ "format": 1,
+ "form": "INK2R",
+ "period": "2026P4",
+ "first_day": "7011",
+ "last_day": "7012",
+ "result": {
+  "profit": "7450",
+  "loss": "7550",
+  "equity": "7302"
+ },
+ "pairs": [
+  [
+   "7411",
+   "7510"
+  ],
+  [
+   "7414",
+   "7518"
+  ],
+  [
+   "7415",
+   "7519"
+  ],
+  [
+   "7423",
+   "7530"
+  ],
+  [
+   "7416",
+   "7520"
+  ],
+  [
+   "7420",
+   "7525"
+  ],
+  [
+   "7421",
+   "7526"
+  ],
+  [
+   "7422",
+   "7527"
+  ],
+  [
+   "7450",
+   "7550"
+  ]
+ ],
+ "fields": [
+  {
+   "code": "7201",
+   "row": "2.1",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Koncessioner, patent, licenser, varumärken, hyresrätter, goodwill och liknande rättigheter",
+    "en": "Concessions, patents, licences, trademarks, tenancy rights, goodwill and similar rights"
+   }
+  },
+  {
+   "code": "7202",
+   "row": "2.2",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Pågående förbättringar och förskott avseende immateriella anläggningstillgångar",
+    "en": "Work in progress and advance payments for intangible fixed assets"
+   }
+  },
+  {
+   "code": "7214",
+   "row": "2.3",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Byggnader och mark",
+    "en": "Buildings and land"
+   }
+  },
+  {
+   "code": "7215",
+   "row": "2.4",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Maskiner, inventarier och övriga materiella anläggningstillgångar",
+    "en": "Machinery, equipment and other tangible fixed assets"
+   }
+  },
+  {
+   "code": "7216",
+   "row": "2.5",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Förbättringsutgifter på annans fastighet",
+    "en": "Improvements to another's property"
+   }
+  },
+  {
+   "code": "7217",
+   "row": "2.6",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Pågående nyanläggningar och förskott avseende materiella anläggningstillgångar",
+    "en": "Construction in progress and advance payments for tangible fixed assets"
+   }
+  },
+  {
+   "code": "7230",
+   "row": "2.7",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Andelar i koncernföretag",
+    "en": "Shares in group companies"
+   }
+  },
+  {
+   "code": "7231",
+   "row": "2.8",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Andelar i intresseföretag och gemensamt styrda företag",
+    "en": "Shares in associated and jointly controlled companies"
+   }
+  },
+  {
+   "code": "7233",
+   "row": "2.9",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Ägarintressen i övriga företag och andra långfristiga värdepappersinnehav",
+    "en": "Ownership interests in other companies and other long-term securities"
+   }
+  },
+  {
+   "code": "7232",
+   "row": "2.10",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Fordringar hos koncern-, intresse- och gemensamt styrda företag",
+    "en": "Receivables from group, associated and jointly controlled companies"
+   }
+  },
+  {
+   "code": "7234",
+   "row": "2.11",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Lån till delägare eller närstående",
+    "en": "Loans to owners or related parties"
+   }
+  },
+  {
+   "code": "7235",
+   "row": "2.12",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Fordringar hos övriga företag som det finns ett ägarintresse i och andra långfristiga fordringar",
+    "en": "Receivables from other companies with an ownership interest, and other long-term receivables"
+   }
+  },
+  {
+   "code": "7241",
+   "row": "2.13",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Råvaror och förnödenheter",
+    "en": "Raw materials and consumables"
+   }
+  },
+  {
+   "code": "7242",
+   "row": "2.14",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Varor under tillverkning",
+    "en": "Goods being made"
+   }
+  },
+  {
+   "code": "7243",
+   "row": "2.15",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Färdiga varor och handelsvaror",
+    "en": "Finished goods and goods for resale"
+   }
+  },
+  {
+   "code": "7244",
+   "row": "2.16",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Övriga lagertillgångar",
+    "en": "Other stock"
+   }
+  },
+  {
+   "code": "7245",
+   "row": "2.17",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Pågående arbeten för annans räkning",
+    "en": "Work in progress for others"
+   }
+  },
+  {
+   "code": "7246",
+   "row": "2.18",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Förskott till leverantörer",
+    "en": "Advance payments to suppliers"
+   }
+  },
+  {
+   "code": "7251",
+   "row": "2.19",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Kundfordringar",
+    "en": "Accounts receivable"
+   }
+  },
+  {
+   "code": "7252",
+   "row": "2.20",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Fordringar hos koncern-, intresse- och gemensamt styrda företag",
+    "en": "Receivables from group, associated and jointly controlled companies"
+   }
+  },
+  {
+   "code": "7261",
+   "row": "2.21",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Fordringar hos övriga företag som det finns ett ägarintresse i och övriga fordringar",
+    "en": "Receivables from other companies with an ownership interest, and other receivables"
+   }
+  },
+  {
+   "code": "7262",
+   "row": "2.22",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Upparbetad men ej fakturerad intäkt",
+    "en": "Income earned but not invoiced"
+   }
+  },
+  {
+   "code": "7263",
+   "row": "2.23",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Förutbetalda kostnader och upplupna intäkter",
+    "en": "Prepaid costs and accrued income"
+   }
+  },
+  {
+   "code": "7270",
+   "row": "2.24",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Andelar i koncernföretag",
+    "en": "Shares in group companies"
+   }
+  },
+  {
+   "code": "7271",
+   "row": "2.25",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Övriga kortfristiga placeringar",
+    "en": "Other short-term investments"
+   }
+  },
+  {
+   "code": "7281",
+   "row": "2.26",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Kassa, bank och redovisningsmedel",
+    "en": "Cash, bank and funds held for others"
+   }
+  },
+  {
+   "code": "7301",
+   "row": "2.27",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Bundet eget kapital",
+    "en": "Restricted equity"
+   }
+  },
+  {
+   "code": "7302",
+   "row": "2.28",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Fritt eget kapital",
+    "en": "Non-restricted equity"
+   }
+  },
+  {
+   "code": "7321",
+   "row": "2.29",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Periodiseringsfonder",
+    "en": "Tax allocation reserves"
+   }
+  },
+  {
+   "code": "7322",
+   "row": "2.30",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Ackumulerade överavskrivningar",
+    "en": "Accumulated excess depreciation"
+   }
+  },
+  {
+   "code": "7323",
+   "row": "2.31",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Övriga obeskattade reserver",
+    "en": "Other untaxed reserves"
+   }
+  },
+  {
+   "code": "7331",
+   "row": "2.32",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Avsättningar för pensioner och liknande förpliktelser enligt lag (1967:531)",
+    "en": "Provisions for pensions and similar obligations under the act (1967:531)"
+   }
+  },
+  {
+   "code": "7332",
+   "row": "2.33",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Övriga avsättningar för pensioner och liknande förpliktelser",
+    "en": "Other provisions for pensions and similar obligations"
+   }
+  },
+  {
+   "code": "7333",
+   "row": "2.34",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Övriga avsättningar",
+    "en": "Other provisions"
+   }
+  },
+  {
+   "code": "7350",
+   "row": "2.35",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Obligationslån",
+    "en": "Bond loans"
+   }
+  },
+  {
+   "code": "7351",
+   "row": "2.36",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Kontokredit",
+    "en": "Overdraft facility"
+   }
+  },
+  {
+   "code": "7352",
+   "row": "2.37",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Övriga skulder till kreditinstitut",
+    "en": "Other liabilities to credit institutions"
+   }
+  },
+  {
+   "code": "7353",
+   "row": "2.38",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Skulder till koncern-, intresse- och gemensamt styrda företag",
+    "en": "Liabilities to group, associated and jointly controlled companies"
+   }
+  },
+  {
+   "code": "7354",
+   "row": "2.39",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Skulder till övriga företag som det finns ett ägarintresse i och övriga skulder",
+    "en": "Liabilities to other companies with an ownership interest, and other liabilities"
+   }
+  },
+  {
+   "code": "7360",
+   "row": "2.40",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Kontokredit",
+    "en": "Overdraft facility"
+   }
+  },
+  {
+   "code": "7361",
+   "row": "2.41",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Övriga skulder till kreditinstitut",
+    "en": "Other liabilities to credit institutions"
+   }
+  },
+  {
+   "code": "7362",
+   "row": "2.42",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Förskott från kunder",
+    "en": "Advance payments from customers"
+   }
+  },
+  {
+   "code": "7363",
+   "row": "2.43",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Pågående arbeten för annans räkning",
+    "en": "Work in progress for others"
+   }
+  },
+  {
+   "code": "7364",
+   "row": "2.44",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Fakturerad men ej upparbetad intäkt",
+    "en": "Income invoiced but not earned"
+   }
+  },
+  {
+   "code": "7365",
+   "row": "2.45",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Leverantörsskulder",
+    "en": "Accounts payable"
+   }
+  },
+  {
+   "code": "7366",
+   "row": "2.46",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Växelskulder",
+    "en": "Bills payable"
+   }
+  },
+  {
+   "code": "7367",
+   "row": "2.47",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Skulder till koncern-, intresse- och gemensamt styrda företag",
+    "en": "Liabilities to group, associated and jointly controlled companies"
+   }
+  },
+  {
+   "code": "7369",
+   "row": "2.48",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Skulder till övriga företag som det finns ett ägarintresse i och övriga skulder",
+    "en": "Liabilities to other companies with an ownership interest, and other liabilities"
+   }
+  },
+  {
+   "code": "7368",
+   "row": "2.49",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Skatteskulder",
+    "en": "Tax liabilities"
+   }
+  },
+  {
+   "code": "7370",
+   "row": "2.50",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Upplupna kostnader och förutbetalda intäkter",
+    "en": "Accrued costs and prepaid income"
+   }
+  },
+  {
+   "code": "7410",
+   "row": "3.1",
+   "part": "result",
+   "negative": true,
+   "sign": "+",
+   "title": {
+    "sv": "Nettoomsättning",
+    "en": "Net turnover"
+   }
+  },
+  {
+   "code": "7411",
+   "row": "3.2",
+   "part": "result",
+   "negative": true,
+   "sign": "+",
+   "title": {
+    "sv": "Förändring av lager av produkter i arbete, färdiga varor och pågående arbete för annans räkning",
+    "en": "Change in stock of goods being made, finished goods and work in progress for others"
+   }
+  },
+  {
+   "code": "7510",
+   "row": "3.2",
+   "part": "result",
+   "negative": true,
+   "sign": "-",
+   "title": {
+    "sv": "Förändring av lager av produkter i arbete, färdiga varor och pågående arbete för annans räkning",
+    "en": "Change in stock of goods being made, finished goods and work in progress for others"
+   }
+  },
+  {
+   "code": "7412",
+   "row": "3.3",
+   "part": "result",
+   "negative": true,
+   "sign": "+",
+   "title": {
+    "sv": "Aktiverat arbete för egen räkning",
+    "en": "Own work capitalised"
+   }
+  },
+  {
+   "code": "7413",
+   "row": "3.4",
+   "part": "result",
+   "negative": true,
+   "sign": "+",
+   "title": {
+    "sv": "Övriga rörelseintäkter",
+    "en": "Other operating income"
+   }
+  },
+  {
+   "code": "7511",
+   "row": "3.5",
+   "part": "result",
+   "negative": true,
+   "sign": "-",
+   "title": {
+    "sv": "Råvaror och förnödenheter",
+    "en": "Raw materials and consumables"
+   }
+  },
+  {
+   "code": "7512",
+   "row": "3.6",
+   "part": "result",
+   "negative": true,
+   "sign": "-",
+   "title": {
+    "sv": "Handelsvaror",
+    "en": "Goods for resale"
+   }
+  },
+  {
+   "code": "7513",
+   "row": "3.7",
+   "part": "result",
+   "negative": true,
+   "sign": "-",
+   "title": {
+    "sv": "Övriga externa kostnader",
+    "en": "Other external costs"
+   }
+  },
+  {
+   "code": "7514",
+   "row": "3.8",
+   "part": "result",
+   "negative": true,
+   "sign": "-",
+   "title": {
+    "sv": "Personalkostnader",
+    "en": "Personnel costs"
+   }
+  },
+  {
+   "code": "7515",
+   "row": "3.9",
+   "part": "result",
+   "negative": true,
+   "sign": "-",
+   "title": {
+    "sv": "Av- och nedskrivningar av materiella och immateriella anläggningstillgångar",
+    "en": "Depreciation and write-downs of tangible and intangible fixed assets"
+   }
+  },
+  {
+   "code": "7516",
+   "row": "3.10",
+   "part": "result",
+   "negative": true,
+   "sign": "-",
+   "title": {
+    "sv": "Nedskrivningar av omsättningstillgångar utöver normala nedskrivningar",
+    "en": "Write-downs of current assets beyond normal write-downs"
+   }
+  },
+  {
+   "code": "7517",
+   "row": "3.11",
+   "part": "result",
+   "negative": true,
+   "sign": "-",
+   "title": {
+    "sv": "Övriga rörelsekostnader",
+    "en": "Other operating costs"
+   }
+  },
+  {
+   "code": "7414",
+   "row": "3.12",
+   "part": "result",
+   "negative": true,
+   "sign": "+",
+   "title": {
+    "sv": "Resultat från andelar i koncernföretag",
+    "en": "Result from shares in group companies"
+   }
+  },
+  {
+   "code": "7518",
+   "row": "3.12",
+   "part": "result",
+   "negative": true,
+   "sign": "-",
+   "title": {
+    "sv": "Resultat från andelar i koncernföretag",
+    "en": "Result from shares in group companies"
+   }
+  },
+  {
+   "code": "7415",
+   "row": "3.13",
+   "part": "result",
+   "negative": true,
+   "sign": "+",
+   "title": {
+    "sv": "Resultat från andelar i intresseföretag och gemensamt styrda företag",
+    "en": "Result from shares in associated and jointly controlled companies"
+   }
+  },
+  {
+   "code": "7519",
+   "row": "3.13",
+   "part": "result",
+   "negative": true,
+   "sign": "-",
+   "title": {
+    "sv": "Resultat från andelar i intresseföretag och gemensamt styrda företag",
+    "en": "Result from shares in associated and jointly controlled companies"
+   }
+  },
+  {
+   "code": "7423",
+   "row": "3.14",
+   "part": "result",
+   "negative": true,
+   "sign": "+",
+   "title": {
+    "sv": "Resultat från övriga företag som det finns ett ägarintresse i",
+    "en": "Result from other companies with an ownership interest"
+   }
+  },
+  {
+   "code": "7530",
+   "row": "3.14",
+   "part": "result",
+   "negative": true,
+   "sign": "-",
+   "title": {
+    "sv": "Resultat från övriga företag som det finns ett ägarintresse i",
+    "en": "Result from other companies with an ownership interest"
+   }
+  },
+  {
+   "code": "7416",
+   "row": "3.15",
+   "part": "result",
+   "negative": true,
+   "sign": "+",
+   "title": {
+    "sv": "Resultat från övriga finansiella anläggningstillgångar",
+    "en": "Result from other financial fixed assets"
+   }
+  },
+  {
+   "code": "7520",
+   "row": "3.15",
+   "part": "result",
+   "negative": true,
+   "sign": "-",
+   "title": {
+    "sv": "Resultat från övriga finansiella anläggningstillgångar",
+    "en": "Result from other financial fixed assets"
+   }
+  },
+  {
+   "code": "7417",
+   "row": "3.16",
+   "part": "result",
+   "negative": true,
+   "sign": "+",
+   "title": {
+    "sv": "Övriga ränteintäkter och liknande resultatposter",
+    "en": "Other interest income and similar items"
+   }
+  },
+  {
+   "code": "7521",
+   "row": "3.17",
+   "part": "result",
+   "negative": true,
+   "sign": "-",
+   "title": {
+    "sv": "Nedskrivning av finansiella anläggningstillgångar och kortfristiga placeringar",
+    "en": "Write-downs of financial fixed assets and short-term investments"
+   }
+  },
+  {
+   "code": "7522",
+   "row": "3.18",
+   "part": "result",
+   "negative": true,
+   "sign": "-",
+   "title": {
+    "sv": "Räntekostnader och liknande resultatposter",
+    "en": "Interest costs and similar items"
+   }
+  },
+  {
+   "code": "7524",
+   "row": "3.19",
+   "part": "result",
+   "negative": true,
+   "sign": "-",
+   "title": {
+    "sv": "Lämnade koncernbidrag",
+    "en": "Group contributions given"
+   }
+  },
+  {
+   "code": "7419",
+   "row": "3.20",
+   "part": "result",
+   "negative": true,
+   "sign": "+",
+   "title": {
+    "sv": "Mottagna koncernbidrag",
+    "en": "Group contributions received"
+   }
+  },
+  {
+   "code": "7420",
+   "row": "3.21",
+   "part": "result",
+   "negative": false,
+   "sign": "+",
+   "title": {
+    "sv": "Återföring av periodiseringsfond",
+    "en": "Reversal of tax allocation reserve"
+   }
+  },
+  {
+   "code": "7525",
+   "row": "3.22",
+   "part": "result",
+   "negative": false,
+   "sign": "-",
+   "title": {
+    "sv": "Avsättning till periodiseringsfond",
+    "en": "Provision to tax allocation reserve"
+   }
+  },
+  {
+   "code": "7421",
+   "row": "3.23",
+   "part": "result",
+   "negative": true,
+   "sign": "+",
+   "title": {
+    "sv": "Förändring av överavskrivningar",
+    "en": "Change in excess depreciation"
+   }
+  },
+  {
+   "code": "7526",
+   "row": "3.23",
+   "part": "result",
+   "negative": true,
+   "sign": "-",
+   "title": {
+    "sv": "Förändring av överavskrivningar",
+    "en": "Change in excess depreciation"
+   }
+  },
+  {
+   "code": "7422",
+   "row": "3.24",
+   "part": "result",
+   "negative": true,
+   "sign": "+",
+   "title": {
+    "sv": "Övriga bokslutsdispositioner",
+    "en": "Other appropriations"
+   }
+  },
+  {
+   "code": "7527",
+   "row": "3.24",
+   "part": "result",
+   "negative": true,
+   "sign": "-",
+   "title": {
+    "sv": "Övriga bokslutsdispositioner",
+    "en": "Other appropriations"
+   }
+  },
+  {
+   "code": "7528",
+   "row": "3.25",
+   "part": "result",
+   "negative": true,
+   "sign": "-",
+   "title": {
+    "sv": "Skatt på årets resultat",
+    "en": "Tax on the result of the year"
+   }
+  },
+  {
+   "code": "7450",
+   "row": "3.26",
+   "part": "year",
+   "negative": false,
+   "sign": "+",
+   "title": {
+    "sv": "Årets resultat, vinst",
+    "en": "Result of the year, profit"
+   }
+  },
+  {
+   "code": "7550",
+   "row": "3.27",
+   "part": "year",
+   "negative": false,
+   "sign": "-",
+   "title": {
+    "sv": "Årets resultat, förlust",
+    "en": "Result of the year, loss"
+   }
+  }
+ ]
+}
