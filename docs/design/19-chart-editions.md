@@ -323,3 +323,23 @@ is worked out in `src/lib/chart-edition/plan.ts`.
 ## 8. What has not been tried
 
 (Filled in as the step is built.)
+
+## 9. Security review
+
+The web client for the tax return and the change of edition were reviewed before the merge (2026-12-27), by reading
+the code. No vulnerability was found. What was noted along the way, and what became of it:
+
+- **A name with a control character, or with more earlier names than there is room for, made the change impossible:**
+  the engine refused it in the middle of the change, which was undone and the books read again, every time it was asked
+  for. Control characters are now remembered as spaces, and a list that would be too long is refused before anything
+  is done.
+- **An account that comes back in a later edition was still marked as gone.** It is a group of its own in the plan now
+  (section 5).
+- **The key of the plan did not cover the names of the company's own accounts**, which are shown and can be hidden. It
+  does.
+- **A balance could be moved into or out of a box of the VAT return**, and would have been VAT of the first period of
+  the year. That is refused (section 5).
+- **`gcse sru files`** writes both files or none, readable by the user alone: for a sole trader they hold a personal
+  identity number.
+- The change takes the permission `chart.change`, and the plan and everything it names are of the company in the
+  address. A template is named by its id in the server's catalog and is never a path.
