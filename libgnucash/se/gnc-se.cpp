@@ -1226,13 +1226,18 @@ gnc_se_account_rename_from (Account* account, const std::string& day,
 {
     g_return_val_if_fail (account, false);
     std::string had {view (xaccAccountGetName (account))};
-    if (!is_day (day) || !is_plain_name (name) || !is_plain_name (had))
+    if (!is_day (day) || !is_plain_name (name))
         return false;
     auto earlier {gnc_se_account_get_earlier_names (account)};
     if (!earlier.empty () && earlier.back ().until >= day)
         return false;
     if (name == had)
         return true;
+    /* What cannot stand in the list is a space there: the account may have
+     * got its name from somewhere that let it through. */
+    for (auto& c : had)
+        if (static_cast<unsigned char> (c) < 0x20)
+            c = ' ';
     auto list {get_string (inst (account), {SE, "earlier-names"})};
     list += day + '\t' + had + '\n';
     if (list.size () > GNC_SE_EARLIER_NAMES_MOST_BYTES)
@@ -2855,11 +2860,14 @@ watched_account (const Account* account)
     {
         put (state, "earlier-names");
         put (state, names);
-        auto last {gnc_se_account_get_earlier_names (account).back ()};
-        /* Translators: the name that an account had, and the first day
-         * that it had another one, after the account. */
-        text += text_printf (_(", named %s before %s"), last.name.c_str (),
-                             last.until.c_str ());
+        /* What somebody else wrote there may be no list at all. */
+        if (auto list {gnc_se_account_get_earlier_names (account)};
+            !list.empty ())
+            /* Translators: the name that an account had, and the first day
+             * that it had another one, after the account. */
+            text += text_printf (_(", named %s before %s"),
+                                 list.back ().name.c_str (),
+                                 list.back ().until.c_str ());
     }
     if (auto left {gnc_se_account_get_left_chart (account)}; !left.empty ())
     {

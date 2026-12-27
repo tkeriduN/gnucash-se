@@ -716,8 +716,9 @@ std::string gnc_se_account_name_at (const Account* account,
                                     const std::string& day);
 /** Give the account another name from a day, and remember the one it had.
  *  @return false if the day is no day or is not after the day of the last
- *  such change, if a name is empty or holds control characters, or if the
- *  list would be too long. The same name as before changes nothing. */
+ *  such change, if the new name is empty or holds control characters, or if
+ *  the list would be too long. The same name as before changes nothing.
+ *  Control characters in the name it had are remembered as spaces. */
 bool gnc_se_account_rename_from (Account* account, const std::string& day,
                                  const std::string& name);
 /** The first day that the account is not in the chart; empty if it is. */

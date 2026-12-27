@@ -1740,6 +1740,15 @@ TEST_F (SeHistoryTest, an_account_remembers_the_names_it_had)
     gnc_se_history_sync (m_book);
     EXPECT_EQ (recorded ().size (), 3u);
     EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+
+    /* A name that no list can hold is remembered with spaces instead. */
+    xaccAccountBeginEdit (m_bank);
+    xaccAccountSetName (m_bank, "Check\n2020-01-01\tkonto");
+    xaccAccountCommitEdit (m_bank);
+    ASSERT_TRUE (gnc_se_account_rename_from (m_bank, "2028-01-01", "Bank"));
+    EXPECT_EQ (gnc_se_account_get_earlier_names (m_bank).size (), 3u);
+    EXPECT_EQ (gnc_se_account_name_at (m_bank, "2027-06-30"),
+               "Check 2020-01-01 konto");
 }
 
 /* The list of names has an end. */
