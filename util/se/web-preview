@@ -13,6 +13,8 @@
 #                                  company
 #   util/se/web-preview bank       bank accounts and statements for the first
 #                                  company: one that is dealt with and one to do
+#   util/se/web-preview sru        the first company's tax return: what it is, the
+#                                  reporting codes and the files of the latest year
 #   util/se/web-preview mail       a mail account for the first company, which sends
 #                                  to the SMTP server of the preview
 #   util/se/web-preview stop       stop what is running
@@ -259,6 +261,24 @@ bank)
             GCSE_KEY=$(field token) "$src/util/se/example-bank" "http://127.0.0.1:$port" "$company"
         ' sh "$build" "$src" "$port"
     ;;
+sru)
+    # With a key that is made for this and good no more afterwards. It is
+    # never written out. The example company's organisation number is no
+    # number; it gets one whose check digit is right.
+    exec podman exec -e GCSE_GATEWAY_ALLOW_ROOT=yes \
+        -e GCSE_GATEWAY_CONFIG="$gateway/gateway.conf" "$name" sh -c '
+            set -e
+            build=$1 src=$2 port=$3
+            field() { printf "%s" "$made" | sed "s/.*\"$1\":\"\([^\"]*\)\".*/\1/"; }
+            company=$("$build/bin/gcse-gateway" company list --json |
+                sed "s/[{]/\n&/g" | sed -n "/Provbolaget AB/s/.*\"id\":\"\([0-9a-f]*\)\".*/\1/p")
+            made=$("$build/bin/gcse-gateway" key add anna --name example-sru --json)
+            id=$(field id)
+            trap "\"$build/bin/gcse-gateway\" key revoke anna $id > /dev/null" EXIT
+            GCSE_KEY=$(field token) "$src/util/se/example-sru" "http://127.0.0.1:$port" "$company" \
+                --organisation-number 556000-0175
+        ' sh "$build" "$src" "$port"
+    ;;
 mail)
     # With a key that is made for this and good no more afterwards. It is
     # never written out.
@@ -314,7 +334,7 @@ stop)
     exec podman stop "$name"
     ;;
 *)
-    echo "web-preview: start, links, documents, vat, sie, invoices, bank, mail, stop, book-host or url" >&2
+    echo "web-preview: start, links, documents, vat, sie, invoices, bank, sru, mail, stop, book-host or url" >&2
     exit 2
     ;;
 esac
