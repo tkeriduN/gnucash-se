@@ -1,6 +1,6 @@
 # Design 17 – Bank import (step 18)
 
-Status: being built (step 18 in [the roadmap](../roadmap.md)). What has been built is under "As built" in each
+Status: built 2026-12-27 (step 18 in [the roadmap](../roadmap.md)). What has been built is under "As built" in each
 section, and where that differs from the plan above it, "As built" is what holds. Builds on
 [design 07](07-command-layer.md), [design 12](12-supporting-documents.md) (files),
 [design 14](14-sie-import.md) (the two phases of an import) and [design 16](16-invoices.md) (records,
@@ -460,3 +460,77 @@ be done with the keyboard alone.
 - **Workbooks from a bank.** The reader is tried with workbooks that the tests make themselves, with shared
   strings, inline strings, dates as numbers and several sheets. A workbook's styles are not read (section 3.1).
 
+## 8. Measured
+
+`util/se/bank-measure` on the build server, 2026-12-27, in the optimised build and through the gateway, as in
+design 05 section 7. The company has BAS 2026 and five fiscal years. Month by month it got its vouchers, each
+with a line on the bank account 1930, and a statement of the bank for the month: eight lines of ten were held
+against the vouchers that they were, most of the others were entered as lines like them had been before, and the
+rest were struck out; then the month was posted. That is 50,000 vouchers and 30,000 lines of statements, with
+the last month left as it was read in: 500 lines to do, 400 of them vouchers that are there. Logs:
+`.build/release/bank-measure-sqlite.log` and `bank-measure-postgres.log`.
+
+| | SQLite | PostgreSQL | Limit |
+|---|---|---|---|
+| Loading the company | 14.8 s | 10.1 s | 30 s: passes |
+| Memory of the book host after loading, and at most | 528 MB, 587 MB | 494 MB, 513 MB | 750 MB: passes |
+| What one line is suggested to be, the engine | 6 ms | 5 to 6 ms | 150 ms: passes |
+| 25 lines with what they are suggested to be, for each line | 0.8 ms | 0.5 ms | 150 ms: passes |
+| Accept, enter, strike out, take back, the engine | 18, 20, 14 and 14 ms | 14, 17, 14 and 14 ms | 150 ms: passes |
+| The reconciliation, today and two years ago | 178 and 163 ms | 157 and 147 ms | 500 ms: passes |
+| Queue wait with 20 users, 95th percentile | 31 ms | 6 ms | 100 ms: passes |
+
+One user alone, 50 calls of each; the engine's part and the whole call through the gateway, medians in ms
+(SQLite):
+
+| | Engine | All of it |
+|---|---|---|
+| Bank accounts; lines to do, the first 25; the latest 25 that are done; lines searched by text | 0.0; 9.6; 0.5; 1.3 | 1.0; 12; 1.8; 2.5 |
+| Look at a statement of 500 lines; look at it and read it in | 5.4; – | 20; 454 |
+| The check of the books, once | 3,000 | 3,000 |
+
+Twenty users for two minutes at work on vouchers, each with two seconds between the calls (`gcse-load.py`),
+while one more asked for the first 25 lines with what they are suggested to be, again and again: 9.8 calls a
+second, the 95th percentile of the whole wait 57 ms, and the one with the lines waited 91 ms (median); with
+PostgreSQL 28 ms and 81 ms. The check of the books found nothing.
+
+PostgreSQL was measured twice. The first time the memory right after loading was read as 27 MB, which a book host
+with these books cannot have; the times were as in the table (queue wait 14 ms), and the memory afterwards the
+same. The gateway's log was not kept, so why is not known. The script keeps the log now and takes the time of
+the load from the start that it measures; the second time, which is the one in the table, the reading was 494 MB
+and the log shows one start in good order.
+
+**It did not pass at first, three times over**, and each time a sample of the engine thread
+(`.build/prof/sample`) showed where the time went:
+
+| | Filling a year | One line, suggested | The reconciliation | Queue wait, p95 |
+|---|---|---|---|---|
+| As first built | twice as long for the second year as for the first; cut off | – | – | – |
+| A changed match moves only itself | 5 to 6 minutes | 386 ms | 527 ms | 377 ms |
+| The vouchers of an account from the registers | 5 to 6 minutes | 147 ms | 304 ms | 76 ms |
+| Kept until something is saved, and only the vouchers that can matter | 5 to 6 minutes | 6 ms | 178 ms | 31 ms |
+
+- **Every changed match built all the tables over all the matches anew**: five sixths of the engine thread's time
+  while the company was filled. A match that is made or taken back now moves only itself in the tables
+  (`place_match`). Under `GCSE_CHECK_REGISTERS` the tables are also built from nothing after every change and
+  compared, and the book host stops if they differ.
+- **Asking the engine about every voucher of the bank account**: whether it is voided and which day it has are
+  looked up in what the engine keeps with a transaction, twice for each of 50,000 vouchers, for every question
+  about suggestions. The command layer's registers were told both when the voucher was saved
+  (`Books::vouchers_on`, `Books::day_of`), and the bank finds the matches of a voucher by its identity and not by
+  the text of it.
+- **The same answer worked out again and again**: the vouchers of an account are kept until a transaction is
+  saved, and a line is only held against the vouchers of its amount within the days that count, so the tens of
+  thousands of older vouchers are not looked at for the few lines that are left. Under `GCSE_CHECK_REGISTERS`
+  what is kept is compared with what the books say at every use.
+- **The reconciliation** still goes through every line of the account and every match up to its day, which is
+  what it has to say something about. It is asked for seldom, and passes as a report.
+- **The memory** is about what a book of 50,000 vouchers took before there was a bank in it; 30,000 lines and
+  their matches are some tens of megabytes.
+
+**Not measured:** more than one bank account, statements read in while others work, and the web client's own
+time.
+
+**The example.** `util/se/example-bank` gives a company with example data two statements for the account 1930:
+an older one that is dealt with, as somebody would have done it, and a newer one with a line of every kind left
+to do. `util/se/web-preview bank` does it for the example company of the preview.
