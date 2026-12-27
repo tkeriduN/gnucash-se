@@ -15,6 +15,7 @@
 #include "bank.hpp"
 #include "invoicing-impl.hpp"
 
+#include <cstring>
 #include <map>
 #include <memory>
 #include <optional>
@@ -307,11 +308,33 @@ struct Bank::Impl
         const HeldMatch* match {nullptr};
     };
     mutable std::map<std::string, std::vector<MatchOf>> of_voucher;
+    /** The same lists by the identity of the voucher, for those who go
+     *  through the vouchers themselves: no text is made of an identity
+     *  to look one up. */
+    struct ByIdentity
+    {
+        size_t operator() (const GncGUID& guid) const
+        {
+            size_t hash;
+            std::memcpy (&hash, &guid, sizeof hash);
+            return hash;
+        }
+        bool operator() (const GncGUID& a, const GncGUID& b) const
+        {
+            return std::memcmp (&a, &b, sizeof (GncGUID)) == 0;
+        }
+    };
+    mutable std::unordered_map<GncGUID, const std::vector<MatchOf>*, ByIdentity,
+                               ByIdentity> of_transaction;
     /** The bank accounts that a match has lines of. */
     mutable std::unordered_map<const HeldMatch*, std::vector<std::string>> accounts_of;
     /** The match that a voucher has for a bank account, or null. */
     const MatchOf* match_on (const std::string& voucher,
                              const std::string& bank_account) const;
+    const MatchOf* match_on (const Transaction* voucher,
+                             const std::string& bank_account) const;
+    const MatchOf* match_among (const std::vector<MatchOf>& matches,
+                                const std::string& bank_account) const;
     /** The lines that were entered as a voucher, by what lines like them
      *  have in common (bank::text_key): the ids of their matches. */
     mutable std::map<std::string, std::vector<const std::string*>> by_text;
@@ -319,6 +342,12 @@ struct Bank::Impl
     mutable std::unordered_map<const KeptBankLine*, std::string> text_keys;
     const std::string& text_key (const KeptBankLine& line) const;
     void put_matches_in_order () const;
+    /** One match comes (@a there) or goes: what is worked out from the
+     *  matches follows it, as put_matches_in_order() would have made it. */
+    void place_match (const std::string& id, const HeldMatch& match,
+                      bool there) const;
+    /** What is worked out from the matches, as a text to compare. */
+    std::string matches_as_text () const;
 
     /** What is left to do of a line, and how it stands. */
     int64_t left_of (const Ref& ref) const;
@@ -340,12 +369,7 @@ struct Bank::Impl
 
     /** The vouchers that are on an account of the books: what each puts
      *  on it. */
-    struct Entry
-    {
-        Transaction* trans {nullptr};
-        bank::Date date;
-        int64_t amount {0};
-    };
+    using Entry = Books::OnAccount;
     std::vector<Entry> entries_of (const std::string& account) const;
     /** What a voucher puts on an account. */
     int64_t amount_on (const Transaction* trans, const std::string& account) const;

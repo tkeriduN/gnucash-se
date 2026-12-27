@@ -417,23 +417,34 @@ Bank::Impl::records () const
 void
 Bank::Impl::changed (bool all, const std::vector<std::string>& ids) const
 {
-    int what {Held::NOTHING};
     if (all)
     {
         held = {};
-        what = Held::LINES | Held::MATCHES;
+        lines_changed = true;
+        matches_changed = true;
     }
     for (const auto& id : ids)
     {
-        what |= held.forget (id);
+        /* What is worked out from the matches follows one that comes or
+         * goes, as long as it is up to date: a company has many, and one
+         * more is made with every line that is done. What is worked out
+         * points into what is held, so the old one is taken out first. */
+        bool follows {!lines_changed && !matches_changed};
+        if (follows)
+            if (auto was {held.matches.find (id)}; was != held.matches.end ())
+                place_match (was->first, was->second, false);
+        int what {held.forget (id)};
         if (auto record {records ().record (id)})
             what |= held.take (*record);
+        if (what & Held::LINES)
+            lines_changed = true;
+        if (!(what & Held::MATCHES))
+            continue;
+        if (!follows || lines_changed)
+            matches_changed = true;
+        else if (auto now {held.matches.find (id)}; now != held.matches.end ())
+            place_match (now->first, now->second, true);
     }
-    /* What is worked out from them points into them. */
-    if (what & Held::LINES)
-        lines_changed = true;
-    if (what)
-        matches_changed = true;
 }
 
 void
@@ -442,7 +453,8 @@ Bank::Impl::refresh () const
     invoicing.look ();
     /* As for the invoices: in the tests what is remembered is held against
      * what is stored, every time. */
-    if (g_getenv ("GCSE_CHECK_REGISTERS"))
+    bool checking {g_getenv ("GCSE_CHECK_REGISTERS") != nullptr};
+    if (checking)
     {
         Held fresh;
         for (auto kind : {bank_kinds::account, bank_kinds::statement,
@@ -460,6 +472,16 @@ Bank::Impl::refresh () const
     }
     if (matches_changed)
         put_matches_in_order ();
+    else if (checking)
+    {
+        /* And what has followed the matches one at a time is held against
+         * what all of them give. */
+        auto followed {matches_as_text ()};
+        put_matches_in_order ();
+        if (followed != matches_as_text ())
+            g_error ("What is remembered of the matches of the bank "
+                     "statements is not what they give.");
+    }
 }
 
 void
@@ -529,41 +551,184 @@ Bank::Impl::put_matches_in_order () const
     matches_changed = false;
     of_line.clear ();
     of_voucher.clear ();
+    of_transaction.clear ();
     by_text.clear ();
     accounts_of.clear ();
-    for (const auto& [id, match] : held.matches)
-    {
-        if (!match.voucher.empty ())
-            of_voucher[match.voucher].push_back ({&id, &match});
-        bool struck {match.kept.how == "struck"};
-        const KeptBankLine* only {nullptr};
-        auto& accounts {accounts_of[&match]};
-        for (const auto& taken : match.kept.lines)
-        {
-            auto ref {line_with_id (taken.line)};
-            if (!ref)
-                continue; /* Not as we wrote it. */
-            if (std::ranges::find (accounts, ref->of->account) == accounts.end ())
-                accounts.push_back (ref->of->account);
-            auto& line {of_line[ref->line]};
-            line.taken.push_back ({&id, &match, taken.amount});
-            line.sum += taken.amount;
-            line.struck = line.struck || struck;
-            only = ref->line;
-        }
-        /* How a line was entered says how lines like it can be: when it
-         * was one line, and all of it, as a voucher of its own. */
-        if (only && match.kept.lines.size () == 1 && match.kept.payment.empty () &&
-            !struck && match.kept.lines.front ().amount == only->amount)
-            if (const auto& key {text_key (*only)}; !key.empty ())
-                by_text[key].push_back (&id);
-    }
+    /* Without a match, a line that has an amount is to be done. */
     for (auto& [id, account] : of_account)
     {
         account.todo = 0;
         for (const auto& ref : account.order)
             account.todo += state_of (ref) == std::string_view {"todo"};
     }
+    for (const auto& [id, match] : held.matches)
+        place_match (id, match, true);
+}
+
+void
+Bank::Impl::place_match (const std::string& id, const HeldMatch& match,
+                         bool there) const
+{
+    /* Every list is in the order of the ids, as when all the matches are
+     * gone through. */
+    if (!match.voucher.empty ())
+    {
+        auto& list {of_voucher[match.voucher]};
+        auto at {std::lower_bound (list.begin (), list.end (), id,
+                                   [] (const MatchOf& one, const std::string& id)
+                                   { return *one.id < id; })};
+        if (there)
+            list.insert (at, {&id, &match});
+        else if (at != list.end () && *at->id == id)
+            list.erase (at);
+        GncGUID identity;
+        bool is_one {string_to_guid (match.voucher.c_str (), &identity) != 0};
+        if (list.empty ())
+        {
+            of_voucher.erase (match.voucher);
+            if (is_one)
+                of_transaction.erase (identity);
+        }
+        else if (is_one)
+            of_transaction[identity] = &list;
+    }
+    bool struck {match.kept.how == "struck"};
+    const KeptBankLine* only {nullptr};
+    std::vector<std::string> accounts;
+    for (const auto& taken : match.kept.lines)
+    {
+        auto ref {line_with_id (taken.line)};
+        if (!ref)
+            continue; /* Not as we wrote it. */
+        if (std::ranges::find (accounts, ref->of->account) == accounts.end ())
+            accounts.push_back (ref->of->account);
+        bool was_todo {state_of (*ref) == std::string_view {"todo"}};
+        if (there)
+        {
+            auto& line {of_line[ref->line]};
+            auto at {std::lower_bound (
+                line.taken.begin (), line.taken.end (), id,
+                [] (const OfLine::Taken& one, const std::string& id)
+                { return *one.match < id; })};
+            line.taken.insert (at, {&id, &match, taken.amount});
+            line.sum += taken.amount;
+            line.struck = line.struck || struck;
+        }
+        else if (auto found {of_line.find (ref->line)}; found != of_line.end ())
+        {
+            auto& line {found->second};
+            auto at {std::find_if (line.taken.begin (), line.taken.end (),
+                                   [&] (const OfLine::Taken& one)
+                                   {
+                                       return *one.match == id &&
+                                           one.amount == taken.amount;
+                                   })};
+            if (at != line.taken.end ())
+            {
+                line.taken.erase (at);
+                line.sum -= taken.amount;
+            }
+            line.struck = std::ranges::any_of (
+                line.taken, [] (const OfLine::Taken& one)
+                { return one.of->kept.how == "struck"; });
+            if (line.taken.empty ())
+                of_line.erase (found);
+        }
+        if (auto account {of_account.find (ref->of->account)};
+            account != of_account.end ())
+            account->second.todo +=
+                (state_of (*ref) == std::string_view {"todo"}) - was_todo;
+        only = ref->line;
+    }
+    if (there)
+        accounts_of[&match] = std::move (accounts);
+    else
+        accounts_of.erase (&match);
+    /* How a line was entered says how lines like it can be: when it
+     * was one line, and all of it, as a voucher of its own. */
+    if (only && match.kept.lines.size () == 1 && match.kept.payment.empty () &&
+        !struck && match.kept.lines.front ().amount == only->amount)
+        if (const auto& key {text_key (*only)}; !key.empty ())
+        {
+            auto& list {by_text[key]};
+            auto at {std::lower_bound (list.begin (), list.end (), id,
+                                       [] (const std::string* one,
+                                           const std::string& id)
+                                       { return *one < id; })};
+            if (there)
+                list.insert (at, &id);
+            else if (at != list.end () && **at == id)
+                list.erase (at);
+            if (list.empty ())
+                by_text.erase (key);
+        }
+}
+
+std::string
+Bank::Impl::matches_as_text () const
+{
+    std::string text;
+    auto add {[&text] (std::string_view part) { text.append (part).push_back (' '); }};
+    for (const auto& ref : order)
+    {
+        auto done {of_line.find (ref.line)};
+        if (done == of_line.end ())
+            continue;
+        add (*ref.id);
+        add (std::to_string (ref.number));
+        add (std::to_string (done->second.sum));
+        add (done->second.struck ? "struck" : "-");
+        for (const auto& taken : done->second.taken)
+        {
+            add (*taken.match);
+            add (taken.of == &held.matches.at (*taken.match) ? "=" : "?");
+            add (std::to_string (taken.amount));
+        }
+        text.push_back ('\n');
+    }
+    add (std::to_string (of_line.size ()));
+    text.push_back ('\n');
+    add (std::to_string (of_transaction.size ()));
+    for (const auto& [voucher, list] : of_voucher)
+    {
+        add (voucher);
+        GncGUID identity;
+        auto by_identity {string_to_guid (voucher.c_str (), &identity)
+                              ? of_transaction.find (identity)
+                              : of_transaction.end ()};
+        add (by_identity != of_transaction.end () && by_identity->second == &list
+                 ? "=" : "?");
+        for (const auto& one : list)
+        {
+            add (*one.id);
+            add (one.match == &held.matches.at (*one.id) ? "=" : "?");
+        }
+        text.push_back ('\n');
+    }
+    for (const auto& [key, list] : by_text)
+    {
+        add (key);
+        for (auto one : list)
+            add (*one);
+        text.push_back ('\n');
+    }
+    for (const auto& [id, match] : held.matches)
+    {
+        add (id);
+        if (auto accounts {accounts_of.find (&match)}; accounts != accounts_of.end ())
+            for (const auto& one : accounts->second)
+                add (one);
+        else
+            add ("?");
+        text.push_back ('\n');
+    }
+    add (std::to_string (accounts_of.size ()));
+    for (const auto& [id, account] : of_account)
+    {
+        add (id);
+        add (std::to_string (account.todo));
+    }
+    return text;
 }
 
 int64_t
