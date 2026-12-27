@@ -451,5 +451,12 @@ be done with the keyboard alone.
 
 ## 7. What has not been tried
 
-- A file from any of the four banks. One export from each makes its format verified.
-- camt files from a bank; the tests have files written after the standard and the banks' descriptions.
+- **A file from any of the four banks.** The layouts in `se/data/bank/formats.json` are written from what
+  other programs and the banks' help pages say of the files, and are marked as not tried. One export from each
+  bank makes its layout verified. A file that none of them fits is still read: its columns are found in what
+  it holds and confirmed, or pointed out, and that is remembered for the bank account.
+- **camt files from a bank.** The tests have files written after the standard and the banks' descriptions of
+  what they send; none is a bank's own.
+- **Workbooks from a bank.** The reader is tried with workbooks that the tests make themselves, with shared
+  strings, inline strings, dates as numbers and several sheets. A workbook's styles are not read (section 3.1).
+
