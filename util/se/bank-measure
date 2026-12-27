@@ -1,0 +1,389 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+"""How long the work with bank statements takes in a company with many
+vouchers and many lines.
+
+Run INSIDE the build container, from a build directory with an optimised
+build (see util/se/k1-measure):
+
+  cd .build/release
+  FUTURE_BUILD=release ../../util/se/future-env ../../util/se/pg-env \\
+      ../../util/se/bank-measure [--storages "sqlite postgres"]
+          [--vouchers 50000] [--lines 30000] [--years 5]
+          [--seconds 120] [--calls 50] [--out bank]
+
+For each storage a gateway is made with one company, and through its API the
+company gets --vouchers vouchers on its bank account and --lines lines of
+statements, a month at a time as in real books: the month's vouchers are
+entered, its statement is read in, eight lines of ten are held against the
+vouchers that they are, most of the others are entered as lines like them were
+before and the rest are struck out, and the month is posted. The last month is left as it is read in, with
+all of its lines to do.
+
+Then the gateway is started again and measured: the time to load the company,
+the memory, --calls of each question and each command by one user alone, among
+them what a line is suggested to be, and twenty users at work on vouchers for
+--seconds (se/tools/gcse-load.py) while one more takes lines from the top.
+
+The result is written as text on standard out and as JSON in --out.
+Design: docs/design/17-bank-import.md section 8.
+"""
+
+import argparse
+import datetime
+import importlib.machinery
+import importlib.util
+import json
+import os
+import random
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import uuid
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+LOAD = os.path.join(HERE, "..", "..", "se", "tools", "gcse-load.py")
+SHOPS = ["Circle K", "Bauhaus", "Clas Ohlson", "Kjell och Company", "Ica Nära", "Coop", "Postnord", "Biltema", "Jula",
+         "Elgiganten", "Byggmax", "Pressbyrån", "Akademibokhandeln", "Apoteket", "Systembolaget", "Preem", "Hornbach",
+         "Dustin", "Staples", "Blomsterlandet"]
+
+
+def module(name, path):
+    """A script beside this one, whose name says nothing of Python."""
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    made = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(made)
+    return made
+
+
+sys.dont_write_bytecode = True
+k1 = module("k1", os.path.join(HERE, "k1-measure"))
+load = module("load", LOAD)
+
+
+def swedish(cents):
+    """123450 as a Swedish bank writes it: 1 234,50."""
+    whole, part = divmod(abs(cents), 100)
+    return ("-" if cents < 0 else "") + f"{whole:,}".replace(",", " ") + f",{part:02}"
+
+
+def plain(cents):
+    return ("-" if cents < 0 else "") + f"{abs(cents) // 100}.{abs(cents) % 100:02}"
+
+
+class Company:
+    def __init__(self, gateway, company):
+        self.caller = load.Caller(gateway.url, gateway.admin)
+        self.path = f"/companies/{company}"
+
+    def call(self, method, path, body=None, etag=None, file=None):
+        """(what was answered, seconds, {name: milliseconds})."""
+        headers = {"If-Match": etag} if etag else {}
+        if method == "POST":
+            headers["Idempotency-Key"] = uuid.uuid4().hex
+        # A file is the body as it is.
+        status, parsed, spent, timing = self.caller.call(method, self.path + path, body if file is None else file,
+                                                         headers)
+        if not 200 <= status < 300:
+            raise RuntimeError(f"{method} {path}: {status} {json.dumps(parsed, ensure_ascii=False)}")
+        return parsed, spent, timing
+
+    def __getitem__(self, path):
+        return self.call("GET", path)[0]
+
+    def post(self, path, body=None, etag=None):
+        return self.call("POST", path, body, etag)[0]
+
+    def read_in(self, account, name, file):
+        check = self.call("POST", f"/bank-accounts/{account}/statement-check", file=file)[0]
+        if check["stopped"]:
+            raise RuntimeError(f"{name} cannot be read in: {json.dumps(check['findings'], ensure_ascii=False)}")
+        return self.call("POST", f"/bank-accounts/{account}/statements?{address(name, check)}", file=file)[0]
+
+
+def address(name, check):
+    query = {"name": name, "plan_etag": check["etag"]}
+    if check["to_confirm"]:
+        query["confirmed"] = "true"
+    return urllib.parse.urlencode(query)
+
+
+def statement(rows, opening):
+    """The rows (day, text, cents) as the file of an internet bank, and the
+    balance after them."""
+    text = "Datum;Text;Belopp;Saldo\n"
+    for day, what, cents in rows:
+        opening += cents
+        text += f"{day};{what};{swedish(cents)};{swedish(opening)}\n"
+    return text.encode(), opening
+
+
+def pages(company, path):
+    after, items = "", []
+    while True:
+        page = company[f"{path}{'&' if '?' in path else '?'}limit=500{after}"]
+        items += page["items"]
+        if not page.get("next"):
+            return items
+        after = "&after=" + page["next"]
+
+
+def entered(accounts, line, cents):
+    """What a card purchase is entered as: the cost and the VAT in it."""
+    vat = -cents // 5
+    return {"how": "entered", "lines": [{"line": line}], "entry": {"lines": [
+        {"account": accounts["6110"], "amount": plain(-cents - vat)}, {"account": accounts["2640"], "amount": plain(vat)},
+        {"account": accounts["1930"], "amount": plain(cents)}]}}
+
+
+def fill(company, arguments, first_year):
+    """The company's years, a month at a time. Gives what the measuring needs."""
+    chance = random.Random(20261226)
+    accounts = {account["number"]: account["id"] for account in pages(company, "/accounts") if account.get("number")}
+    years = [first_year + number for number in range(arguments.years)]
+    for year in years:
+        company.post("/fiscal-years", {"start": f"{year}-01-01", "end": f"{year}-12-31"})
+    bank = company.post("/bank-accounts", {"name": "Företagskonto", "account": accounts["1930"], "bank": "Mätbanken",
+                                           "number": "8000-1 234 567 890-1"})["id"]
+    months = [(year, month) for year in years for month in range(1, 13)]
+    balance = 0
+    for place, (year, month) in enumerate(months):
+        def part(whole):
+            return whole * (place + 1) // len(months) - whole * place // len(months)
+
+        def day(most=28):
+            return f"{year}-{month:02}-{chance.randint(1, most):02}"
+        lines = part(arguments.lines)
+        rows = []
+        for number in range(part(arguments.vouchers)):
+            cents = chance.randint(100, 500000)
+            date = day(26)
+            # Money in for one voucher of three, out for the others.
+            income = number % 3 == 0
+            made = company.post("/vouchers", {"date": date, "text": f"Verifikation {number}", "lines": [
+                {"account": accounts["3001" if income else "6110"], "amount": plain(-cents if income else cents)},
+                {"account": accounts["1930"], "amount": plain(cents if income else -cents)}]})
+            # Eight lines of ten are vouchers that are there, at the bank up
+            # to two days later.
+            if len(rows) < lines * 8 // 10:
+                at = f"{date[:8]}{int(date[8:]) + chance.randint(0, 2):02}"
+                rows.append((at, f"Betalning {number}", cents if income else -cents, made["id"]))
+        while len(rows) < lines:
+            rows.append((day(), f"Kortköp {chance.randint(1000, 9999)} {chance.choice(SHOPS)}",
+                         -chance.randint(1000, 200000), None))
+        rows.sort(key=lambda row: row[0])
+        file, balance = statement([row[:3] for row in rows], balance)
+        read = company.read_in(bank, f"{year}-{month:02}.csv", file)
+        # The latest month is left as it is, as it is where somebody is at work.
+        if place + 1 == len(months):
+            break
+        there = pages(company, f"/bank-lines?statement={read['id']}")
+        if len(there) != len(rows):
+            raise RuntimeError(f"{len(there)} lines were read in of {len(rows)}")
+        for line, (_, _, cents, voucher) in zip(there, rows):
+            if voucher:
+                company.post("/bank-matches", {"how": "voucher", "lines": [{"line": line["id"]}], "voucher": voucher})
+            elif chance.random() < 0.9:
+                company.post("/bank-matches", entered(accounts, line["id"], cents))
+            else:
+                company.post("/bank-matches", {"how": "struck", "lines": [{"line": line["id"]}],
+                                               "reason": "Privat köp, återbetalt"})
+        last = (datetime.date(year + month // 12, month % 12 + 1, 1) - datetime.timedelta(days=1)).isoformat()
+        plan = company[f"/lock/plan?date={last}"]
+        company.post("/lock", {"date": last, "plan_etag": plan["etag"]})
+        if month == 12:
+            print(f"  {year} is made and posted", flush=True)
+    return accounts, bank, balance
+
+
+def alone(company, arguments, accounts, bank, balance, year):
+    """Each question and each command by itself: the engine's part, and all of it."""
+    chance = random.Random(1)
+    rows = []
+
+    def timed(name, method, path, body=None, etag=None, file=None, per=1):
+        def value(what):
+            return what() if callable(what) else what
+        spent = []
+        for _ in range(arguments.calls):
+            answer, seconds, timing = company.call(method, value(path), value(body), value(etag), value(file))
+            spent.append((timing.get("engine", 0.0) / per, seconds * 1000 / per))
+        engine, whole = sorted(one[0] for one in spent), sorted(one[1] for one in spent)
+        rows.append({"name": name, "engine_p50": engine[len(engine) // 2], "engine_max": engine[-1],
+                     "whole_p50": whole[len(whole) // 2], "whole_max": whole[-1]})
+        return answer
+
+    todo = pages(company, f"/bank-lines?bank_account={bank}&state=todo")
+    known = [line for line in todo if line["text"].startswith("Betalning")]
+    cards = [line for line in todo if line["text"].startswith("Kortköp")]
+    print(f"\n{len(todo)} lines to do, {len(known)} of them vouchers that are there", flush=True)
+    timed("bank accounts", "GET", "/bank-accounts")
+    timed("lines to do, the first 25", "GET", f"/bank-lines?bank_account={bank}&state=todo&limit=25")
+    timed("lines, the latest 25 that are done", "GET", f"/bank-lines?bank_account={bank}&state=done&limit=25&order=desc")
+    timed("lines, searched by text", "GET", f"/bank-lines?bank_account={bank}&text=Bauhaus&limit=25")
+    timed("lines to do with what they are suggested to be, 25, for each line", "GET",
+          f"/bank-lines?bank_account={bank}&state=todo&limit=25&suggestions=true", per=25)
+    timed("one line that is a voucher, with what it is suggested to be", "GET",
+          lambda: f"/bank-lines/{chance.choice(known)['id']}")
+    timed("one card purchase, with what it is suggested to be", "GET", lambda: f"/bank-lines/{chance.choice(cards)['id']}")
+    timed("the reconciliation today", "GET", f"/bank-accounts/{bank}/reconciliation")
+    timed("the reconciliation two years ago", "GET", f"/bank-accounts/{bank}/reconciliation?date={year - 2}-06-30")
+    timed("vouchers, the latest 50", "GET", "/vouchers?limit=50&order=desc")
+    timed("trial balance, the year", "GET", f"/reports/trial-balance?from={year}-01-01&to={year}-12-31")
+
+    # A statement of 500 lines for the days after the last one.
+    def more(place):
+        made, _ = statement([(f"{year}-12-{29 + place % 3}", f"Kortköp {7000 + number} {chance.choice(SHOPS)}",
+                              -chance.randint(1000, 200000)) for number in range(500)], balance)
+        return made
+    files = iter([more(place) for place in range(arguments.calls)])
+    timed("look at a statement of 500 lines", "POST", f"/bank-accounts/{bank}/statement-check", file=lambda: next(files))
+    file = more(0)
+    began = time.monotonic()
+    company.read_in(bank, f"{year}-12-more.csv", file)
+    cards = [line for line in pages(company, f"/bank-lines?bank_account={bank}&state=todo")
+             if line["text"].startswith("Kortköp")]
+    rows.append({"name": "look at and read in a statement of 500 lines, once", "engine_p50": 0.0, "engine_max": 0.0,
+                 "whole_p50": (time.monotonic() - began) * 1000, "whole_max": (time.monotonic() - began) * 1000})
+
+    matches = []
+
+    def keep(answer):
+        matches.append(answer)
+        return answer
+    lines = iter(known)
+    suggested = []
+
+    def certain():
+        line = company[f"/bank-lines/{next(lines)['id']}"]
+        suggested.append(next(one["match"] for one in line["suggestions"] if one["certain"]))
+        return suggested[-1]
+    timed("accept that a line is a voucher", "POST", "/bank-matches", certain)
+    purchases = iter(cards)
+
+    def purchase():
+        line = next(purchases)
+        return entered(accounts, line["id"], round(float(line["amount"]) * 100))
+    timed("enter a voucher for a line", "POST", "/bank-matches", purchase)
+    struck = []
+
+    def strike():
+        struck.append(next(purchases)["id"])
+        return {"how": "struck", "lines": [{"line": struck[-1]}], "reason": "Bankens rättelse"}
+    timed("strike a line out", "POST", "/bank-matches", strike)
+    # Those that were struck just now: the earlier ones are in posted months.
+    done = iter(struck)
+
+    def taken_back():
+        line = company[f"/bank-lines/{next(done)}"]
+        match = company[f"/bank-matches/{line['matches'][0]['id']}"]
+        keep(match)
+        return f"/bank-matches/{match['id']}"
+    timed("take back what was said of a line", "DELETE", taken_back, etag=lambda: matches[-1]["etag"])
+    checked, seconds, timing = company.call("POST", "/verify")
+    rows.append({"name": "the check of the books, once", "engine_p50": timing.get("engine", 0.0),
+                 "engine_max": timing.get("engine", 0.0), "whole_p50": seconds * 1000, "whole_max": seconds * 1000})
+    print(f"\nthe check of the books: {json.dumps(checked, ensure_ascii=False)[:300]}")
+
+    print(f"\n| One user alone, {arguments.calls} of each, ms | engine, median | engine, longest | all of it, median | "
+          "all of it, longest |\n|---|---|---|---|---|")
+    for row in rows:
+        print(f"| {row['name']} | {row['engine_p50']:.1f} | {row['engine_max']:.1f} | {row['whole_p50']:.1f} | "
+              f"{row['whole_max']:.1f} |", flush=True)
+    return rows
+
+
+def from_the_top(company, accounts, bank, stop, spent):
+    """One who takes the lines to do as the page does: 25 with what they are
+    suggested to be, and then the first of them, every other second."""
+    while not stop.is_set():
+        page, seconds, _ = company.call("GET", f"/bank-lines?bank_account={bank}&state=todo&limit=25&suggestions=true")
+        spent.append(seconds * 1000)
+        if not page["items"]:
+            return
+        line = page["items"][0]
+        ready = next((one["match"] for one in line["suggestions"] if one["certain"]), None)
+        company.post("/bank-matches", ready or entered(accounts, line["id"], round(float(line["amount"]) * 100)))
+        stop.wait(2)
+
+
+def measure(storage, arguments, build):
+    gateway = k1.Gateway(build, storage)
+    try:
+        company = gateway.command("company", "add", "--name", "Mätbolaget AB", "--organisation-number", "556000-0001",
+                                  "--chart", "bas-2026-ab-k2", "--administrator", "k1admin")
+        for number in range(k1.USERS + 1):
+            gateway.command("member", "set", company["id"], f"load{number:02}", "accountant")
+        gateway.start()
+        year = datetime.date.today().year
+        began = time.monotonic()
+        print(f"\n## {storage}: {arguments.vouchers} vouchers and {arguments.lines} lines of statements", flush=True)
+        accounts, bank, balance = fill(Company(gateway, company["id"]), arguments, year - arguments.years + 1)
+        print(f"made in {time.monotonic() - began:.0f} s", flush=True)
+        gateway.stop()
+
+        gateway.start()
+        loaded = gateway.load_times().get(company["id"])
+        memory = gateway.memory(company)[0]
+        print(f"loaded in {loaded} ms, memory {memory} MB (Rss)", flush=True)
+        result = {"load_ms": loaded, "rss_mb": memory}
+        at_work = Company(gateway, company["id"])
+        result["alone"] = alone(at_work, arguments, accounts, bank, balance, year)
+
+        print("\n### Twenty users at work, and one who takes lines from the top\n", flush=True)
+        target = os.path.join(arguments.out, f"{storage}-users.json")
+        stop, spent = threading.Event(), []
+        taker = threading.Thread(target=from_the_top, args=(at_work, accounts, bank, stop, spent))
+        taker.start()
+        subprocess.run([sys.executable, LOAD, "--url", gateway.url, "--company", company["id"], "--keys", gateway.keys,
+                        "--users", str(k1.USERS), "--seconds", str(arguments.seconds), "--think", "2",
+                        "--json", target], check=False)
+        stop.set()
+        taker.join()
+        with open(target, encoding="utf-8") as file:
+            result["users"] = json.load(file)
+        spent.sort()
+        if spent:
+            result["page_of_lines_ms"] = {"count": len(spent), "p50": spent[len(spent) // 2],
+                                          "p95": spent[len(spent) * 95 // 100], "max": spent[-1]}
+            print(f"\n25 lines with what they are suggested to be, meanwhile: {len(spent)} times, median "
+                  f"{spent[len(spent) // 2]:.0f} ms, p95 {spent[len(spent) * 95 // 100]:.0f} ms, longest {spent[-1]:.0f} ms")
+        result["rss_mb_after"], result["peak_mb"] = gateway.memory(company)[0], gateway.peak_memory(company)
+        print(f"\nmemory of the book host afterwards: {result['rss_mb_after']} MB (Rss), "
+              f"at most {result['peak_mb']} MB since it was started", flush=True)
+        return result
+    finally:
+        gateway.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="How long the work with bank statements takes with many lines.")
+    parser.add_argument("--storages", default="sqlite postgres")
+    parser.add_argument("--vouchers", type=int, default=50000)
+    parser.add_argument("--lines", type=int, default=30000)
+    parser.add_argument("--years", type=int, default=5)
+    parser.add_argument("--seconds", type=float, default=120)
+    parser.add_argument("--calls", type=int, default=50)
+    parser.add_argument("--out", default="bank")
+    arguments = parser.parse_args()
+    build = os.getcwd()
+    if not os.path.exists(os.path.join(build, "bin", "gcse-gateway")):
+        print("bank-measure: bin/gcse-gateway is missing; run from the build directory", file=sys.stderr)
+        return 1
+    os.makedirs(arguments.out, exist_ok=True)
+    results = {}
+    for storage in arguments.storages.split():
+        if storage == "postgres" and not os.environ.get("GCSE_PG_URL"):
+            print("bank-measure: GCSE_PG_URL is not set; run through pg-env", file=sys.stderr)
+            return 1
+        results[storage] = measure(storage, arguments, build)
+        with open(os.path.join(arguments.out, "bank.json"), "w", encoding="utf-8") as file:
+            json.dump(results, file, indent=1, ensure_ascii=False)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
