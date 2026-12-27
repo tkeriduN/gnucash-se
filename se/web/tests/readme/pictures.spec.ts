@@ -452,6 +452,22 @@ test('the pictures of the README', async ({ browser }) => {
 		await picture(page, 'bank');
 		await page.setViewportSize({ width: 1280, height: 800 });
 
+		// The tax return: the company says what it is, and the rows of the year
+		// are shown with the accounts behind them. The chart has come with the
+		// reporting codes.
+		const details = await gateway.api<{ etag: string }>('GET', `/companies/${company.id}`);
+		await gateway.api(
+			'PATCH',
+			`/companies/${company.id}`,
+			{ legal_form: 'limited-company' },
+			details.etag
+		);
+		await page.goto(`${at}/sru/2026`);
+		await expect(
+			page.getByRole('table', { name: 'The fields of the form for 2026-01-01 – 2026-12-31' })
+		).toBeVisible();
+		await picture(page, 'tax-return');
+
 		await page.goto('/admin/users');
 		await table();
 		await picture(page, 'users');
