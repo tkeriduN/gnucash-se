@@ -413,6 +413,13 @@ is_result_type (GNCAccountType type)
     return type == ACCT_TYPE_INCOME || type == ACCT_TYPE_EXPENSE;
 }
 
+/* What a company can be said to be; empty is that nobody has said. */
+bool
+is_legal_form (const std::string& name)
+{
+    return name.empty () || !sru::form_of_legal_form (name).empty ();
+}
+
 const char*
 issue_code (GncSeIssueType type)
 {
@@ -1920,7 +1927,23 @@ struct Company::Impl final : Books
             /* One entry in the processing history for all of them. */
             gnc_se_history_hold (book);
             std::unordered_map<const ::Account*, ::Account*> made;
-            int with_box {0};
+            int with_box {0}, with_code {0};
+            /* What the company is decides which tax form its accounts have
+             * codes of. If nobody has said, the organisation number and the
+             * chart may. */
+            auto legal_form {gnc_se_book_get_setting (book, "legal-form")};
+            bool taken {false};
+            if (legal_form.empty ())
+            {
+                legal_form = sru::suggested_legal_form (
+                    gnc_se_book_get_setting (book, "organisation-number"),
+                    source.id);
+                taken = !legal_form.empty ();
+            }
+            auto form {sru::form_of_legal_form (legal_form)};
+            auto codes {std::find_if (source.sru.begin (), source.sru.end (),
+                                      [&form] (const sru::Table& table)
+                                      { return table.form == form; })};
             for (const auto& one : file.plan)
             {
                 auto found {made.find (one.parent)};
@@ -1938,10 +1961,19 @@ struct Company::Impl final : Books
                     vat::is_account_box (box->second) &&
                     gnc_se_account_set_vat_box (account, box->second))
                     ++with_box;
+                if (codes != source.sru.end ())
+                    if (auto code {codes->code_of (
+                            text (xaccAccountGetCode (account)))};
+                        !code.empty () &&
+                        gnc_se_account_set_reporting_code (account,
+                                                           std::string {code}))
+                        ++with_code;
                 xaccAccountCommitEdit (account);
                 made[one.from] = account;
             }
             forget_vat_roles (false);
+            if (taken)
+                gnc_se_book_set_setting (book, "legal-form", legal_form);
             gnc_se_book_set_setting (book, "chart-template", source.id);
             if (!source.report_layout.empty ())
                 gnc_se_book_set_setting (book, "report-layout",
@@ -1965,6 +1997,22 @@ struct Company::Impl final : Books
                 event += std::string {" "} + boxes;
                 g_free (boxes);
             }
+            if (with_code > 0)
+            {
+                /* Translators: how many accounts, and the name of the list
+                 * that says which fields of a tax form they belong to. */
+                auto fields {g_strdup_printf (
+                    _("%d of them have reporting codes, as in the list %s."),
+                    with_code, codes->id.c_str ())};
+                event += std::string {" "} + fields;
+                g_free (fields);
+            }
+            if (taken)
+                event += std::string {" "} +
+                    (legal_form == "sole-trader"
+                         /* Translators: what kind of company it is. */
+                         ? _("The company is taken to be a sole trader.")
+                         : _("The company is taken to be a limited company."));
             if (!loaded.skipped.empty ())
             {
                 std::string list;
@@ -2639,6 +2687,169 @@ struct Company::Impl final : Books
         if (balance)
             result.difference = shown (everything, false);
         return result;
+    }
+
+    /* --- The rows of a tax form (design 18) --------------------------- */
+
+    TaxFormStatement tax_form_statement (std::span<const sru::Form> forms,
+                                         const GncSeFiscalYear& year) const
+    {
+        auto language {gnc_se_book_get_setting (book, "language")};
+        if (language.empty ())
+            language = "sv";
+        TaxFormStatement result;
+        auto told {to_year (year)};
+        result.year = told.key;
+        result.start = told.start;
+        result.end = told.end;
+        result.currency = text (gnc_commodity_get_mnemonic (currency));
+        result.legal_form = gnc_se_book_get_setting (book, "legal-form");
+        result.form = std::string {sru::form_of_legal_form (result.legal_form)};
+        result.period = sru::period_of (vat_date (year.end));
+        result.stopped = false;
+
+        auto in_units {[this] (int64_t value)
+                       { return amount (gnc_numeric_create (value, fraction)); }};
+        std::vector<sru::Finding> findings;
+        auto form {result.form.empty ()
+                       ? nullptr
+                       : sru::form_for (forms, result.form, result.period)};
+        if (!form)
+            findings.push_back ({"sru.form-unknown", true});
+        else
+        {
+            result.fields_of = form->period;
+            /* What the accounts of the balance sheet stand at on the last
+             * day, and what the year moved on the others, without the
+             * voucher that moves its result. With the vouchers that are not
+             * posted, so that the rows can be looked at before the year is. */
+            auto first {year.start}, last {year.end};
+            auto end {gnc_time64_get_day_end_gdate (&last)};
+            std::unordered_map<const ::Account*, gnc_numeric> balances, moved;
+            for (const auto& summed :
+                 sums_of_spans ({{INT64_MIN, end}}, false, 0))
+                balances.emplace (summed.account, summed.sums[0]);
+            for (const auto& summed :
+                 sums_of_spans ({{gnc_time64_get_day_start_gdate (&first), end}},
+                                false, KIND_TRANSFER))
+                moved.emplace (summed.account, summed.sums[0]);
+            std::vector<sru::AccountAmount> accounts;
+            auto list {gnc_account_get_descendants_sorted (root ())};
+            for (auto node = list; node; node = node->next)
+            {
+                auto account {static_cast<::Account*> (node->data)};
+                bool of_result {is_result_type (xaccAccountGetType (account))};
+                const auto& from {of_result ? moved : balances};
+                auto found {from.find (account)};
+                auto value {found == from.end () ? gnc_numeric_zero ()
+                                                 : found->second};
+                accounts.push_back (
+                    {id_of (xaccAccountGetGUID (account)),
+                     text (xaccAccountGetCode (account)),
+                     text (xaccAccountGetName (account)),
+                     gnc_se_account_get_reporting_code (account), !of_result,
+                     gnc_numeric_convert (value, fraction,
+                                          GNC_HOW_RND_ROUND_HALF_UP).num});
+            }
+            g_list_free (list);
+
+            auto rows {sru::work_out (*form, accounts, fraction)};
+            result.result = in_units (rows.result);
+            for (const auto& row : rows.rows)
+            {
+                const auto& field {*form->find (row.code)};
+                TaxFormRow shown {
+                    row.code, field.row, field.part,
+                    field.sign == '*' ? std::string {}
+                                      : std::string (1, field.sign),
+                    language == "en" ? field.title_en : field.title_sv,
+                    row.amount, in_units (row.exact), {},
+                    row.result_added == 0 ? std::string {}
+                                          : in_units (row.result_added)};
+                for (const auto& account : row.accounts)
+                    shown.accounts.push_back ({account.id, account.number,
+                                               account.name,
+                                               in_units (account.amount)});
+                result.rows.push_back (std::move (shown));
+            }
+            findings = std::move (rows.findings);
+            if (form->period != result.period)
+                findings.push_back ({"sru.fields-of-other-period", false});
+        }
+
+        /* What the files need of the year and of the company. */
+        auto last_day {year.end};
+        if (gnc_time64_get_day_end_gdate (&last_day) >= gnc_time (nullptr))
+            findings.push_back ({"sru.year-not-ended", true});
+        else if (auto lock {gnc_se_book_get_lock_date (book)};
+                 !lock || g_date_compare (&*lock, &year.end) < 0)
+            findings.push_back ({"sru.year-not-posted", true});
+        if (result.currency != "SEK")
+            findings.push_back ({"sru.not-in-kronor", true});
+        if (form)
+        {
+            if (!sru::identity (
+                    gnc_se_book_get_setting (book, "organisation-number"),
+                    result.legal_form == "sole-trader"))
+                findings.push_back ({"sru.identity-missing", true});
+            if (!sru::missing_of (tax_form_sender ()).empty ())
+                findings.push_back ({"sru.sender-incomplete", true});
+        }
+
+        Digest digest;
+        for (const auto& field : {result.year, result.start, result.end,
+                                  result.form, result.period,
+                                  result.fields_of})
+            digest.add (field);
+        for (const auto& row : result.rows)
+        {
+            digest.add (row.code);
+            digest.add (row.exact);
+            for (const auto& account : row.accounts)
+            {
+                digest.add (account.id);
+                digest.add (account.amount);
+            }
+        }
+        /* Those that stop are first, each kind in the order it was found. */
+        std::stable_sort (findings.begin (), findings.end (),
+                          [] (const sru::Finding& a, const sru::Finding& b)
+                          { return a.stops && !b.stops; });
+        for (auto& finding : findings)
+        {
+            digest.add (finding.id);
+            result.stopped = result.stopped || finding.stops;
+            result.findings.push_back (
+                {finding.id, finding.stops,
+                 std::string {sru::remark_text (finding.id, language)},
+                 std::move (finding.accounts), std::move (finding.fields),
+                 finding.amount == 0 ? std::string {}
+                                     : in_units (finding.amount)});
+        }
+        result.etag = digest.etag ();
+        return result;
+    }
+
+    /* Who sends the files: the company, with the address that its invoices
+     * have. The number is as the files write it, or empty. */
+    sru::Sender tax_form_sender () const
+    {
+        sru::Sender sender;
+        auto legal_form {gnc_se_book_get_setting (book, "legal-form")};
+        if (auto number {sru::identity (
+                gnc_se_book_get_setting (book, "organisation-number"),
+                legal_form == "sole-trader")})
+            sender.identity = *number;
+        sender.name = gnc_se_book_get_setting (book, "company-name");
+        if (auto settings {invoicing->settings ()})
+        {
+            sender.address = settings->address.street;
+            sender.postal_code = settings->address.postal_code;
+            sender.city = settings->address.city;
+            sender.email = settings->email;
+            sender.phone = settings->phone;
+        }
+        return sender;
     }
 
     /* --- The VAT report ----------------------------------------------- */
@@ -4643,6 +4854,10 @@ Company::create (const std::string& uri, const NewCompany& company)
         return refuse ("company.language-mismatch",
                        "The process runs in another language than the "
                        "company's.", "language");
+    if (!is_legal_form (company.legal_form))
+        return refuse ("company.legal-form-unknown",
+                       "A company is a \"limited-company\" or a "
+                       "\"sole-trader\".", "legal_form");
     start_engine ();
     /* A template that cannot be read creates no company. */
     std::unique_ptr<TemplateFile> chart;
@@ -4681,6 +4896,15 @@ Company::create (const std::string& uri, const NewCompany& company)
                              company.organisation_number);
     gnc_se_book_set_setting (impl->book, "currency", company.currency);
     gnc_se_book_set_setting (impl->book, "language", company.language);
+    /* What the company is: as it was said, or as its organisation number
+     * and its chart of accounts say. */
+    gnc_se_book_set_setting (
+        impl->book, "legal-form",
+        !company.legal_form.empty ()
+            ? company.legal_form
+            : sru::suggested_legal_form (company.organisation_number,
+                                         company.chart ? company.chart->id
+                                                       : std::string {}));
 
     qof_session_begin (impl->session, uri.c_str (), SESSION_NEW_STORE);
     auto error {qof_session_pop_error (impl->session)};
@@ -4824,13 +5048,14 @@ Company::info () const
         "",
         gnc_se_book_get_setting (m->book, "report-layout"),
         gnc_se_book_get_setting (m->book, "chart-template"),
-        m->vat_settings ()};
+        m->vat_settings (),
+        gnc_se_book_get_setting (m->book, "legal-form")};
     Digest digest;
     for (const auto& field : {result.id, result.name, result.organisation_number,
                               result.default_series, result.deferral,
                               result.report_layout, result.vat.period,
                               result.vat.start, result.vat.settlement_account,
-                              result.vat.rounding_account})
+                              result.vat.rounding_account, result.legal_form})
         digest.add (field);
     digest.add (result.vat.above_40_million ? "1" : "0");
     result.etag = digest.etag ();
@@ -4866,6 +5091,10 @@ Company::update_company (const CompanyChange& change, const std::string& etag)
                            "The company has no such voucher series.",
                            "default_series");
     }
+    if (change.legal_form && !is_legal_form (*change.legal_form))
+        return refuse ("company.legal-form-unknown",
+                       "A company is a \"limited-company\" or a "
+                       "\"sole-trader\".", "legal_form");
     auto vat {m->check_vat (change)};
     if (!vat)
         return std::unexpected (vat.error ());
@@ -4883,6 +5112,9 @@ Company::update_company (const CompanyChange& change, const std::string& etag)
         if (change.report_layout)
             gnc_se_book_set_setting (m->book, "report-layout",
                                      *change.report_layout);
+        if (change.legal_form)
+            gnc_se_book_set_setting (m->book, "legal-form",
+                                     *change.legal_form);
         m->set_vat (*vat);
         if (change.default_series &&
             *change.default_series != gnc_se_book_get_default_series (m->book))
@@ -6455,6 +6687,21 @@ Company::result_report (const ReportLayout& layout, const ReportQuery& query) co
     if (m->broken)
         return Impl::reload ();
     return m->report (false, layout, query);
+}
+
+/* --- The rows of a tax form ------------------------------------------- */
+
+Result<TaxFormStatement>
+Company::tax_form_statement (std::span<const sru::Form> forms,
+                             const std::string& year) const
+{
+    if (m->broken)
+        return Impl::reload ();
+    for (const auto& one : gnc_se_book_get_fiscal_years (m->book))
+        if (one.key == year)
+            return m->tax_form_statement (forms, one);
+    return refuse ("fiscal-year.not-found",
+                   "The company has no such fiscal year.");
 }
 
 /* --- VAT -------------------------------------------------------------- */

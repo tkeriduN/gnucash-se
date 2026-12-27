@@ -244,6 +244,7 @@ to_json (const gcse::CompanyInfo& company)
     put (object, "lock_date", company.lock_date);
     put (object, "report_layout", company.report_layout);
     put (object, "chart_template", company.chart_template);
+    put (object, "legal_form", company.legal_form);
     put (object, "vat_period", company.vat.period);
     put (object, "vat_start", company.vat.start);
     if (company.vat.above_40_million)
@@ -941,6 +942,7 @@ read_company_change (const std::string& body)
             out.default_series = in.optional_string ("default_series", 8);
             out.deferral = in.optional_string ("deferral", 16);
             out.report_layout = in.optional_string ("report_layout", 40);
+            out.legal_form = in.optional_string ("legal_form", 20);
             out.vat_period = in.optional_string ("vat_period", 16);
             out.vat_start = in.optional_string ("vat_start", 10);
             out.vat_above_40_million = in.optional_bool ("vat_above_40_million");
@@ -950,7 +952,8 @@ read_company_change (const std::string& body)
                 in.optional_string ("vat_rounding_account", 64);
             in.no_others ();
             if (!out.name && !out.organisation_number && !out.default_series &&
-                !out.deferral && !out.report_layout && !out.vat_period &&
+                !out.deferral && !out.report_layout && !out.legal_form &&
+                !out.vat_period &&
                 !out.vat_start && !out.vat_above_40_million &&
                 !out.vat_settlement_account && !out.vat_rounding_account)
                 in.fail ("", "There is nothing to change.");

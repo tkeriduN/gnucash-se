@@ -24,12 +24,14 @@
 #define GCSE_CORE_HPP
 
 #include "document-files.hpp"
+#include "sru.hpp"
 
 #include <cstdint>
 #include <expected>
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -99,13 +101,15 @@ struct VatSuggestions
  *  is the layout of the reports that goes with the chart; it becomes the
  *  company's unless it is empty. Which templates there are is for the
  *  caller to know (se/data/charts.json). The accounts get the boxes of the
- *  VAT return that @a vat has for their numbers. */
+ *  VAT return that @a vat has for their numbers, and the reporting codes
+ *  that the table of @a sru for the company's tax form has for them. */
 struct ChartSource
 {
     std::string id;
     std::string file;
     std::string report_layout;
     VatSuggestions vat {};
+    std::vector<sru::Table> sru {};
 };
 
 /** What reading a template came to. Account numbers are unique here; a
@@ -129,6 +133,9 @@ struct NewCompany
     /** The chart of accounts; none if not set. A template that cannot be
      *  read creates no company. */
     std::optional<ChartSource> chart = std::nullopt;
+    /** "limited-company" or "sole-trader"; empty for what the organisation
+     *  number and the chart of accounts say, which may be nothing. */
+    std::string legal_form {};
 };
 
 struct OpenOptions
@@ -182,6 +189,10 @@ struct CompanyInfo
     /** The template that the chart of accounts was read from, if any. */
     std::string chart_template;
     VatSettings vat;
+    /** What the company is: "limited-company", "sole-trader", or empty when
+     *  nobody has said. It decides which tax form the company has rows of
+     *  (design 18). */
+    std::string legal_form {};
 };
 
 /** What to change; what is not set stays as it is. */
@@ -201,6 +212,8 @@ struct CompanyChange
     std::optional<bool> vat_above_40_million;
     std::optional<std::string> vat_settlement_account;
     std::optional<std::string> vat_rounding_account;
+    /** "limited-company", "sole-trader" or empty. */
+    std::optional<std::string> legal_form;
 };
 
 /** A voucher series. @a period_type is "fiscal-year" (the numbers start
@@ -964,6 +977,69 @@ struct VatFile
     std::string content;
 };
 
+/* --- The rows of a tax form (design 18) ------------------------------- */
+
+struct TaxFormAccount
+{
+    std::string id;
+    std::string number;
+    std::string name;
+    std::string amount;      ///< In the sign of the row, exact.
+};
+
+/** A field of the form with what the year comes to in it. */
+struct TaxFormRow
+{
+    std::string code;        ///< "7201".
+    std::string row;         ///< "2.1": what the form calls it.
+    /** "assets", "equity-liabilities", "result", or "year" for the result
+     *  of the year. */
+    std::string part;
+    std::string sign;        ///< "+", "-" or empty: what the form prints.
+    std::string title;       ///< In the company's language.
+    int64_t amount;          ///< In whole units, as it is filed.
+    std::string exact;
+    std::vector<TaxFormAccount> accounts;
+    /** The result of the year, when it is in the row without having been
+     *  moved to an account of it; empty otherwise. */
+    std::string result_added;
+};
+
+/** What a check of the rows found. @a id is one of "sru.…" (sru.hpp). */
+struct TaxFormFinding
+{
+    std::string id;
+    bool stops;              ///< The files cannot be made as it is.
+    std::string text;        ///< In the company's language.
+    std::vector<std::string> accounts; ///< Their numbers.
+    std::vector<std::string> fields;   ///< Their codes.
+    std::string amount;      ///< Where there is one.
+};
+
+/** The rows of a fiscal year in the tax form of the company: INK2R for a
+ *  limited company, the balance sheet and the income statement of NE for a
+ *  sole trader. Without a form (nobody has said what the company is, or it
+ *  is something that has none here) there are no rows, and a finding says
+ *  so. */
+struct TaxFormStatement
+{
+    std::string year;        ///< The key of the fiscal year.
+    std::string start;
+    std::string end;
+    std::string currency;
+    std::string legal_form;
+    std::string form;        ///< "INK2R", "NE", or empty.
+    std::string period;      ///< "2026P4": the period that the year is of.
+    /** The period that the fields were read for, which may be an earlier
+     *  one. */
+    std::string fields_of;
+    std::vector<TaxFormRow> rows; ///< Every field, in the order of the form.
+    std::string result;      ///< Of the year; a profit is positive.
+    std::vector<TaxFormFinding> findings;
+    bool stopped;            ///< A finding stops.
+    std::string etag;
+};
+
 /* --- SIE import (design 14) ------------------------------------------- */
 
 /** What is chosen for an import; what is empty is suggested. */
@@ -1315,6 +1391,13 @@ public:
      *  carries a year's result to equity is not counted. */
     Result<Report> result_report (const ReportLayout& layout,
                                   const ReportQuery& query) const;
+
+    /** The rows of the fiscal year with the key @a year in the company's
+     *  tax form ("fiscal-year.not-found"). @a forms are the fields of the
+     *  forms that there are (se/data/sru/forms/). Design 18. */
+    Result<TaxFormStatement>
+    tax_form_statement (std::span<const sru::Form> forms,
+                        const std::string& year) const;
 
     /** The VAT periods from the day that VAT is reported from here through
      *  the one that it is today. None if the company does not report VAT. */

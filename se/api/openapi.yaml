@@ -4710,6 +4710,12 @@ components:
         chart_template:
           type: string
           description: The template that the chart of accounts was read from, if it was.
+        legal_form:
+          enum: [limited-company, sole-trader]
+          description: >
+            What the company is, which decides the tax form that it has rows
+            of. Absent if nobody has said, and the organisation number and
+            the chart of accounts did not say when the company was made.
         vat_period:
           enum: [none, month, quarter, year]
           description: How often VAT is reported; `year` is the fiscal year. Absent if nothing has been chosen.
@@ -4737,6 +4743,9 @@ components:
         default_series: { $ref: "#/components/schemas/SeriesCode" }
         deferral: { enum: [month, quarter] }
         report_layout: { type: string, pattern: "^[a-z0-9-]{1,40}$", description: The `id` of a layout of the reports. }
+        legal_form:
+          enum: [limited-company, sole-trader, ""]
+          description: What the company is; empty for that nobody has said.
         vat_period:
           enum: [none, month, quarter, year]
           description: How often VAT is reported; `year` is the fiscal year. Chosen without a start, it starts with the fiscal year that it is today.

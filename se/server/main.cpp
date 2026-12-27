@@ -65,7 +65,7 @@ const char* usage_text {
     "\n"
     "  gcse-server create --name NAME [--organisation-number NUMBER]\n"
     "                     [--currency SEK] [--fiscal-year-start MM-DD]\n"
-    "                     [--chart ID]\n"
+    "                     [--chart ID] [--legal-form limited-company|sole-trader]\n"
     "                     [--language sv] [--timezone Europe/Stockholm]\n"
     "  gcse-server serve  --listen unix:PATH | 127.0.0.1:PORT\n"
     "                     [--connection-file FILE] [--user NAME] [--role ROLE]\n"
@@ -366,7 +366,8 @@ create (int argc, char** argv)
         ("organisation-number", po::value<std::string> ()->default_value (""), "")
         ("currency", po::value<std::string> ()->default_value ("SEK"), "")
         ("fiscal-year-start", po::value<std::string> ()->default_value ("01-01"), "")
-        ("chart", po::value<std::string> (), "");
+        ("chart", po::value<std::string> (), "")
+        ("legal-form", po::value<std::string> ()->default_value (""), "");
     std::string problem;
     auto given {parse (argc, argv, options, problem)};
     if (!given)
@@ -381,6 +382,7 @@ create (int argc, char** argv)
     company.name = (*given)["name"].as<std::string> ();
     company.organisation_number = (*given)["organisation-number"].as<std::string> ();
     company.currency = (*given)["currency"].as<std::string> ();
+    company.legal_form = (*given)["legal-form"].as<std::string> ();
     company.language = (*given)["language"].as<std::string> ();
     auto start {(*given)["fiscal-year-start"].as<std::string> ()};
     if (start.size () != 5 || start[2] != '-' ||

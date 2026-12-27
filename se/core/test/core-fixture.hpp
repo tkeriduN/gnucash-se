@@ -3,7 +3,7 @@
 
 /** @file core-fixture.hpp
  *  @brief A company to test the command layer with, in each kind of storage.
- *  For the one file of a test program.
+ *  For the files of a test program.
  */
 
 #ifndef GCSE_CORE_FIXTURE_HPP
@@ -46,8 +46,10 @@ using namespace gcse;
  * from GnuCash install English and French only) it runs in English,
  * unless GCSE_REQUIRE_SV says that Swedish must be there.
  * GCSE_TEST_LANGUAGE=en runs it in English where Swedish is at hand, so
- * that both ways can be tried on one machine. */
-static std::string test_language {"sv"};
+ * that both ways can be tried on one machine.
+ *
+ * One language for the whole program, whichever of its files asks. */
+inline std::string test_language {"sv"};
 
 class ProcessEnvironment : public ::testing::Environment
 {

@@ -13,8 +13,12 @@ set (test_gcse_core_LIBS gcse-core gnc-engine PkgConfig::GLIB2 gtest)
 # The tests go through gcse::Company, against books in SQLite and XML. One of
 # them also changes the books with the engine, to see that it is found out.
 if (WITH_SQL)
-  gnc_add_test (test-gcse-core "test-gcse-core.cpp;core-fixture.hpp"
+  gnc_add_test (test-gcse-core
+    "test-gcse-core.cpp;test-gcse-tax-forms.cpp;core-fixture.hpp"
     test_gcse_core_INCLUDES test_gcse_core_LIBS)
+  # The fields of the tax forms are read where they are kept.
+  target_compile_definitions (test-gcse-core PRIVATE
+    GCSE_DATA_SOURCE_DIR="${CMAKE_SOURCE_DIR}/se/data")
   # The invoicing has a program of its own: see core-fixture.hpp for what
   # the two share.
   gnc_add_test (test-gcse-invoicing

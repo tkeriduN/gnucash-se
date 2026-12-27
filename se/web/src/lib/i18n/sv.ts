@@ -2742,6 +2742,7 @@ export const sv = {
 		'company.language-unknown': 'Språket finns inte.',
 		'company.language-mismatch': 'Servern kör ett annat språk än företagets.',
 		'company.not-gnucash-se': 'Boken är inte en GnuCash SE-bok.',
+		'company.legal-form-unknown': 'Ett företag är här ett aktiebolag eller en enskild firma.',
 		'account.not-found': 'Kontot finns inte.',
 		'account.number-taken': 'Kontonumret används redan.',
 		'account.in-use': 'Kontot används och kan inte tas bort.',
