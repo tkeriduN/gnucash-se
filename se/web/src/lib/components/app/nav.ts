@@ -11,6 +11,7 @@ import ChartColumnIcon from '@lucide/svelte/icons/chart-column';
 import ClockAlertIcon from '@lucide/svelte/icons/clock-alert';
 import ClockArrowUpIcon from '@lucide/svelte/icons/clock-arrow-up';
 import ContactIcon from '@lucide/svelte/icons/contact';
+import FileCheckIcon from '@lucide/svelte/icons/file-check';
 import FileDownIcon from '@lucide/svelte/icons/file-down';
 import FileInputIcon from '@lucide/svelte/icons/file-input';
 import FilePlusIcon from '@lucide/svelte/icons/file-plus';
@@ -243,6 +244,14 @@ export function destinations(company: string): Destination[] {
 			label: (t) => t.nav.vat,
 			href: resolve('/c/[company]/vat', { company }),
 			icon: ReceiptTextIcon,
+			permission: 'reports.read'
+		},
+		{
+			id: 'sru',
+			group: 'reports',
+			label: (t) => t.nav.sru,
+			href: resolve('/c/[company]/sru', { company }),
+			icon: FileCheckIcon,
 			permission: 'reports.read'
 		},
 		{

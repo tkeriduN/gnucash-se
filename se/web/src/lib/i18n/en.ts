@@ -40,6 +40,7 @@ export const en: Messages = {
 		balanceReport: 'Balance report',
 		resultReport: 'Result report',
 		vat: 'VAT',
+		sru: 'Tax return',
 		journal: 'Journal',
 		history: 'Processing history',
 		fiscalYears: 'Fiscal years',
@@ -152,6 +153,7 @@ export const en: Messages = {
 		reportingCodeHelp:
 			'Codes for the income tax return, e.g. 7410. Several are separated by spaces. A pair such as 7411/7510 has one code for a balance above zero and one for a balance below.',
 		reviewVatBoxes: 'VAT boxes',
+		reviewSruCodes: 'Reporting codes',
 		headingBadge: 'Heading',
 		hiddenBadge: 'Hidden',
 		edit: (account: string) => `Change ${account}`,
@@ -644,6 +646,128 @@ export const en: Messages = {
 			leftOutTitle: 'Accounts without a suggestion',
 			leftOutHelp: 'They have to do with VAT or sales but get no box by themselves.',
 			backToAccounts: 'To the chart of accounts'
+		}
+	},
+	sru: {
+		title: 'Tax return',
+		intro:
+			'The rows of the income tax return that come from the books are worked out from the reporting codes of the accounts, fiscal year by fiscal year. The files that are made here hold those rows and are uploaded to the Swedish Tax Agency. The rest of the return is not made here, and it is signed at the agency.',
+		noFormTitle: 'Nobody has said what kind of company it is',
+		noForm: 'Choose in the settings whether the company is a limited company or a sole trader.',
+		noFormAsk:
+			'An administrator chooses in the settings whether the company is a limited company or a sole trader.',
+		suggestedForm: (form: string) =>
+			`The organisation number and the chart of accounts point to: ${form.toLowerCase()}.`,
+		toSettings: 'To the settings',
+		suggestionsWaiting: (count: number) =>
+			count === 1
+				? '1 account has another reporting code than the one suggested, or none.'
+				: `${count} accounts have another reporting code than the one suggested, or none.`,
+		seeSuggestions: 'Look at the suggestions',
+		caption: 'Fiscal years, the latest first',
+		year: 'Fiscal year',
+		form: 'Form',
+		forms: {
+			INK2R: 'INK2R, the balance sheet and income statement of a limited company',
+			NE: 'NE, the balance sheet and income statement of a sole trader'
+		},
+		period: 'Period of taxation',
+		state: 'State',
+		states: {
+			open: 'No files made',
+			filed: 'Files made',
+			changed: 'Changed since the files',
+			none: 'No form'
+		},
+		running: 'Running',
+		filedAt: 'Files made',
+		listHelp:
+			'The program knows that files have been made, not that they have been handed in. The return is filed when it has been signed at the Swedish Tax Agency.',
+		empty: 'No fiscal years have been set up yet.',
+		backToList: 'To the tax return',
+		statementTitle: (days: string) => `Tax form rows ${days}`,
+		result: 'Result of the year',
+		rowsCaption: (days: string) => `The fields of the form for ${days}`,
+		allFields: 'Show empty fields',
+		noRows: 'No account with a reporting code has an amount this year.',
+		field: 'Field',
+		row: 'Row',
+		item: 'Row of the form',
+		amount: 'According to the books',
+		filed: 'Declared',
+		filedHelp: 'whole kronor',
+		parts: {
+			assets: 'Assets',
+			'equity-liabilities': 'Equity and liabilities',
+			result: 'Result',
+			year: 'Result of the year'
+		},
+		resultAdded: (amount: string) =>
+			`Includes the result of the year, which has not been moved to an account: ${amount}`,
+		rowsHelp: (block: string) =>
+			`The fields are those of the Swedish Tax Agency for ${block}. Amounts are filed in whole kronor, with the öre dropped. A field that the form prints with a minus is filed as a positive amount.`,
+		notesTitle: 'To look over',
+		stopsTitle: 'Stops the files',
+		findingFields: (fields: string) => `Fields: ${fields}.`,
+		findingAccounts: (accounts: string) => `Accounts: ${accounts}.`,
+		make: {
+			title: 'Make the files',
+			again: 'Make the files again',
+			intro:
+				'The files INFO.SRU and BLANKETTER.SRU are made of what is shown here, and what they say is kept with its history. Nothing is sent to the Swedish Tax Agency.',
+			changed:
+				'The books say something else than the last files. New files replace the former ones as a whole.',
+			unchanged: 'The files have been made and the books have not changed since.',
+			open: 'Make the files …',
+			notAllowed: 'An administrator or an accountant makes the files.',
+			confirmTitle: (days: string) => `Make the files for ${days}?`,
+			confirmBody:
+				'What the files say is kept and cannot be removed. If the books change later, new files are made.',
+			block: 'Block of the form',
+			withNotes: (count: number) =>
+				count === 1
+					? 'There is 1 thing to look over. It does not stop the files.'
+					: `There are ${count} things to look over. They do not stop the files.`,
+			notSent:
+				'Nothing is sent to the Swedish Tax Agency. The return is filed only when it has been signed there.',
+			confirm: 'Make the files',
+			done: (number: number) => `The files have been made (no. ${number})`,
+			nextStep: {
+				INK2R:
+					'The return has not been filed yet. The files hold only the balance sheet and the income statement (INK2R). The main form (INK2) and the tax adjustments (INK2S), which a limited company files as well, are not made here. It has not been tried that the Swedish Tax Agency takes the balance sheet and the income statement by themselves: ask the agency how the rest is filed before the files are uploaded in its file transfer service. The return is signed at the agency.',
+				NE: 'The return has not been filed yet. The files hold the balance sheet and the income statement of the NE appendix. Get both files and read them into the income tax return service of the Swedish Tax Agency, where the rest is filled in and the return is signed.'
+			},
+			changedMeanwhile:
+				'Something was entered or changed since the rows were shown. Here they are as they are now.'
+		},
+		filingsTitle: 'Files made',
+		filingsCaption: 'Files that have been made of the fiscal year',
+		filingsHelp:
+			'The last files are the ones that hold. Earlier ones are kept to show what was made then.',
+		filingNumber: 'No.',
+		madeAt: 'Made',
+		madeBy: 'By',
+		files: 'Files',
+		replaced: 'replaced',
+		getFileOf: (name: string, number: number) => `Get ${name} of the files no. ${number}`,
+		suggestions: {
+			title: 'Reporting codes of the accounts',
+			intro: (form: string) =>
+				`The codes are fields of ${form}, and the suggestions follow the account numbers. Nothing is changed before you have accepted it. See that the accounts are used as their names say.`,
+			caption: 'Accounts where the suggestion differs from what the account has',
+			none: 'none',
+			review: 'To review',
+			reviewHelp: (count: number) =>
+				count === 1
+					? '1 account is marked To review: its number alone does not settle where it belongs. It is not chosen beforehand.'
+					: `${count} accounts are marked To review: their numbers alone do not settle where they belong. They are not chosen beforehand.`,
+			accepted: (count: number) =>
+				count === 1
+					? '1 account got its reporting code.'
+					: `${count} accounts got their reporting codes.`,
+			changed:
+				'The chart of accounts was changed meanwhile. Here are the suggestions as they are now.',
+			nothing: 'The accounts already have the reporting codes that are suggested.'
 		}
 	},
 	bank: {
@@ -1307,6 +1431,14 @@ export const en: Messages = {
 		deferralQuarter: 'By quarter',
 		deferralHelp:
 			'Transactions other than cash may be posted up to 50 days after the end of the month, or of the quarter for those who may wait that long. The rule decides what counts as overdue.',
+		legalForm: 'Kind of company',
+		legalFormOther: 'Another, or not chosen',
+		legalForms: {
+			'limited-company': 'Limited company',
+			'sole-trader': 'Sole trader'
+		},
+		legalFormHelp:
+			'Settles which form the rows of the tax return are made for: INK2R for a limited company and NE for a sole trader.',
 		layout: 'Layout of the reports',
 		layoutDefault: 'The default (by account type)',
 		layoutHelp:
