@@ -1671,6 +1671,143 @@ TEST_F (SeHistoryTest, the_codes_of_an_account_are_recorded)
     EXPECT_TRUE (gnc_se_verify (m_book).empty ());
 }
 
+/* An account that gets another name from a day remembers the one it had,
+ * and says which name it had on a day. */
+TEST_F (SeHistoryTest, an_account_remembers_the_names_it_had)
+{
+    EXPECT_TRUE (gnc_se_account_get_earlier_names (m_bank).empty ());
+    EXPECT_EQ (gnc_se_account_name_at (m_bank, "2020-01-01"), "Företagskonto");
+    EXPECT_EQ (gnc_se_account_name_at (m_bank, ""), "Företagskonto");
+
+    /* The same name is no change, and nothing is recorded. */
+    EXPECT_TRUE (gnc_se_account_rename_from (m_bank, "2026-01-01",
+                                             "Företagskonto"));
+    EXPECT_TRUE (gnc_se_account_get_earlier_names (m_bank).empty ());
+    EXPECT_TRUE (recorded ().empty ());
+
+    ASSERT_TRUE (gnc_se_account_rename_from (m_bank, "2026-01-01", "Bank"));
+    EXPECT_STREQ (xaccAccountGetName (m_bank), "Bank");
+    auto names {gnc_se_account_get_earlier_names (m_bank)};
+    ASSERT_EQ (names.size (), 1u);
+    EXPECT_EQ (names[0].until, "2026-01-01");
+    EXPECT_EQ (names[0].name, "Företagskonto");
+    EXPECT_EQ (gnc_se_account_name_at (m_bank, "2025-12-31"), "Företagskonto");
+    EXPECT_EQ (gnc_se_account_name_at (m_bank, "2026-01-01"), "Bank");
+    EXPECT_EQ (gnc_se_account_name_at (m_bank, ""), "Bank");
+
+    /* One entry for the name and what is remembered. */
+    auto events {recorded ()};
+    ASSERT_EQ (events.size (), 1u);
+    EXPECT_EQ (events[0].type, "account");
+    EXPECT_NE (events[0].text.find ("1930 Bank"), std::string::npos)
+        << events[0].text;
+    EXPECT_NE (events[0].text.find (", named Företagskonto before 2026-01-01"),
+               std::string::npos)
+        << events[0].text;
+
+    /* Once more, a year later. */
+    ASSERT_TRUE (gnc_se_account_rename_from (m_bank, "2027-01-01",
+                                             "Checkräkning"));
+    EXPECT_EQ (gnc_se_account_name_at (m_bank, "2025-06-30"), "Företagskonto");
+    EXPECT_EQ (gnc_se_account_name_at (m_bank, "2026-06-30"), "Bank");
+    EXPECT_EQ (gnc_se_account_name_at (m_bank, "2027-06-30"), "Checkräkning");
+    EXPECT_EQ (gnc_se_account_get_earlier_names (m_bank).size (), 2u);
+    EXPECT_EQ (recorded ().size (), 2u);
+
+    /* Not from a day that is not after the last change, not from what is
+     * no day, and not to a name that cannot stand on a line. */
+    EXPECT_FALSE (gnc_se_account_rename_from (m_bank, "2027-01-01", "Konto"));
+    EXPECT_FALSE (gnc_se_account_rename_from (m_bank, "2026-07-01", "Konto"));
+    for (const char* day : {"", "2028", "2028-13-01", "2028-02-30",
+                            "28-01-01", "2028-1-1", "2028/01/01",
+                            "2028-01-01 "})
+        EXPECT_FALSE (gnc_se_account_rename_from (m_bank, day, "Konto")) << day;
+    EXPECT_FALSE (gnc_se_account_rename_from (m_bank, "2028-01-01", ""));
+    EXPECT_FALSE (gnc_se_account_rename_from (m_bank, "2028-01-01", "A\tB"));
+    EXPECT_FALSE (gnc_se_account_rename_from (m_bank, "2028-01-01", "A\nB"));
+    EXPECT_STREQ (xaccAccountGetName (m_bank), "Checkräkning");
+    EXPECT_EQ (recorded ().size (), 2u);
+
+    /* A name that is changed in the ordinary way is changed for all time:
+     * what the account had before the editions is as it was. */
+    xaccAccountBeginEdit (m_bank);
+    xaccAccountSetName (m_bank, "Checkkonto");
+    xaccAccountCommitEdit (m_bank);
+    EXPECT_EQ (gnc_se_account_name_at (m_bank, "2027-06-30"), "Checkkonto");
+    EXPECT_EQ (gnc_se_account_name_at (m_bank, "2026-06-30"), "Bank");
+
+    /* An account without earlier names is what it was to the history. */
+    gnc_se_history_sync (m_book);
+    EXPECT_EQ (recorded ().size (), 3u);
+    EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+}
+
+/* The list of names has an end. */
+TEST_F (SeHistoryTest, the_names_an_account_had_are_not_without_end)
+{
+    std::string name (400, 'x');
+    int year = 2026;
+    bool took = true;
+    for (; took && year < 2060; ++year)
+    {
+        name[0] = static_cast<char> ('a' + year % 26);
+        took = gnc_se_account_rename_from (
+            m_bank, std::to_string (year) + "-01-01", name);
+    }
+    EXPECT_FALSE (took);
+    EXPECT_LT (year, 2040);
+    auto names {gnc_se_account_get_earlier_names (m_bank)};
+    EXPECT_GE (names.size (), 7u);
+    /* The one that was refused changed nothing. */
+    EXPECT_EQ (gnc_se_account_name_at (m_bank, ""),
+               gnc_se_account_name_at (
+                   m_bank, std::to_string (year - 2) + "-06-30"));
+    EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+}
+
+/* An account that is no longer in the chart says from when, and what took
+ * its place. */
+TEST_F (SeHistoryTest, an_account_that_left_the_chart_says_so)
+{
+    EXPECT_EQ (gnc_se_account_get_left_chart (m_costs), "");
+    EXPECT_EQ (gnc_se_account_get_replaced_by (m_costs), "");
+    EXPECT_TRUE (gnc_se_account_set_left_chart (m_costs, "", nullptr));
+    EXPECT_TRUE (recorded ().empty ());
+
+    /* No day, itself, and a replacement without a day. */
+    EXPECT_FALSE (gnc_se_account_set_left_chart (m_costs, "2027-02-31", nullptr));
+    EXPECT_FALSE (gnc_se_account_set_left_chart (m_costs, "2027-01-01", m_costs));
+    EXPECT_FALSE (gnc_se_account_set_left_chart (m_costs, "", m_sales));
+    EXPECT_EQ (gnc_se_account_get_left_chart (m_costs), "");
+
+    ASSERT_TRUE (gnc_se_account_set_left_chart (m_costs, "2027-01-01", nullptr));
+    EXPECT_EQ (gnc_se_account_get_left_chart (m_costs), "2027-01-01");
+    EXPECT_EQ (gnc_se_account_get_replaced_by (m_costs), "");
+    auto events {recorded ()};
+    ASSERT_EQ (events.size (), 1u);
+    EXPECT_NE (events[0].text.find (", not in the chart from 2027-01-01"),
+               std::string::npos)
+        << events[0].text;
+    EXPECT_EQ (events[0].text.find ("replaced by"), std::string::npos);
+
+    ASSERT_TRUE (gnc_se_account_set_left_chart (m_costs, "2027-01-01", m_sales));
+    char guid[GUID_ENCODING_LENGTH + 1];
+    guid_to_string_buff (xaccAccountGetGUID (m_sales), guid);
+    EXPECT_EQ (gnc_se_account_get_replaced_by (m_costs), guid);
+    events = recorded ();
+    ASSERT_EQ (events.size (), 2u);
+    EXPECT_NE (events[1].text.find (", replaced by 3001 Försäljning"),
+               std::string::npos)
+        << events[1].text;
+
+    /* Taken back, the account is what it was. */
+    ASSERT_TRUE (gnc_se_account_set_left_chart (m_costs, "", nullptr));
+    EXPECT_EQ (gnc_se_account_get_left_chart (m_costs), "");
+    EXPECT_EQ (gnc_se_account_get_replaced_by (m_costs), "");
+    gnc_se_history_sync (m_book);
+    EXPECT_TRUE (gnc_se_verify (m_book).empty ());
+}
+
 /* A chart of accounts read from a template is one entry, not one for
  * each account, and none of them is recorded afterwards either. */
 TEST_F (SeHistoryTest, many_accounts_at_once_are_one_entry)

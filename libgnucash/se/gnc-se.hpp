@@ -683,6 +683,55 @@ bool gnc_se_account_set_reporting_code (Account* account,
                                         const std::string& code);
 /** @} */
 
+/** @name The names that an account had, and when it left the chart
+ *
+ * A chart of accounts comes in editions, and from the first day of a year
+ * an account may have another name than before. The account remembers the
+ * name it had and the first day that it no longer applied, so that a
+ * report of an earlier year can show the account as it was called then.
+ * Changing the name in any other way changes it for all time.
+ *
+ * An account that an edition no longer has is kept when it has been used.
+ * It says from which day it is not in the chart, and which account took
+ * its place, if any did.
+ *
+ * Days are written as 2027-01-01. A change is recorded in the processing
+ * history, as a change of the account.
+ @{ */
+constexpr size_t GNC_SE_EARLIER_NAMES_MOST_BYTES = 3500;
+
+struct GncSeEarlierName
+{
+    std::string until; ///< The first day that the name did not apply.
+    std::string name;
+};
+
+/** The names that the account had before the one it has, the oldest
+ *  first. */
+std::vector<GncSeEarlierName>
+gnc_se_account_get_earlier_names (const Account* account);
+/** The name that the account had on a day: the one it has, unless a later
+ *  change of edition gave it that. Without a day, the name it has. */
+std::string gnc_se_account_name_at (const Account* account,
+                                    const std::string& day);
+/** Give the account another name from a day, and remember the one it had.
+ *  @return false if the day is no day or is not after the day of the last
+ *  such change, if a name is empty or holds control characters, or if the
+ *  list would be too long. The same name as before changes nothing. */
+bool gnc_se_account_rename_from (Account* account, const std::string& day,
+                                 const std::string& name);
+/** The first day that the account is not in the chart; empty if it is. */
+std::string gnc_se_account_get_left_chart (const Account* account);
+/** The GUID of the account that took its place; empty if none did. */
+std::string gnc_se_account_get_replaced_by (const Account* account);
+/** Say that the account is not in the chart from a day, and what took its
+ *  place; an empty day takes both back.
+ *  @return false if the day is no day, or if the replacement is the
+ *  account itself, is of another book, or is given without a day. */
+bool gnc_se_account_set_left_chart (Account* account, const std::string& day,
+                                    const Account* replaced_by);
+/** @} */
+
 /** @name The order of a voucher's lines
  *
  * The engine does not promise to keep a transaction's splits in the
