@@ -23,6 +23,7 @@
 #ifndef GCSE_CORE_HPP
 #define GCSE_CORE_HPP
 
+#include "chart-roles.hpp"
 #include "document-files.hpp"
 #include "reminder-types.hpp"
 #include "sru.hpp"
@@ -194,6 +195,9 @@ struct CompanyInfo
      *  nobody has said. It decides which tax form the company has rows of
      *  (design 18). */
     std::string legal_form {};
+    /** The changes of the chart of accounts to another edition, the oldest
+     *  first; none for a company that has the chart it began with. */
+    std::vector<chart::Edition> chart_editions {};
 };
 
 /** What to change; what is not set stays as it is. */
@@ -255,6 +259,16 @@ struct Account
      *  (in a SIE file: #SRU); empty if it has none. */
     std::string reporting_code;
     std::string etag;
+    /** The names that the account had before the one it has, the oldest
+     *  first, each with the first day that it did not apply: a change of
+     *  the chart to another edition gave the account another name from
+     *  that day. Reports of a day show the name of that day. */
+    struct EarlierName
+    {
+        std::string until;
+        std::string name;
+    };
+    std::vector<EarlierName> earlier_names {};
 };
 
 struct NewAccount
@@ -1354,6 +1368,17 @@ public:
      *  no accounts ("chart.not-empty" otherwise). One unit in the storage
      *  and one entry in the processing history. */
     Result<ChartLoaded> load_chart (const ChartSource& source);
+
+    /** What the server knows of the charts that companies have: which
+     *  accounts have a part to play, and which rules and layout go with
+     *  each. Told when the company has been opened, and kept in memory
+     *  only; without it, and for a chart that is not among them, the
+     *  accounts are those of chart::Roles. */
+    void set_charts (std::vector<chart::Facts> charts);
+    /** The layout of the reports for a report that ends on a day: the one
+     *  that the company has chosen, or, before a change of the chart to
+     *  another edition, the one it had then. Empty if it had none. */
+    Result<std::string> report_layout_on (const std::string& day) const;
 
     Result<std::vector<Account>> accounts () const;
     Result<Account> account (const std::string& id) const;

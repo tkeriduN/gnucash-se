@@ -38,6 +38,11 @@ public:
     /** The rules for the company's chart of accounts. Until they are given
      *  there are no accounts to post on and no ways to charge VAT. */
     void set_rules (InvoicingRules rules);
+    /** The rules of the charts that have their own, by the id that a chart
+     *  names them with (chart::Facts::invoicing). The company has those of
+     *  the chart that it has today; where that chart names none, or names
+     *  some that are not here, it has those of set_rules(). */
+    void set_rules_of_charts (std::map<std::string, InvoicingRules> rules);
     const InvoicingRules& rules () const;
     Result<InvoicingRulesTold> rules_told (const std::string& language) const;
 

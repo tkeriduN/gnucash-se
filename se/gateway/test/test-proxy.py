@@ -204,7 +204,11 @@ class WhoTheCallerIs(Served):
 
     def test_what_comes_with_the_program_is_told_in_the_language_asked_for(self):
         charts = self.call("GET", "/chart-templates", key="bob").json["items"]
-        self.assertEqual([chart["id"] for chart in charts], ["bas-2026-ab-k2", "bas-2026-ef", "bas-2026"])
+        self.assertEqual(
+            [chart["id"] for chart in charts],
+            ["bas-2026-ab-k2", "bas-2026-ef", "bas-2026", "bas-2019-k2", "bas-2019-k1"])
+        # The older editions are there for the companies that have them.
+        self.assertEqual([chart["begin_with"] for chart in charts], [True, True, True, False, False])
         self.assertEqual(charts[0]["title"], "BAS 2026 för aktiebolag (K2)")
         self.assertIn("description", charts[0])
         english = self.call("GET", "/chart-templates?language=en", key="bob").json["items"]

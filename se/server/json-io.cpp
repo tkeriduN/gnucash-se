@@ -244,6 +244,14 @@ to_json (const gcse::CompanyInfo& company)
     put (object, "lock_date", company.lock_date);
     put (object, "report_layout", company.report_layout);
     put (object, "chart_template", company.chart_template);
+    if (!company.chart_editions.empty ())
+    {
+        json::array editions;
+        for (const auto& one : company.chart_editions)
+            editions.push_back (
+                json::object {{"from", one.from}, {"chart_template", one.chart}});
+        object["chart_editions"] = std::move (editions);
+    }
     put (object, "legal_form", company.legal_form);
     put (object, "vat_period", company.vat.period);
     put (object, "vat_start", company.vat.start);
@@ -278,6 +286,13 @@ to_json (const gcse::Account& account)
     put (object, "description", account.description);
     put (object, "vat_box", account.vat_box);
     put (object, "reporting_code", account.reporting_code);
+    if (!account.earlier_names.empty ())
+    {
+        json::array names;
+        for (const auto& one : account.earlier_names)
+            names.push_back (json::object {{"until", one.until}, {"name", one.name}});
+        object["earlier_names"] = std::move (names);
+    }
     return object;
 }
 

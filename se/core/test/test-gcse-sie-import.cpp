@@ -387,6 +387,24 @@ static const std::string last_year {
     "#IB -1 1930 500\n#IB -1 2081 -500\n#UB -1 1930 1100\n#UB -1 2081 -500\n"
     "#RES -1 3001 -1000\n#RES -1 5010 400\n"};
 
+/* Design 19: which accounts the result of a year is on is said by the
+ * chart that the company has. */
+TEST_F (SieImportTest, the_result_is_on_the_accounts_of_the_chart)
+{
+    m_books.roles.result_of_the_year = "8990";
+    m_books.roles.equity_for_the_result = {"2098", "2099"};
+    plan (year + accounts + last_year +
+          "#IB 0 1930 1100\n#IB 0 2081 -500\n#IB 0 2099 -600\n" +
+          voucher ("A", "1", "20260110", 1));
+    expect_sound ();
+    ASSERT_EQ (m_plan.vouchers.size (), 4u);
+    EXPECT_TRUE (m_plan.vouchers[2].moves_result);
+    EXPECT_EQ (balance ("2099"), -60000);
+    EXPECT_EQ (balance ("8990"), 60000);
+    EXPECT_EQ (balance ("8999"), 0);
+    ASSERT_NE (account ("8990"), nullptr);
+}
+
 TEST_F (SieImportTest, the_year_before_is_read_from_its_balances)
 {
     plan (year + accounts + last_year +

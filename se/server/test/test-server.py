@@ -1475,8 +1475,11 @@ class HowItStartsAndEnds(unittest.TestCase):
         self.assertEqual(code, 0, error)
         catalog = json.loads(out)
         self.assertEqual(
-            [chart["id"] for chart in catalog["charts"]], ["bas-2026-ab-k2", "bas-2026-ef", "bas-2026"]
+            [chart["id"] for chart in catalog["charts"]],
+            ["bas-2026-ab-k2", "bas-2026-ef", "bas-2026", "bas-2019-k2", "bas-2019-k1"],
         )
+        # The older editions are there for the companies that have them.
+        self.assertEqual([chart["begin_with"] for chart in catalog["charts"]], [True, True, True, False, False])
         layouts = {layout["id"] for layout in catalog["layouts"]}
         self.assertEqual(layouts, {"bas-2026", "by-type"})
         for entry in catalog["charts"] + catalog["layouts"]:
@@ -1488,7 +1491,7 @@ class HowItStartsAndEnds(unittest.TestCase):
         # For people, a line each.
         code, out, _ = host.run("catalog", storage=False)
         self.assertEqual(code, 0)
-        self.assertEqual(len(out.splitlines()), 6)
+        self.assertEqual(len(out.splitlines()), 8)
         self.assertRegex(out.splitlines()[-1], r"^pdf     (Typst [0-9.]+|none: .+)$")
         # Where there are no data files there is nothing, which is no error.
         code, out, _ = host.run("catalog", "--json", "--data-dir", host.directory, storage=False)

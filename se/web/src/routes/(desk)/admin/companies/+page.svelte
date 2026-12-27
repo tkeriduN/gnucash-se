@@ -68,7 +68,7 @@ books of a company are opened only by one who has a role in it.
 				await unwrap(
 					api.GET('/chart-templates', { params: { query: { language: i18n.language } } })
 				)
-			).items;
+			).items.filter((one) => one.begin_with);
 			chart = charts[0]?.id ?? '';
 		} catch (error) {
 			addFailure = describeFailure(error).message;

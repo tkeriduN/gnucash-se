@@ -10,8 +10,11 @@
 # payment-qr and payment-reference know nothing of the engine. document-files
 # keeps the files of the supporting documents, sie reads SIE files and
 # sie-import plans what they become here, and vat has the rules of the VAT
-# return; none of them knows anything of the engine.
+# return; none of them knows anything of the engine. chart-roles has the
+# accounts of a chart that have a part to play and the editions of a
+# company's chart (docs/design/19-chart-editions.md), also without it.
 add_library (gcse-core STATIC gcse-core.cpp gcse-core.hpp books.hpp
+  chart-roles.cpp chart-roles.hpp
   cash-fields.hpp cash-method.cpp cash-types.hpp
   claim-fields.hpp claim-types.hpp claims.cpp house-work.cpp house-work.hpp
   invoicing.cpp invoicing.hpp invoicing-impl.hpp invoice-fields.hpp

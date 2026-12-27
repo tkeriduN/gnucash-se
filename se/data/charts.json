@@ -1,6 +1,13 @@
 {
-  "//": "SPDX-License-Identifier: AGPL-3.0-or-later. SPDX-FileCopyrightText: 2026 Isak Adamssvärd. The charts of accounts that a company can start from: an id, the account template file below the directory of account templates, what to call it, the layout of the reports that goes with it, the boxes of the VAT return that its accounts belong to, and the tables that say which field of a tax form they belong to, one for each form. Design: docs/design/10-reports-and-closing.md, 13-vat.md and 18-sru.md.",
+  "//": "SPDX-License-Identifier: AGPL-3.0-or-later. SPDX-FileCopyrightText: 2026 Isak Adamssvärd. The charts of accounts that a company can have: an id, the account template file below the directory of account templates, what to call it, the layout of the reports that goes with it, the boxes of the VAT return that its accounts belong to, the tables that say which field of a tax form they belong to, one for each form, and the rules of invoicing. \"default_roles\" names the accounts that have a part to play by their numbers; a chart that has others says so in \"roles\". A chart with \"begin_with\": false is an older edition: a company that has it can change from it, and no company begins with it. Design: docs/design/10-reports-and-closing.md, 13-vat.md, 18-sru.md and 19-chart-editions.md.",
   "format": 1,
+  "default_roles": {
+    "vat-settlement": "2650",
+    "vat-claim": "1650",
+    "vat-rounding": "3740",
+    "result-of-the-year": "8999",
+    "equity-for-the-result": ["2099", "2019", "2010"]
+  },
   "charts": [
     {
       "id": "bas-2026-ab-k2",
@@ -15,7 +22,8 @@
       },
       "report_layout": "bas-2026",
       "vat": "bas-2026",
-      "sru": ["bas-2026-ink2r"]
+      "sru": ["bas-2026-ink2r"],
+      "invoicing": "bas-2026"
     },
     {
       "id": "bas-2026-ef",
@@ -30,7 +38,8 @@
       },
       "report_layout": "bas-2026",
       "vat": "bas-2026",
-      "sru": ["bas-2026-ne"]
+      "sru": ["bas-2026-ne"],
+      "invoicing": "bas-2026"
     },
     {
       "id": "bas-2026",
@@ -45,7 +54,38 @@
       },
       "report_layout": "bas-2026",
       "vat": "bas-2026",
-      "sru": ["bas-2026-ink2r", "bas-2026-ne"]
+      "sru": ["bas-2026-ink2r", "bas-2026-ne"],
+      "invoicing": "bas-2026"
+    },
+    {
+      "id": "bas-2019-k2",
+      "file": "sv_SE/bas_2019_k2_grund.gnucash-xea",
+      "title": {
+        "sv": "BAS 2019, grundläggande konton (K2)",
+        "en": "BAS 2019, basic accounts (K2)"
+      },
+      "description": {
+        "sv": "En äldre årgång med grundläggande konton för företag som tillämpar K2. Den finns för att ett företag som har den ska kunna uppdatera sin kontoplan.",
+        "en": "An older edition with basic accounts for companies under K2. It is here for a company that has it to update its chart of accounts from."
+      },
+      "report_layout": "bas-2026",
+      "invoicing": "bas-2026",
+      "begin_with": false
+    },
+    {
+      "id": "bas-2019-k1",
+      "file": "sv_SE/bas_2019_k1.gnucash-xea",
+      "title": {
+        "sv": "BAS 2019 för enskild firma (K1)",
+        "en": "BAS 2019 for sole traders (K1)"
+      },
+      "description": {
+        "sv": "En äldre årgång för enskilda näringsidkare med förenklat årsbokslut. Den finns för att ett företag som har den ska kunna uppdatera sin kontoplan.",
+        "en": "An older edition for sole traders with a simplified annual closing. It is here for a company that has it to update its chart of accounts from."
+      },
+      "report_layout": "by-type",
+      "invoicing": "bas-2026",
+      "begin_with": false
     }
   ]
 }

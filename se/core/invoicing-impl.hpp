@@ -405,7 +405,11 @@ struct Invoicing::Impl
     explicit Impl (Books& of) : books {of} {}
 
     Books& books;
-    InvoicingRules rules;
+    /* The rules of the chart that the company has today (design 19); those
+     * for all where the chart names none, or names some that are not here. */
+    InvoicingRules rules_for_all;
+    std::map<std::string, InvoicingRules> rules_by_id;
+    const InvoicingRules& rules () const;
     RecordListener listener; ///< See Invoicing::listen().
     VoucherGuard guard;      ///< See Invoicing::guard_vouchers().
 

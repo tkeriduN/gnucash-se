@@ -2053,6 +2053,14 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                                        {"title", text ("title")}};
                     if (auto description {text ("description")}; !description.empty ())
                         item["description"] = description;
+                    /* An older edition is there for the companies that
+                     * have it. */
+                    if (charts)
+                    {
+                        auto begin {object.if_contains ("begin_with")};
+                        item["begin_with"] = !begin || !begin->is_bool () ||
+                            begin->as_bool ();
+                    }
                     items.push_back (std::move (item));
                 }
             return answer (turn, json_response (200, json::object {{"items", items}}));

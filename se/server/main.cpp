@@ -329,7 +329,8 @@ catalog (int argc, char** argv)
                 {"id", chart.source.id},
                 {"title", texts_json (chart.title)},
                 {"description", texts_json (chart.description)},
-                {"report_layout", chart.source.report_layout}});
+                {"report_layout", chart.source.report_layout},
+                {"begin_with", chart.to_begin_with}});
         json::array layouts;
         for (const auto& layout : all.layouts ())
             layouts.push_back (json::object {{"id", layout.layout.id},
@@ -695,6 +696,11 @@ serve (int argc, char** argv)
     {
         if (auto rules {config.catalog->invoicing ()})
             (*opened)->invoicing ().set_rules (*rules);
+        /* What goes with each chart: a company has the accounts and the
+         * rules of the chart that it has on the day (design 19). */
+        (*opened)->invoicing ().set_rules_of_charts (
+            config.catalog->invoicing_by_id ());
+        (*opened)->set_charts (config.catalog->chart_facts ());
         (*opened)->bank ().set_formats (config.catalog->bank_formats ());
         (*opened)->bank ().set_matching (config.catalog->bank_matching ());
     }

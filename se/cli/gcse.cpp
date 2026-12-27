@@ -1323,8 +1323,9 @@ private:
             return exit_ok;
         std::vector<std::vector<std::string>> rows;
         for (const auto& chart : list (all.json, "items"))
-            rows.push_back ({text (chart, "id"), text (chart, "title")});
-        table ({"Id", "Chart of accounts"}, rows);
+            rows.push_back ({text (chart, "id"), text (chart, "title"),
+                             text (chart, "begin_with")});
+        table ({"Id", "Chart of accounts", "To begin with"}, rows);
         return exit_ok;
     }
 

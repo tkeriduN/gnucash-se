@@ -3205,6 +3205,52 @@ TEST_P (VatTest, a_period_is_reported)
 
 /* What is found when a period has been reported is dated later, and belongs
  * to it all the same: it is declared in a return that replaces the first. */
+/* Design 19: the account that the VAT of a period is moved to is the one
+ * that has that part in the edition of the chart that the company has when
+ * the period ends. */
+TEST_P (VatTest, the_vat_is_moved_to_the_account_of_the_edition)
+{
+    auto book {qof_session_get_book (gnc_get_current_session ())};
+    ASSERT_TRUE (gnc_se_book_set_setting (book, "chart-template", "old"));
+    ASSERT_TRUE (gnc_se_book_set_setting (
+        book, "chart-editions",
+        chart::editions_as_text ({{"2025-04-01", "new", "", ""}})));
+    chart::Facts older {"old"};
+    chart::Facts newer {"new"};
+    newer.roles.vat_settlement = "2659";
+    m_company->set_charts ({older, newer});
+
+    ASSERT_NO_FATAL_FAILURE (report_by ("quarter", "2025-01-01"));
+    enter_a_quarter ();
+    enter_lines ("2025-04-01", {{"1930", "125.00"}, {"3001", "-100.00"},
+                                {"2611", "-25.00"}});
+    auto first {*m_company->vat_report ("202503", false)};
+    ASSERT_TRUE (first.filing.has_value ());
+    EXPECT_EQ (transfer (*first.filing),
+               "2611 225.10, 2614 50.00, 2641 -100.15, 2645 -50.00, "
+               "2650 -125.00, 3740 0.05");
+    ASSERT_TRUE (file ("202503").has_value ());
+    auto second {*m_company->vat_report ("202506", false)};
+    ASSERT_TRUE (second.filing.has_value ());
+    EXPECT_TRUE (second.filing->hindrances.empty ());
+    EXPECT_EQ (transfer (*second.filing), "2611 25.00, 2659 -25.00");
+    auto filed {file ("202506")};
+    ASSERT_TRUE (filed.has_value ()) << code (filed);
+    /* Neither is counted as VAT of a period: what was moved to one of them
+     * is moved. */
+    EXPECT_EQ (m_company->vat_report ("202503")->period.state, "reported");
+    EXPECT_EQ (m_company->vat_report ("202506")->period.state, "reported");
+
+    /* A server that does not know the charts has the numbers of BAS. */
+    m_company->set_charts ({});
+    enter_lines ("2025-07-01", {{"1930", "125.00"}, {"3001", "-100.00"},
+                                {"2611", "-25.00"}});
+    auto third {*m_company->vat_report ("202509", false)};
+    ASSERT_TRUE (third.filing.has_value ());
+    EXPECT_EQ (transfer (*third.filing), "2611 25.00, 2650 -25.00");
+    EXPECT_TRUE (m_company->verify ()->empty ());
+}
+
 TEST_P (VatTest, a_reported_period_is_put_right)
 {
     ASSERT_NO_FATAL_FAILURE (report_by ("quarter", "2025-01-01"));

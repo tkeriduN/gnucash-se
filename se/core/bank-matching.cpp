@@ -885,7 +885,8 @@ Bank::reconciliation (const std::string& account, const std::string& date,
     if (auto of {m->books.account_with_id (kept.account)})
     {
         result.account_number = xaccAccountGetCode (of);
-        result.account_name = xaccAccountGetName (of);
+        /* Under the name it had that day (design 19). */
+        result.account_name = gnc_se_account_name_at (of, bank::format_date (*day));
     }
     result.date = bank::format_date (*day);
     result.currency = gnc_se_book_get_setting (m->books.engine_book (), "currency");
