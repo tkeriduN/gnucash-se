@@ -44,6 +44,7 @@ export const sv = {
 		journal: 'Grundbok',
 		history: 'Behandlingshistorik',
 		fiscalYears: 'Räkenskapsår',
+		bank: 'Bank',
 		sie: 'SIE-import',
 		sent: 'Skickat',
 		groups: {
@@ -635,6 +636,306 @@ export const sv = {
 			leftOutTitle: 'Konton utan förslag',
 			leftOutHelp: 'De har med moms eller försäljning att göra men får ingen ruta av sig själva.',
 			backToAccounts: 'Till kontoplanen'
+		}
+	},
+	bank: {
+		title: 'Bank',
+		intro:
+			'Läs in kontoutdrag från banken, pricka av raderna mot bokföringen och bokför det som saknas. Ingenting bokförs förrän någon har godkänt det.',
+		noAccounts: 'Inget bankkonto är upplagt än.',
+		noAccountsHelp:
+			'Lägg upp ett bankkonto och säg vilket konto i bokföringen det är. Sedan kan kontoutdrag läsas in.',
+		addAccount: 'Nytt bankkonto',
+		editAccount: 'Ändra bankkontot',
+		account: 'Bankkonto',
+		readIn: 'Läs in kontoutdrag',
+		reconcile: 'Avstämning',
+		toDo: (count: number) => (count === 1 ? '1 rad att göra' : `${count} rader att göra`),
+		through: (date: string, balance: string) =>
+			balance ? `inläst till och med ${date}, saldo ${balance}` : `inläst till och med ${date}`,
+		nothingRead: 'Inget kontoutdrag är inläst för kontot.',
+		show: 'Visa',
+		states: { todo: 'Att göra', done: 'Klar', struck: 'Struken' },
+		allStates: 'Alla',
+		search: 'Sök i text, motpart och referens',
+		lines: (count: string) => `Rader (${count})`,
+		empty: 'Inga rader att göra. Läs in ett kontoutdrag för att få fler.',
+		noMatch: 'Inga rader matchar.',
+		day: 'Dag',
+		amount: 'Belopp',
+		text: 'Text',
+		state: 'Läge',
+		balance: 'Saldo efter',
+		counterparty: 'Motpart',
+		reference: 'Referens',
+		left: 'Kvar att göra',
+		ofStatement: (row: number) => `Rad ${row} i filen`,
+		choosePrompt: 'Välj en rad i listan.',
+		acceptAll: (count: number) =>
+			count === 1 ? 'Godkänn 1 säkert förslag' : `Godkänn ${count} säkra förslag`,
+		acceptAllHelp:
+			'Ett förslag är säkert när raden knappast kan vara något annat: en verifikation med samma belopp nära dagen, en faktura som raden nämner, eller en rad som alltid har bokförts på samma sätt.',
+		acceptedAll: (done: number) => (done === 1 ? '1 rad är klar.' : `${done} rader är klara.`),
+		acceptedSome: (done: number, failed: number) =>
+			`${done} rader är klara. ${failed} förslag gick inte att godkänna; de står kvar.`,
+		accepting: 'Godkänner …',
+		doneHeading: 'Det här är raden i bokföringen',
+		how: {
+			voucher: 'Avprickad mot verifikation',
+			entered: 'Bokförd från raden',
+			payment: 'Betalning av fakturor',
+			struck: 'Struken'
+		},
+		unposted: 'preliminär',
+		takeBack: 'Ta tillbaka',
+		takeBackOf: (what: string) => `Ta tillbaka: ${what}`,
+		takeBackHelp:
+			'Verifikationen eller betalningen ligger kvar i bokföringen när något tas tillbaka.',
+		tookBack: 'Taget tillbaka. Raden är att göra igen.',
+		suggestions: 'Förslag',
+		noSuggestions: 'Inget förslag för den här raden.',
+		accept: 'Godkänn',
+		acceptOf: (what: string) => `Godkänn: ${what}`,
+		accepted: 'Raden är klar.',
+		certain: 'Säkert',
+		kinds: {
+			voucher: 'Verifikation som finns',
+			invoice: 'Betalning av kundfaktura',
+			'supplier-invoice': 'Betalning av leverantörsfaktura',
+			transfer: 'Överföring mellan egna konton',
+			history: 'Som tidigare'
+		},
+		transferWith: (account: string) => `Den andra raden finns på ${account}.`,
+		history: (times: number, of: number) =>
+			of === 1
+				? 'En rad med samma text har bokförts så här.'
+				: `Rader med samma text har bokförts så här ${times} av ${of} gånger.`,
+		by: {
+			reference: 'referensen står i raden',
+			number: 'fakturanumret står i raden',
+			name: 'namnet stämmer',
+			account: 'mottagarens konto stämmer',
+			amount: 'beloppet stämmer'
+		},
+		rounding: (amount: string) => `Öresavrundning ${amount}`,
+		exchange: (amount: string) => `Kursdifferens ${amount}`,
+		open: (amount: string) => `obetalt ${amount}`,
+		needsIssue: 'Betalningar av fakturor bokförs av den som får registrera betalningar.',
+		ways: {
+			enter: 'Bokför',
+			existing: 'Verifikation som finns',
+			invoices: 'Fakturor',
+			strike: 'Ska inte bokföras'
+		},
+		waysLabel: 'Vad raden är',
+		enterHelp:
+			'Raden på bankkontot är ifylld. Fyll i motkontot, eller använd snabbraden eller en mall. Verifikationen sparas och prickas av mot raden i ett steg.',
+		existingHelp:
+			'Sök upp verifikationen som raden är. Beloppet på bankkontot i verifikationen ska vara radens.',
+		invoicesHelp:
+			'Välj de fakturor som betalningen gäller. Öresavrundning räknas ut av programmet.',
+		invoiceSearch: 'Sök faktura eller namn',
+		noOpenInvoices: 'Inga obetalda fakturor matchar.',
+		invoice: 'Faktura',
+		party: 'Namn',
+		due: 'Förfaller',
+		openAmount: 'Obetalt',
+		chooseInvoice: (number: string) => `Välj faktura ${number}`,
+		chosenSum: (chosen: string, left: string) => `Valt ${chosen} av radens ${left}`,
+		enterPayment: 'Bokför betalningen',
+		strikeHelp:
+			'En rad som inte ska bokföras, till exempel en rättelse från banken som tar ut en annan rad, stryks med en orsak. Den står kvar i avstämningen som struken.',
+		reason: 'Orsak',
+		strike: 'Stryk raden',
+		struck: 'Raden är struken.',
+		invoiceSideLabel: 'Fakturor från',
+		invoiceSides: { customers: 'Kunder', suppliers: 'Leverantörer' },
+		foreignLeftOut:
+			'Fakturor i annan valuta visas inte här. Registrera betalningen på fakturan, och pricka sedan av raden mot verifikationen.',
+		partAmount: (number: string) => `Belopp för faktura ${number}`,
+		finder: {
+			find: 'Sök verifikation',
+			standing: 'Verifikationer med radens belopp:',
+			found: 'Verifikationer som matchar:',
+			choose: 'Pricka av',
+			chooseOf: (voucher: string) => `Pricka av mot ${voucher}`
+		},
+		change: 'Ändra först',
+		changeOf: (what: string) => `Ändra först: ${what}`,
+		more: 'Visa fler rader',
+		lineHeading: 'Raden',
+		part: 'Består av',
+		entryLines: 'Kontering',
+		hasSuggestion: 'Förslag',
+		accountOf: (number: string, name: string) => `Bokförs på ${number} ${name}`,
+		hiddenAccount: 'dolt',
+		accountDialog: {
+			newTitle: 'Nytt bankkonto',
+			editTitle: 'Ändra bankkonto',
+			description: 'Ett konto hos en bank, och vilket konto i bokföringen det är.',
+			name: 'Namn',
+			nameHelp: 'Till exempel Företagskonto.',
+			bookAccount: 'Konto i bokföringen',
+			bookAccountHelp:
+				'Kontot som bankkontot bokförs på, till exempel 1930. Det kan inte bytas när kontoutdrag har lästs in.',
+			noAccount: 'Inget konto matchar.',
+			accountMissing: 'Välj ett konto i bokföringen.',
+			bankName: 'Bank',
+			number: 'Kontonummer eller IBAN',
+			numberHelp: 'Används för att känna igen kontot i bankens filer.',
+			hidden: 'Dölj bankkontot',
+			saved: 'Bankkontot är sparat.',
+			remove: 'Ta bort',
+			removed: 'Bankkontot är borttaget.'
+		},
+		import: {
+			title: 'Läs in kontoutdrag',
+			intro:
+				'Välj filen som du har hämtat i internetbanken (CSV, Excel eller ISO 20022), eller klistra in raderna. Du får se vad som skulle läsas in innan något sparas, och ingenting bokförs av inläsningen.',
+			choose: 'Välj fil',
+			chooseOther: 'Välj en annan fil',
+			dropHelp: 'eller släpp filen var som helst på sidan.',
+			dropNow: 'Släpp filen för att läsa den.',
+			paste: 'Klistra in rader',
+			pasteHelp: 'Markera raderna i internetbanken, kopiera dem och klistra in dem här.',
+			pasteLook: 'Granska raderna',
+			pastedName: 'inklistrat.txt',
+			checking: 'Läser filen …',
+			file: 'Fil',
+			kind: 'Slag',
+			kinds: {
+				table: 'Tabell (CSV eller inklistrade rader)',
+				workbook: 'Excel',
+				camt: 'ISO 20022 (camt)',
+				unknown: 'Okänt'
+			},
+			bank: 'Bank',
+			accountInFile: 'Konto enligt filen',
+			period: 'Period',
+			periodValue: (from: string, to: string) => `${from} till ${to}`,
+			opening: 'Saldo före',
+			closing: 'Saldo efter',
+			linesLabel: 'Rader',
+			linesValue: (lines: number, fresh: number, known: number) =>
+				`${lines} i filen, ${fresh} nya, ${known} finns redan`,
+			moneyIn: 'In',
+			moneyOut: 'Ut',
+			stops: 'Det här hindrar inläsningen',
+			confirm: 'Det här behöver du bekräfta',
+			remarks: 'Bra att veta',
+			row: (row: number) => `rad ${row}`,
+			rowHeading: 'Rad',
+			noAnswer:
+				'Servern svarade inte. Kontoutdraget kan ändå ha lästs in: försök igen, så läses det inte in två gånger.',
+			moreFindings: (count: number) => `Och ${count} till.`,
+			columns: 'Vilken kolumn är vilken?',
+			columnsHelp:
+				'Välj för varje kolumn vad den innehåller. Valet sparas på bankkontot till nästa gång.',
+			column: (number: number) => `Kolumn ${number}`,
+			roles: {
+				'': 'Används inte',
+				date: 'Dag',
+				text: 'Text',
+				amount: 'Belopp',
+				paid_in: 'Insättning',
+				paid_out: 'Uttag',
+				balance: 'Saldo',
+				counterparty: 'Motpart',
+				reference: 'Referens',
+				value_date: 'Valutadag',
+				bank_id: 'Bankens id'
+			},
+			missing: {
+				date: 'Peka ut kolumnen med dagen.',
+				amount: 'Peka ut kolumnen med beloppet, eller kolumnerna med insättning och uttag.'
+			},
+			lookAgain: 'Läs om med de här kolumnerna',
+			firstLines: 'De nya raderna',
+			firstLinesMore: (shown: number, all: number) => `De första ${shown} av ${all} visas.`,
+			confirmBox: 'Jag har sett det som ska bekräftas, och det stämmer.',
+			readIn: (count: number) => (count === 1 ? 'Läs in 1 rad' : `Läs in ${count} rader`),
+			reading: 'Läser in …',
+			done: (count: number, number: number) =>
+				count === 1
+					? `1 rad är inläst (kontoutdrag ${number}).`
+					: `${count} rader är inlästa (kontoutdrag ${number}).`,
+			toLines: 'Till raderna',
+			changed: 'Något har ändrats sedan filen granskades, så den har lästs om. Se över den igen.',
+			statements: 'Inlästa kontoutdrag',
+			noStatements: 'Inget kontoutdrag är inläst för kontot.',
+			number: 'Nr',
+			readAt: 'Inläst',
+			known: 'Fanns redan',
+			findings: {
+				'bank.not-a-statement':
+					'Filen är inget kontoutdrag som går att läsa: varken en tabell, en Excel-fil eller ISO 20022.',
+				'bank.is-pdf': 'Filen är en PDF. Hämta kontoutdraget som CSV eller Excel i internetbanken.',
+				'bank.old-workbook':
+					'Filen är en Excel-fil av det gamla slaget (.xls). Spara den som .xlsx eller CSV.',
+				'bank.too-large': 'Filen är för stor.',
+				'bank.damaged': 'Filen är skadad eller avklippt.',
+				'bank.unsupported': 'Filen är av ett slag som inte läses.',
+				'bank.layout-unknown':
+					'Det går inte att avgöra vilken kolumn som är vilken. Peka ut dem nedan.',
+				'bank.no-lines': 'Filen innehåller inga transaktioner.',
+				'bank.layout-guessed':
+					'Kolumnerna har avgjorts efter innehållet, eftersom filen saknar kända rubriker. Kontrollera nedan att de stämmer.',
+				'bank.row-unreadable': (detail: string) =>
+					`En rad har en dag eller ett belopp som inte går att läsa: ${detail}`,
+				'bank.amount-rounded': (detail: string) =>
+					`Ett belopp har fler än två decimaler och har avrundats: ${detail}`,
+				'bank.balance-broken': (detail: string) =>
+					`Saldot följer inte av raderna. Skillnaden är ${detail}.`,
+				'bank.amount-in-other-currency': (detail: string) =>
+					`En post är i en annan valuta än kontot: ${detail}`,
+				'bank.format-untried':
+					'Formatet är inte provat med en fil från banken själv. Se över raderna extra noga.',
+				'bank.rows-skipped': (detail: string) =>
+					`Rader utan transaktion har hoppats över: ${detail}.`,
+				'bank.dates-out-of-order': 'Raderna låg inte i datumordning och har sorterats.',
+				'bank.several-accounts': 'Filen innehåller flera konton.',
+				'bank.entry-not-booked': (detail: string) =>
+					`En post är inte bokförd hos banken (status ${detail}).`,
+				'bank.parts-differ': 'Delarna av en post summerar inte till posten.',
+				'bank.account-unclear':
+					'Filen innehåller flera konton, och inget av dem är känt som det här bankkontot.',
+				'bank.wrong-account': (detail: string) =>
+					`Filen hör till ett annat av företagets bankkonton: ${detail}`,
+				'bank.other-currency': (detail: string) =>
+					`Filen är i en annan valuta än företagets: ${detail}`,
+				'bank.nothing-new': 'Alla rader i filen är redan inlästa.',
+				'bank.account-differs': (detail: string) =>
+					`Filen anger ett konto som inte är känt som det här bankkontot: ${detail}`,
+				'bank.new-in-read-period': (detail: string) =>
+					`Nya rader ligger på dagar som ett tidigare kontoutdrag redan täckte: ${detail}.`,
+				'bank.gap': (detail: string) =>
+					`Saldot före den första nya raden är inte saldot efter den senast inlästa: ett kontoutdrag kan saknas emellan. Skillnaden är ${detail}.`,
+				'bank.known-lines': (detail: string) => `Rader som redan är inlästa hoppas över: ${detail}.`
+			}
+		},
+		reconciliation: {
+			title: 'Bankavstämning',
+			intro: 'Bankens saldo mot bokföringens en viss dag, och vad som förklarar skillnaden.',
+			date: 'Dag',
+			dateHelp: 'Tomt: dagen för den senast inlästa raden.',
+			atBank: (date: string) => `Saldo enligt banken ${date}`,
+			inBooks: (date: string) => `Saldo enligt bokföringen ${date}`,
+			difference: 'Skillnad (bokföringen minus banken)',
+			noBank: 'Inget kontoutdrag som säger bankens saldo är inläst för den här dagen.',
+			agrees: 'Banken och bokföringen stämmer överens.',
+			explained: 'Skillnaden förklaras av',
+			beforeFirst: (date: string) => `Skillnad före första inlästa raden ${date}`,
+			booksOnly: 'I bokföringen men inte hos banken',
+			bankOnly: 'Hos banken men inte i bokföringen',
+			lines: (count: number) => (count === 1 ? '1 rad' : `${count} rader`),
+			vouchers: (count: number) => (count === 1 ? '1 verifikation' : `${count} verifikationer`),
+			unread: 'Rörelser hos banken som inte är inlästa',
+			unexplained: 'Oförklarat',
+			states: { todo: 'Att göra', struck: 'Struken', later: 'Bokförd senare' },
+			atBankLater: 'Hos banken senare',
+			voucher: 'Ver.nr',
+			sum: 'Summa',
+			cut: (shown: number, all: number) => `De första ${shown} av ${all} visas. PDF:en har alla.`
 		}
 	},
 	sie: {
@@ -2678,6 +2979,29 @@ export const sv = {
 		'voucher.linked': 'Verifikationen är kopplad till en faktura. Ta bort kopplingen först.',
 		'voucher.matched':
 			'Verifikationen är avprickad mot kontoutdraget. Ta tillbaka avprickningen först, eller låt beloppet på bankkontot vara som det är.',
+		'bank-account.not-found': 'Bankkontot finns inte.',
+		'bank-line.not-found': 'Raden finns inte.',
+		'bank-statement.not-found': 'Kontoutdraget finns inte.',
+		'bank-match.not-found': 'Det som gjorts med raden finns inte kvar. Läs om sidan.',
+		'bank.account-currency': 'Kontot är inte i företagets valuta.',
+		'bank.account-in-use':
+			'Kontoutdrag har lästs in för bankkontot, så kontot i bokföringen kan inte bytas och bankkontot kan inte tas bort. Det kan döljas.',
+		'bank.account-taken': 'Ett annat bankkonto har redan det kontot i bokföringen.',
+		'bank.failed': 'Det gick inte att spara.',
+		'bank.layout-invalid': 'Kolumnvalet går inte ihop med filen.',
+		'bank.layout-unknown': 'Det går inte att avgöra vilken kolumn som är vilken. Peka ut dem.',
+		'bank.name-missing': 'Bankkontot behöver ett namn.',
+		'bank.not-confirmed': 'Det finns något i filen som måste bekräftas först.',
+		'bank.number-invalid': 'Det är inget kontonummer hos en bank.',
+		'bank.number-taken': 'Ett annat bankkonto har redan det numret.',
+		'bank.stopped': 'Filen kan inte läsas in som den är.',
+		'bank.amount-differs':
+			'Beloppet på bankkontot i verifikationen är inte det som tas av raderna.',
+		'bank.amount-too-large': 'Det är mer än vad som är kvar av raden, eller åt andra hållet.',
+		'bank.line-done': 'Raden är redan klar. Läs om sidan.',
+		'bank.reason-missing': 'Skriv varför raden stryks.',
+		'bank.several-accounts': 'En betalning gäller ett bankkonto.',
+		'bank.voucher-matched': 'En rad på bankkontot är redan avprickad mot verifikationen.',
 		'payment.loss-of-supplier': 'Bara en fordran på en kund kan skrivas av.',
 		'voucher.of-supplier-invoice':
 			'Verifikationen hör till en leverantörsfaktura. Ändra eller ta bort fakturan i stället.',

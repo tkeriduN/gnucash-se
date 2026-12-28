@@ -8,7 +8,7 @@ series, so that a pile of them is entered without leaving the keyboard.
 What is being written is kept in the browser until it is saved.
 -->
 <script lang="ts">
-	import { onMount, tick, untrack } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import type { Schemas } from '#lib/api/client.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -32,8 +32,13 @@ What is being written is kept in the browser until it is saved.
 	type Props = {
 		companyId: string;
 		books: Books;
-		/** What the draft is kept under in the browser. */
-		storageKey: string;
+		/** What the draft is kept under in the browser. Without it nothing is
+		 *  kept: what is written belongs to something that the page shows. */
+		storageKey?: string;
+		/** What the first voucher begins as; an empty one of today if none. */
+		start?: Draft;
+		/** How a voucher is sent, when not as a voucher alone. */
+		send?: (voucher: Schemas['NewVoucher']) => Promise<Schemas['Voucher']>;
 		/** Whether the focus is put in the date at once; after a voucher has
 		 *  been saved it always is. */
 		startInDate?: boolean;
@@ -42,15 +47,25 @@ What is being written is kept in the browser until it is saved.
 		/** What was written has been thrown away. */
 		oncleared?: () => void;
 	};
-	let { companyId, books, storageKey, startInDate = true, onsaved, oncleared }: Props = $props();
+	let {
+		companyId,
+		books,
+		storageKey,
+		start,
+		send,
+		startInDate = true,
+		onsaved,
+		oncleared
+	}: Props = $props();
 
 	const t = $derived(i18n.t);
 	const v = $derived(t.vouchers);
 	const context = $derived({ ...books.context, lockDate: company.info?.lock_date ?? '' });
 
-	const kept = untrack(() => keptDraft(storageKey, books));
+	const kept = untrack(() => (storageKey ? keptDraft(storageKey, books) : null));
 	let draft = $state<Draft>(
 		kept ??
+			untrack(() => start) ??
 			emptyDraft(
 				today(),
 				untrack(() => books.defaultSeries)
@@ -79,7 +94,13 @@ What is being written is kept in the browser until it is saved.
 	});
 
 	/* Kept while it is written; gone once it is saved or cleared. */
-	$effect(() => keepDraft(storageKey, draft));
+	$effect(() => {
+		if (storageKey) keepDraft(storageKey, draft);
+	});
+
+	/* The page may take the writer away when its voucher is saved. */
+	let gone = false;
+	onDestroy(() => (gone = true));
 
 	/** Start in the date, with what it holds marked: typing replaces it. */
 	async function focusDate() {
@@ -104,6 +125,8 @@ What is being written is kept in the browser until it is saved.
 		toast.success(v.saved);
 		// The lock may have moved; the next voucher is checked against what holds now.
 		void company.open(companyId);
+		await tick();
+		if (gone) return;
 		await begin(voucher.date, voucher.series);
 		if (fromQuickLine) document.getElementById('quick-line')?.focus();
 		fromQuickLine = false;
@@ -152,6 +175,7 @@ What is being written is kept in the browser until it is saved.
 		{context}
 		series={books.series}
 		vatPeriods={books.vatPeriods}
+		{send}
 		onsaved={saved}
 	>
 		{#snippet actions()}
@@ -160,7 +184,10 @@ What is being written is kept in the browser until it is saved.
 				variant="ghost"
 				onclick={() => {
 					oncleared?.();
-					void begin(today(), books.defaultSeries);
+					if (start) {
+						draft = structuredClone(start);
+						restored = false;
+					} else void begin(today(), books.defaultSeries);
 				}}
 			>
 				{v.clear}

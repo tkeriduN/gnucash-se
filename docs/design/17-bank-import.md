@@ -338,6 +338,10 @@ PDF.
   (also those held against a later line), and what the bank's balances say has moved without a line
   (`unread`: a statement is missing in between). `unexplained` is what none of that explains, and is nothing;
   a test enters, matches, strikes and takes back at random and asks for it every time.
+- **A voucher from before the first line** that a line is held against is on both sides: the line is not
+  listed, and what it took is taken off `opening_difference`. The rent that was entered two days before the
+  first statement begins is then not a difference to explain, which it was for every new user when the match
+  counted only with a voucher from the first day on (changed in `feat/web-bank`, where the page showed it).
 - Before the first line, and for an account whose bank says no balances, only the balance of the books is
   told. The lists are cut at 1,000 for a screen, with their counts and sums whole; the PDF
   (`se/data/pdf/bank-reconciliation.typ`) has all of them, up to the limit for a report.
@@ -369,9 +373,81 @@ PDF.
 
 ## 6. The web client
 
-Planned (`feat/web-bank`): `routes/c/[company]/bank`, built as the documents page: reading a file in or pasting
-rows, the review, the list of lines with their suggestions, entering beside the line, the reconciliation, and
-the bank accounts.
+Three pages under `routes/c/[company]/bank`, with Bank in the menu beside the supporting documents for the
+one who has `bank.read`. Nothing is entered in the books without somebody having said so, and everything can
+be done with the keyboard alone.
+
+### 6.1 As built (`feat/web-bank`)
+
+**The lines (`/bank`)**
+
+- A bank account is chosen at the top (`?account=`), and the page says where it is entered in the books, how
+  many lines are to do, and the day and balance that the bank last said. Beside it: read a statement in, the
+  reconciliation, and the dialog of the bank account (`bank-account-dialog.svelte`: name, the account in the
+  books, bank and number; an account without statements can be removed, one with statements hidden).
+- The list has the lines to do first (the view can be changed to done, struck out or all, and searched). It
+  is read 25 lines at a time with `suggestions=true`, since a suggestion costs the server more than a line
+  does, and a line in the list says what kind of suggestion it has.
+- **Accept the certain ones:** one button sends the first suggestion of every line on the screen where the
+  server says that it can hardly be anything else (`certainMatches`): a transfer once for its two lines, and a
+  voucher for one line only. Payments of invoices are among them only for the one who has `invoices.issue`.
+  The page then says how many were done and how many could not be; those stay to do, to be looked at one
+  by one.
+- **Beside the line,** as in the inbox of the supporting documents: what the line says, what has been said of
+  it before (which can be taken back), its suggestions, and four ways to go on:
+  - **Enter it:** the quick line, a voucher template or the form (`voucher-writer.svelte`), begun with the
+    day, the bank account's line and the text that the server would give the voucher. A suggestion from the
+    history can be changed first; it is then the draft of the form. The voucher and the match are one command
+    (`how: entered`), so there is never a voucher without its line.
+  - **A voucher that is there:** `voucher-finder.svelte` shows the vouchers on the account with the amount
+    that is left when nothing is searched for, and leaves out those that already are a line.
+  - **Invoices** (with `invoices.issue`): the open invoices of customers or suppliers in the company's
+    currency (`bank-invoice-picker.svelte`). Several can be chosen, each with its part; one alone takes what
+    is left of the line, and the server works out rounding, fee and what is over.
+  - **Not to be entered,** with the reason, which is asked for at the field when it is missing.
+- When something has been done the lines are read again, and the place is kept: the same line while something
+  is left of it, otherwise the one after it, with the focus on its heading. A line can thus be taken after
+  line from the top without the mouse.
+
+**Reading a statement in (`/bank/import`)**
+
+- A file is chosen or dropped (`sie-chooser.svelte`, which now takes its texts and file types from the page),
+  or rows are pasted from the internet bank. The check is shown first: the period, the lines that are new and
+  those that are there already, the bank's balances, and what was found, by weight.
+- **The columns** are shown, and can be pointed out, when the reader did not know the file or had to guess; a
+  file is read again with them, and they are kept with the bank account. Day and amount have to be there.
+- What has to be confirmed has a tick box. The import names the plan that was looked at; when the books have
+  changed in between (412) the file is checked again and the page says that it was.
+- Under it are the statements that have been read in for the account.
+
+**The reconciliation (`/bank/reconciliation`)**
+
+- A day is chosen (the last day that was read in when none is). The page says the balance of the bank and of
+  the books, the difference, and what it is made up of, with the lines and the vouchers behind it. The PDF is
+  opened or sent from the same place as for the reports (`report-output.svelte`).
+
+**Changes in what was there**
+
+- `voucher-editor.svelte` takes a `send` of the page's own for a new voucher, and `voucher-writer.svelte` a
+  draft to begin with; without a key it keeps no draft in the browser. `voucher-finder.svelte` takes a
+  question to show before anything is searched for, vouchers to leave out and its texts.
+- The frame that the table of the form scrolls in is positioned. Without that, a text that is hidden for the
+  eye in the last column widened the whole page on a narrow screen, on every page with the form.
+- Enter in the account field of the bank account dialog takes the account. It sent the form as well.
+
+**Tests**
+
+- `bank.spec.ts`, ten tests on one book host: a bank account from the menu, a file that is looked at and read
+  in, pasted rows without headings, lines taken from the top with the keyboard (accepted, entered, found,
+  struck out), a match taken back, the search, the reconciliation, a narrow screen in the dark, English, and
+  one who only reads. axe is run on every page and dialog.
+- `bank.test.ts` (the layout of columns, drafts, what "accept the certain ones" sends), and the test of the
+  texts, which reads the codes of what is found in a statement and of the errors out of the server's sources.
+
+**Not there**
+
+- The voucher of a match is shown with its number and day, not its text. Bank accounts in another currency
+  than the company's.
 
 ## 7. What has not been tried
 

@@ -3,7 +3,8 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 Where a SIE file is chosen: with the button, or dropped anywhere on the
-page. Several can be taken at once: the years of a company.
+page. Several can be taken at once: the years of a company. Other files
+are chosen with it too, when the page says which and with what words.
 -->
 <script lang="ts">
 	import FileInputIcon from '@lucide/svelte/icons/file-input';
@@ -16,10 +17,23 @@ page. Several can be taken at once: the years of a company.
 		/** There is one already, and this would be another. */
 		again?: boolean;
 		disabled?: boolean;
+		/** The kinds of file that the browser offers; those of SIE if none. */
+		accept?: string;
+		/** Whether several can be chosen at once. */
+		multiple?: boolean;
+		/** The words, when it is not SIE files that are chosen. */
+		texts?: { choose: string; chooseOther: string; dropNow: string; dropHelp: string };
 	};
-	let { onfiles, again = false, disabled = false }: Props = $props();
+	let {
+		onfiles,
+		again = false,
+		disabled = false,
+		accept = '.se,.si,.sie',
+		multiple = true,
+		texts
+	}: Props = $props();
 
-	const s = $derived(i18n.t.sie);
+	const s = $derived(texts ?? i18n.t.sie);
 	let chooser = $state<HTMLInputElement>();
 	/* Entering a part of the page that is in another counts up before
 	 * leaving the other counts down. */
@@ -44,7 +58,7 @@ page. Several can be taken at once: the years of a company.
 		event.preventDefault();
 		if (closed()) return;
 		const files = droppedFiles(event.dataTransfer);
-		if (files.length > 0) onfiles(files);
+		if (files.length > 0) onfiles(multiple ? files : files.slice(0, 1));
 	}
 </script>
 
@@ -68,7 +82,7 @@ page. Several can be taken at once: the years of a company.
 		{depth > 0 ? 'border-primary bg-accent' : 'border-input'}"
 	data-dropping={depth > 0 ? '' : undefined}
 >
-	<input bind:this={chooser} type="file" accept=".se,.si,.sie" multiple hidden onchange={chosen} />
+	<input bind:this={chooser} type="file" {accept} {multiple} hidden onchange={chosen} />
 	<Button
 		type="button"
 		variant={again ? 'outline' : 'default'}
