@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+"""Take a company with example data as far as the files of its tax return, for
+looking at.
+
+    GCSE_KEY=KEY util/se/example-sru http://127.0.0.1:8743 COMPANY
+        [--organisation-number NUMBER]
+
+The key is one to the gateway's API (gcse-gateway key add), and COMPANY is the
+id of the company, which has a chart of accounts from BAS and a fiscal year
+that has ended and is posted.
+
+What somebody would do, in that order: say what the company is, if nobody
+has (what its organisation number and its chart point to); give the accounts
+the reporting codes that their numbers settle, and those of the others that
+the rows of the year cannot do without; and make the files of the latest year
+that has ended, unless they are made and say what the books say. The accounts
+that somebody ought to look at, and that nothing depends on yet, are left to
+look at. What stops the files is written out and left as it is.
+
+An example company often has an organisation number that is no number at all.
+The files need one whose check digit is right, and --organisation-number
+gives the company one. For example companies only: what is done stays there,
+and no file is sent anywhere. Only Python's standard library.
+"""
+
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+
+
+class Api:
+    def __init__(self, address, key, company):
+        self.address = f"{address.rstrip('/')}/api/v1/companies/{company}"
+        self.key = key
+
+    def call(self, method, path, body=None, match=None, allowed=()):
+        """The answer and its headers; for a status that is allowed, the
+        problem and nothing."""
+        data = None if body is None else json.dumps(body).encode()
+        request = urllib.request.Request(self.address + path, method=method, data=data)
+        request.add_header("Authorization", "Bearer " + self.key)
+        if data is not None:
+            request.add_header("Content-Type", "application/json")
+        if match:
+            request.add_header("If-Match", match)
+        if method == "POST":
+            request.add_header("Idempotency-Key", uuid.uuid4().hex)
+        try:
+            with urllib.request.urlopen(request, timeout=120) as answer:
+                return json.load(answer), answer.headers
+        except urllib.error.HTTPError as error:
+            text = error.read().decode()
+            if error.code in allowed:
+                return json.loads(text), None
+            sys.exit(f"example-sru: {method} {path}: {error.code} {text}")
+
+    def change_company(self, change):
+        _, headers = self.call("GET", "")
+        self.call("PATCH", "", change, match=headers["ETag"])
+
+
+def accept(api, wanted):
+    """Gives the accounts that are wanted, of those that have a suggestion,
+    their codes. How many."""
+    suggestions, _ = api.call("GET", "/sru/suggestions")
+    accounts = [item["account"] for item in suggestions["items"] if wanted(item)]
+    if not accounts:
+        return 0
+    changed, _ = api.call(
+        "POST", "/sru/suggestions", {"accounts": accounts, "etag": suggestions["etag"]}
+    )
+    return changed["changed"]
+
+
+def main():
+    arguments = sys.argv[1:]
+    number = None
+    if "--organisation-number" in arguments:
+        at = arguments.index("--organisation-number")
+        if at + 1 >= len(arguments):
+            sys.exit(__doc__)
+        number = arguments[at + 1]
+        del arguments[at : at + 2]
+    key = os.environ.get("GCSE_KEY")
+    if len(arguments) != 2 or not key:
+        sys.exit(__doc__)
+    api = Api(arguments[0], key, arguments[1])
+
+    if number:
+        api.change_company({"organisation_number": number})
+        print(f"example-sru: the organisation number is {number}")
+
+    years, _ = api.call("GET", "/sru/years")
+    if "legal_form" not in years:
+        form = years.get("suggested_legal_form")
+        if not form:
+            sys.exit(
+                "example-sru: nothing says whether the company is a limited company"
+                " or a sole trader; say which with gcse company set --legal-form"
+            )
+        api.change_company({"legal_form": form})
+        print(f"example-sru: the company is said to be a {form.replace('-', ' ')}")
+        years, _ = api.call("GET", "/sru/years")
+
+    # The codes that the numbers settle. A code that an account has already
+    # is somebody's choice, and is left.
+    plain = accept(api, lambda item: "current" not in item and "review" not in item)
+    print(f"example-sru: {plain} accounts were given the codes that their numbers settle")
+
+    ended = [year for year in years["items"] if year["closed"]]
+    if not ended:
+        print("example-sru: no fiscal year has ended and is closed; no files are made")
+        return
+    year = ended[0]["year"]
+    path = "/sru/years/" + urllib.parse.quote(year, safe="")
+
+    statement, _ = api.call("GET", path)
+    without = {
+        account
+        for finding in statement["findings"]
+        if finding["id"] == "sru.account-without-code"
+        for account in finding["accounts"]
+    }
+    if without:
+        needed = accept(api, lambda item: "current" not in item and item["number"] in without)
+        print(
+            f"example-sru: {needed} more, which the rows of {year} cannot do without,"
+            " were given the codes that are suggested for them"
+        )
+        statement, _ = api.call("GET", path)
+
+    if statement["state"] == "filed":
+        print(f"example-sru: the files of {year} are made and say what the books say")
+        return
+    if statement["stopped"]:
+        print(f"example-sru: the files of {year} cannot be made as it is:")
+        for finding in statement["findings"]:
+            if finding["stops"]:
+                print(f"  {finding['id']}: {finding['text']}")
+        return
+    filing, _ = api.call("POST", path + "/filings", {"statement_etag": statement["etag"]})
+    rows = len(filing["rows"])
+    print(
+        f"example-sru: the files of {year} are made ({filing['form']}-{filing['period']},"
+        f" {rows} fields that are not zero)"
+    )
+
+
+if __name__ == "__main__":
+    main()

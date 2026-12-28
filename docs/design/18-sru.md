@@ -293,3 +293,11 @@ there, and neither are the two fields of a pair that is one row.
 - The line ends: the description writes a line feed and names carriage return with line feed as the DOS form
   of it. The files have the latter.
 - The table from account to field is our own reading (section 4).
+
+## 9. The example
+
+`util/se/example-sru` takes a company with example data to the files of its latest year that has ended, as somebody
+would have done it: it says what the company is, accepts the codes that the account numbers settle and those that
+the rows of the year cannot do without, and makes the files. What it leaves is what there is to look at, among it the
+accounts that nothing depends on yet. `util/se/web-preview sru` does it for the example company of the preview, whose
+chart was loaded before the reporting codes came with one: it gets some eleven hundred of them in one go.

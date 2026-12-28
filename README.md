@@ -41,7 +41,7 @@ interfaces still change, and it is not ready to keep a company's real books.
 | Built | Next, in this order |
 |---|---|
 | Fixed locks, voucher numbering, corrections, processing history and fiscal years in the engine | SIE export, single sign-on, installers |
-| A book host per company with API v1 (179 operations) and the command-line client `gcse` | Tax forms (SRU), change of BAS edition, annual reports (iXBRL) |
+| A book host per company with API v1 (179 operations) and the command-line client `gcse` | Change of BAS edition, annual reports (iXBRL) |
 | The web client: registration, voucher list and search, general ledger, trial balance, journal, balance and result reports, posting, corrections, history, fiscal years, settings | |
 | The gateway: sign-in, sessions, API keys, roles per company, several companies, administration in the web client | |
 | Charts of accounts from BAS 2026 (limited companies, sole traders) and report layouts that follow the chart | |
@@ -51,6 +51,7 @@ interfaces still change, and it is not ready to keep a company's real books.
 | Every report as a PDF made on the server (PDF/A and PDF/UA), sent by e-mail from the company's own account, with a log of what was sent; invitations of new users by e-mail. Not tried with a real mail service yet | |
 | Customers, suppliers, articles and invoices: PDF with a payment reference and a QR code, sending, payments, credit notes, currencies, reminders with interest, supplier invoices from the inbox, lists of what is owed that agree with the books, the deductions for house work (ROT and RUT) with the file for Skatteverket, and the cash method. The file has not been tried in Skatteverket's e-service | |
 | Bank statements: read in from the internet bank's file (CSV, Excel, ISO 20022) or from pasted rows after a check of what would be read in, held against the vouchers and invoices that they are, with suggestions from how lines like them were entered before, and a reconciliation of the bank's balance and the books'. Nothing is entered without being accepted. Not tried with a file from each of the four banks whose layouts are known | |
+| The income tax return, as far as the books go: the balance sheet and the income statement of INK2R (limited companies) and of NE (sole traders) for a fiscal year, worked out from a reporting code per account, with the accounts behind each field, checks of what is in the way, a PDF, and the files (SRU) for Skatteverket. The rest of the return is not made here. No file has been uploaded at Skatteverket yet, and it is not known whether a limited company can send INK2R by itself | |
 
 The plan in full is in [`docs/roadmap.md`](docs/roadmap.md).
 
@@ -134,6 +135,12 @@ When the period is reported, the VAT is transferred to the settlement account, t
 there is a file to upload in Skatteverket's e-service. The program sends nothing by itself.
 
 ![The VAT report for the first quarter with its boxes and accounts](docs/images/vat-report.png)
+
+**The income tax return.** The balance sheet and the income statement of the tax form, field by field in whole
+kronor, with the accounts behind each amount. What is in the way of the files is said where it is put right. The
+files are made for uploading in Skatteverket's e-service, and the program sends nothing by itself.
+
+![The fields of the tax form for a year with the accounts behind them](docs/images/tax-return.png)
 
 **Moving in from another program.** A SIE file is checked first: whether its balances agree with its vouchers,
 what would be made of it, what does not come along, and what there is to decide. The vouchers keep the numbers
