@@ -22,6 +22,7 @@ add_library (gcse-core STATIC gcse-core.cpp gcse-core.hpp books.hpp
   reminder-fields.hpp reminder-types.hpp reminders.cpp
   supplier-invoice-fields.hpp supplier-invoice-types.hpp supplier-invoices.cpp
   ${CMAKE_SOURCE_DIR}/se/third-party/qrcodegen/qrcodegen.cpp
+  bank-statement.cpp bank-statement.hpp
   document-files.cpp document-files.hpp sie.cpp sie.hpp
   sie-import.cpp sie-import.hpp vat.cpp vat.hpp)
 set_target_properties (gcse-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -39,7 +40,9 @@ target_include_directories (gcse-core
 target_compile_definitions (gcse-core PRIVATE
   BOOST_JSON_NO_LIB # Boost.JSON is compiled in gcse-json, from its headers.
 )
-target_link_libraries (gcse-core PUBLIC gcse-json PRIVATE
+# gcse-common has the readers of zip archives and of XML, for what a bank
+# gives of an account.
+target_link_libraries (gcse-core PUBLIC gcse-json PRIVATE gcse-common
   gnc-engine gnc-core-utils gnc-backend-xml-utils PkgConfig::GLIB2)
 
 add_subdirectory (test)
