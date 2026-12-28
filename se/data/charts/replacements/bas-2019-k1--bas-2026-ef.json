@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "comment": "The K1 chart has numbers of its own (1000, 1300, 1400, 1500, 1600, 1700, 2060 to 2090), so few accounts have one certain successor. Those marked 'look' are wider in the older chart than what is suggested for them.",
+  "from": "bas-2019-k1",
+  "to": "bas-2026-ef",
+  "replacements": [
+    { "account": "1500", "by": "1510", "because": "same-name" },
+    { "account": "2060", "by": "2160", "because": "same-name" },
+    { "account": "2012", "by": "1630", "because": "same-name", "look": true },
+    { "account": "1400", "by": "1460", "because": "narrower", "look": true },
+    { "account": "1600", "by": "1680", "because": "narrower", "look": true },
+    { "account": "2900", "by": "2890", "because": "narrower", "look": true }
+  ],
+  "without": []
+}

@@ -1104,6 +1104,208 @@ struct Company::Impl final : Books
         return gnc_se_account_name_at (account, day);
     }
 
+    /* --- A change of the chart to another edition (design 19) --- */
+
+    /* What a change is planned from: what the planner is given, and the
+     * accounts of the engine behind its keys. */
+    struct EditionSight
+    {
+        std::unique_ptr<TemplateFile> to_file; /* Lives as long as the keys. */
+        chart::Given given;
+        std::map<std::string, ::Account*> held;              /* By key. */
+        std::map<std::string, const ::Account*> of_template; /* By key. */
+        std::set<std::string> foreign; /* Keys: in another currency. */
+        chart::Plan plan;
+        bool posted {false};           /* The day is. */
+        std::string etag;
+    };
+
+    /* The accounts of a template as the planner has them, with the VAT
+     * boxes and the reporting codes that a new company would get. */
+    std::vector<chart::Account>
+    accounts_of (const TemplateFile& file, const ChartSource& source,
+                 std::map<std::string, const ::Account*>* by_key) const
+    {
+        auto form {sru::form_of_legal_form (
+            gnc_se_book_get_setting (book, "legal-form"))};
+        auto codes {std::find_if (source.sru.begin (), source.sru.end (),
+                                  [&form] (const sru::Table& table)
+                                  { return table.form == form; })};
+        std::unordered_map<const ::Account*, std::string> keys;
+        std::vector<chart::Account> result;
+        for (const auto& one : file.plan)
+        {
+            chart::Account account;
+            account.number = text (xaccAccountGetCode (one.from));
+            account.name = text (xaccAccountGetName (one.from));
+            account.type = type_name (xaccAccountGetType (one.from));
+            account.heading = xaccAccountGetPlaceholder (one.from) != 0;
+            if (auto parent {keys.find (one.parent)}; parent != keys.end ())
+                account.parent = parent->second;
+            if (auto box {source.vat.boxes.find (account.number)};
+                box != source.vat.boxes.end () &&
+                vat::is_account_box (box->second))
+                account.vat_box = box->second;
+            if (codes != source.sru.end ())
+                account.reporting_code =
+                    std::string {codes->code_of (account.number)};
+            auto its_key {chart::key (account)};
+            keys.emplace (one.from, its_key);
+            if (by_key)
+                by_key->try_emplace (its_key, one.from);
+            result.push_back (std::move (account));
+        }
+        return result;
+    }
+
+    Result<EditionSight> edition_sight (const ChartEditionSource& source,
+                                        const std::string& day) const
+    {
+        auto first {parse_date (day)};
+        if (!first)
+            return refuse ("chart-edition.day-invalid", "The day is not a date.",
+                           "from");
+        auto year {gnc_se_book_get_fiscal_year (book, *first)};
+        if (g_date_compare (&year.start, &*first) != 0)
+            return refuse ("chart-edition.day-invalid",
+                           "The chart of accounts is changed from the first "
+                           "day of a fiscal year.", "from");
+        if (year.closed)
+            return refuse ("chart-edition.year-closed",
+                           "The fiscal year is closed.", "from");
+        if (auto earlier {editions ()};
+            !earlier.empty () && earlier.back ().from >= day)
+            return refuse ("chart-edition.day-before-edition",
+                           "The chart was changed from " + earlier.back ().from +
+                           "; the next change has to be later.", "from");
+
+        EditionSight sight;
+        auto lock_date {gnc_se_book_get_lock_date (book)};
+        sight.posted = lock_date && g_date_compare (&*first, &*lock_date) <= 0;
+
+        auto to {read_template (source.to)};
+        if (!to)
+            return std::unexpected (to.error ());
+        sight.to_file = std::move (*to);
+        sight.given.to = accounts_of (*sight.to_file, source.to,
+                                      &sight.of_template);
+        if (source.from)
+        {
+            auto from {read_template (*source.from)};
+            if (!from)
+                return std::unexpected (from.error ());
+            sight.given.from = accounts_of (**from, *source.from, nullptr);
+        }
+        sight.given.replacements = source.replacements;
+
+        /* What stands on each account at the end of the day before. */
+        GDate before {*first};
+        g_date_subtract_days (&before, 1);
+        std::unordered_map<const ::Account*, gnc_numeric> balances;
+        for (const auto& summed :
+             sums_of_spans ({{INT64_MIN, gnc_time64_get_day_end_gdate (&before)}},
+                            false, 0))
+            balances.emplace (summed.account, summed.sums[0]);
+
+        std::unordered_map<const ::Account*, std::string> keys;
+        auto list {gnc_account_get_descendants_sorted (root ())};
+        for (auto node = list; node; node = node->next)
+        {
+            auto account {static_cast<::Account*> (node->data)};
+            chart::Held held;
+            held.number = text (xaccAccountGetCode (account));
+            held.name = text (xaccAccountGetName (account));
+            auto type {xaccAccountGetType (account)};
+            held.type = type_name (type);
+            held.heading = xaccAccountGetPlaceholder (account) != 0;
+            if (auto parent {keys.find (gnc_account_get_parent (account))};
+                parent != keys.end ())
+                held.parent = parent->second;
+            held.vat_box = gnc_se_account_get_vat_box (account);
+            held.reporting_code = gnc_se_account_get_reporting_code (account);
+            held.id = id_of (xaccAccountGetGUID (account));
+            held.hidden = xaccAccountGetHidden (account) != 0;
+            held.used = xaccAccountGetSplitsSize (account) > 0;
+            held.left = !gnc_se_account_get_left_chart (account).empty ();
+            held.balance_sheet = !is_result_type (type);
+            if (held.balance_sheet)
+                if (auto found {balances.find (account)}; found != balances.end ())
+                    held.balance = gnc_numeric_convert (
+                        found->second, 100, GNC_HOW_RND_ROUND_HALF_UP).num;
+            auto its_key {chart::key (held)};
+            keys.emplace (account, its_key);
+            sight.held.try_emplace (its_key, account);
+            if (!gnc_commodity_equal (xaccAccountGetCommodity (account), currency))
+                sight.foreign.insert (its_key);
+            sight.given.company.push_back (std::move (held));
+        }
+        g_list_free (list);
+
+        /* What names an account outside the vouchers. */
+        std::set<std::tuple<std::string, std::string, std::string>> pointed;
+        auto point {[&] (const char* kind, const std::string& id,
+                         const std::string& name, const std::string& account_id)
+                    {
+                        auto account {account_id.empty ()
+                                          ? nullptr : find_account (account_id)};
+                        auto found {account ? keys.find (account) : keys.end ()};
+                        if (found != keys.end () &&
+                            pointed.emplace (kind, id, found->second).second)
+                            sight.given.pointers.push_back (
+                                {kind, id, name, found->second});
+                    }};
+        for (const auto& stored : gnc_se_book_get_templates (book))
+        {
+            auto one {to_template (stored)};
+            for (const auto& line : one.lines)
+                point ("voucher-template", one.id, one.name, line.account);
+        }
+        for (const char* setting : {"vat-settlement", "vat-rounding"})
+            point ("setting", setting, "", gnc_se_book_get_setting (book, setting));
+        if (auto settings {invoicing->settings ()})
+            for (const auto& [use, account] : settings->accounts)
+                point ("invoice-setting", use, "", account);
+        RegisterQuery all;
+        all.hidden = true;
+        for (all.after.clear ();;)
+        {
+            auto page {invoicing->articles (all)};
+            if (!page)
+                break;
+            for (const auto& one : page->items)
+                point ("article", one.id, one.number + " " + one.name, one.account);
+            if (page->next.empty ())
+                break;
+            all.after = page->next;
+        }
+        for (auto kind : {PartyKind::Customer, PartyKind::Supplier})
+            for (all.after.clear ();;)
+            {
+                auto page {invoicing->parties (kind, all)};
+                if (!page)
+                    break;
+                for (const auto& one : page->items)
+                    point (kind == PartyKind::Customer ? "customer" : "supplier",
+                           one.id, one.number + " " + one.name, one.account);
+                if (page->next.empty ())
+                    break;
+                all.after = page->next;
+            }
+        if (auto accounts {banking->accounts ()})
+            for (const auto& one : *accounts)
+                point ("bank-account", one.id, one.name, one.account);
+
+        sight.plan = chart::plan (sight.given);
+        Digest digest;
+        for (const auto& field : {std::string {"chart-edition"}, day, source.to.id,
+                                  sight.to_file->checksum,
+                                  std::string {sight.posted ? "1" : "0"},
+                                  chart::as_text (sight.plan)})
+            digest.add (field);
+        sight.etag = digest.etag ();
+        return sight;
+    }
+
     /* --- For the parts that are in files of their own (books.hpp) --- */
 
     QofBook* engine_book () const override { return book; }
@@ -1275,6 +1477,14 @@ struct Company::Impl final : Books
             digest.add (earlier.name);
             result.earlier_names.push_back (
                 {std::move (earlier.until), std::move (earlier.name)});
+        }
+        result.left_chart = gnc_se_account_get_left_chart (account);
+        if (!result.left_chart.empty ())
+        {
+            result.replaced_by = gnc_se_account_get_replaced_by (account);
+            digest.add ("left");
+            digest.add (result.left_chart);
+            digest.add (result.replaced_by);
         }
         result.etag = digest.etag ();
         return result;
@@ -5440,6 +5650,259 @@ Company::load_chart (const ChartSource& source)
     if (!file)
         return std::unexpected (file.error ());
     return m->load_template (**file, source);
+}
+
+Result<ChartEditionPlan>
+Company::chart_edition_plan (const ChartEditionSource& source,
+                             const std::string& day) const
+{
+    if (m->broken)
+        return Impl::reload ();
+    auto sight {m->edition_sight (source, day)};
+    if (!sight)
+        return std::unexpected (sight.error ());
+    return ChartEditionPlan {source.to.id, day, sight->to_file->checksum,
+                             source.to.report_layout, std::move (sight->plan),
+                             !sight->posted,
+                             text (gnc_commodity_get_mnemonic (m->currency)),
+                             sight->etag};
+}
+
+Result<ChartEditionDone>
+Company::change_chart_edition (const ChartEditionSource& source,
+                               const std::string& day,
+                               const chart::Choices& choices,
+                               const std::string& etag)
+{
+    if (m->broken)
+        return Impl::reload ();
+    auto sight {m->edition_sight (source, day)};
+    if (!sight)
+        return std::unexpected (sight.error ());
+    if (sight->etag != etag)
+        return refuse ("conflict", "What the change would do is no longer what "
+                       "was looked at.");
+    auto work {chart::settle (sight->plan, choices, sight->given)};
+    if (!work)
+        return refuse (work.error ().code,
+                       "What was chosen for " + work.error ().account +
+                       " is not something that the plan has.",
+                       work.error ().code == "chart-edition.name-not-in-plan"
+                           ? "names" : "replacements");
+    for (const auto& [account, by] : choices.replacements)
+        if (sight->foreign.contains (account) || sight->foreign.contains (by))
+            return refuse ("chart-edition.replacement-currency",
+                           "An account in another currency than the company's "
+                           "is not replaced here (" + account + ").",
+                           "replacements");
+    /* An account remembers the names it had, but not without end. */
+    for (const auto& one : work->names)
+        if (one.new_name != one.old_name)
+        {
+            auto bytes {day.size () + one.old_name.size () + 2};
+            if (auto account {m->find_account (one.id)})
+                for (const auto& earlier :
+                     gnc_se_account_get_earlier_names (account))
+                    bytes += earlier.until.size () + earlier.name.size () + 2;
+            if (bytes > GNC_SE_EARLIER_NAMES_MOST_BYTES)
+                return refuse ("chart-edition.names-too-long",
+                               "The names that " + one.key + " has had are too "
+                               "long to be remembered; it has to keep its name.",
+                               "names");
+        }
+    if (!work->moved_balances.empty () && sight->posted)
+        return refuse ("chart-edition.balances-posted",
+                       "The day is posted already, so what stands on an "
+                       "account cannot be moved on it.", "replacements");
+
+    return m->run ([&] () -> Result<ChartEditionDone> {
+        /* One event in the processing history for all of it. */
+        gnc_se_history_hold (m->book);
+        /* Something that the plan should have kept from happening: nothing
+         * of the change is kept. */
+        auto fail {[&] (std::string what) -> Result<ChartEditionDone>
+                   {
+                       m->broken = true;
+                       /* The name of a heading can be in it, and a line of
+                        * the log is one line. */
+                       for (auto& c : what)
+                           if (static_cast<unsigned char> (c) < 0x20)
+                               c = ' ';
+                       g_warning ("gcse: the chart could not be changed: %s",
+                                  what.c_str ());
+                       return refuse ("chart-edition.failed",
+                                      "The chart of accounts could not be "
+                                      "changed (" + what + ").");
+                   }};
+        auto& held {sight->held};
+        ChartEditionDone done {source.to.id, day, 0, 0, 0, 0, 0, 0, 0, ""};
+
+        for (const auto& one : work->added)
+        {
+            auto its_key {chart::key (one.account)};
+            auto from {sight->of_template.find (its_key)};
+            auto parent {m->root ()};
+            if (!one.account.parent.empty ())
+            {
+                auto found {held.find (one.account.parent)};
+                parent = found == held.end () ? nullptr : found->second;
+            }
+            if (from == sight->of_template.end () || !parent)
+                return fail ("no place for " + its_key);
+            auto account {xaccCloneAccount (from->second, m->book)};
+            xaccAccountBeginEdit (account);
+            /* The template is written in one currency; the accounts are
+             * the company's. */
+            xaccAccountSetCommodity (account, m->currency);
+            gnc_account_append_child (parent, account);
+            Impl::without_running_balances (account);
+            if (!one.account.vat_box.empty ())
+                gnc_se_account_set_vat_box (account, one.account.vat_box);
+            if (!one.account.reporting_code.empty ())
+                gnc_se_account_set_reporting_code (account,
+                                                   one.account.reporting_code);
+            xaccAccountCommitEdit (account);
+            held.try_emplace (its_key, account);
+            ++done.added;
+        }
+
+        for (const auto& one : work->names)
+        {
+            auto account {m->find_account (one.id)};
+            if (!account)
+                return fail ("no account " + one.key);
+            if (!one.number.empty ())
+            {
+                xaccAccountBeginEdit (account);
+                xaccAccountSetCode (account, one.number.c_str ());
+                xaccAccountCommitEdit (account);
+            }
+            if (one.new_name != one.old_name &&
+                !gnc_se_account_rename_from (account, day, one.new_name))
+                return fail ("the name of " + one.key);
+            ++done.renamed;
+        }
+
+        for (const auto& one : work->places)
+        {
+            auto account {m->find_account (one.id)};
+            auto parent {m->root ()};
+            if (!one.to.empty ())
+            {
+                auto found {held.find (one.to)};
+                parent = found == held.end () ? nullptr : found->second;
+            }
+            /* Never under itself, or under something that is under it. */
+            for (auto above = parent; account && above;
+                 above = gnc_account_get_parent (above))
+                if (above == account)
+                    parent = nullptr;
+            if (!account || !parent)
+                return fail ("no place for " + one.key);
+            xaccAccountBeginEdit (account);
+            gnc_account_append_child (parent, account);
+            xaccAccountCommitEdit (account);
+            ++done.moved;
+        }
+
+        for (const auto& one : work->types)
+        {
+            auto account {m->find_account (one.id)};
+            auto type {parse_type (one.new_type)};
+            if (!account || !type || xaccAccountGetSplitsSize (account) > 0)
+                return fail ("the type of " + one.key);
+            xaccAccountBeginEdit (account);
+            xaccAccountSetType (account, *type);
+            xaccAccountCommitEdit (account);
+            ++done.retyped;
+        }
+
+        for (const auto& id : work->hidden)
+        {
+            auto account {m->find_account (id)};
+            if (!account)
+                return fail ("no account to hide");
+            xaccAccountBeginEdit (account);
+            xaccAccountSetHidden (account, TRUE);
+            xaccAccountCommitEdit (account);
+            ++done.hidden;
+        }
+
+        for (const auto& [id, by] : work->left)
+        {
+            auto account {m->find_account (id)};
+            ::Account* instead = nullptr;
+            if (!by.empty ())
+            {
+                auto found {held.find (by)};
+                if (found == held.end ())
+                    return fail ("no account " + by);
+                instead = found->second;
+            }
+            if (!account || !gnc_se_account_set_left_chart (account, day, instead))
+                return fail ("an account that is no longer in the chart");
+            ++done.left;
+        }
+
+        for (const auto& one : work->back)
+        {
+            auto account {m->find_account (one.id)};
+            if (!account || !gnc_se_account_set_left_chart (account, "", nullptr))
+                return fail ("an account that is in the chart again");
+            ++done.back;
+        }
+
+        if (!work->moved_balances.empty ())
+        {
+            /* Translators: the text of a voucher that moves what stood on
+             * accounts that a newer chart of accounts does not have. */
+            NewVoucher voucher {day, _("Balances moved to the accounts of the "
+                                       "new chart of accounts"), "", {}};
+            for (const auto& line : work->moved_balances)
+            {
+                auto found {held.find (line.account)};
+                if (found == held.end ())
+                    return fail ("no account " + line.account);
+                voucher.lines.push_back (
+                    {id_of (xaccAccountGetGUID (found->second)),
+                     m->amount (gnc_numeric_create (line.amount, 100)), "", "",
+                     "", ""});
+            }
+            auto ready {m->ready (voucher)};
+            if (!ready)
+                return fail ("the voucher that moves balances: " +
+                             ready.error ().code);
+            done.voucher = id_of (xaccTransGetGUID (m->enter (**ready)));
+        }
+
+        auto all {m->editions ()};
+        all.push_back ({day, source.to.id, sight->to_file->checksum,
+                        gnc_se_book_get_setting (m->book, "report-layout")});
+        auto kept {chart::editions_as_text (all)};
+        /* What cannot be read back is not written. */
+        if (chart::editions_from_text (kept) != all)
+            return fail ("the list of editions");
+        gnc_se_book_set_setting (m->book, "chart-editions", kept);
+        if (!source.to.report_layout.empty ())
+            gnc_se_book_set_setting (m->book, "report-layout",
+                                     source.to.report_layout);
+        /* What an account is for can be another thing now. */
+        m->forget_vat_roles (true);
+
+        /* Translators: the name of a template for a chart of accounts, a
+         * checksum of its file, a date, and how many accounts. */
+        auto told {g_strdup_printf (
+            _("The chart of accounts was changed to the template %s (SHA-256 "
+              "%s) from %s: %d accounts added, %d given other names, %d moved, "
+              "%d given another type, %d hidden, %d marked as no longer in the "
+              "chart and %d in it again."),
+            source.to.id.c_str (), sight->to_file->checksum.c_str (),
+            day.c_str (), done.added, done.renamed, done.moved, done.retyped,
+            done.hidden, done.left, done.back)};
+        gnc_se_history_release (m->book, told);
+        g_free (told);
+        return done;
+    });
 }
 
 Result<std::vector<Account>>

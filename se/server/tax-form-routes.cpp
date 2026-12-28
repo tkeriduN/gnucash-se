@@ -34,7 +34,7 @@ forms_of (const Config& config)
 }
 
 /* The table to suggest codes from: the one of the company's form that goes
- * with the chart it was created from. */
+ * with the chart that it has now. */
 gcse::Result<const gcse::sru::Table*>
 table_for (gcse::Company& company, const Config& config)
 {
@@ -48,7 +48,7 @@ table_for (gcse::Company& company, const Config& config)
             "The company has no tax form here: say what kind of company it "
             "is first.", ""});
     auto table {config.catalog
-                    ? config.catalog->tax_form_table (info->chart_template, form)
+                    ? config.catalog->tax_form_table (chart_now (*info), form)
                     : nullptr};
     if (!table)
         return std::unexpected (gcse::Error {

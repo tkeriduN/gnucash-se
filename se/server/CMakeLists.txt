@@ -10,6 +10,7 @@ add_library (gcse-http STATIC
   app.cpp
   bank-routes.cpp
   catalog.cpp
+  chart-edition-routes.cpp
   invoicing-routes.cpp
   json-io.cpp
   pdf.cpp

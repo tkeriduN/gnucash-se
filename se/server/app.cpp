@@ -207,6 +207,10 @@ status_for (const gcse::Error& error)
         {"vat.currency-not-sek", 409},
         {"vat.organisation-number-missing", 409},
         {"vat.check-failed", 409},
+        {"chart-edition.year-closed", 409},
+        {"chart-edition.day-before-edition", 409},
+        {"chart-edition.balances-posted", 409},
+        {"chart-edition.failed", 503},
         {"sru.suggestions-missing", 503},
         {"sru.no-form", 409},
         {"sru.stopped", 409},
@@ -474,7 +478,7 @@ sie_choices (const Context& context)
 }
 
 /* The chart that accounts in a SIE file get their types and headings from:
- * the company's own if it began with one, and otherwise BAS. */
+ * the company's own if it has one, and otherwise BAS. */
 std::shared_ptr<const gcse::ChartSource>
 chart_for_sie (const gcse::Company& company,
                const std::shared_ptr<const Catalog>& catalog)
@@ -482,7 +486,7 @@ chart_for_sie (const gcse::Company& company,
     if (!catalog)
         return nullptr;
     auto info {company.info ()};
-    auto entry {info ? catalog->chart (info->chart_template) : nullptr};
+    auto entry {info ? catalog->chart (chart_now (*info)) : nullptr};
     if (!entry)
         entry = catalog->chart ("bas-2026");
     return entry ? std::make_shared<gcse::ChartSource> (entry->source) : nullptr;
@@ -500,14 +504,14 @@ with_document (const gcse::Result<gcse::Voucher>& voucher, const std::string& id
 }
 
 /* The boxes of the VAT return to suggest for a company: those for the chart
- * it was created from. */
+ * that it has now. */
 gcse::Result<const VatEntry*>
 vat_suggestions (gcse::Company& company, const Config& config)
 {
     auto info {company.info ()};
     if (!info)
         return std::unexpected (info.error ());
-    auto entry {config.catalog ? config.catalog->vat_for_chart (info->chart_template)
+    auto entry {config.catalog ? config.catalog->vat_for_chart (chart_now (*info))
                                : nullptr};
     if (!entry)
         return std::unexpected (gcse::Error {
@@ -1657,7 +1661,8 @@ const std::array<Route, 66> routes_table {{
      Permission::EventsRead, false, false, false, nullptr},
 }};
 
-/* These, and those of the invoicing, the bank and the tax forms. */
+/* These, and those of the invoicing, the bank, the tax forms and the
+ * editions of the chart. */
 const std::vector<Route>&
 all_routes ()
 {
@@ -1670,6 +1675,8 @@ all_routes ()
         routes.insert (routes.end (), bank.begin (), bank.end ());
         auto tax_forms {tax_form_routes ()};
         routes.insert (routes.end (), tax_forms.begin (), tax_forms.end ());
+        auto editions {chart_edition_routes ()};
+        routes.insert (routes.end (), editions.begin (), editions.end ());
         return routes;
     } ()};
     return all;

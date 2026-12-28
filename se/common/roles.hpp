@@ -51,6 +51,7 @@ enum class Permission
     BankRead,  ///< The accounts at banks, their statements and lines.
     BankWrite, ///< Reading statements in, and what is done with their lines.
     SruFile,   ///< Making the files of a tax form.
+    ChartChange, ///< Changing the chart of accounts to another edition.
     Session, ///< Asking who one is; every role, once logged in.
 };
 

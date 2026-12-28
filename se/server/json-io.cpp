@@ -293,6 +293,8 @@ to_json (const gcse::Account& account)
             names.push_back (json::object {{"until", one.until}, {"name", one.name}});
         object["earlier_names"] = std::move (names);
     }
+    put (object, "left_chart", account.left_chart);
+    put (object, "replaced_by", account.replaced_by);
     return object;
 }
 
@@ -468,6 +470,142 @@ to_json (const gcse::ChartLoaded& loaded)
     return {{"template", loaded.template_id},
             {"accounts", loaded.accounts},
             {"skipped", std::move (skipped)}};
+}
+
+/* Hundredths as an amount: "-1234.50". */
+static std::string
+hundredths (int64_t value)
+{
+    auto whole {value < 0 ? -(value / 100) : value / 100};
+    auto rest {value < 0 ? -(value % 100) : value % 100};
+    char text[32];
+    std::snprintf (text, sizeof text, "%s%lld.%02d", value < 0 ? "-" : "",
+                   static_cast<long long> (whole), static_cast<int> (rest));
+    return text;
+}
+
+json::object
+to_json (const gcse::ChartEditionPlan& plan)
+{
+    json::object object {{"template", plan.chart},
+                         {"from", plan.from},
+                         {"checksum", plan.checksum},
+                         {"from_known", plan.plan.from_known},
+                         {"balances_movable", plan.balances_movable},
+                         {"currency", plan.currency},
+                         {"etag", plan.etag}};
+    put (object, "report_layout", plan.report_layout);
+
+    json::array added;
+    for (const auto& one : plan.plan.added)
+    {
+        const auto& account {one.account};
+        json::object item {{"key", gcse::chart::key (account)},
+                           {"name", account.name},
+                           {"type", account.type},
+                           {"heading", account.heading}};
+        put (item, "number", account.number);
+        put (item, "parent", account.parent);
+        put (item, "vat_box", account.vat_box);
+        put (item, "reporting_code", account.reporting_code);
+        added.push_back (std::move (item));
+    }
+    object["added"] = std::move (added);
+
+    json::array names;
+    for (const auto& one : plan.plan.names)
+    {
+        json::object item {{"account", one.id},
+                           {"key", one.key},
+                           {"old_name", one.old_name},
+                           {"new_name", one.new_name},
+                           {"only_number", one.only_number}};
+        put (item, "number", one.number);
+        names.push_back (std::move (item));
+    }
+    object["names"] = std::move (names);
+
+    json::array places;
+    for (const auto& one : plan.plan.places)
+    {
+        json::object item {{"account", one.id}, {"key", one.key}};
+        put (item, "from", one.from);
+        put (item, "to", one.to);
+        places.push_back (std::move (item));
+    }
+    object["places"] = std::move (places);
+
+    json::array types;
+    for (const auto& one : plan.plan.types)
+        types.push_back (json::object {{"account", one.id},
+                                       {"key", one.key},
+                                       {"old_type", one.old_type},
+                                       {"new_type", one.new_type},
+                                       {"changed", one.changed}});
+    object["types"] = std::move (types);
+
+    json::array gone;
+    for (const auto& one : plan.plan.gone)
+    {
+        json::object item {{"account", one.id},
+                           {"key", one.key},
+                           {"name", one.name},
+                           {"heading", one.heading},
+                           {"used", one.used},
+                           {"hidden", one.hidden}};
+        if (one.balance_sheet && !one.heading)
+            item["balance"] = hundredths (one.balance);
+        if (one.suggested)
+            item["suggested"] = json::object {{"by", one.suggested->by},
+                                              {"because", one.suggested->because},
+                                              {"look", one.suggested->look}};
+        gone.push_back (std::move (item));
+    }
+    object["gone"] = std::move (gone);
+
+    json::array back;
+    for (const auto& one : plan.plan.back)
+        back.push_back (json::object {{"account", one.id},
+                                      {"key", one.key},
+                                      {"name", one.name}});
+    object["back"] = std::move (back);
+
+    json::array own;
+    for (const auto& one : plan.plan.own)
+        own.push_back (json::object {{"account", one.id},
+                                     {"key", one.key},
+                                     {"name", one.name},
+                                     {"heading", one.heading},
+                                     {"used", one.used},
+                                     {"hidden", one.hidden}});
+    object["own"] = std::move (own);
+
+    json::array look;
+    for (const auto& one : plan.plan.look)
+    {
+        json::object item {{"kind", one.kind}, {"id", one.id},
+                           {"account", one.account}};
+        put (item, "name", one.name);
+        look.push_back (std::move (item));
+    }
+    object["look"] = std::move (look);
+    return object;
+}
+
+json::object
+to_json (const gcse::ChartEditionDone& done)
+{
+    json::object object {{"template", done.chart},
+                         {"from", done.from},
+                         {"added", done.added},
+                         {"renamed", done.renamed},
+                         {"moved", done.moved},
+                         {"retyped", done.retyped},
+                         {"hidden", done.hidden},
+                         {"left", done.left},
+                         {"back", done.back}};
+    put (object, "voucher", done.voucher);
+    return object;
 }
 
 json::object
@@ -1186,6 +1324,65 @@ read_chart_request (const std::string& body)
                                    out.chart_template =
                                        in.string ("template", true, 40);
                                });
+}
+
+Read<ChartEditionRequest>
+read_chart_edition_request (const std::string& body)
+{
+    return read<ChartEditionRequest> (
+        body, [] (ObjectReader& in, ChartEditionRequest& out)
+        {
+            out.chart_template = in.string ("template", true, 40);
+            out.from = in.string ("from", true, 10);
+            out.plan_etag = in.string ("plan_etag", true, 64);
+            out.choices.all_names = in.optional_bool ("all_names").value_or (false);
+            out.choices.hide_own_unused =
+                in.optional_bool ("hide_own_unused").value_or (false);
+            if (auto names {in.array ("names", false)})
+            {
+                if (names->size () > 10000)
+                {
+                    in.fail ("names", "At most 10000 accounts are expected.");
+                    return;
+                }
+                for (const auto& name : *names)
+                    if (name.is_string () && !name.as_string ().empty () &&
+                        name.as_string ().size () <= 1000)
+                        out.choices.names.emplace (name.as_string ());
+                    else
+                    {
+                        in.fail ("names", "The keys of accounts are expected.");
+                        return;
+                    }
+            }
+            if (auto replacements {in.array ("replacements", false)})
+            {
+                if (replacements->size () > 10000)
+                {
+                    in.fail ("replacements",
+                             "At most 10000 replacements are expected.");
+                    return;
+                }
+                for (size_t i = 0; i < replacements->size (); ++i)
+                {
+                    ObjectReader one {
+                        (*replacements)[i],
+                        in.field ("replacements[" + std::to_string (i) + "]")};
+                    auto account {one.string ("account", true, 1000)};
+                    auto by {one.string ("by", true, 1000)};
+                    one.finish ();
+                    in.take (one.error ());
+                    if (one.error ())
+                        return;
+                    if (!out.choices.replacements.emplace (account, by).second)
+                    {
+                        in.fail ("replacements",
+                                 "An account is replaced by one account.");
+                        return;
+                    }
+                }
+            }
+        });
 }
 
 Read<LockRequest>

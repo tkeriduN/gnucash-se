@@ -31,6 +31,8 @@ boost::json::object to_json (const gcse::CompanyInfo& company);
 boost::json::object to_json (const gcse::Series& series);
 boost::json::object to_json (const gcse::Account& account);
 boost::json::object to_json (const gcse::ChartLoaded& loaded);
+boost::json::object to_json (const gcse::ChartEditionPlan& plan);
+boost::json::object to_json (const gcse::ChartEditionDone& done);
 boost::json::object to_json (const gcse::SieCheck& check);
 boost::json::object to_json (const gcse::SieImport& made);
 boost::json::object to_json (const gcse::Voucher& voucher);
@@ -89,6 +91,18 @@ struct ChartRequest
     std::string chart_template;
 };
 Read<ChartRequest> read_chart_request (const std::string& body);
+
+/** A change of the chart of accounts to another edition: the chart, the
+ *  day it is in force from, the plan that was looked at and what was chosen
+ *  in it. */
+struct ChartEditionRequest
+{
+    std::string chart_template;
+    std::string from;
+    std::string plan_etag;
+    gcse::chart::Choices choices;
+};
+Read<ChartEditionRequest> read_chart_edition_request (const std::string& body);
 
 Read<gcse::AccountChange> read_account_change (const std::string& body);
 Read<gcse::NewVoucher> read_new_voucher (const std::string& body);

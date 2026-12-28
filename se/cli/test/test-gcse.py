@@ -929,6 +929,50 @@ class TheBooks(Cli):
         self.assertIn("chart.not-empty", error)
         self.ok("voucher", "add", "--date", "2026-01-15", "--text", "Hyra", "5010:12000", "1930:-12000")
 
+    def test_the_chart_is_changed_to_another_edition(self):
+        self.ok("chart", "load", "bas-2019-k2")
+        self.ok("voucher", "add", "--date", "2026-03-01", "--text", "Kortfordran", "1580:250", "1930:-250")
+        self.ok("voucher", "add", "--date", "2026-04-01", "--text", "Arvode", "6410:100", "1930:-100")
+        # What it would do: nothing is changed by looking.
+        self.assertEqual(self.gcse("chart", "plan")[0], 2)
+        self.assertEqual(self.gcse("chart", "plan", "bas-2026-ab-k2")[0], 2)
+        code, _, error = self.gcse("chart", "plan", "bas-2026-ab-k2", "--from", "2027-03-01")
+        self.assertEqual(code, 1)
+        self.assertIn("chart-edition.day-invalid", error)
+        code, _, error = self.gcse("chart", "plan", "bas-2019-k1", "--from", "2027-01-01")
+        self.assertEqual(code, 1)
+        self.assertIn("chart.template-unknown", error)
+        shown = self.ok("chart", "plan", "bas-2026-ab-k2", "--from", "2027-01-01")
+        self.assertIn("The chart of accounts bas-2026-ab-k2 from 2027-01-01.", shown)
+        self.assertIn("No longer in the chart:", shown)
+        self.assertRegex(shown, r"1580 .* kept +250\.00 +1686")
+        self.assertRegex(shown, r"6410 .* kept +7240")
+        plan = self.json("ChartEditionPlan", "chart", "plan", "bas-2026-ab-k2", "--from", "2027-01-01")
+        self.assertTrue(plan["from_known"])
+        accounts = len(self.json("AccountList", "account", "list")["items"])
+
+        # Nobody to ask, and no --yes: nothing is done.
+        self.assertEqual(self.gcse("chart", "change", "bas-2026-ab-k2", "--from", "2027-01-01")[0], 2)
+        # A choice that the plan does not have.
+        code, _, error = self.gcse("chart", "change", "bas-2026-ab-k2", "--from", "2027-01-01", "--yes", "1580=7240")
+        self.assertEqual(code, 1)
+        self.assertIn("chart-edition.replacement-invalid", error)
+        self.assertEqual(len(self.json("AccountList", "account", "list")["items"]), accounts)
+
+        # With what the server suggests and is certain of, one name, and one replacement said.
+        done = self.ok("chart", "change", "bas-2026-ab-k2", "--from", "2027-01-01", "--yes", "--suggested",
+                       "1930", "6410=7240")
+        self.assertRegex(done, r"The chart of accounts is bas-2026-ab-k2 from 2027-01-01: \d+ accounts added, ")
+        self.assertIn(" hidden, 2 marked as no longer in the chart and 0 in it again.", done)
+        self.assertIn("Balances were moved by a voucher on that day.", done)
+        self.assertEqual(len(self.json("AccountList", "account", "list")["items"]), accounts + len(plan["added"]))
+        company = self.json("Company", "company", "show")
+        self.assertEqual(company["chart_editions"], [{"from": "2027-01-01", "chart_template": "bas-2026-ab-k2"}])
+        # Done once.
+        code, _, error = self.gcse("chart", "change", "bas-2026-ab-k2", "--from", "2027-01-01", "--yes")
+        self.assertEqual(code, 5)
+        self.assertIn("chart-edition.day-before-edition", error)
+
     def test_voucher_templates(self):
         self.add_accounts()
         made = self.ok("template", "add", "Hyra", "--text", "Lokalhyra", "5010:100%", "1930:=")

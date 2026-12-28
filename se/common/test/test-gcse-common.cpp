@@ -96,7 +96,7 @@ TEST (Roles, each_may_do_what_the_one_below_may_and_more)
             EXPECT_TRUE (has (administrator, name) || name == "history.read")
                 << name;
     }
-    EXPECT_EQ (administrator.size (), 21u);
+    EXPECT_EQ (administrator.size (), 22u);
 }
 
 TEST (Roles, the_lower_of_two_is_the_one_that_may_do_less)
