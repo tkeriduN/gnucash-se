@@ -66,6 +66,63 @@ text_of (const json::object& object, const char* key)
                                         : std::string {};
 }
 
+/* The accounts of a chart that have a part to play: those of @a roles,
+ * with the ones that @a value names instead. */
+std::expected<gcse::chart::Roles, std::string>
+read_roles (const json::value& value, gcse::chart::Roles roles)
+{
+    if (!value.is_object ())
+        return std::unexpected ("the roles are not an object");
+    auto number {[] (const json::value& one) -> std::optional<std::string>
+                 {
+                     if (!one.is_string ())
+                         return std::nullopt;
+                     std::string text {one.as_string ()};
+                     bool plain {!text.empty () && text.size () <= 20 &&
+                                 std::all_of (text.begin (), text.end (),
+                                              [] (unsigned char c)
+                                              { return c > ' ' && c != 0x7f; })};
+                     return plain ? std::optional {text} : std::nullopt;
+                 }};
+    for (const auto& [key, named] : value.as_object ())
+    {
+        std::string* one = nullptr;
+        if (key == "vat-settlement")
+            one = &roles.vat_settlement;
+        else if (key == "vat-claim")
+            one = &roles.vat_claim;
+        else if (key == "vat-rounding")
+            one = &roles.vat_rounding;
+        else if (key == "result-of-the-year")
+            one = &roles.result_of_the_year;
+        else if (key == "equity-for-the-result")
+        {
+            if (!named.is_array () || named.as_array ().empty ())
+                return std::unexpected ("\"equity-for-the-result\" is a list "
+                                        "of account numbers");
+            roles.equity_for_the_result.clear ();
+            for (const auto& entry : named.as_array ())
+            {
+                auto read {number (entry)};
+                if (!read)
+                    return std::unexpected ("\"equity-for-the-result\" is a "
+                                            "list of account numbers");
+                roles.equity_for_the_result.push_back (std::move (*read));
+            }
+            continue;
+        }
+        else
+            return std::unexpected ("\"" + std::string {key} +
+                                    "\" is no role of an account");
+        auto read {number (named)};
+        if (!read)
+            return std::unexpected ("\"" + std::string {key} +
+                                    "\" is an account number");
+        *one = std::move (*read);
+    }
+    return roles;
+}
+
 /* One part of a layout, and what is under it. */
 std::expected<gcse::LayoutNode, std::string>
 read_node (const json::value& value)
@@ -494,6 +551,15 @@ Catalog::load (const std::string& directory)
         auto charts {document.as_object ().if_contains ("charts")};
         if (!charts || !charts->is_array ())
             return wrong ("\"charts\" is missing");
+        /* The roles of a chart that says nothing of its own. */
+        gcse::chart::Roles default_roles;
+        if (auto given {document.as_object ().if_contains ("default_roles")})
+        {
+            auto read {read_roles (*given, default_roles)};
+            if (!read)
+                return wrong ("\"default_roles\": " + read.error ());
+            default_roles = std::move (*read);
+        }
         for (const auto& entry : charts->as_array ())
         {
             if (!entry.is_object ())
@@ -550,6 +616,31 @@ Catalog::load (const std::string& directory)
                     chart.source.sru.push_back (*table);
                 }
             }
+            chart.facts.id = chart.source.id;
+            chart.facts.report_layout = chart.source.report_layout;
+            chart.facts.roles = default_roles;
+            if (auto given {object.if_contains ("roles")})
+            {
+                auto read {read_roles (*given, default_roles)};
+                if (!read)
+                    return wrong (chart.source.id + ": " + read.error ());
+                chart.facts.roles = std::move (*read);
+            }
+            chart.facts.invoicing = text_of (object, "invoicing");
+            if (!chart.facts.invoicing.empty () &&
+                std::none_of (catalog->m_invoicing.begin (),
+                              catalog->m_invoicing.end (),
+                              [&chart] (const gcse::InvoicingRules& one)
+                              { return one.id == chart.facts.invoicing; }))
+                return wrong (chart.source.id + ": there is no invoicing/" +
+                              chart.facts.invoicing + ".json");
+            if (auto begin {object.if_contains ("begin_with")})
+            {
+                if (!begin->is_bool ())
+                    return wrong (chart.source.id +
+                                  ": \"begin_with\" is true or false");
+                chart.to_begin_with = begin->as_bool ();
+            }
             auto title {texts_of (object, "title", true)};
             if (!title)
                 return wrong (chart.source.id + ": " + title.error ());
@@ -602,6 +693,24 @@ const gcse::InvoicingRules*
 Catalog::invoicing () const
 {
     return m_invoicing.empty () ? nullptr : &m_invoicing.front ();
+}
+
+std::map<std::string, gcse::InvoicingRules>
+Catalog::invoicing_by_id () const
+{
+    std::map<std::string, gcse::InvoicingRules> rules;
+    for (const auto& one : m_invoicing)
+        rules.emplace (one.id, one);
+    return rules;
+}
+
+std::vector<gcse::chart::Facts>
+Catalog::chart_facts () const
+{
+    std::vector<gcse::chart::Facts> facts;
+    for (const auto& one : m_charts)
+        facts.push_back (one.facts);
+    return facts;
 }
 
 const VatEntry*

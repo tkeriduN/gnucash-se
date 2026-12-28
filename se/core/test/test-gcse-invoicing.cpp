@@ -330,6 +330,53 @@ TEST (ImageSizeTest, is_read_from_the_first_bytes)
     EXPECT_FALSE (image_size (std::string {"\xff\xd8\xff\xe0\0\0\0\0\0\0\0\0\0\0", 14}));
 }
 
+/* Design 19: the rules are those of the chart that the company has today. */
+TEST_P (InvoicingTest, the_rules_are_those_of_the_chart_of_today)
+{
+    auto receivable {[this]
+                     {
+                         for (const auto& account :
+                              invoicing ().rules_told ("en")->accounts)
+                             if (account.key == "receivable")
+                                 return account.number;
+                         return std::string {};
+                     }};
+    EXPECT_EQ (receivable (), "1510");
+
+    auto others {invoicing ().rules ()};
+    others.id = "others";
+    for (auto& account : others.accounts)
+        if (account.key == "receivable")
+            account.number = "1511";
+    invoicing ().set_rules_of_charts ({{"others", others}});
+    /* A company whose chart nothing is known of has the rules for all. */
+    EXPECT_EQ (receivable (), "1510");
+
+    chart::Facts older {"old"};
+    chart::Facts newer {"new"};
+    newer.invoicing = "others";
+    m_company->set_charts ({older, newer});
+    auto book {qof_session_get_book (gnc_get_current_session ())};
+    ASSERT_TRUE (gnc_se_book_set_setting (book, "chart-template", "old"));
+    EXPECT_EQ (receivable (), "1510");
+    ASSERT_TRUE (gnc_se_book_set_setting (
+        book, "chart-editions",
+        chart::editions_as_text ({{"2020-01-01", "new", "", ""}})));
+    EXPECT_EQ (receivable (), "1511");
+    /* An edition that is not in force yet is not the one of today. */
+    ASSERT_TRUE (gnc_se_book_set_setting (
+        book, "chart-editions",
+        chart::editions_as_text ({{"2999-01-01", "new", "", ""}})));
+    EXPECT_EQ (receivable (), "1510");
+    /* Rules that the server does not have: those for all. */
+    newer.invoicing = "missing";
+    m_company->set_charts ({older, newer});
+    ASSERT_TRUE (gnc_se_book_set_setting (
+        book, "chart-editions",
+        chart::editions_as_text ({{"2020-01-01", "new", "", ""}})));
+    EXPECT_EQ (receivable (), "1510");
+}
+
 INSTANTIATE_TEST_SUITE_P (Storage, InvoicingTest, ::testing::ValuesIn (storages ()));
 
 /* --- Customer invoices ------------------------------------------------ */

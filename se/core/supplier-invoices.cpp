@@ -162,7 +162,7 @@ Invoicing::Impl::check (const BillContent& content) const
                                         at_line (i, "vat_amount"))})
             if (wrong)
                 return std::unexpected (*wrong);
-        if (!line.vat.empty () && !rules.purchase (line.vat))
+        if (!line.vat.empty () && !rules ().purchase (line.vat))
             return refused ("vat-code.unknown", "There is no such VAT code.",
                             at_line (i, "vat"));
         if (!line.account.empty ())
@@ -220,7 +220,7 @@ Invoicing::Impl::work_out (const BillContent& content,
     if (worked.cash && !invoices.all.contains (filled.credits) &&
         std::ranges::any_of (filled.lines, [&] (const BillLine& line)
                              {
-                                 auto purchase {rules.purchase (line.vat)};
+                                 auto purchase {rules ().purchase (line.vat)};
                                  return purchase && purchase->by_invoice;
                              }))
     {
@@ -318,7 +318,7 @@ Invoicing::Impl::work_out (const BillContent& content,
     for (size_t i {0}; i < filled.lines.size (); ++i)
     {
         const auto& line {filled.lines[i]};
-        auto& one {lines.emplace_back (Line {rules.purchase (line.vat)})};
+        auto& one {lines.emplace_back (Line {rules ().purchase (line.vat)})};
         if (line.account.empty ())
             stops ("supplier-invoice.account-missing", "The line has no account.",
                    at_line (i, "account"));

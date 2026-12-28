@@ -121,7 +121,7 @@ std::vector<ReferenceRate>
 Invoicing::Impl::reference_rates (const InvoiceSettingsContent& chosen) const
 {
     std::map<std::string, std::string> all;
-    for (const auto* some : {&rules.reference_rates, &chosen.reference_rates})
+    for (const auto* some : {&rules ().reference_rates, &chosen.reference_rates})
         for (const auto& one : *some)
             all[one.from] = one.rate;
     std::vector<ReferenceRate> rates;

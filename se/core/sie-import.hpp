@@ -12,6 +12,7 @@
 #ifndef GCSE_SIE_IMPORT_HPP
 #define GCSE_SIE_IMPORT_HPP
 
+#include "chart-roles.hpp"
 #include "sie.hpp"
 
 #include <functional>
@@ -54,6 +55,9 @@ struct Books
     std::string currency = "SEK";
     Date today;
     KnownAccounts accounts;
+    /** The accounts of the company's chart that have a part to play: where
+     *  the result of a year is, and the equity that it is carried to. */
+    chart::Roles roles {};
     std::vector<Series> series;
     std::string default_series = "A";
     std::vector<Year> years;      ///< Those that are set up, in order.

@@ -33048,3 +33048,21 @@ msgid ""
 msgstr ""
 "Filer för deklarationen, nummer %s: raderna i %s %s för räkenskapsåret %s "
 "till %s. SHA-256 för BLANKETTER.SRU: %s."
+
+#. Translators: the name that an account had, and the first day that
+#. it had another one, after the account.
+#, c-format
+msgid ", named %s before %s"
+msgstr ", hette %s före %s"
+
+#. Translators: the first day that an account is not in the chart of
+#. accounts, after the account.
+#, c-format
+msgid ", not in the chart from %s"
+msgstr ", inte i kontoplanen från %s"
+
+#. Translators: the account that took the place of another one, after
+#. that one.
+#, c-format
+msgid ", replaced by %s"
+msgstr ", ersatt av %s"

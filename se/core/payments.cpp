@@ -493,7 +493,7 @@ Invoicing::Impl::work_out (const NewPayment& wanted) const
             }
             for (const auto& one : of->amounts.vat)
             {
-                auto sale {rules.sale (one.code)};
+                auto sale {rules ().sale (one.code)};
                 if (!sale || sale->vat.empty ())
                     continue;
                 auto share {reckon::part_of (
@@ -1273,9 +1273,10 @@ Invoicing::Impl::open_items (PartyKind kind, const std::string& date,
             auto balance {books.balance_on (id, report.date) *
                           (of_customers ? 1 : -1)};
             ledger += balance;
-            report.accounts.push_back ({id, xaccAccountGetCode (account),
-                                        xaccAccountGetName (account),
-                                        money (balance)});
+            /* Under the name it had that day (design 19). */
+            report.accounts.push_back (
+                {id, xaccAccountGetCode (account),
+                 gnc_se_account_name_at (account, report.date), money (balance)});
         }
     std::sort (report.accounts.begin (), report.accounts.end (),
                [] (const LedgerAccount& a, const LedgerAccount& b)
@@ -1320,7 +1321,7 @@ Invoicing::eu_sales (const std::string& from, const std::string& to) const
             continue;
         for (const auto& one : kept->amounts.vat)
         {
-            auto sale {m->rules.sale (one.code)};
+            auto sale {m->rules ().sale (one.code)};
             if (!sale || sale->taxed != "eu")
                 continue;
             auto net {(row.credit ? -1 : 1) *

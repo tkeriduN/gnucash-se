@@ -184,7 +184,7 @@ Invoicing::Impl::check_house_work (InvoiceContent& content) const
                           at_line (i, "cost")};
         if (line.cost.empty ())
             line.work.clear ();
-        if (!line.work.empty () && !rules.house_work.work (line.work))
+        if (!line.work.empty () && !rules ().house_work.work (line.work))
             return Error {"house-work.work-unknown", "There is no such kind of work.",
                           at_line (i, "work")};
         if (line.cost != "labour")
@@ -215,7 +215,7 @@ Invoicing::Impl::work_out_house_work (Worked& worked, const KeptInvoice* origina
     HouseWorkAmounts amounts;
     auto line_of {[&] (const InvoiceLine& line, int64_t amount, int64_t hours)
                   {
-                      auto sale {rules.sale (line.vat)};
+                      auto sale {rules ().sale (line.vat)};
                       return house_work::Line {line.cost, line.work, hours,
                                                sale ? sale->rate : 0, amount};
                   }};
@@ -270,7 +270,7 @@ Invoicing::Impl::work_out_house_work (Worked& worked, const KeptInvoice* origina
     }
     else
     {
-        auto rate {rules.house_work.rate (filled.date)};
+        auto rate {rules ().house_work.rate (filled.date)};
         if (!rate)
             stops ("house-work.no-rate", "It is not known what is taken off for work "
                                          "on that day.", "date");
@@ -291,7 +291,7 @@ Invoicing::Impl::work_out_house_work (Worked& worked, const KeptInvoice* origina
             auto& line {filled.lines[i]};
             if (line.quantity.empty ())
                 continue;
-            auto kind {rules.house_work.work (line.work)};
+            auto kind {rules ().house_work.work (line.work)};
             if (!line.cost.empty () && !kind)
                 stops ("house-work.work-missing", "It is not said what kind of work it "
                                                   "is.", at_line (i, "work"));
@@ -416,7 +416,7 @@ Invoicing::Impl::work_out_house_work (Worked& worked, const KeptInvoice* origina
 
     for (const auto& [code, one] : sums.works)
     {
-        auto kind {rules.house_work.work (code)};
+        auto kind {rules ().house_work.work (code)};
         if (!kind || (!one.labour && !one.material))
             continue;
         amounts.works.push_back ({code, in_language (kind->title, filled.language),
@@ -780,7 +780,7 @@ Invoicing::create_claim (const NewHouseWorkClaim& wanted)
                 if (each.left <= 0 && each.material <= 0)
                     continue;
                 ClaimWork told {code, std::nullopt, ""};
-                if (auto kind {m->rules.house_work.work (code)}; !kind || !kind->flat)
+                if (auto kind {m->rules ().house_work.work (code)}; !kind || !kind->flat)
                 {
                     auto hours {share_of (share_of (each.hours, each.left, each.labour),
                                           amount, deduction)};

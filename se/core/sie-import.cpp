@@ -824,14 +824,14 @@ private:
             m_plan.difference = off;
             auto account {m_choices.difference_account};
             if (account.empty ())
-                for (auto one : {"2099", "2019", "2010"})
+                for (const auto& one : m_books.roles.equity_for_the_result)
                     if (m_declared.contains (one) || m_books.accounts.contains (one))
                     {
                         account = one;
                         break;
                     }
-            if (account.empty ())
-                account = "2099";
+            if (account.empty () && !m_books.roles.equity_for_the_result.empty ())
+                account = m_books.roles.equity_for_the_result.front ();
             m_plan.difference_account = account;
             if (!m_declared.contains (account) && !m_chart.contains (account) &&
                 !m_books.accounts.contains (account))
@@ -858,12 +858,14 @@ private:
     {
         auto changed {sum (total (closed), -total (opened))};
         auto off {sum (changed, total (result))};
-        if (off != 0 && changed == 0 && !result.contains ("8999"))
+        const auto& of_result {m_books.roles.result_of_the_year};
+        if (off != 0 && changed == 0 && !of_result.empty () &&
+            !result.contains (of_result))
         {
             find (Weight::REMARK, "sie.result-row-missing",
-                  "8999: " + format_amount (-off));
-            m_declared.try_emplace ("8999", account_of_chart ("8999"));
-            result["8999"] = -off;
+                  of_result + ": " + format_amount (-off));
+            m_declared.try_emplace (of_result, account_of_chart (of_result));
+            result[of_result] = -off;
             return 0;
         }
         return off;
@@ -945,7 +947,7 @@ private:
     /* The account for equity that the result of a year was moved to. */
     std::string equity_of (const Amounts& amounts)
     {
-        for (auto one : {"2099", "2019", "2010"})
+        for (const auto& one : m_books.roles.equity_for_the_result)
             if (amounts.contains (one))
                 return one;
         for (const auto& [account, amount] : amounts)
@@ -1003,9 +1005,12 @@ private:
         if (off.size () != 1 || result == 0 || off.begin ()->second != result ||
             type_here (off.begin ()->first) != "equity")
             return false;
+        const auto& of_result {m_books.roles.result_of_the_year};
+        if (of_result.empty ())
+            return false;
         moved[off.begin ()->first] = result;
-        moved["8999"] = -result;
-        m_declared.try_emplace ("8999", account_of_chart ("8999"));
+        moved[of_result] = -result;
+        m_declared.try_emplace (of_result, account_of_chart (of_result));
         return true;
     }
 

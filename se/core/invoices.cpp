@@ -382,7 +382,7 @@ Invoicing::Impl::check (const InvoiceContent& content) const
             return refused ("invoice.discount-invalid",
                             "A discount is from 0 to 100 percent.",
                             at_line (i, "discount"));
-        if (!line.vat.empty () && !rules.sale (line.vat))
+        if (!line.vat.empty () && !rules ().sale (line.vat))
             return refused ("vat-code.unknown", "There is no such VAT code.",
                             at_line (i, "vat"));
         if (!line.account.empty ())
@@ -543,7 +543,7 @@ Invoicing::Impl::work_out (const InvoiceContent& content) const
     if (told.cash && !invoices.all.contains (filled.credits) &&
         std::ranges::any_of (filled.lines, [&] (const InvoiceLine& line)
                              {
-                                 auto sale {rules.sale (line.vat)};
+                                 auto sale {rules ().sale (line.vat)};
                                  return sale && sale->by_invoice;
                              }))
     {
@@ -598,7 +598,7 @@ Invoicing::Impl::work_out (const InvoiceContent& content) const
     std::vector<const InvoicingRules::Sale*> used;
     auto to_line {[&] (const InvoiceLine& line, int64_t amount) -> reckon::Line
                   {
-                      auto sale {rules.sale (line.vat)};
+                      auto sale {rules ().sale (line.vat)};
                       auto account {line.account};
                       if (account.empty () && sale)
                           account = account_for (sale->sales, chosen);
@@ -626,7 +626,7 @@ Invoicing::Impl::work_out (const InvoiceContent& content) const
         if (line.price.empty ())
             stops ("invoice.price-missing", "The line has no price.",
                    at_line (i, "price"));
-        auto sale {rules.sale (line.vat)};
+        auto sale {rules ().sale (line.vat)};
         if (!sale)
             stops ("invoice.vat-missing", "It is not said how the line is taxed.",
                    at_line (i, "vat"));
@@ -709,7 +709,7 @@ Invoicing::Impl::work_out (const InvoiceContent& content) const
         amounts.vat_value = money (sums.vat_total_value ());
         amounts.total_value = money (sums.total_value);
     }
-    for (const auto& sale : rules.sales)
+    for (const auto& sale : rules ().sales)
     {
         auto found {sums.vat.find (sale.code)};
         if (found == sums.vat.end () || (by_line && found->second.net == 0 &&
@@ -852,7 +852,7 @@ Invoicing::Impl::posting_of (const Worked& worked, bool owed) const
     for (const auto& [key, sale] : sums.sales)
         post (key.second, -sale.value);
     for (const auto& [code, vat] : sums.vat)
-        if (auto sale {rules.sale (code)}; sale && !sale->vat.empty ())
+        if (auto sale {rules ().sale (code)}; sale && !sale->vat.empty ())
             post (account_for (sale->vat, chosen), -vat.vat_value);
     post (account_for ("rounding", chosen), -sums.rounding_value);
     std::vector<VoucherLine> lines;

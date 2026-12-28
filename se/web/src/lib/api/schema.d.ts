@@ -3149,8 +3149,17 @@ export interface components {
             deferral: "month" | "quarter";
             /** @description The layout of the balance report and the result report that the company has chosen. */
             report_layout?: string;
-            /** @description The template that the chart of accounts was read from, if it was. */
+            /** @description The template that the chart of accounts was read from, if it was. It is what the company began with, and it is not changed. */
             chart_template?: string;
+            /** @description The changes of the chart of accounts to another edition, the oldest first. On a day the company has the accounts, the roles of accounts and the rules of the last edition that is in force then, and before the first of them those of `chart_template`. Absent for a company that has the chart it began with. */
+            chart_editions?: {
+                /**
+                 * Format: date
+                 * @description The first day it is in force.
+                 */
+                from: string;
+                chart_template: string;
+            }[];
             /**
              * @description What the company is, which decides the tax form that it has rows of. Absent if nobody has said, and the organisation number and the chart of accounts did not say when the company was made.
              * @enum {unknown}
@@ -3239,6 +3248,15 @@ export interface components {
             vat_box?: components["schemas"]["VatBoxNumber"];
             /** @description Codes for the income tax return (SRU) and the like: letters and digits, several with a space between. A code may be a pair with `/` between, the first for a balance above zero and the second for one below, as in `7411/7510`. Absent if there are none. */
             reporting_code?: string;
+            /** @description The names that the account had before the one it has, the oldest first: a change of the chart to another edition gave it another name from a day. A report shows an account under the name it had on the last day of the report, and a voucher under the name of the voucher's day. Absent if there are none. */
+            earlier_names?: {
+                /**
+                 * Format: date
+                 * @description The first day that the name did not apply.
+                 */
+                until: string;
+                name: string;
+            }[];
             etag: components["schemas"]["ETagValue"];
         };
         NewAccount: {
@@ -3274,6 +3292,8 @@ export interface components {
             id: string;
             title: string;
             description?: string;
+            /** @description False for an older edition, which is there for a company that has it to change from. */
+            begin_with: boolean;
         };
         ChartTemplateList: {
             items: components["schemas"]["ChartTemplate"][];
@@ -6207,7 +6227,7 @@ export interface components {
         postedOnly: boolean;
         /** @description `previous-year` adds columns for the same period a year earlier. */
         compare: "previous-year";
-        /** @description The `id` of a layout of the reports; the company's own if absent. */
+        /** @description The `id` of a layout of the reports. If absent, the company's own, or, for a report that ends before a change of the chart of accounts to another edition, the one that the company had then. */
         layout: string;
         /** @description The most items wanted; the server may give fewer. */
         limit: number;
@@ -8546,7 +8566,7 @@ export interface operations {
                 posted?: components["parameters"]["postedOnly"];
                 /** @description `previous-year` adds columns for the same period a year earlier. */
                 compare?: components["parameters"]["compare"];
-                /** @description The `id` of a layout of the reports; the company's own if absent. */
+                /** @description The `id` of a layout of the reports. If absent, the company's own, or, for a report that ends before a change of the chart of accounts to another edition, the one that the company had then. */
                 layout?: components["parameters"]["layout"];
                 /** @description `json`, which is what is answered when nothing is said, or `pdf`. A PDF is the whole report, set for print, in PDF/A-2a and PDF/UA-1. It has no pages of the answer, so `limit` and `after` do not go with it, and a report with more lines than the server sets is refused with 422 `report.too-large`: a shorter period is to be chosen. The answer has a `Content-Disposition` with a name for the file and is not to be kept by anything on the way. A server without Typst answers 501 `pdf.unavailable`, which `pdf` of `GET /server` says beforehand; 503 `pdf.too-slow` and `server.busy` are answered when the report took too long to set and when too many are waiting to be. */
                 format?: components["parameters"]["reportFormat"];
@@ -8587,7 +8607,7 @@ export interface operations {
                 posted?: components["parameters"]["postedOnly"];
                 /** @description `previous-year` adds columns for the same period a year earlier. */
                 compare?: components["parameters"]["compare"];
-                /** @description The `id` of a layout of the reports; the company's own if absent. */
+                /** @description The `id` of a layout of the reports. If absent, the company's own, or, for a report that ends before a change of the chart of accounts to another edition, the one that the company had then. */
                 layout?: components["parameters"]["layout"];
                 /** @description `json`, which is what is answered when nothing is said, or `pdf`. A PDF is the whole report, set for print, in PDF/A-2a and PDF/UA-1. It has no pages of the answer, so `limit` and `after` do not go with it, and a report with more lines than the server sets is refused with 422 `report.too-large`: a shorter period is to be chosen. The answer has a `Content-Disposition` with a name for the file and is not to be kept by anything on the way. A server without Typst answers 501 `pdf.unavailable`, which `pdf` of `GET /server` says beforehand; 503 `pdf.too-slow` and `server.busy` are answered when the report took too long to set and when too many are waiting to be. */
                 format?: components["parameters"]["reportFormat"];

@@ -965,13 +965,18 @@ TEST_F (HttpTest, ChartTemplates)
     auto all {get ("/api/v1/chart-templates")};
     ASSERT_EQ (all.status (), 200) << all.response.body;
     std::vector<std::string> ids;
+    std::string to_begin_with;
     for (const auto& item : all.items ())
     {
         ids.emplace_back (item.as_object ().at ("id").as_string ());
         EXPECT_FALSE (item.as_object ().at ("title").as_string ().empty ());
+        to_begin_with += item.as_object ().at ("begin_with").as_bool () ? 'y' : 'n';
     }
+    /* The older editions are for companies that have them. */
     EXPECT_EQ (ids, (std::vector<std::string> {"bas-2026-ab-k2", "bas-2026-ef",
-                                               "bas-2026"}));
+                                               "bas-2026", "bas-2019-k2",
+                                               "bas-2019-k1"}));
+    EXPECT_EQ (to_begin_with, "yyynn");
     EXPECT_EQ (all.items ()[0].as_object ().at ("title").as_string (),
                said ("BAS 2026 för aktiebolag (K2)",
                      "BAS 2026 for limited companies (K2)"));

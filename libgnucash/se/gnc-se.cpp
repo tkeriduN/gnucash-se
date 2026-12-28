@@ -1158,6 +1158,125 @@ gnc_se_account_set_reporting_code (Account* account, const std::string& code)
     return true;
 }
 
+/* --- The names that an account had, and when it left the chart -------- */
+
+static std::string_view view (const char* text);
+static std::string guid_string (const GncGUID* guid);
+
+/* A day as it is written in the list: 2027-01-01. */
+static bool
+is_day (const std::string& day)
+{
+    if (day.size () != 10 || day[4] != '-' || day[7] != '-')
+        return false;
+    for (size_t at = 0; at < day.size (); ++at)
+        if (at != 4 && at != 7 && !g_ascii_isdigit (day[at]))
+            return false;
+    auto number {[&] (size_t from, size_t length)
+                 { return std::stoi (day.substr (from, length)); }};
+    return number (0, 4) > 0 &&
+        g_date_valid_dmy (static_cast<GDateDay> (number (8, 2)),
+                          static_cast<GDateMonth> (number (5, 2)),
+                          static_cast<GDateYear> (number (0, 4)));
+}
+
+/* A name that can stand on a line of the list. */
+static bool
+is_plain_name (const std::string& name)
+{
+    return !name.empty () &&
+        std::none_of (name.begin (), name.end (), [] (char c)
+                      { return static_cast<unsigned char> (c) < 0x20; });
+}
+
+std::vector<GncSeEarlierName>
+gnc_se_account_get_earlier_names (const Account* account)
+{
+    std::vector<GncSeEarlierName> names;
+    g_return_val_if_fail (account, names);
+    auto list {get_string (inst (account), {SE, "earlier-names"})};
+    for (size_t from = 0; from < list.size ();)
+    {
+        auto end {list.find ('\n', from)};
+        if (end == std::string::npos)
+            end = list.size ();
+        auto tab {list.find ('\t', from)};
+        if (tab != std::string::npos && tab < end)
+            names.push_back ({list.substr (from, tab - from),
+                              list.substr (tab + 1, end - tab - 1)});
+        from = end + 1;
+    }
+    return names;
+}
+
+std::string
+gnc_se_account_name_at (const Account* account, const std::string& day)
+{
+    g_return_val_if_fail (account, "");
+    if (!day.empty ())
+        for (const auto& earlier : gnc_se_account_get_earlier_names (account))
+            if (earlier.until > day)
+                return earlier.name;
+    return std::string {view (xaccAccountGetName (account))};
+}
+
+bool
+gnc_se_account_rename_from (Account* account, const std::string& day,
+                            const std::string& name)
+{
+    g_return_val_if_fail (account, false);
+    std::string had {view (xaccAccountGetName (account))};
+    if (!is_day (day) || !is_plain_name (name) || !is_plain_name (had))
+        return false;
+    auto earlier {gnc_se_account_get_earlier_names (account)};
+    if (!earlier.empty () && earlier.back ().until >= day)
+        return false;
+    if (name == had)
+        return true;
+    auto list {get_string (inst (account), {SE, "earlier-names"})};
+    list += day + '\t' + had + '\n';
+    if (list.size () > GNC_SE_EARLIER_NAMES_MOST_BYTES)
+        return false;
+    xaccAccountBeginEdit (account);
+    set_string (inst (account), {SE, "earlier-names"}, list);
+    xaccAccountSetName (account, name.c_str ());
+    qof_instance_set_dirty (inst (account));
+    xaccAccountCommitEdit (account);
+    return true;
+}
+
+std::string
+gnc_se_account_get_left_chart (const Account* account)
+{
+    g_return_val_if_fail (account, "");
+    return get_string (inst (account), {SE, "left-chart"});
+}
+
+std::string
+gnc_se_account_get_replaced_by (const Account* account)
+{
+    g_return_val_if_fail (account, "");
+    return get_string (inst (account), {SE, "replaced-by"});
+}
+
+bool
+gnc_se_account_set_left_chart (Account* account, const std::string& day,
+                               const Account* replaced_by)
+{
+    g_return_val_if_fail (account, false);
+    if (!day.empty () && !is_day (day))
+        return false;
+    if (replaced_by &&
+        (day.empty () || replaced_by == account ||
+         gnc_account_get_book (replaced_by) != gnc_account_get_book (account)))
+        return false;
+    set_account_text (account, "left-chart", day);
+    set_account_text (account, "replaced-by",
+                      replaced_by
+                      ? guid_string (xaccAccountGetGUID (replaced_by)) : "");
+    return true;
+}
+
 int64_t
 gnc_se_split_get_line (const Split* split)
 {
@@ -2730,6 +2849,39 @@ watched_account (const Account* account)
         put (state, code);
         /* Translators: the codes of an account in tax forms, after it. */
         text += text_printf (_(", reporting code %s"), code.c_str ());
+    }
+    if (auto names {get_string (inst (account), {SE, "earlier-names"})};
+        !names.empty ())
+    {
+        put (state, "earlier-names");
+        put (state, names);
+        auto last {gnc_se_account_get_earlier_names (account).back ()};
+        /* Translators: the name that an account had, and the first day
+         * that it had another one, after the account. */
+        text += text_printf (_(", named %s before %s"), last.name.c_str (),
+                             last.until.c_str ());
+    }
+    if (auto left {gnc_se_account_get_left_chart (account)}; !left.empty ())
+    {
+        put (state, "left-chart");
+        put (state, left);
+        /* Translators: the first day that an account is not in the chart
+         * of accounts, after the account. */
+        text += text_printf (_(", not in the chart from %s"), left.c_str ());
+        if (auto by {gnc_se_account_get_replaced_by (account)}; !by.empty ())
+        {
+            put (state, "replaced-by");
+            put (state, by);
+            GncGUID guid;
+            auto other {string_to_guid (by.c_str (), &guid)
+                        ? xaccAccountLookup (&guid, gnc_account_get_book (account))
+                        : nullptr};
+            if (other)
+                /* Translators: the account that took the place of another
+                 * one, after that one. */
+                text += text_printf (_(", replaced by %s"),
+                                     account_name (other).c_str ());
+        }
     }
     return {state, text};
 }

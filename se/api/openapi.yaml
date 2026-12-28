@@ -4210,7 +4210,7 @@ components:
     layout:
       name: layout
       in: query
-      description: The `id` of a layout of the reports; the company's own if absent.
+      description: The `id` of a layout of the reports. If absent, the company's own, or, for a report that ends before a change of the chart of accounts to another edition, the one that the company had then.
       schema: { type: string, pattern: "^[a-z0-9-]{1,40}$" }
     limit:
       name: limit
@@ -4887,7 +4887,22 @@ components:
           description: The layout of the balance report and the result report that the company has chosen.
         chart_template:
           type: string
-          description: The template that the chart of accounts was read from, if it was.
+          description: The template that the chart of accounts was read from, if it was. It is what the company began with, and it is not changed.
+        chart_editions:
+          type: array
+          description: >
+            The changes of the chart of accounts to another edition, the
+            oldest first. On a day the company has the accounts, the roles
+            of accounts and the rules of the last edition that is in force
+            then, and before the first of them those of `chart_template`.
+            Absent for a company that has the chart it began with.
+          items:
+            type: object
+            required: [from, chart_template]
+            additionalProperties: false
+            properties:
+              from: { type: string, format: date, description: The first day it is in force. }
+              chart_template: { type: string }
         legal_form:
           enum: [limited-company, sole-trader]
           description: >
@@ -5002,6 +5017,21 @@ components:
           type: string
           maxLength: 100
           description: "Codes for the income tax return (SRU) and the like: letters and digits, several with a space between. A code may be a pair with `/` between, the first for a balance above zero and the second for one below, as in `7411/7510`. Absent if there are none."
+        earlier_names:
+          type: array
+          description: >
+            The names that the account had before the one it has, the oldest
+            first: a change of the chart to another edition gave it another
+            name from a day. A report shows an account under the name it had
+            on the last day of the report, and a voucher under the name of
+            the voucher's day. Absent if there are none.
+          items:
+            type: object
+            required: [until, name]
+            additionalProperties: false
+            properties:
+              until: { type: string, format: date, description: The first day that the name did not apply. }
+              name: { type: string }
         etag: { $ref: "#/components/schemas/ETagValue" }
 
     NewAccount:
@@ -5052,12 +5082,15 @@ components:
 
     ChartTemplate:
       type: object
-      required: [id, title]
+      required: [id, title, begin_with]
       additionalProperties: false
       properties:
         id: { type: string, pattern: "^[a-z0-9-]{1,40}$" }
         title: { type: string }
         description: { type: string }
+        begin_with:
+          type: boolean
+          description: False for an older edition, which is there for a company that has it to change from.
 
     ChartTemplateList:
       type: object

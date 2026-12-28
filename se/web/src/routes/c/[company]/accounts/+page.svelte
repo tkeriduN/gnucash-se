@@ -104,7 +104,10 @@ stands on each account so far this fiscal year.
 			failure = '';
 			// An empty chart can be filled from a template, by one who may.
 			if (chart.items.length === 0 && mayWrite && templates.length === 0) {
-				templates = (await unwrap(api.GET('/chart-templates'))).items;
+				// The older editions are for companies that have them already.
+				templates = (await unwrap(api.GET('/chart-templates'))).items.filter(
+					(one) => one.begin_with
+				);
 				chosenTemplate = templates[0]?.id ?? '';
 			}
 		} catch (error) {

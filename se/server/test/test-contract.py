@@ -229,7 +229,10 @@ def charts(host, client, storage):
     """The chart of accounts of a new company, read from a template."""
     get, post = client.get, client.post
     templates = get("/api/v1/chart-templates").json["items"]
-    assert [one["id"] for one in templates] == ["bas-2026-ab-k2", "bas-2026-ef", "bas-2026"], templates
+    assert [one["id"] for one in templates] == [
+        "bas-2026-ab-k2", "bas-2026-ef", "bas-2026", "bas-2019-k2", "bas-2019-k1"], templates
+    # The older editions are there for companies that have them, not to begin with.
+    assert [one["begin_with"] for one in templates] == [True, True, True, False, False], templates
     post("/chart", {"template": "bas-1976"}, expect=422)
     assert get("/accounts").json["items"] == []
     started = time.monotonic()

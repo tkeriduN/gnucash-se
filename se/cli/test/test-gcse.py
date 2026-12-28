@@ -912,7 +912,7 @@ class TheBooks(Cli):
         listing = self.ok("chart", "list")
         self.assertRegex(listing, r"bas-2026-ab-k2 +BAS 2026")
         self.assertEqual([one["id"] for one in self.json("ChartTemplateList", "chart", "list")["items"]],
-                         ["bas-2026-ab-k2", "bas-2026-ef", "bas-2026"])
+                         ["bas-2026-ab-k2", "bas-2026-ef", "bas-2026", "bas-2019-k2", "bas-2019-k1"])
         code, _, error = self.gcse("chart", "load", "bas-1976")
         self.assertEqual(code, 1)
         self.assertIn("chart.template-unknown", error)

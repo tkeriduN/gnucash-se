@@ -417,13 +417,15 @@ statement (const Context& context, bool balance)
         return std::unexpected (pdf.error ());
     return [wanted, asked, catalog, balance, pdf = *pdf] (gcse::Company& company)
     {
+        /* What the request names, or what the company had chosen on the
+         * last day of the report. */
         auto id {asked};
         if (id.empty ())
         {
-            auto info {company.info ()};
-            if (!info)
-                return problem (info.error ());
-            id = info->report_layout;
+            auto chosen {company.report_layout_on (wanted.to)};
+            if (!chosen)
+                return problem (chosen.error ());
+            id = *chosen;
         }
         auto entry {catalog ? catalog->layout_or_default (id) : nullptr};
         if (!entry)
@@ -675,7 +677,8 @@ const std::array<Route, 66> routes_table {{
              {
                  json::object item {
                      {"id", chart.source.id},
-                     {"title", in_language (chart.title, context.config.language)}};
+                     {"title", in_language (chart.title, context.config.language)},
+                     {"begin_with", chart.to_begin_with}};
                  auto description {
                      in_language (chart.description, context.config.language)};
                  if (!description.empty ())

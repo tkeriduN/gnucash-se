@@ -346,7 +346,7 @@ Invoicing::Impl::account_for (const std::string& key,
 {
     if (auto found {chosen.accounts.find (key)}; found != chosen.accounts.end ())
         return found->second;
-    auto rule {rules.account (key)};
+    auto rule {rules ().account (key)};
     auto account {rule ? books.account_with_number (rule->number) : nullptr};
     return account ? id_text (xaccAccountGetGUID (account)) : "";
 }
@@ -485,13 +485,29 @@ one_line (std::string text)
 void
 Invoicing::set_rules (InvoicingRules rules)
 {
-    m->rules = std::move (rules);
+    m->rules_for_all = std::move (rules);
+}
+
+void
+Invoicing::set_rules_of_charts (std::map<std::string, InvoicingRules> rules)
+{
+    m->rules_by_id = std::move (rules);
 }
 
 const InvoicingRules&
 Invoicing::rules () const
 {
-    return m->rules;
+    return m->rules ();
+}
+
+const InvoicingRules&
+Invoicing::Impl::rules () const
+{
+    if (!rules_by_id.empty ())
+        if (auto found {rules_by_id.find (books.invoicing_rules ())};
+            found != rules_by_id.end ())
+            return found->second;
+    return rules_for_all;
 }
 
 Result<InvoicingRulesTold>
@@ -501,16 +517,16 @@ Invoicing::rules_told (const std::string& language) const
         return std::unexpected (usable.error ());
     auto settings {m->settings ()};
     InvoicingRulesTold told;
-    for (const auto& one : m->rules.accounts)
+    for (const auto& one : m->rules ().accounts)
         told.accounts.push_back ({one.key, in_language (one.title, language),
                                   one.number, m->account_for (one.key, settings),
                                   settings.accounts.contains (one.key),
                                   one.optional});
-    for (const auto& one : m->rules.sales)
+    for (const auto& one : m->rules ().sales)
         told.sales.push_back ({one.code, in_language (one.title, language),
                                one.rate, one.taxed, one.kind,
                                in_language (one.note, language), one.buyer_vat});
-    for (const auto& one : m->rules.purchases)
+    for (const auto& one : m->rules ().purchases)
     {
         auto bought {m->books.account_with_id (m->account_for (one.bought, settings))};
         told.purchases.push_back ({one.code, in_language (one.title, language),
@@ -518,8 +534,8 @@ Invoicing::rules_told (const std::string& language) const
                                    bought ? xaccAccountGetCode (bought) : ""});
     }
     told.reference_rates = m->reference_rates (settings);
-    told.house_work_rates = m->rules.house_work.rates;
-    for (const auto& one : m->rules.house_work.works)
+    told.house_work_rates = m->rules ().house_work.rates;
+    for (const auto& one : m->rules ().house_work.works)
         told.house_works.push_back ({one.code, one.kind,
                                      in_language (one.title, language), one.flat});
     return told;
@@ -615,7 +631,7 @@ Invoicing::update_settings (const InvoiceSettingsContent& content,
                         "invoice_numbers.first");
     for (const auto& [key, id] : wanted.accounts)
     {
-        if (!m->rules.account (key))
+        if (!m->rules ().account (key))
             return refused ("request.invalid", "There is no such use of an "
                                                "account.", "accounts." + key);
         if (auto wrong {m->wrong_account (id, "accounts." + key)})
@@ -1120,7 +1136,7 @@ Invoicing::Impl::check (const ArticleContent& content, const std::string& id) co
                                               "decimals.", "price");
         wanted.price = write_scaled (*price, 4, 2);
     }
-    auto sale {rules.sale (wanted.vat)};
+    auto sale {rules ().sale (wanted.vat)};
     if (!sale || sale->taxed != "domestic")
         return refused ("vat-code.unknown", "There is no such VAT code.", "vat");
     if (!wanted.account.empty ())

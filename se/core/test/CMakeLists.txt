@@ -14,7 +14,7 @@ set (test_gcse_core_LIBS gcse-core gnc-engine PkgConfig::GLIB2 gtest)
 # them also changes the books with the engine, to see that it is found out.
 if (WITH_SQL)
   gnc_add_test (test-gcse-core
-    "test-gcse-core.cpp;test-gcse-tax-forms.cpp;core-fixture.hpp"
+    "test-gcse-core.cpp;test-gcse-tax-forms.cpp;test-gcse-chart-editions.cpp;core-fixture.hpp"
     test_gcse_core_INCLUDES test_gcse_core_LIBS)
   # The fields of the tax forms are read where they are kept.
   target_compile_definitions (test-gcse-core PRIVATE
@@ -61,6 +61,9 @@ gnc_add_test (test-gcse-invoice-rules test-gcse-invoice-rules.cpp
   test_gcse_core_INCLUDES test_gcse_rules_LIBS)
 # What ROT and RUT come to, and the file for the tax agency.
 gnc_add_test (test-gcse-house-work test-gcse-house-work.cpp
+  test_gcse_core_INCLUDES test_gcse_rules_LIBS)
+# The editions of a company's chart of accounts, by day.
+gnc_add_test (test-gcse-chart-edition test-gcse-chart-roles.cpp
   test_gcse_core_INCLUDES test_gcse_rules_LIBS)
 # The rows of a tax form from the accounts of a year, and the files for the
 # tax agency.

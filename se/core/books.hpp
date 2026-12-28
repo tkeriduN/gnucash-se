@@ -81,6 +81,10 @@ public:
 
     /** Where the files are, if the company has a directory for them. */
     virtual const DocumentFiles* document_directory () const = 0;
+
+    /** The id of the rules of invoicing that go with the chart that the
+     *  company has today; empty when nothing says. */
+    virtual std::string invoicing_rules () const = 0;
 };
 
 } // namespace gcse

@@ -1051,6 +1051,58 @@ struct Company::Impl final : Books
     mutable bool checking {false};
     std::unique_ptr<Invoicing> invoicing {std::make_unique<Invoicing> (*this)};
     std::unique_ptr<Bank> banking {std::make_unique<Bank> (*this, *invoicing)};
+    /* What the server knows of the charts that companies have, by id: see
+     * Company::set_charts(). */
+    std::map<std::string, chart::Facts> charts;
+
+    /* --- The editions of the chart of accounts (design 19) --- */
+
+    std::vector<chart::Edition> editions () const
+    {
+        return chart::editions_from_text (
+            gnc_se_book_get_setting (book, "chart-editions"));
+    }
+    /* What the server knows of the chart that the company has on a day, the
+     * newest for an empty day; nothing for a chart that it does not know. */
+    const chart::Facts* chart_on (const std::string& day) const
+    {
+        auto found {charts.find (chart::chart_on (
+            editions (), gnc_se_book_get_setting (book, "chart-template"), day))};
+        return found == charts.end () ? nullptr : &found->second;
+    }
+    /* The accounts that have a part to play on a day. */
+    chart::Roles roles_on (const std::string& day) const
+    {
+        auto known {chart_on (day)};
+        return known ? known->roles : chart::Roles {};
+    }
+    /* Those of every edition that the company has had, each once: for what
+     * is asked of an account whatever the day. */
+    std::vector<chart::Roles> roles_ever () const
+    {
+        std::vector<chart::Roles> all {roles_on ("")};
+        auto add {[&] (const std::string& id)
+                  {
+                      auto found {charts.find (id)};
+                      auto roles {found == charts.end () ? chart::Roles {}
+                                                         : found->second.roles};
+                      if (std::find (all.begin (), all.end (), roles) == all.end ())
+                          all.push_back (std::move (roles));
+                  }};
+        auto changes {editions ()};
+        if (!changes.empty ())
+            add (gnc_se_book_get_setting (book, "chart-template"));
+        for (const auto& one : changes)
+            add (one.chart);
+        return all;
+    }
+    /* The name that an account had on a day: a change of edition gives an
+     * account another name from a day, and what is said of an earlier day
+     * has the name of that day. */
+    static std::string name_on (const ::Account* account, const std::string& day)
+    {
+        return gnc_se_account_name_at (account, day);
+    }
 
     /* --- For the parts that are in files of their own (books.hpp) --- */
 
@@ -1099,6 +1151,14 @@ struct Company::Impl final : Books
     const DocumentFiles* document_directory () const override
     {
         return files.get ();
+    }
+
+    std::string invoicing_rules () const override
+    {
+        GDate today;
+        gnc_gdate_set_today (&today);
+        auto known {chart_on (format_date (today))};
+        return known ? known->invoicing : "";
     }
 
     /* A file that the invoicing has, and that no document may take away. */
@@ -1207,6 +1267,15 @@ struct Company::Impl final : Books
             digest.add (field);
         digest.add (result.placeholder ? "1" : "0");
         digest.add (result.hidden ? "1" : "0");
+        /* Only where there are any, so that an account without them is
+         * what it was. */
+        for (auto& earlier : gnc_se_account_get_earlier_names (account))
+        {
+            digest.add (earlier.until);
+            digest.add (earlier.name);
+            result.earlier_names.push_back (
+                {std::move (earlier.until), std::move (earlier.name)});
+        }
         result.etag = digest.etag ();
         return result;
     }
@@ -1345,7 +1414,7 @@ struct Company::Impl final : Books
                          : "",
                  text (xaccSplitGetMemo (split)),
                  account ? text (xaccAccountGetCode (account)) : "",
-                 account ? text (xaccAccountGetName (account)) : ""});
+                 account ? name_on (account, result.date) : ""});
             for (const auto& object : gnc_se_split_get_objects (split))
                 result.lines.back ().objects.push_back (
                     {object.dimension, object.code, object.name,
@@ -2121,7 +2190,7 @@ struct Company::Impl final : Books
                 continue;
             auto number {text (xaccAccountGetCode (other))};
             if (number.empty ())
-                number = text (xaccAccountGetName (other));
+                number = name_on (other, line.date);
             if (std::find (line.counter_accounts.begin (),
                            line.counter_accounts.end (), number) ==
                 line.counter_accounts.end ())
@@ -2168,17 +2237,17 @@ struct Company::Impl final : Books
     mutable VatRoles vat_roles;
 
     /* The account for the VAT to pay, or for what the dropping of the öre
-     * leaves: the one that was chosen, or the one with the number that BAS
-     * has for it. None if it cannot be used for that: accounts change after
-     * they were chosen. */
-    ::Account* vat_account (const char* setting, const char* number) const
+     * leaves: the one that was chosen, or the one with the number that the
+     * chart has for it. None if it cannot be used for that: accounts change
+     * after they were chosen. */
+    ::Account* vat_account (const char* setting, const std::string& number) const
     {
         ::Account* account = nullptr;
         if (auto chosen {gnc_se_book_get_setting (book, setting)};
             !chosen.empty ())
             account = find_account (chosen);
-        if (!account)
-            account = gnc_account_lookup_by_code (root (), number);
+        if (!account && !number.empty ())
+            account = gnc_account_lookup_by_code (root (), number.c_str ());
         return account && takes_vat (account) ? account : nullptr;
     }
     bool takes_vat (const ::Account* account) const
@@ -2187,13 +2256,14 @@ struct Company::Impl final : Books
             gnc_commodity_equal (xaccAccountGetCommodity (account), currency) &&
             gnc_se_account_get_vat_box (account).empty ();
     }
-    ::Account* settlement_account () const
+    /* For a period that ends on @a day; as the chart is now without one. */
+    ::Account* settlement_account (const std::string& day = "") const
     {
-        return vat_account ("vat-settlement", "2650");
+        return vat_account ("vat-settlement", roles_on (day).vat_settlement);
     }
-    ::Account* rounding_account () const
+    ::Account* rounding_account (const std::string& day = "") const
     {
-        return vat_account ("vat-rounding", "3740");
+        return vat_account ("vat-rounding", roles_on (day).vat_rounding);
     }
 
     VatRole vat_role (const ::Account* account) const
@@ -2201,11 +2271,22 @@ struct Company::Impl final : Books
         auto box {gnc_se_account_get_vat_box (account)};
         if (vat::is_tax_box (box))
             return VatRole::TAX;
+        /* By the number in any edition that the company has had: what an
+         * account is for does not end with the year. */
         auto number {text (xaccAccountGetCode (account))};
-        if (number == "2650" || number == "1650" ||
-            account == settlement_account ())
+        auto ever {roles_ever ()};
+        if (account == settlement_account () ||
+            (!number.empty () &&
+             std::any_of (ever.begin (), ever.end (), [&] (const chart::Roles& roles)
+                          {
+                              return number == roles.vat_settlement ||
+                                  number == roles.vat_claim;
+                          })))
             return VatRole::SETTLEMENT;
-        if (number == "3740" || account == rounding_account ())
+        if (account == rounding_account () ||
+            (!number.empty () &&
+             std::any_of (ever.begin (), ever.end (), [&] (const chart::Roles& roles)
+                          { return number == roles.vat_rounding; })))
             return VatRole::ROUNDING;
         return VatRole::NONE;
     }
@@ -2574,10 +2655,10 @@ struct Company::Impl final : Books
                         return node.title.empty () ? node.id
                                                    : node.title.begin ()->second;
                     }};
-        auto heading_of {[] (const ::Account* account)
+        auto heading_of {[&query] (const ::Account* account)
                          {
                              auto number {text (xaccAccountGetCode (account))};
-                             auto name {text (xaccAccountGetName (account))};
+                             auto name {name_on (account, query.to)};
                              return number.empty () ? name : number + " " + name;
                          }};
 
@@ -2627,7 +2708,7 @@ struct Company::Impl final : Books
                             continue;
                         result.rows.push_back (
                             {"account", level + (under ? 2 : 1), "",
-                             text (xaccAccountGetName (summed->account)),
+                             name_on (summed->account, query.to),
                              id_of (xaccAccountGetGUID (summed->account)),
                              text (xaccAccountGetCode (summed->account)),
                              shown (summed->sums, credit)});
@@ -2747,7 +2828,7 @@ struct Company::Impl final : Books
                 accounts.push_back (
                     {id_of (xaccAccountGetGUID (account)),
                      text (xaccAccountGetCode (account)),
-                     text (xaccAccountGetName (account)),
+                     name_on (account, told.end),
                      gnc_se_account_get_reporting_code (account), !of_result,
                      gnc_numeric_convert (value, fraction,
                                           GNC_HOW_RND_ROUND_HALF_UP).num});
@@ -3273,11 +3354,13 @@ struct Company::Impl final : Books
         return declared;
     }
 
-    VatAccount to_vat_account (const ::Account* account, gnc_numeric sum) const
+    /* @a day is the last day of the period that it is said of. */
+    VatAccount to_vat_account (const ::Account* account, gnc_numeric sum,
+                               const std::string& day) const
     {
         return {id_of (xaccAccountGetGUID (account)),
-                text (xaccAccountGetCode (account)),
-                text (xaccAccountGetName (account)), amount (sum)};
+                text (xaccAccountGetCode (account)), name_on (account, day),
+                amount (sum)};
     }
 
     VatVoucher to_vat_voucher (const Transaction* trans) const
@@ -3298,6 +3381,7 @@ struct Company::Impl final : Books
     VatReport vat_report (const PeriodOfVat& of, bool posted_only) const
     {
         const auto& period {of.period};
+        auto last_day {vat::format_date (period.end)};
         auto all {std::move (vat_sums ({of}, false)[0])};
         auto declared_now {declared_from (all)};
         VatReport result {to_vat_period (of, declared_now),
@@ -3332,10 +3416,11 @@ struct Company::Impl final : Books
             /* Deferred VAT (2618, 2628, 2638, 2648) is not due yet. */
             bool deferred {number.size () >= 4 && number[3] == '8'};
             if (under ({"261", "262", "263", "264"}) && !deferred)
-                tax.accounts.push_back (to_vat_account (account, sum));
+                tax.accounts.push_back (to_vat_account (account, sum, last_day));
             else if (xaccAccountGetType (account) == ACCT_TYPE_INCOME &&
                      under ({"3"}) && !under ({"37", "38", "396", "397"}))
-                sales.accounts.push_back (to_vat_account (account, sum));
+                sales.accounts.push_back (
+                    to_vat_account (account, sum, last_day));
         }
 
         auto declared {posted_only ? declared_from (sums) : declared_now};
@@ -3352,7 +3437,8 @@ struct Company::Impl final : Books
                 {
                     auto value {box.debit ? debit : gnc_numeric_neg (debit)};
                     sum = gnc_numeric_add_fixed (sum, value);
-                    shown.accounts.push_back (to_vat_account (account, value));
+                    shown.accounts.push_back (
+                        to_vat_account (account, value, last_day));
                 }
             if (vat::is_tax_box (box.number))
                 tax_to_pay = box.debit ? gnc_numeric_sub_fixed (tax_to_pay, sum)
@@ -3410,7 +3496,8 @@ struct Company::Impl final : Books
      * was moved before, so that the settlement account has what is declared
      * and the öre go to the account for rounding. */
     std::vector<std::pair<::Account*, gnc_numeric>>
-    vat_to_move (const VatSums& sums, const vat::Amounts& declared) const
+    vat_to_move (const VatSums& sums, const vat::Amounts& declared,
+                 const std::string& day) const
     {
         std::unordered_map<const ::Account*, gnc_numeric> moved;
         for (auto trans : sums.transfers)
@@ -3447,9 +3534,9 @@ struct Company::Impl final : Books
         auto owed {gnc_numeric_create (vat::to_pay (declared) * fraction, fraction)};
         /* Without the accounts the lines are not complete; that they are
          * missing is said where this is used. */
-        add (settlement_account (),
+        add (settlement_account (day),
              gnc_numeric_neg (gnc_numeric_add_fixed (owed, settled)));
-        add (rounding_account (), left);
+        add (rounding_account (day), left);
         return lines;
     }
 
@@ -3493,14 +3580,15 @@ struct Company::Impl final : Books
                 hinder ("vat.posting-refused", plan.error);
             result.to_post = plan.total;
         }
-        auto lines {vat_to_move (sums, declared)};
+        auto last_day {vat::format_date (of.period.end)};
+        auto lines {vat_to_move (sums, declared, last_day)};
         if (!lines.empty ())
             result.transfer_date = format_date (date);
         for (const auto& [account, value] : lines)
         {
             if (!account)
             {
-                if (!settlement_account ())
+                if (!settlement_account (last_day))
                     hinder ("vat.settlement-account-missing",
                             "There is no account to move the VAT to.");
                 else
@@ -3508,7 +3596,7 @@ struct Company::Impl final : Books
                             "There is no account for the rounding.");
                 continue;
             }
-            result.transfer.push_back (to_vat_account (account, value));
+            result.transfer.push_back (to_vat_account (account, value, last_day));
         }
 
         Digest digest;
@@ -4408,6 +4496,9 @@ struct Company::Impl final : Books
         GDate today;
         gnc_gdate_set_today (&today);
         books.today = sie_date (today);
+        /* A file can hold many years; the accounts that it meets are those
+         * of the chart as it is now. */
+        books.roles = roles_on ("");
         auto accounts {gnc_account_get_descendants (root ())};
         for (auto node = accounts; node; node = node->next)
         {
@@ -5178,6 +5269,11 @@ Company::info () const
                               result.vat.rounding_account, result.legal_form})
         digest.add (field);
     digest.add (result.vat.above_40_million ? "1" : "0");
+    /* Only where there are any, so that a company without them is what it
+     * was. */
+    result.chart_editions = m->editions ();
+    if (!result.chart_editions.empty ())
+        digest.add (chart::editions_as_text (result.chart_editions));
     result.etag = digest.etag ();
     return result;
 }
@@ -5309,6 +5405,29 @@ Company::add_series (const NewSeries& series)
 }
 
 /* --- Accounts --------------------------------------------------------- */
+
+void
+Company::set_charts (std::vector<chart::Facts> charts)
+{
+    m->charts.clear ();
+    for (auto& one : charts)
+    {
+        auto id {one.id};
+        m->charts.insert_or_assign (std::move (id), std::move (one));
+    }
+    /* What an account is for can be another thing now. */
+    m->forget_vat_roles (true);
+}
+
+Result<std::string>
+Company::report_layout_on (const std::string& day) const
+{
+    if (m->broken)
+        return Impl::reload ();
+    return chart::layout_on (m->editions (),
+                             gnc_se_book_get_setting (m->book, "report-layout"),
+                             day);
+}
 
 Result<ChartLoaded>
 Company::load_chart (const ChartSource& source)
@@ -6632,8 +6751,7 @@ Company::trial_balance (const std::string& from, const std::string& to,
         total_credit = gnc_numeric_add_fixed (total_credit, sums.credit);
         result.rows.push_back (
             {id_of (xaccAccountGetGUID (account)),
-             text (xaccAccountGetCode (account)),
-             text (xaccAccountGetName (account)),
+             text (xaccAccountGetCode (account)), Impl::name_on (account, to),
              type_name (xaccAccountGetType (account)), m->amount (sums.opening),
              m->amount (sums.debit), m->amount (sums.credit),
              m->amount (sums.closing ())});
@@ -6692,6 +6810,7 @@ Company::ledger (const LedgerQuery& query) const
     Ledger result {m->to_account (found), query.from, query.to,
                    m->amount (sums.opening), m->amount (sums.closing ()), {}, "",
                    m->amount (sums.debit), m->amount (sums.credit)};
+    result.account.name = Impl::name_on (found, query.to);
     auto balance {sums.opening};
     for (size_t place = 0; place < sums.period.size (); ++place)
     {
@@ -6766,6 +6885,7 @@ Company::general_ledger (const GeneralLedgerQuery& query) const
                                m->amount (sums.debit), m->amount (sums.credit),
                                m->amount (sums.closing ()), {}, from_line > 0,
                                false};
+        section.account.name = Impl::name_on (account, query.to);
         auto balance {sums.opening};
         size_t given = 0;
         for (size_t place = 0; place < sums.period.size (); ++place)

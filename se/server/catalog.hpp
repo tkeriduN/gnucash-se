@@ -39,6 +39,12 @@ struct ChartTemplate
     gcse::ChartSource source;
     Texts title;
     Texts description;
+    /** Which of its accounts have a part to play, and the rules of
+     *  invoicing and the layout that go with it (design 19). */
+    gcse::chart::Facts facts;
+    /** Whether a company can begin with it. An older edition is there to
+     *  be changed from, and to say what a company that has it has. */
+    bool to_begin_with = true;
 };
 
 /** A layout of the balance report and the result report, as its file
@@ -91,9 +97,13 @@ public:
      *  none at all. */
     const VatEntry* vat_for_chart (const std::string& chart) const;
 
-    /** What the invoicing posts on: the only rules that there are, those of
-     *  BAS; nothing if there are none. */
+    /** What the invoicing posts on for a chart that names no rules of its
+     *  own: the first rules that there are; nothing if there are none. */
     const gcse::InvoicingRules* invoicing () const;
+    /** The rules by their ids, for the charts that name theirs. */
+    std::map<std::string, gcse::InvoicingRules> invoicing_by_id () const;
+    /** What a company is told of the charts (Company::set_charts). */
+    std::vector<gcse::chart::Facts> chart_facts () const;
 
     /** The files of banks that are known by their headings; there may be
      *  none, and then the columns of a file are found in what it holds or
