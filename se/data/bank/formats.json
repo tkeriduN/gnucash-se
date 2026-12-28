@@ -1,6 +1,12 @@
 {
   "format": 1,
   "about": "The tables of transactions that the internet banks give, known by their headings. A format that is not verified was written from what others say of the files, and no file from the bank itself has been read with it. Design: docs/design/17-bank-import.md.",
+  "matching": {
+    "about": "How the lines are held against the books. days: a voucher is a line's when they are no more days apart. history: so many earlier lines with a text like it are looked at. certain_after: lines like it have been entered in one way so many times before that way is certain.",
+    "days": 5,
+    "history": 20,
+    "certain_after": 3
+  },
   "formats": [
     {
       "id": "nordea-csv",

@@ -377,7 +377,7 @@ TEST (Http, Journal)
 TEST (Http, RouteTable)
 {
     auto routes {App::routes ()};
-    EXPECT_EQ (routes.size (), 139U);
+    EXPECT_EQ (routes.size (), 143U);
     std::set<std::string> operations;
     for (const auto& route : routes)
     {
@@ -737,7 +737,9 @@ TEST_F (HttpTest, RoleMatrix)
         {"deleteBankAccount", "arc"}, {"checkBankStatement", "arc"},
         {"importBankStatement", "arc"}, {"listBankStatements", "arcl"},
         {"getBankStatement", "arcl"}, {"listBankLines", "arcl"},
-        {"getBankLine", "arcl"},
+        {"getBankLine", "arcl"},      {"createBankMatch", "arc"},
+        {"getBankMatch", "arcl"},     {"deleteBankMatch", "arc"},
+        {"getBankReconciliation", "arcl"},
         {"getHealth", "arcl"},       {"getServer", "arcl"},
         {"getOpenApi", "arcl"},      {"createSession", "arcl"},
         {"createSessionCode", "arcl"}, {"getSession", "arcl"},
@@ -2959,4 +2961,27 @@ TEST_F (HttpTest, WhatAClerkRemoves)
     ASSERT_EQ (draft.status (), 201) << draft.response.body;
     EXPECT_EQ (call ("DELETE", "/invoices/" + draft.text ("id"), "",
                      {{"if-match", draft.text ("etag")}}, "clerk").status (), 204);
+}
+
+/* A clerk says what the lines of a statement are, and enters vouchers for
+ * them. A payment of invoices is entered by one who may enter payments,
+ * whichever way it comes. */
+TEST_F (HttpTest, AClerkEntersNoPaymentFromTheBank)
+{
+    const std::string payment {R"({"how": "payment", "lines": [{"line": "none-1"}],
+        "settles": {"parts": [{"invoice": "none"}]}})"};
+    auto refused {call ("POST", "/bank-matches", payment, {}, "clerk")};
+    EXPECT_EQ (refused.status (), 403) << refused.response.body;
+    EXPECT_EQ (refused.code (), "auth.forbidden");
+    /* The accountant is let in, and told that there is no such line. */
+    auto asked {call ("POST", "/bank-matches", payment, {}, "accountant")};
+    EXPECT_EQ (asked.status (), 422) << asked.response.body;
+    EXPECT_EQ (asked.code (), "bank-line.not-found");
+    /* And so is the clerk with anything else. */
+    const std::string struck {R"({"how": "struck", "lines": [{"line": "none-1"}],
+        "reason": "Not ours"})"};
+    auto other {call ("POST", "/bank-matches", struck, {}, "clerk")};
+    EXPECT_EQ (other.status (), 422) << other.response.body;
+    EXPECT_EQ (other.code (), "bank-line.not-found");
+    EXPECT_EQ (call ("POST", "/bank-matches", struck, {}, "reader").status (), 403);
 }

@@ -245,13 +245,12 @@ What the plan of a statement finds, besides what the reader found in the file:
   amount=4"`.
 - **Tests:** `test-gcse-bank-import` (the plan, without the engine), `test-gcse-bank` (through
   `gcse::Company`, in SQLite, XML and PostgreSQL), the contract test, `test-gcse` and the role matrix.
-- **Not there yet:** nothing is entered in the books from a line, so every line is `todo`. That is the next
-  branch.
+- **Not in this branch:** nothing is entered in the books from a line, so every line is `todo`. That is
+  section 5.
 
 ## 5. Matching and suggestions
 
-Planned (`feat/bank-matching`), in `se/core/bank-match.*` without the engine. For each line that is to be
-done, in this order:
+In `se/core/bank-match.*` without the engine. For each line that is to be done, in this order:
 
 1. a voucher on the same bank account with the same amount within five days;
 2. a customer invoice that is not paid: its payment reference or number in the line, or else the amount and
@@ -268,6 +267,105 @@ and fee. A line without a suggestion is entered beside the line, with the quick 
 Striking a line out needs a reason; a match can be taken back; both are in the history. The reconciliation
 says the balance of the bank, the balance of the books and what explains the difference, on a day, also as a
 PDF.
+
+### 5.1 As built (`feat/bank-matching`)
+
+**What a match is**
+
+- A match (`bank-match`, a sealed record) says what lines are in the books. It has one line or several, each
+  with how much of the line it takes, and it is one of four things: a voucher that was there (`voucher`), a
+  voucher that was entered for the lines (`entered`), a payment of invoices (`payment`), or nothing, with a
+  reason (`struck`).
+- **A line can be taken in parts.** A line has what is `left` of it, and is `todo` until nothing is: 12,500
+  that paid one invoice of 1,250 and something else is two matches. A line that is struck out is struck out
+  whole.
+- **The amounts have to agree.** What the lines of a match come to on each account of the books is what the
+  voucher puts on that account (`bank.amount-differs`). A voucher is held against the lines of a bank account
+  once (`bank.voucher-matched`), so two payments of 250 on one day cannot both be the same voucher.
+- **Lines of two bank accounts** in one match are a transfer between them: the voucher has both accounts. A
+  payment of invoices is of one bank account (`bank.several-accounts`).
+- **The match does not own the voucher.** Taking a match back removes what tied the lines to the voucher and
+  leaves the voucher, or the payment, in the books; it is then suggested again as a voucher that is there. A
+  voucher that was entered by mistake is removed afterwards as any other voucher, and a payment is undone as
+  any other payment. Both the match and its taking back are events in the history, with the lines by the
+  numbers of their statements.
+- **While it is held against lines, a voucher stays.** It cannot be deleted (`voucher.matched`, 409), and it
+  can be changed only so that the bank account gets what it got. A payment whose voucher is held against
+  lines cannot be undone until the match is taken back.
+- **The voucher says which lines it is** (`Voucher.bank_lines`), through the match; there are no links to the
+  file among the supporting documents. The file is reached from the line's statement.
+- **Refusals:** `bank.line-done` (409: nothing is left of the line), `bank.amount-too-large` (more than is
+  left, or the other way), `bank.reason-missing`, `voucher.voided`, and `bank-line.not-found` and
+  `voucher.not-found` with the field that named them (422).
+
+**Suggestions**
+
+- `Bank::suggest()` gives at most five for a line, the likeliest first, each with the `match` that makes it
+  so: what is suggested is sent as it is, or changed first. Nothing is entered until somebody sends it. A
+  suggestion that can hardly be anything else is `certain`, which is what a client goes by when it offers to
+  accept several at once; there is no operation that accepts many.
+- **A voucher that is there:** on the account, with the amount that is left of the line, at most five days
+  from it (`days` in `se/data/bank/formats.json`). The nearest day first. Lines that are alike get a voucher
+  each. It is certain when there are as many such lines as such vouchers. When a voucher fits, nothing else
+  is suggested for the line: entering another one would enter it twice.
+- **Invoices that are not paid** (`bank::invoices_for`), to customers for money that comes in and from
+  suppliers for money that goes out: the payment reference or the invoice's number as a word of its own in
+  the line, the name of the party (`names_alike`: banks write in capitals, leave "AB" out and cut names
+  short), or a supplier's bankgiro, plusgiro or IBAN. Several invoices of one party that together are the
+  amount are one suggestion. What the bank says a line was made up of (camt) is tried part by part. Certain:
+  the amount agrees and the reference is there, or the number is and no other invoice is named so. The
+  suggestion says what would be rounded off and what would be a gain or a loss on the exchange, worked out
+  by the command that enters payments.
+- **A transfer:** a line of another of the company's bank accounts with the same amount the other way, at
+  most five days apart. The suggestion is one voucher for both lines.
+- **As it was entered before:** the lines that have the same counterparty and the same words in their text,
+  leaving out every word with a digit in it (`text_key`), and were entered as a voucher, the newest twenty
+  (`history`). The way that was the most usual
+  is suggested: the same accounts with the same **shares**, for this amount (`bank::scaled`; the largest line
+  takes what the rounding leaves). It says `times` of `of`. Certain from three times on (`certain_after`),
+  when it was never entered in another way. Lines that were said to be a voucher that was there are learned
+  from as well as lines that a voucher was entered for; payments of invoices are not, and neither is a
+  match of several lines or of a part of one.
+- **The text of a voucher** that is entered for a line is the line's own: who it was, when the text does not
+  say, and the text (`bank::voucher_text`). The heading of the earlier voucher is not copied.
+
+**The reconciliation**
+
+- `Bank::reconciliation(account, day)`: the balance of the books, the last balance that the bank said up to
+  the day, the difference, and what explains it: what the two differed by before the first line that was read
+  in (`opening_difference`), the lines up to the day that are not in the books on it (to do, struck out, or
+  held against a voucher of a later day), the vouchers on the account that are not on the statements then
+  (also those held against a later line), and what the bank's balances say has moved without a line
+  (`unread`: a statement is missing in between). `unexplained` is what none of that explains, and is nothing;
+  a test enters, matches, strikes and takes back at random and asks for it every time.
+- Before the first line, and for an account whose bank says no balances, only the balance of the books is
+  told. The lists are cut at 1,000 for a screen, with their counts and sums whole; the PDF
+  (`se/data/pdf/bank-reconciliation.typ`) has all of them, up to the limit for a report.
+
+**The API and `gcse`**
+
+- Four operations (172 in all): `createBankMatch`, `getBankMatch`, `deleteBankMatch` (with `If-Match`) and
+  `getBankReconciliation` (JSON or PDF). `listBankLines` takes `suggestions=true`; `getBankLine` always says
+  them. `BankAccount.todo` is how many lines are left to do.
+- **Who may:** `bank.write` for a match, which a clerk has. A match that is a payment of invoices also needs
+  `invoices.issue`, as entering the payment itself does; a clerk is refused it (403) whichever way it comes.
+- `gcse bank lines --suggest`, `suggest`, `accept`, `match`, `pay`, `strike`, `undo` and `reconcile`. A line
+  is named by the number of its statement and its place there (`2-14`). `gcse voucher show` says which lines
+  a voucher is.
+
+**Tests**
+
+- `test-gcse-bank-match` (the rules, without the engine) and `test-gcse-bank` (through `gcse::Company`, in
+  SQLite, XML and PostgreSQL), with a test for each shortcoming of the program that the step was modelled on:
+  several invoices in one payment, a day that differs, two payments that are alike, an amount that varies,
+  and a heading that is not copied. `gnc_se_verify()` finds a match that was changed in the storage.
+- The contract test, the role matrix, `test-gcse` and the PDF in both languages.
+
+**Not there**
+
+- One match with several vouchers (several matches of one line do that), credit notes that are paid out to a
+  customer, and rules of the company's own. An amount in another currency than the company's is not learned
+  from.
 
 ## 6. The web client
 

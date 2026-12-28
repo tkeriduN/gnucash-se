@@ -863,16 +863,14 @@ Invoicing::Impl::enter_payment (const WorkedPayment& payment,
     return gnc_se_record_seal (book, record, trans, event, payment.linked);
 }
 
-Result<Payment>
-Invoicing::create_payment (const NewPayment& payment)
+Result<std::unique_ptr<Invoicing::Impl::Prepared>>
+Invoicing::Impl::prepare (const NewPayment& payment) const
 {
-    if (auto usable {m->books.usable ()}; !usable)
-        return std::unexpected (usable.error ());
-    m->refresh ();
-    auto worked {m->work_out (payment)};
+    auto worked {work_out (payment)};
     if (!worked)
         return std::unexpected (worked.error ());
-    std::unique_ptr<Books::Ready> voucher;
+    auto prepared {std::make_unique<Prepared> ()};
+    prepared->told = worked->told;
     if (!worked->lines.empty ())
     {
         std::string numbers;
@@ -882,10 +880,10 @@ Invoicing::create_payment (const NewPayment& payment)
             else if (!numbers.ends_with ("…"))
                 numbers += ", …";
         std::string name;
-        if (auto one {m->customers.find (worked->party)}; one != m->customers.end ())
+        if (auto one {customers.find (worked->party)}; one != customers.end ())
             name = one->second.name;
-        else if (auto other {m->suppliers.find (worked->party)};
-                 other != m->suppliers.end ())
+        else if (auto other {suppliers.find (worked->party)};
+                 other != suppliers.end ())
             name = other->second.name;
         else
             name = tax_agency;
@@ -895,16 +893,46 @@ Invoicing::create_payment (const NewPayment& payment)
                          : payment.type == "offset" ? _("Offset %s, %s")
                                                     : _("Payment %s, %s"),
                          numbers, name)};
-        auto ready {m->books.ready ({worked->kept.date, text,
-                                     m->settings ().payment_series,
-                                     worked->lines})};
+        auto ready {books.ready ({worked->kept.date, text,
+                                  settings ().payment_series, worked->lines})};
         if (!ready)
             return std::unexpected (ready.error ());
-        voucher = std::move (*ready);
+        prepared->voucher = std::move (*ready);
     }
+    prepared->worked = std::move (*worked);
+    return prepared;
+}
+
+Result<std::unique_ptr<Invoicing::ReadyPayment>>
+Invoicing::ready (const NewPayment& payment) const
+{
+    if (auto usable {m->books.usable ()}; !usable)
+        return std::unexpected (usable.error ());
+    m->refresh ();
+    auto prepared {m->prepare (payment)};
+    if (!prepared)
+        return std::unexpected (prepared.error ());
+    return std::unique_ptr<ReadyPayment> {std::move (*prepared)};
+}
+
+std::string
+Invoicing::enter (const ReadyPayment& payment)
+{
+    auto prepared {dynamic_cast<const Impl::Prepared*> (&payment)};
+    return prepared
+        ? m->enter_payment (prepared->worked, prepared->voucher.get ())
+        : std::string {};
+}
+
+Result<Payment>
+Invoicing::create_payment (const NewPayment& payment)
+{
+    auto prepared {ready (payment)};
+    if (!prepared)
+        return std::unexpected (prepared.error ());
     std::string made;
     auto done {m->books.command ([&] () -> Result<void> {
-        made = m->enter_payment (*worked, voucher.get ());
+        made = enter (**prepared);
         if (made.empty ())
             return refused ("invoicing.failed", "The payment was not entered.");
         return {};
@@ -912,6 +940,62 @@ Invoicing::create_payment (const NewPayment& payment)
     if (!done)
         return std::unexpected (done.error ());
     return this->payment (made);
+}
+
+std::vector<UnpaidInvoice>
+Invoicing::unpaid () const
+{
+    m->refresh ();
+    auto company_currency {
+        gnc_se_book_get_setting (m->books.engine_book (), "currency")};
+    std::vector<UnpaidInvoice> found;
+    for (const auto& [id, held] : m->invoices.all)
+    {
+        if (held.row.state != "issued" || held.row.credit ||
+            m->invoices.voids.contains (id))
+            continue;
+        auto open {m->open_of (id).amount};
+        if (open <= 0)
+            continue;
+        UnpaidInvoice one;
+        one.id = id;
+        one.supplier = held.supplier;
+        one.number = held.row.number;
+        one.reference = held.reference;
+        one.party = held.row.customer;
+        one.name = held.row.name;
+        one.currency = held.row.currency;
+        one.open = open;
+        one.foreign = held.row.currency != company_currency;
+        one.date = held.row.date;
+        one.due = held.row.due;
+        if (held.supplier)
+        {
+            /* Where the supplier is paid now, and where it was to be paid
+             * when the invoice came. */
+            std::vector<const PaymentMeans*> means;
+            if (auto supplier {m->suppliers.find (held.row.customer)};
+                supplier != m->suppliers.end ())
+            {
+                means.push_back (&supplier->second.pay_to);
+                if (one.name.empty ())
+                    one.name = supplier->second.name;
+            }
+            if (held.pay_to)
+                means.push_back (&*held.pay_to);
+            for (auto to : means)
+                for (auto account : {&to->bankgiro, &to->plusgiro, &to->iban})
+                    if (!account->empty () &&
+                        std::ranges::find (one.accounts, *account) ==
+                            one.accounts.end ())
+                        one.accounts.push_back (*account);
+        }
+        found.push_back (std::move (one));
+    }
+    std::stable_sort (found.begin (), found.end (),
+                      [] (const UnpaidInvoice& a, const UnpaidInvoice& b)
+                      { return a.date < b.date; });
+    return found;
 }
 
 Result<std::optional<Payment>>
@@ -936,6 +1020,10 @@ Invoicing::undo_payment (const std::string& id, const UndoPayment& how,
                     ? nullptr : m->books.transaction_with_id (before->voucher)};
     if (!trans || !gnc_se_trans_is_locked (trans))
     {
+        /* Its voucher goes with it. */
+        if (trans && m->guard)
+            if (auto kept {m->guard (before->voucher)})
+                return std::unexpected (*kept);
         auto papers {m->papers_of (trans)};
         auto done {m->books.command ([&] () -> Result<void> {
             /* Translators: the numbers of the invoices. */

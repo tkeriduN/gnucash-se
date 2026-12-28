@@ -3765,6 +3765,12 @@ paths:
           in: query
           description: "`desc` for the last day first."
           schema: { enum: [asc, desc] }
+        - name: suggestions
+          in: query
+          description: >
+            `true`: each line that something is left to do with says what it
+            could be. One line alone always does.
+          schema: { type: boolean }
         - $ref: "#/components/parameters/limit"
         - $ref: "#/components/parameters/after"
       responses:
@@ -3783,12 +3789,122 @@ paths:
       tags: [bank]
       operationId: getBankLine
       summary: One line of a statement
+      description: >
+        With what has been done with it, and what could be done with what is
+        left of it.
       responses:
         "200":
           description: The line.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/BankLine" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/bank-matches:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    post:
+      tags: [bank]
+      operationId: createBankMatch
+      summary: Do something with lines of statements
+      description: >
+        `voucher` holds the lines against a voucher that is there. `entered`
+        enters a voucher for them, and `payment` the payment of invoices, which
+        also takes the right to enter payments (`invoices.issue`). `struck`
+        says, with a reason, that a line is not to be entered. What a line
+        suggests (`BankSuggestion.match`) can be sent as it is.
+
+
+        The lines have to come to what the voucher puts on the account of the
+        books of each bank account (422 `bank.amount-differs`). A part of a
+        line can be taken, and the rest later. A voucher has the lines of one
+        match for each bank account (409 `bank.voucher-matched`), and a line
+        that nothing is left of takes no more (409 `bank.line-done`).
+
+
+        The voucher and the match are made together or not at all. While the
+        match is there the voucher cannot be deleted, and puts what it did on
+        the bank account (409 `voucher.matched`).
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewBankMatch" }
+      responses:
+        "201":
+          description: What was done.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Location: { $ref: "#/components/headers/Location" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankMatch" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/bank-matches/{bank_match}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/bankMatch"
+    get:
+      tags: [bank]
+      operationId: getBankMatch
+      summary: What was done with lines of statements
+      responses:
+        "200":
+          description: As it was done.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankMatch" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [bank]
+      operationId: deleteBankMatch
+      summary: Take back what was done with lines of statements
+      description: >
+        The lines are to do again. A voucher or a payment that was entered
+        stays: it is taken away as any other, if it is to be. That it was done
+        and taken back is in the history.
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      responses:
+        "204": { description: It is taken back. }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/bank-accounts/{bank_account}/reconciliation:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/bankAccount"
+    get:
+      tags: [bank]
+      operationId: getBankReconciliation
+      summary: The bank's balance and that of the books on a day
+      description: >
+        With what explains the difference: the lines up to the day that are not
+        in the books on it, the vouchers that are not on the statements then,
+        what the books and the bank differed by before the first line that was
+        read in, and what the bank's balances say has moved without a line.
+        What none of that explains is `unexplained`, which is nothing.
+
+
+        Before the first line, and for an account whose bank says no balances,
+        only the balance of the books is told.
+      parameters:
+        - { name: date, in: query, description: "Absent: the day of the last line.", schema: { $ref: "#/components/schemas/Date" } }
+        - $ref: "#/components/parameters/reportFormat"
+        - $ref: "#/components/parameters/reportLanguage"
+        - $ref: "#/components/parameters/reportDownload"
+      responses:
+        "200":
+          description: The balances and what is on one side only.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankReconciliation" }
+            application/pdf:
+              schema: { type: string, format: binary }
         default: { $ref: "#/components/responses/Problem" }
 
   /companies/{company}/events:
@@ -4010,6 +4126,7 @@ components:
     bankAccount: { name: bank_account, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
     bankStatement: { name: bank_statement, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
     bankLine: { name: bank_line, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+    bankMatch: { name: bank_match, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
     bankLayout:
       name: layout
       in: query
@@ -4914,6 +5031,10 @@ components:
           description: The VAT period whose VAT the voucher moves to the settlement account.
         origin: { $ref: "#/components/schemas/VoucherOrigin" }
         of: { $ref: "#/components/schemas/VoucherOf" }
+        bank_lines:
+          type: array
+          description: The lines of bank statements that it is held against. Absent if there are none.
+          items: { $ref: "#/components/schemas/Id" }
         documents:
           type: array
           description: The supporting documents, in the order they were put there. Absent if there are none.
@@ -7739,7 +7860,7 @@ components:
 
     BankAccount:
       type: object
-      required: [id, name, account, hidden, account_number, known_as, statements, lines, etag]
+      required: [id, name, account, hidden, account_number, known_as, statements, lines, todo, etag]
       additionalProperties: false
       properties:
         id: { $ref: "#/components/schemas/Id" }
@@ -7759,6 +7880,7 @@ components:
           description: "The columns of the last table that was read in, if they were pointed out or told from what the cells hold. They are tried on the next one."
         statements: { type: integer, minimum: 0 }
         lines: { type: integer, minimum: 0 }
+        todo: { type: integer, minimum: 0, description: The lines that something is left to do with. }
         last_date: { $ref: "#/components/schemas/Date", description: The day of the last line. }
         last_balance: { $ref: "#/components/schemas/Amount", description: "The balance after it, if it is known." }
         etag: { $ref: "#/components/schemas/ETagValue" }
@@ -7789,8 +7911,8 @@ components:
     BankLineState:
       enum: [todo, done, struck]
       description: >
-        `todo`: nothing has been done with the line yet. `done`: it is in the
-        books. `struck`: somebody has said that it is not to be entered.
+        `todo`: something is left to do with the line. `done`: all of it is in
+        the books. `struck`: somebody has said that it is not to be entered.
 
     BankLinePart:
       type: object
@@ -7807,7 +7929,7 @@ components:
 
     BankLine:
       type: object
-      required: [id, statement, number, bank_account, date, amount, parts, row, state]
+      required: [id, statement, number, bank_account, date, amount, parts, row, state, matches, suggestions]
       additionalProperties: false
       properties:
         id: { $ref: "#/components/schemas/Id" }
@@ -7829,11 +7951,22 @@ components:
           items: { $ref: "#/components/schemas/BankLinePart" }
         row: { type: integer, minimum: 0, description: Where it was in the file. }
         state: { $ref: "#/components/schemas/BankLineState" }
+        left: { $ref: "#/components/schemas/Amount", description: "What is left to do of it; absent when nothing is." }
+        matches:
+          type: array
+          description: What has been done with it.
+          items: { $ref: "#/components/schemas/BankLineMatch" }
+        suggestions:
+          type: array
+          description: >
+            What could be done with what is left of it, the likeliest first: at
+            most five. Empty in a list that was not asked for them.
+          items: { $ref: "#/components/schemas/BankSuggestion" }
 
     BankNewLine:
       type: object
       description: A line of a file that has not been read in; as a `BankLine`, but it is nowhere yet.
-      required: [number, bank_account, date, amount, parts, row, state]
+      required: [number, bank_account, date, amount, parts, row, state, matches, suggestions]
       additionalProperties: false
       properties:
         number: { type: integer, minimum: 1, description: Its place among the new lines. }
@@ -7852,6 +7985,17 @@ components:
           items: { $ref: "#/components/schemas/BankLinePart" }
         row: { type: integer, minimum: 0, description: Where it is in the file. }
         state: { $ref: "#/components/schemas/BankLineState" }
+        left: { $ref: "#/components/schemas/Amount" }
+        matches:
+          type: array
+          description: Empty.
+          maxItems: 0
+          items: { $ref: "#/components/schemas/BankLineMatch" }
+        suggestions:
+          type: array
+          description: Empty.
+          maxItems: 0
+          items: { $ref: "#/components/schemas/BankSuggestion" }
 
     BankLinePage:
       type: object
@@ -7862,6 +8006,219 @@ components:
           type: array
           items: { $ref: "#/components/schemas/BankLine" }
         next: { type: string, description: For `after`; absent on the last page. }
+
+    BankMatchedLine:
+      type: object
+      required: [line]
+      additionalProperties: false
+      properties:
+        line: { $ref: "#/components/schemas/Id" }
+        amount:
+          $ref: "#/components/schemas/Amount"
+          description: "How much of the line, with its sign. Absent: all that is left of it."
+
+    BankPayment:
+      type: object
+      description: >
+        The payment of invoices that lines are entered as: as a `NewPayment`,
+        whose day is that of the first line, whose account is that of the bank
+        account and whose amount is what is taken of the lines.
+      required: [parts]
+      additionalProperties: false
+      properties:
+        parts:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items: { $ref: "#/components/schemas/NewPaymentPart" }
+        charge: { type: string, maxLength: 24, description: "What the bank took for it." }
+        interest: { type: string, maxLength: 24, description: "What was paid of interest besides the invoices." }
+        fee: { type: string, maxLength: 24, description: "What was paid for having been reminded." }
+        note: { type: string, maxLength: 500 }
+
+    BankVoucher:
+      type: object
+      description: The voucher that lines are entered as; as a `NewVoucher`, but its day can be left out.
+      required: [lines]
+      additionalProperties: false
+      properties:
+        date: { $ref: "#/components/schemas/Date", description: "Absent: the day of the first line." }
+        text: { type: string, maxLength: 1000 }
+        series: { $ref: "#/components/schemas/SeriesCode" }
+        vat_period: { $ref: "#/components/schemas/VatPeriodKey" }
+        lines:
+          type: array
+          minItems: 2
+          maxItems: 1000
+          items: { $ref: "#/components/schemas/NewVoucherLine" }
+
+    BankMatchHow:
+      enum: [voucher, entered, payment, struck]
+      description: >
+        `voucher`: held against a voucher that was there. `entered`: a voucher
+        was entered for the lines. `payment`: the payment of invoices was.
+        `struck`: the line is not to be entered.
+
+    NewBankMatch:
+      type: object
+      required: [how, lines]
+      additionalProperties: false
+      properties:
+        how: { $ref: "#/components/schemas/BankMatchHow" }
+        lines:
+          type: array
+          description: One when a line is struck out.
+          minItems: 1
+          maxItems: 100
+          items: { $ref: "#/components/schemas/BankMatchedLine" }
+        voucher: { $ref: "#/components/schemas/Id", description: "Of `voucher`, and only then." }
+        entry: { $ref: "#/components/schemas/BankVoucher", description: "Of `entered`, and only then." }
+        settles: { $ref: "#/components/schemas/BankPayment", description: "Of `payment`, and only then." }
+        reason: { type: string, maxLength: 500, description: "Of `struck`, where it has to be said." }
+
+    BankMatch:
+      type: object
+      required: [id, how, lines, made_at, etag]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        how: { $ref: "#/components/schemas/BankMatchHow" }
+        lines:
+          type: array
+          items: { $ref: "#/components/schemas/BankMatchedLine" }
+        voucher: { $ref: "#/components/schemas/Id", description: "The voucher that the lines are in the books as; absent for a line that was struck out." }
+        voucher_label: { type: string, description: "Series and number, e.g. `A 12`, once it is posted." }
+        voucher_date: { $ref: "#/components/schemas/Date" }
+        voucher_text: { type: string }
+        payment: { $ref: "#/components/schemas/Id", description: "Of `payment`." }
+        reason: { type: string, description: "Of `struck`." }
+        made_at: { $ref: "#/components/schemas/Time" }
+        made_by: { type: string }
+        etag: { $ref: "#/components/schemas/ETagValue" }
+
+    BankLineMatch:
+      type: object
+      description: What a match is to one of its lines.
+      required: [id, how, amount]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id", description: The match. }
+        how: { $ref: "#/components/schemas/BankMatchHow" }
+        amount: { $ref: "#/components/schemas/Amount", description: How much of the line it took. }
+        voucher: { $ref: "#/components/schemas/Id" }
+        voucher_label: { type: string }
+        voucher_date: { $ref: "#/components/schemas/Date" }
+        payment: { $ref: "#/components/schemas/Id" }
+        reason: { type: string }
+
+    BankSuggestedInvoice:
+      type: object
+      required: [id, supplier, number, name, currency, open]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        supplier: { type: boolean, description: It is from a supplier. }
+        number: { type: string }
+        name: { type: string, description: The customer or the supplier. }
+        currency: { type: string }
+        open: { $ref: "#/components/schemas/Amount", description: "What is not paid of it, in its currency." }
+        due: { $ref: "#/components/schemas/Date" }
+
+    BankSuggestion:
+      type: object
+      description: >
+        What could be done with a line. Nothing is done until `match` is sent
+        to `createBankMatch`, as it is or changed.
+      required: [kind, certain, match, invoices, by, times, of]
+      additionalProperties: false
+      properties:
+        kind:
+          enum: [voucher, invoice, supplier-invoice, transfer, history]
+          description: >
+            `voucher`: a voucher on the account with the same amount, near the
+            day. `invoice`, `supplier-invoice`: the payment of invoices that
+            are not paid. `transfer`: money between two of the company's
+            accounts, with a line of the other one. `history`: as lines with a
+            text like it were entered before, with the same shares of this
+            amount.
+        certain:
+          type: boolean
+          description: >
+            It can hardly be anything else: fit to be accepted together with
+            others without each being looked at.
+        match: { $ref: "#/components/schemas/NewBankMatch" }
+        voucher_label: { type: string, description: "Of `voucher`: its series and number, once posted." }
+        voucher_date: { $ref: "#/components/schemas/Date" }
+        voucher_text: { type: string }
+        invoices:
+          type: array
+          description: Of a payment.
+          items: { $ref: "#/components/schemas/BankSuggestedInvoice" }
+        by:
+          type: array
+          description: "Of a payment: what says that it is for the invoices."
+          items: { enum: [reference, number, name, account, amount] }
+        rounding: { $ref: "#/components/schemas/Amount", description: "Of a payment: what would be rounded off." }
+        exchange: { $ref: "#/components/schemas/Amount", description: "And what would be a gain or a loss on the exchange." }
+        other_line: { $ref: "#/components/schemas/Id", description: "Of `transfer`: the line of the other account." }
+        other_bank_account: { type: string, description: And what that account is called. }
+        times: { type: integer, minimum: 0, description: "Of `history`: how many times lines like it were entered so," }
+        of: { type: integer, minimum: 0, description: "of this many that were looked at." }
+
+    BankReconciliationItem:
+      type: object
+      required: [date, amount, later]
+      additionalProperties: false
+      properties:
+        date: { $ref: "#/components/schemas/Date" }
+        amount: { $ref: "#/components/schemas/Amount" }
+        text: { type: string }
+        line: { $ref: "#/components/schemas/Id", description: Of a line of a statement. }
+        state:
+          enum: [todo, struck, later]
+          description: >
+            Of a line: `todo`, something is left to do with it; `struck`, it is
+            not to be entered; `later`, it is in the books after the day.
+        voucher: { $ref: "#/components/schemas/Id", description: Of a voucher. }
+        voucher_label: { type: string }
+        later: { type: boolean, description: "Of a voucher: a line after the day is held against it." }
+
+    BankReconciliation:
+      type: object
+      required: [bank_account, name, date, currency, book_balance, bank_only, bank_only_count, book_only, book_only_count]
+      additionalProperties: false
+      properties:
+        bank_account: { $ref: "#/components/schemas/Id" }
+        name: { type: string }
+        account_number: { type: string, description: The account of the books. }
+        account_name: { type: string }
+        date: { $ref: "#/components/schemas/Date" }
+        currency: { type: string }
+        book_balance: { $ref: "#/components/schemas/Amount", description: What the books have on the account at the end of the day. }
+        bank_balance: { $ref: "#/components/schemas/Amount", description: "What the bank had then; absent if no statement says." }
+        bank_date: { $ref: "#/components/schemas/Date", description: The day of the last line up to the day. }
+        difference: { $ref: "#/components/schemas/Amount", description: The books less the bank. }
+        first_date: { $ref: "#/components/schemas/Date", description: "The day of the first line: the books are held against the bank from then on." }
+        opening_difference: { $ref: "#/components/schemas/Amount", description: What the books had more than the bank before the first line. }
+        unread: { $ref: "#/components/schemas/Amount", description: "What the bank's balances say has moved up to the day without a line: statements are missing in between. Absent if nothing." }
+        bank_only:
+          type: array
+          description: "Lines up to the day that are not in the books on it: at most 1000."
+          items: { $ref: "#/components/schemas/BankReconciliationItem" }
+        bank_only_count: { type: integer, minimum: 0 }
+        bank_only_sum: { $ref: "#/components/schemas/Amount" }
+        book_only:
+          type: array
+          description: "Vouchers from the first day to the day that are not on the statements then: at most 1000."
+          items: { $ref: "#/components/schemas/BankReconciliationItem" }
+        book_only_count: { type: integer, minimum: 0 }
+        book_only_sum: { $ref: "#/components/schemas/Amount" }
+        unexplained:
+          $ref: "#/components/schemas/Amount"
+          description: >
+            `difference` less `opening_difference`, less `book_only_sum`, plus
+            `bank_only_sum` and `unread`: nothing, as long as the lines of a
+            match come to what its voucher puts on the account.
 
     BankCheck:
       type: object

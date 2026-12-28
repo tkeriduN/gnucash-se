@@ -212,6 +212,29 @@
       "interest-paid": "Ränta som är betald",
       "earlier": "Tidigare påminnelser:",
       "crossed": "Om ni redan har betalat kan ni bortse från påminnelsen."
+    },
+    "bank-reconciliation": {
+      "title": "Bankavstämning",
+      "at-bank": "Saldo enligt banken",
+      "in-books": "Saldo enligt bokföringen",
+      "difference": "Skillnad (bokföringen minus banken)",
+      "no-bank": "Inget kontoutdrag som säger bankens saldo är inläst för den här dagen.",
+      "explained": "Skillnaden förklaras av",
+      "before-first": "Skillnad före första inlästa raden",
+      "books-only": "I bokföringen men inte hos banken",
+      "bank-only": "Hos banken men inte i bokföringen",
+      "unread": "Rörelser hos banken som inte är inlästa",
+      "unexplained": "Oförklarat",
+      "state": "Läge",
+      "amount": "Belopp",
+      "lines-one": "rad",
+      "lines-count": "rader",
+      "states": {
+        "todo": "Att göra",
+        "struck": "Struken",
+        "later": "Bokförd senare",
+        "at-bank-later": "Hos banken senare"
+      }
     }
   },
   "en": {
@@ -427,6 +450,29 @@
       "interest-paid": "Interest that has been paid",
       "earlier": "Earlier reminders:",
       "crossed": "If you have paid already, please disregard this reminder."
+    },
+    "bank-reconciliation": {
+      "title": "Bank reconciliation",
+      "at-bank": "Balance at the bank",
+      "in-books": "Balance in the books",
+      "difference": "Difference (the books less the bank)",
+      "no-bank": "No statement that says the bank's balance has been read in for this day.",
+      "explained": "The difference is explained by",
+      "before-first": "Difference before the first line that was read in",
+      "books-only": "In the books but not at the bank",
+      "bank-only": "At the bank but not in the books",
+      "unread": "What moved at the bank and was not read in",
+      "unexplained": "Not explained",
+      "state": "State",
+      "amount": "Amount",
+      "lines-one": "line",
+      "lines-count": "lines",
+      "states": {
+        "todo": "To do",
+        "struck": "Struck out",
+        "later": "Entered later",
+        "at-bank-later": "At the bank later"
+      }
     }
   }
 }

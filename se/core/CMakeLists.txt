@@ -24,6 +24,7 @@ add_library (gcse-core STATIC gcse-core.cpp gcse-core.hpp books.hpp
   ${CMAKE_SOURCE_DIR}/se/third-party/qrcodegen/qrcodegen.cpp
   bank.cpp bank.hpp bank-impl.hpp bank-fields.hpp bank-types.hpp
   bank-import.cpp bank-import.hpp bank-statement.cpp bank-statement.hpp
+  bank-match.cpp bank-match.hpp bank-matching.cpp
   document-files.cpp document-files.hpp sie.cpp sie.hpp
   sie-import.cpp sie-import.hpp vat.cpp vat.hpp)
 set_target_properties (gcse-core PROPERTIES POSITION_INDEPENDENT_CODE ON)

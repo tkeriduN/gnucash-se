@@ -1038,6 +1038,60 @@ class ThePdfs(unittest.TestCase):
             for part in expected:
                 self.assertIn(part, text)
 
+    def test_the_bank_reconciliation_as_a_pdf(self):
+        self.needs_typst()
+        host = self.host
+        host.start()
+        accounts = self.the_books()
+        made = host.post("/bank-accounts", {"name": "Företagskontot", "account": accounts["1930"], "bank": "Nordea"})
+        self.assertEqual(made.status, 201, made)
+        one = f"/bank-accounts/{made.json['id']}"
+        january = ("Datum;Text;Belopp;Saldo\n2026-01-15;Hyra januari;-12 000,00;-12 000,00\n"
+                   "2026-01-21;Insättning & <kund>;1 250,00;-10 750,00\n"
+                   "2026-01-28;Bankavgift;-50,00;-10 800,00\n").encode()
+        sends = {"Content-Type": "application/octet-stream"}
+        checked = host.post(f"{one}/statement-check", january, headers=sends)
+        self.assertEqual((checked.status, checked.json["new_lines"]), (200, 3), checked)
+        read_in = host.post(f"{one}/statements?name=januari.csv&plan_etag={checked.json['etag']}", january,
+                            headers=sends)
+        self.assertEqual(read_in.status, 201, read_in)
+        lines = host.get("/bank-lines").json["items"]
+        rent = next(each for each in host.get("/vouchers").json["items"] if each["date"] == "2026-01-15")
+        ticked = host.post("/bank-matches", {"how": "voucher", "lines": [{"line": lines[0]["id"]}],
+                                             "voucher": rent["id"]})
+        self.assertEqual(ticked.status, 201, ticked)
+
+        # The sale is in the books and its money at the bank, and nobody has
+        # said that the two are the same; the bank's charge is not entered.
+        told = host.get(f"{one}/reconciliation?date=2026-01-31").json
+        self.assertEqual((told["book_balance"], told["bank_balance"], told["difference"], told["unexplained"]),
+                         ("-10750.00", "-10800.00", "50.00", "0.00"), told)
+        self.assertEqual((told["book_only_sum"], told["bank_only_sum"]), ("1250.00", "1200.00"), told)
+        for language, name, expected in (
+                ("sv", "Bankavstämning Företagskontot Testbolaget AB 2026-01-31.pdf",
+                 ("Bankavstämning", "Företagskontot", "1930 Företagskonto", "Saldo enligt banken", "−10 800,00",
+                  "Saldo enligt bokföringen", "−10 750,00", "Skillnad (bokföringen minus banken)", "50,00",
+                  "I bokföringen men inte hos banken (1 verifikation)", "Hos banken men inte i bokföringen (2 rader)",
+                  "−1 200,00", "Oförklarat", "0,00", "Insättning & <kund>", "Bankavgift", "Att göra",
+                  "Försäljning & <frakt>", "A 2")),
+                ("en", "Bank reconciliation Företagskontot Testbolaget AB 2026-01-31.pdf",
+                 ("Bank reconciliation", "Balance at the bank", "−10,800.00", "Balance in the books",
+                  "In the books but not at the bank (1 voucher)", "At the bank but not in the books (2 lines)",
+                  "Not explained", "To do", "Insättning & <kund>"))):
+            with self.subTest(language=language):
+                answer = host.get(f"{one}/reconciliation?date=2026-01-31&format=pdf&language={language}")
+                self.assertEqual(answer.status, 200, answer.body[:300])
+                self.assertEqual(file_name(answer), ("inline", name))
+                self.assertIn(b"<pdfuaid:part>1</pdfuaid:part>", answer.body)
+                text = text_of(answer.body)
+                for part in ("Testbolaget AB", "556000-0000", *expected):
+                    self.assertIn(part, text)
+        # Before anything was read in there is only what the books say.
+        early = host.get(f"{one}/reconciliation?date=2026-01-10&format=pdf&language=sv")
+        self.assertEqual(early.status, 200, early.body[:300])
+        self.assertIn("Inget kontoutdrag", text_of(early.body))
+        self.assertNotIn("Skillnad", text_of(early.body))
+
     def test_a_report_with_too_many_lines(self):
         host = self.host
         marker = os.path.join(host.directory, "ran")
@@ -1375,7 +1429,7 @@ class HowItStartsAndEnds(unittest.TestCase):
         code, out, _ = self.host.run("routes", "--json")
         self.assertEqual(code, 0)
         routes = json.loads(out)
-        self.assertEqual(len(routes), 139)
+        self.assertEqual(len(routes), 143)
         self.assertIn(
             {
                 "method": "POST",

@@ -426,6 +426,11 @@ Catalog::load (const std::string& directory)
             return std::unexpected (directory + "/bank/formats.json: " +
                                     formats.error ());
         catalog->m_bank_formats = std::move (*formats);
+        auto matching {gcse::bank::matching_from_json (content.str ())};
+        if (!matching)
+            return std::unexpected (directory + "/bank/formats.json: " +
+                                    matching.error ());
+        catalog->m_bank_matching = *matching;
     }
     /* The charts of accounts to start from; there may be none. */
     auto read_charts {[&] () -> std::expected<void, std::string> {

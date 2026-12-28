@@ -2676,6 +2676,8 @@ export const sv = {
 		'payment.voucher-of-invoice': 'Verifikationen hör redan till en faktura.',
 		'invoice.settled': 'Fakturan har betalningar. Ta tillbaka dem först.',
 		'voucher.linked': 'Verifikationen är kopplad till en faktura. Ta bort kopplingen först.',
+		'voucher.matched':
+			'Verifikationen är avprickad mot kontoutdraget. Ta tillbaka avprickningen först, eller låt beloppet på bankkontot vara som det är.',
 		'payment.loss-of-supplier': 'Bara en fordran på en kund kan skrivas av.',
 		'voucher.of-supplier-invoice':
 			'Verifikationen hör till en leverantörsfaktura. Ändra eller ta bort fakturan i stället.',

@@ -127,6 +127,20 @@ public:
     /** What it would be, before it is made. */
     Result<PaymentWorkedOut> work_out (const NewPayment& payment) const;
     Result<Payment> create_payment (const NewPayment& payment);
+    /** A payment that has been checked, to be entered inside the command
+     *  of another part of the command layer (the bank import, where a line
+     *  of a statement and what it was entered as are kept together). */
+    struct ReadyPayment
+    {
+        virtual ~ReadyPayment () = default;
+        PaymentWorkedOut told;
+    };
+    Result<std::unique_ptr<ReadyPayment>> ready (const NewPayment& payment) const;
+    /** Inside a command: the id of the payment, or empty if it was not
+     *  entered. */
+    std::string enter (const ReadyPayment& payment);
+    /** The invoices that something is left to pay of, by their dates. */
+    std::vector<UnpaidInvoice> unpaid () const;
     /** One whose voucher is posted is taken back by another, with a
      *  correcting voucher: that is what is returned. Any other is taken
      *  away, with its voucher, and nothing is returned. */
@@ -215,6 +229,12 @@ public:
         std::function<void (bool all, const std::vector<std::string>& ids)>;
     void listen (RecordListener listener);
     void look () const;
+    /** Asked before a voucher of the invoicing is taken away: why it has
+     *  to stay, if it has to (a line of a bank statement is held against
+     *  it). */
+    using VoucherGuard =
+        std::function<std::optional<Error> (const std::string& voucher)>;
+    void guard_vouchers (VoucherGuard guard);
 
 private:
     struct Impl;

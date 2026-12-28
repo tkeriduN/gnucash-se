@@ -11,13 +11,16 @@
 
 #include "bank-fields.hpp"
 #include "bank-import.hpp"
+#include "bank-match.hpp"
 #include "bank.hpp"
 #include "invoicing-impl.hpp"
 
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <vector>
 
 namespace gcse
@@ -29,6 +32,7 @@ namespace bank_kinds
 inline constexpr const char* account {"bank-account"};
 inline constexpr const char* statement {"bank-statement"};
 inline constexpr const char* lines {"bank-lines"};
+inline constexpr const char* match {"bank-match"};
 } // namespace bank_kinds
 
 /** The body of a bank account: an open record. */
@@ -150,6 +154,44 @@ template <> struct Fields<KeptBankLines>
         field ("first", &T::first), field ("lines", &T::lines));
 };
 
+/** "2026-03-31" as a day, or nothing. */
+std::optional<bank::Date> bank_day (const std::string& text);
+
+struct KeptMatchedLine
+{
+    std::string line; ///< The id of the statement, "-" and its place there.
+    int64_t amount = 0;
+    bool operator== (const KeptMatchedLine&) const = default;
+};
+
+template <> struct Fields<KeptMatchedLine>
+{
+    using T = KeptMatchedLine;
+    static constexpr auto list = std::make_tuple (
+        field ("line", &T::line), field ("amount", &T::amount));
+};
+
+/** What was done with lines: a sealed record that can be taken back. A
+ *  voucher that it names is the transaction of the record, which it only
+ *  refers to: the voucher is there on its own account, or on that of its
+ *  payment. */
+struct KeptBankMatch
+{
+    std::string how; ///< As in NewBankMatch.
+    std::vector<KeptMatchedLine> lines;
+    std::string payment;
+    std::string reason;
+    bool operator== (const KeptBankMatch&) const = default;
+};
+
+template <> struct Fields<KeptBankMatch>
+{
+    using T = KeptBankMatch;
+    static constexpr auto list = std::make_tuple (
+        field ("how", &T::how), field ("lines", &T::lines),
+        field ("payment", &T::payment), field ("reason", &T::reason));
+};
+
 struct Bank::Impl
 {
     Impl (Books& of, Invoicing& with);
@@ -157,6 +199,7 @@ struct Bank::Impl
     Books& books;
     Invoicing& invoicing;
     std::vector<bank::Format> formats;
+    bank::Matching matching;
 
     /* --- What is remembered of the records ---------------------------- */
 
@@ -181,15 +224,30 @@ struct Bank::Impl
         KeptBankLines kept;
         bool operator== (const HeldLines&) const = default;
     };
+    struct HeldMatch
+    {
+        KeptBankMatch kept;
+        std::string voucher; ///< The transaction that the record names.
+        int64_t made {0};
+        std::string made_by;
+        bool operator== (const HeldMatch&) const = default;
+    };
     struct Held
     {
         std::map<std::string, HeldAccount> accounts;
         std::map<std::string, HeldStatement> statements;
         std::map<std::string, HeldLines> lines;
+        std::map<std::string, HeldMatch> matches;
         bool operator== (const Held&) const = default;
-        /** Both say whether a statement or its lines changed. */
-        bool take (const GncSeRecord& record);
-        bool forget (const std::string& id);
+        /** What changed with a record. */
+        enum Changed
+        {
+            NOTHING = 0,
+            LINES = 1,   ///< A statement or its lines.
+            MATCHES = 2,
+        };
+        int take (const GncSeRecord& record);
+        int forget (const std::string& id);
     };
     mutable Held held;
 
@@ -214,6 +272,7 @@ struct Bank::Impl
         std::map<std::string, int> keys;
         std::vector<bank::Known::Period> read;
         int statements {0};
+        int todo {0}; ///< Lines that something is left to do with.
     };
     mutable bool lines_changed {true};
     mutable std::map<std::string, OfAccount> of_account;
@@ -223,10 +282,103 @@ struct Bank::Impl
     /** The statement that a document is the file of. */
     mutable std::map<std::string, std::string> of_document;
 
+    /* --- And from the matches, when they or the lines change ---------- */
+
+    /** What has been done with a line. */
+    struct OfLine
+    {
+        struct Taken
+        {
+            const std::string* match {nullptr}; ///< Its id.
+            const HeldMatch* of {nullptr};
+            int64_t amount {0};
+        };
+        std::vector<Taken> taken;
+        int64_t sum {0};
+        bool struck {false};
+    };
+    mutable bool matches_changed {true};
+    mutable std::unordered_map<const KeptBankLine*, OfLine> of_line;
+    /** The matches that a voucher has: one for each bank account that it
+     *  is on, at most. */
+    struct MatchOf
+    {
+        const std::string* id {nullptr};
+        const HeldMatch* match {nullptr};
+    };
+    mutable std::map<std::string, std::vector<MatchOf>> of_voucher;
+    /** The bank accounts that a match has lines of. */
+    mutable std::unordered_map<const HeldMatch*, std::vector<std::string>> accounts_of;
+    /** The match that a voucher has for a bank account, or null. */
+    const MatchOf* match_on (const std::string& voucher,
+                             const std::string& bank_account) const;
+    /** The lines that were entered as a voucher, by what lines like them
+     *  have in common (bank::text_key): the ids of their matches. */
+    mutable std::map<std::string, std::vector<const std::string*>> by_text;
+    /** That of a line, worked out when it is first asked for. */
+    mutable std::unordered_map<const KeptBankLine*, std::string> text_keys;
+    const std::string& text_key (const KeptBankLine& line) const;
+    void put_matches_in_order () const;
+
+    /** What is left to do of a line, and how it stands. */
+    int64_t left_of (const Ref& ref) const;
+    const char* state_of (const Ref& ref) const;
+
     const GncSeRecordStore& records () const;
     void changed (bool all, const std::vector<std::string>& ids) const;
     void refresh () const;
     void put_in_order () const;
+
+    /* --- Matching, in bank-matching.cpp -------------------------------- */
+
+    /** Bank::keeps_voucher(), when what is remembered is up to date. */
+    std::optional<Error> kept_voucher (const std::string& id,
+                                       const NewVoucher* wanted) const;
+    BankMatch told (const std::string& id, const HeldMatch& match) const;
+    /** "3/12, 3/13": the numbers of the statements and of the lines. */
+    std::string named (const std::vector<KeptMatchedLine>& lines) const;
+
+    /** The vouchers that are on an account of the books: what each puts
+     *  on it. */
+    struct Entry
+    {
+        Transaction* trans {nullptr};
+        bank::Date date;
+        int64_t amount {0};
+    };
+    std::vector<Entry> entries_of (const std::string& account) const;
+    /** What a voucher puts on an account. */
+    int64_t amount_on (const Transaction* trans, const std::string& account) const;
+
+    /** What is looked up once for all the lines that suggestions are asked
+     *  for. */
+    struct Suggesting
+    {
+        struct OfAccount
+        {
+            std::string book_account;
+            std::string name;
+            /** The lines that something is left to do with, */
+            std::vector<Ref> todo;
+            /** the vouchers on the account that no line of it is held against, */
+            std::vector<Entry> free;
+            /** and which of them each line could be. */
+            std::unordered_map<const KeptBankLine*, bank::Paired> paired;
+            /** The line of another account that is the other end of a
+             *  transfer, and whether it can be no other. */
+            struct OtherEnd
+            {
+                Ref line;
+                bool certain;
+            };
+            std::unordered_map<const KeptBankLine*, OtherEnd> other_end;
+        };
+        std::map<std::string, OfAccount> accounts;
+        std::vector<UnpaidInvoice> unpaid;
+        std::vector<bank::OpenInvoice> open;
+    };
+    std::unique_ptr<Suggesting> suggesting () const;
+    std::vector<BankSuggestion> suggest (Suggesting& with, const Ref& ref) const;
 
     BankAccount told (const std::string& id, const HeldAccount& account) const;
     BankStatement told (const std::string& id,

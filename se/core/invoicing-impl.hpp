@@ -407,6 +407,7 @@ struct Invoicing::Impl
     Books& books;
     InvoicingRules rules;
     RecordListener listener; ///< See Invoicing::listen().
+    VoucherGuard guard;      ///< See Invoicing::guard_vouchers().
 
     /* The registers as they were read; brought up to date when something is
      * asked. */
@@ -648,6 +649,13 @@ struct Invoicing::Impl
     Payment told_payment (const GncSeRecord& record) const;
     /** Enter it, inside a command: its id, or empty if it was not done. */
     std::string enter_payment (const WorkedPayment& payment, const Books::Ready* voucher);
+    /** A payment with its voucher, if it has one, both checked. */
+    struct Prepared : ReadyPayment
+    {
+        WorkedPayment worked;
+        std::unique_ptr<Books::Ready> voucher;
+    };
+    Result<std::unique_ptr<Prepared>> prepare (const NewPayment& payment) const;
     /** The credit note settles what it credits, as far as that is open. None
      *  if there is nothing to settle, or if it cannot be done without a
      *  voucher. To be worked out before the credit note is issued. */

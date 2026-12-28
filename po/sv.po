@@ -32993,3 +32993,27 @@ msgstr "Kontoutdrag %s lästes in för %s: %s rader, %s till %s, ur filen %s."
 #, c-format
 msgid "Lines %s to %s of bank statement %s."
 msgstr "Rad %s till %s i kontoutdrag %s."
+
+#. Translators: the lines, as the numbers of their statements and
+#. of themselves ("3/12, 3/13"), and what they come to.
+#, c-format
+msgid "Bank lines were held against a voucher: %s, %s."
+msgstr "Bankrader prickades av mot en verifikation: %s, %s."
+
+#, c-format
+msgid "A voucher was entered for bank lines: %s, %s."
+msgstr "En verifikation registrerades för bankrader: %s, %s."
+
+#, c-format
+msgid "A payment of invoices was entered for bank lines: %s, %s."
+msgstr "En betalning av fakturor registrerades för bankrader: %s, %s."
+
+#. Translators: the line, as the numbers of its statement and of
+#. itself ("3/12"), its amount, and why.
+#, c-format
+msgid "A bank line was struck out: %s, %s. Reason: %s"
+msgstr "En bankrad ströks: %s, %s. Orsak: %s"
+
+#, c-format
+msgid "What was done with bank lines was taken back: %s, %s."
+msgstr "Det som gjorts med bankrader togs tillbaka: %s, %s."

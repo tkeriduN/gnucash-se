@@ -1358,6 +1358,7 @@ struct Company::Impl final : Books
         else if (auto payment {invoicing->payment_of_voucher (result.id)};
                  !payment.empty ())
             result.of = VoucherOf {"payment", payment, ""};
+        result.bank_lines = banking->lines_of_voucher (result.id);
         const auto& documents {gnc_se_book_get_documents (book)};
         for (auto link : documents.links_of_trans (result.id))
             if (auto document {documents.document (link->document)})
@@ -5398,6 +5399,10 @@ Company::update_voucher (const std::string& id, const NewVoucher& voucher,
     auto checked {m->check (voucher)};
     if (!checked)
         return std::unexpected (checked.error ());
+    /* A line of a bank statement that is held against it is still what it
+     * puts on the bank account. */
+    if (auto kept {m->banking->keeps_voucher (id, &voucher)})
+        return std::unexpected (*kept);
 
     return m->run ([&] () -> Result<Voucher> {
         xaccTransBeginEdit (found);
@@ -5440,6 +5445,8 @@ Company::delete_voucher (const std::string& id, const std::string& etag)
     if (auto kept {m->goes_with_vat_return (found)})
         return std::unexpected (*kept);
     if (auto kept {m->goes_with_invoicing (found)})
+        return std::unexpected (*kept);
+    if (auto kept {m->banking->keeps_voucher (id, nullptr)})
         return std::unexpected (*kept);
 
     return m->run ([&] () -> Result<void> {
