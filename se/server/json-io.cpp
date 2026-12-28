@@ -1221,6 +1221,14 @@ read_vat_return_request (const std::string& body)
         });
 }
 
+Read<TaxFormFilingRequest>
+read_tax_form_filing_request (const std::string& body)
+{
+    return read<TaxFormFilingRequest> (
+        body, [] (ObjectReader& in, TaxFormFilingRequest& out)
+        { out.statement_etag = in.string ("statement_etag", true, 64); });
+}
+
 Read<NewFiscalYear>
 read_new_fiscal_year (const std::string& body)
 {

@@ -57,6 +57,7 @@ function serverCodes(): string[] {
 		'../core/supplier-invoices.cpp',
 		'../core/number-format.cpp',
 		'../server/invoicing-routes.cpp',
+		'../server/tax-form-routes.cpp',
 		'../server/routes.cpp',
 		'../server/app.cpp',
 		'../server/json-io.cpp',
@@ -99,6 +100,9 @@ function serverCodes(): string[] {
 		'date',
 		'amount',
 		'vat',
+		'sru',
+		'sru-filing',
+		'sru-file',
 		'sie',
 		'bank',
 		'bank-account',
@@ -177,7 +181,16 @@ function serverCodes(): string[] {
 		'house-work.refused',
 		'reminder.fee-again',
 		'reminder.fee-not-agreed',
-		'reminder.invoice-not-sent'
+		'reminder.invoice-not-sent',
+		// What is found in the rows of a tax form: the server says it in words.
+		'sru.form-unknown',
+		'sru.fields-of-other-period',
+		'sru.year-not-ended',
+		'sru.year-not-posted',
+		'sru.not-in-kronor',
+		'sru.identity-missing',
+		'sru.sender-incomplete',
+		'sru.changed'
 	]);
 	const logged = new Set([
 		'user.created',

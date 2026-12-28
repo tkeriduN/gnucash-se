@@ -13,6 +13,7 @@
 #include "books.hpp"
 #include "invoicing.hpp"
 #include "sie-import.hpp"
+#include "tax-form-fields.hpp"
 #include "vat.hpp"
 
 #include <glib.h>
@@ -2796,7 +2797,31 @@ struct Company::Impl final : Books
                 findings.push_back ({"sru.sender-incomplete", true});
         }
 
+        /* What has been made of the year before, and whether the books
+         * still say it. */
+        for (auto& filing : tax_form_filings ())
+            if (filing.year == result.year)
+                result.filings.push_back (std::move (filing));
+        if (!form)
+            result.state = "none";
+        else if (result.filings.empty ())
+            result.state = "open";
+        else
+        {
+            const auto& last {result.filings.back ()};
+            result.state = last.form == result.form &&
+                               last.period == result.period &&
+                               last.start == result.start &&
+                               last.end == result.end &&
+                               last.rows == filed_rows (result)
+                               ? "filed" : "changed";
+        }
+        if (result.state == "changed")
+            findings.push_back ({"sru.changed", false});
+
         Digest digest;
+        digest.add (result.state);
+        digest.add (std::to_string (result.filings.size ()));
         for (const auto& field : {result.year, result.start, result.end,
                                   result.form, result.period,
                                   result.fields_of})
@@ -2828,6 +2853,101 @@ struct Company::Impl final : Books
         }
         result.etag = digest.etag ();
         return result;
+    }
+
+    /* --- What was made of the rows -------------------------------------- */
+
+    static constexpr const char* tax_form_filing_kind {"tax-form-filing"};
+
+    /* The rows as a file has them: those that are not zero. */
+    static std::vector<TaxFormFiledRow> filed_rows (const TaxFormStatement& rows)
+    {
+        std::vector<TaxFormFiledRow> filed;
+        for (const auto& row : rows.rows)
+            if (row.amount != 0)
+                filed.push_back ({row.code, row.amount});
+        return filed;
+    }
+
+    static std::string to_base64 (std::string_view bytes)
+    {
+        auto coded {g_base64_encode (
+            reinterpret_cast<const guchar*> (bytes.data ()), bytes.size ())};
+        std::string result {coded};
+        g_free (coded);
+        return result;
+    }
+
+    static std::string from_base64 (const std::string& coded)
+    {
+        gsize length {0};
+        auto bytes {g_base64_decode (coded.c_str (), &length)};
+        std::string result {reinterpret_cast<const char*> (bytes), length};
+        g_free (bytes);
+        return result;
+    }
+
+    static TaxFormFiling told_filing (const GncSeRecord& record,
+                                      const KeptTaxFormFiling& kept)
+    {
+        TaxFormFiling told;
+        told.number = record.number;
+        told.year = kept.year;
+        told.start = kept.start;
+        told.end = kept.end;
+        told.form = kept.form;
+        told.period = kept.period;
+        told.fields_of = kept.fields_of;
+        told.made_at = {record.made};
+        told.made_by = record.made_by;
+        told.result = kept.result;
+        told.rows = kept.rows;
+        told.files = {
+            {"INFO.SRU", static_cast<int64_t> (from_base64 (kept.info).size ()),
+             kept.info_sha256},
+            {"BLANKETTER.SRU",
+             static_cast<int64_t> (from_base64 (kept.forms).size ()),
+             kept.forms_sha256}};
+        return told;
+    }
+
+    /* The record of a filing and what it holds, by its number; nothing if
+     * there is none, or if it is not as we wrote it. */
+    std::optional<std::pair<const GncSeRecord*, KeptTaxFormFiling>>
+    kept_tax_form_filing (int64_t number) const
+    {
+        for (auto record :
+             gnc_se_book_get_records (book).of_kind (tax_form_filing_kind))
+            if (record->sealed && record->number == number)
+                if (auto kept {from_kept<KeptTaxFormFiling> (record->body)})
+                    return std::pair {record, std::move (*kept)};
+        return std::nullopt;
+    }
+
+    /* Every filing, in the order of the numbers. */
+    std::vector<TaxFormFiling> tax_form_filings () const
+    {
+        std::vector<TaxFormFiling> all;
+        for (auto record :
+             gnc_se_book_get_records (book).of_kind (tax_form_filing_kind))
+            if (record->sealed)
+                if (auto kept {from_kept<KeptTaxFormFiling> (record->body)})
+                    all.push_back (told_filing (*record, *kept));
+        std::sort (all.begin (), all.end (),
+                   [] (const TaxFormFiling& a, const TaxFormFiling& b)
+                   { return a.number < b.number; });
+        return all;
+    }
+
+    /* A point in time as the company reads its clock, for the files. */
+    static sru::Moment tax_form_moment (time64 when)
+    {
+        struct tm parts {};
+        gnc_localtime_r (&when, &parts);
+        return {std::chrono::year {parts.tm_year + 1900} /
+                    static_cast<unsigned> (parts.tm_mon + 1) /
+                    static_cast<unsigned> (parts.tm_mday),
+                parts.tm_hour, parts.tm_min, parts.tm_sec};
     }
 
     /* Who sends the files: the company, with the address that its invoices
@@ -6702,6 +6822,237 @@ Company::tax_form_statement (std::span<const sru::Form> forms,
             return m->tax_form_statement (forms, one);
     return refuse ("fiscal-year.not-found",
                    "The company has no such fiscal year.");
+}
+
+Result<TaxFormYears>
+Company::tax_form_years (std::span<const sru::Form> forms) const
+{
+    if (m->broken)
+        return Impl::reload ();
+    TaxFormYears result;
+    result.legal_form = gnc_se_book_get_setting (m->book, "legal-form");
+    result.suggested_legal_form = sru::suggested_legal_form (
+        gnc_se_book_get_setting (m->book, "organisation-number"),
+        gnc_se_book_get_setting (m->book, "chart-template"));
+    auto form {std::string {sru::form_of_legal_form (result.legal_form)}};
+    auto filings {m->tax_form_filings ()};
+    for (const auto& one : gnc_se_book_get_fiscal_years (m->book))
+    {
+        auto year {m->to_year (one)};
+        TaxFormYear told {year.key, year.start, year.end, year.closed, form,
+                          sru::period_of (Impl::vat_date (one.end)), "none", 0,
+                          {}};
+        bool filed {false};
+        for (const auto& filing : filings)
+            if (filing.year == year.key)
+            {
+                ++told.filings;
+                told.filed_at = filing.made_at;
+                filed = true;
+            }
+        if (!form.empty ())
+            /* Whether the books still say what was filed takes the rows. */
+            told.state = filed ? m->tax_form_statement (forms, one).state
+                               : "open";
+        result.items.push_back (std::move (told));
+    }
+    std::reverse (result.items.begin (), result.items.end ());
+    return result;
+}
+
+Result<TaxFormSuggestions>
+Company::tax_form_suggestions (const sru::Table& table) const
+{
+    if (m->broken)
+        return Impl::reload ();
+    auto language {gnc_se_book_get_setting (m->book, "language")};
+    TaxFormSuggestions result;
+    result.form = table.form;
+    result.table = table.id;
+    Digest digest;
+    digest.add (table.id);
+    auto list {gnc_account_get_descendants_sorted (m->root ())};
+    for (auto node = list; node; node = node->next)
+    {
+        auto account {static_cast<::Account*> (node->data)};
+        auto number {text (xaccAccountGetCode (account))};
+        auto suggested {table.code_of (number)};
+        if (suggested.empty ())
+            continue;
+        auto current {gnc_se_account_get_reporting_code (account)};
+        if (current == suggested)
+            continue;
+        auto review {table.to_review (number)};
+        result.items.push_back (
+            {id_of (xaccAccountGetGUID (account)), number,
+             text (xaccAccountGetName (account)), current,
+             std::string {suggested},
+             !review ? std::string {}
+                     : language == "en" ? review->why_en : review->why_sv});
+        const auto& item {result.items.back ()};
+        for (const auto& field : {item.account, item.number, item.name,
+                                  item.current, item.suggested})
+            digest.add (field);
+    }
+    g_list_free (list);
+    result.etag = digest.etag ();
+    return result;
+}
+
+Result<int>
+Company::accept_tax_form_codes (const sru::Table& table,
+                                const std::vector<std::string>& accounts,
+                                const std::string& etag)
+{
+    auto suggested {tax_form_suggestions (table)};
+    if (!suggested)
+        return std::unexpected (suggested.error ());
+    if (suggested->etag != etag)
+        return refuse ("conflict", "The accounts have been changed since the "
+                                   "suggestions were made.");
+    if (accounts.empty ())
+        return refuse ("sru.nothing-chosen", "No account was chosen.",
+                       "accounts");
+    std::vector<TaxFormSuggestion> chosen;
+    for (const auto& item : suggested->items)
+        if (std::find (accounts.begin (), accounts.end (), item.account) !=
+            accounts.end ())
+            chosen.push_back (item);
+    /* Every account that was named is among them, and once. */
+    std::set<std::string> named (accounts.begin (), accounts.end ());
+    if (named.size () != chosen.size () || named.size () != accounts.size ())
+        return refuse ("account.not-found",
+                       "There is no suggestion for one of the accounts.",
+                       "accounts");
+
+    return m->run ([&] () -> Result<int> {
+        gnc_se_history_hold (m->book);
+        std::string list;
+        for (const auto& item : chosen)
+        {
+            gnc_se_account_set_reporting_code (m->find_account (item.account),
+                                               item.suggested);
+            list += (list.empty () ? "" : ", ") + item.number + " " +
+                (item.current.empty () ? "" : item.current + "\u2192") +
+                item.suggested;
+        }
+        auto count {static_cast<int> (chosen.size ())};
+        /* Translators: how many accounts, the name of the list that the
+         * codes are from, and each account with its code: "1930 7281". */
+        auto told {g_strdup_printf (
+            _("%d accounts were given reporting codes from the list %s: %s."),
+            count, table.id.c_str (), list.c_str ())};
+        gnc_se_history_release (m->book, told);
+        g_free (told);
+        return count;
+    });
+}
+
+Result<TaxFormFiling>
+Company::file_tax_form (std::span<const sru::Form> forms,
+                        const std::string& year, const std::string& etag,
+                        const std::string& program)
+{
+    if (m->broken)
+        return Impl::reload ();
+    std::optional<GncSeFiscalYear> found;
+    for (const auto& one : gnc_se_book_get_fiscal_years (m->book))
+        if (one.key == year)
+            found = one;
+    if (!found)
+        return refuse ("fiscal-year.not-found",
+                       "The company has no such fiscal year.");
+    auto rows {m->tax_form_statement (forms, *found)};
+    if (rows.etag != etag)
+        return refuse ("conflict", "The rows have changed since they were "
+                                   "looked at.");
+    for (const auto& finding : rows.findings)
+        if (finding.stops)
+            return refuse ("sru.stopped", finding.id + ": " + finding.text);
+    if (rows.state == "filed")
+        return refuse ("sru.unchanged", "The files that were last made of the "
+                                        "year say what the books say.");
+    /* Nothing stopped, so the form and the number are there. */
+    auto form {sru::form_for (forms, rows.form, rows.period)};
+    auto sender {m->tax_form_sender ()};
+    auto moment {Impl::tax_form_moment (gnc_time (nullptr))};
+    std::vector<std::pair<std::string, int64_t>> amounts;
+    KeptTaxFormFiling kept;
+    kept.rows = Impl::filed_rows (rows);
+    for (const auto& row : kept.rows)
+        amounts.emplace_back (row.code, row.amount);
+    auto info {sru::info_file (sender, moment, program)};
+    auto blocks {sru::forms_file (*form, rows.period, sender.identity,
+                                  sender.name, Impl::vat_date (found->start),
+                                  Impl::vat_date (found->end), amounts,
+                                  moment)};
+    kept.year = rows.year;
+    kept.start = rows.start;
+    kept.end = rows.end;
+    kept.form = rows.form;
+    kept.period = rows.period;
+    kept.fields_of = rows.fields_of;
+    kept.result = rows.result;
+    kept.info = Impl::to_base64 (info);
+    kept.info_sha256 = Impl::checksum (info);
+    kept.forms = Impl::to_base64 (blocks);
+    kept.forms_sha256 = Impl::checksum (blocks);
+
+    return m->run ([&] () -> Result<TaxFormFiling> {
+        GncSeRecord record;
+        record.kind = Impl::tax_form_filing_kind;
+        record.number = gnc_se_record_next_number (m->book,
+                                                   Impl::tax_form_filing_kind);
+        record.body = to_kept (kept);
+        /* Translators: the number of the filing, the name of a tax form
+         * with its period ("INK2R 2026P4"), the first and the last day of
+         * a fiscal year, and the checksum of a file. The checksum of what
+         * is kept follows. */
+        auto event {g_strdup_printf (
+            _("Files for the tax return, number %s: the rows of %s %s for the "
+              "fiscal year %s to %s. SHA-256 of BLANKETTER.SRU: %s."),
+            std::to_string (record.number).c_str (), kept.form.c_str (),
+            kept.period.c_str (), kept.start.c_str (), kept.end.c_str (),
+            kept.forms_sha256.c_str ())};
+        auto id {gnc_se_record_seal (m->book, record, nullptr, event)};
+        g_free (event);
+        auto made {id.empty () ? nullptr
+                               : gnc_se_book_get_records (m->book).record (id)};
+        if (!made)
+        {
+            /* Cannot be: nothing in it is the caller's. */
+            m->broken = true;
+            return refuse ("storage.failed", "The files could not be kept.");
+        }
+        return Impl::told_filing (*made, kept);
+    });
+}
+
+Result<TaxFormFiling>
+Company::tax_form_filing (int64_t number) const
+{
+    if (m->broken)
+        return Impl::reload ();
+    auto found {m->kept_tax_form_filing (number)};
+    if (!found)
+        return refuse ("sru-filing.not-found", "There is no such filing.");
+    return Impl::told_filing (*found->first, found->second);
+}
+
+Result<TaxFormFileContent>
+Company::tax_form_file (int64_t number, const std::string& name) const
+{
+    if (m->broken)
+        return Impl::reload ();
+    auto found {m->kept_tax_form_filing (number)};
+    if (!found)
+        return refuse ("sru-filing.not-found", "There is no such filing.");
+    if (name == "INFO.SRU")
+        return TaxFormFileContent {name, Impl::from_base64 (found->second.info)};
+    if (name == "BLANKETTER.SRU")
+        return TaxFormFileContent {name, Impl::from_base64 (found->second.forms)};
+    return refuse ("sru-file.not-found",
+                   "The files are INFO.SRU and BLANKETTER.SRU.");
 }
 
 /* --- VAT -------------------------------------------------------------- */

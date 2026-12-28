@@ -623,6 +623,79 @@ class TheVat(Cli):
         self.assertIn("changed", self.ok("vat", "periods"))
 
 
+class TheTaxForms(Cli):
+    def test_the_rows_of_a_year_and_their_files(self):
+        self.add_accounts()
+        self.ok("company", "set", "--organisation-number", "556000-0175")
+        self.ok("invoicing", "set", "address.street=Storgatan 1", "address.postal_code=111 22",
+                "address.city=Stockholm")
+        self.assertIn("no fiscal years", self.ok("sru", "years"))
+        self.ok("year", "add", "2025-01-01", "2025-12-31")
+        self.ok("voucher", "add", "--date", "2025-03-01", "--text", "Faktura", "1930:1000.50", "3001:-1000.50")
+        self.ok("voucher", "add", "--date", "2025-04-01", "--text", "Hyra", "5010:400.25", "1930:-400.25")
+
+        # The codes that the numbers of the accounts suggest.
+        suggested = self.ok("sru", "suggest")
+        self.assertRegex(suggested, r"1930 +Företagskonto +7281")
+        self.assertRegex(suggested, r"8999 +Årets resultat +7450/7550")
+        self.assertEqual(self.gcse("sru", "suggest", "--accept")[0], 2)
+        self.assertIn("1 accounts changed.", self.ok("sru", "suggest", "--accept", "1930"))
+        self.assertIn("4 accounts changed.", self.ok("sru", "suggest", "--accept", "--all"))
+        self.assertIn("suggest.", self.ok("sru", "suggest"))
+        self.assertIn("nothing to accept", self.ok("sru", "suggest", "--accept", "--all"))
+
+        # The rows, which cannot be filed before the year is posted.
+        shown = self.ok("sru", "show", "2025")
+        self.assertIn("INK2R 2025P4, 2025-01-01 to 2025-12-31, open", shown)
+        self.assertRegex(shown, r"7281 +2\.26 .* 600\b")
+        self.assertRegex(shown, r"1930 Företagskonto +600\.25")
+        self.assertRegex(shown, r"7513 +\S+ +- .* 400\b")
+        self.assertIn("Stops: ", shown)
+        self.assertIn("sru.year-not-posted", shown)
+        code, _, error = self.gcse("sru", "make", "2025", "--yes")
+        self.assertEqual(code, 5)
+        self.assertIn("sru.stopped", error)
+        self.ok("lock", "run", "2025-12-31", "--yes")
+        rows = self.json("SruStatement", "sru", "show", "2025")
+        self.assertEqual((rows["state"], rows["stopped"], rows["result"]), ("open", False, "600.25"))
+        self.assertEqual(self.gcse("sru", "show", "2031")[0], 1)
+
+        # Nobody to ask, and --yes was not given.
+        self.assertEqual(self.gcse("sru", "make", "2025")[0], 2)
+        made = self.ok("sru", "make", "2025", "--yes")
+        self.assertIn("Files 1 made.", made)
+        self.assertIn("uploaded at Skatteverket", made)
+        self.assertRegex(self.ok("sru", "years"), r"2025 +2025-01-01 +2025-12-31 +INK2R 2025P4 +filed")
+        code, _, error = self.gcse("sru", "make", "2025", "--yes")
+        self.assertEqual(code, 5)
+        self.assertIn("sru.unchanged", error)
+
+        # The two files, with the names that Skatteverket asks for.
+        where = os.path.join(self.host.directory, "sru")
+        os.mkdir(where)
+        self.ok("sru", "files", "1", "--output", where)
+        with open(os.path.join(where, "BLANKETTER.SRU"), encoding="iso-8859-1", newline="") as file:
+            blocks = file.read()
+        self.assertTrue(blocks.startswith("#BLANKETT INK2R-2025P4\r\n#IDENTITET 165560000175 "), blocks)
+        self.assertIn("\r\n#UPPGIFT 7281 600\r\n", blocks)
+        with open(os.path.join(where, "INFO.SRU"), encoding="iso-8859-1", newline="") as file:
+            self.assertIn("\r\n#ORGNR 165560000175\r\n", file.read())
+        # What is there is not written over.
+        self.assertEqual(self.gcse("sru", "files", "1", "--output", where)[0], 2)
+        self.assertEqual(self.gcse("sru", "files", "2", "--output", where)[0], 1)
+        self.assertEqual(self.gcse("sru", "files", "1")[0], 2)
+
+        paper = os.path.join(self.host.directory, "sru.pdf")
+        code, _, error = self.gcse("sru", "show", "2025", "--pdf", "--output", paper)
+        if self.host.get("/api/v1/server").json["pdf"]:
+            self.assertEqual(code, 0, error)
+            with open(paper, "rb") as written:
+                self.assertEqual(written.read(5), b"%PDF-")
+        else:
+            self.assertEqual(code, 6)
+        self.assertEqual(self.ok("verify").count("issue"), 0)
+
+
 class TheBooks(Cli):
     def test_a_year_of_bookkeeping(self):
         # The server and the company.

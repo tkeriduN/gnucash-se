@@ -50,6 +50,7 @@ tags:
   - name: history
   - name: reports
   - name: vat
+  - name: tax forms
   - name: sie
   - name: invoices
   - name: bank
@@ -2142,6 +2143,177 @@ paths:
             application/xml: { schema: { type: string, format: binary } }
         default: { $ref: "#/components/responses/Problem" }
 
+  /companies/{company}/sru/suggestions:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [tax forms]
+      operationId: listSruSuggestions
+      summary: Accounts whose numbers suggest other reporting codes than they have
+      description: >
+        The codes are fields of the tax form that the company has rows of
+        (`legal_form` of the company; 409 `sru.no-form` when nobody has said
+        what it is), from the table that goes with the chart of accounts that
+        the company was created from, or else with BAS. Nothing is changed by
+        them before someone accepts them. An account with `review` is one
+        whose number does not settle where it belongs.
+      responses:
+        "200":
+          description: The suggestions.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SruSuggestions" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [tax forms]
+      operationId: acceptSruSuggestions
+      summary: Give accounts the reporting codes that are suggested
+      description: >
+        Those of the accounts that are named. The `etag` is that of the
+        suggestions that were looked at; if they are others by now, the
+        answer is 412 and nothing is changed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SruSuggestionsAccepted" }
+      responses:
+        "200":
+          description: How many accounts were changed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SruCodesChanged" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/sru/years:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [tax forms]
+      operationId: listSruYears
+      summary: The fiscal years and how far the tax form of each has come
+      description: >
+        The latest year first. A limited company has the rows of INK2R and a
+        sole trader the balance sheet and the income statement of NE; a
+        company that nobody has said what it is has no form, and
+        `suggested_legal_form` says what its organisation number and its
+        chart of accounts point to.
+      responses:
+        "200":
+          description: The years.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SruYears" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/sru/years/{year}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/year"
+    get:
+      tags: [tax forms]
+      operationId: getSruStatement
+      summary: The rows of a fiscal year in the tax form
+      description: >
+        Every field of the form with what the year comes to in it, in whole
+        kronor, and the accounts behind it. The accounts of the balance sheet
+        are what they stand at on the last day of the year; the others are
+        what the year moved, without the voucher that carries its result.
+        The vouchers that are not posted are counted, so that the rows can be
+        looked at before the year is posted. `findings` say what is wrong or
+        worth looking at; one that `stops` has to be dealt with before the
+        files can be made.
+      parameters:
+        - $ref: "#/components/parameters/reportFormat"
+        - $ref: "#/components/parameters/reportLanguage"
+        - $ref: "#/components/parameters/reportDownload"
+        - $ref: "#/components/parameters/reportAccounts"
+      responses:
+        "200":
+          description: The rows.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SruStatement" }
+            application/pdf: { schema: { type: string, format: binary } }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/sru/years/{year}/filings:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/year"
+    post:
+      tags: [tax forms]
+      operationId: createSruFiling
+      summary: Make the files of the rows of a year
+      description: >
+        Makes `INFO.SRU` and `BLANKETTER.SRU` of the rows as they are and
+        keeps them, with the rows, as they were made: what is fetched later
+        is what was made. The request names the `etag` of the rows that were
+        looked at; if anything has changed since, the answer is 412 and
+        nothing is made. Refused while a finding stops (409 `sru.stopped`),
+        and when the last files of the year already say what the books say
+        (409 `sru.unchanged`). Files that were made are never removed; when
+        the books say something else later, new ones are made.
+
+
+        Nothing is sent to Skatteverket: the files are to be uploaded there,
+        where the rest of the tax return is filled in and signed.
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewSruFiling" }
+      responses:
+        "201":
+          description: What was made.
+          headers:
+            Location: { $ref: "#/components/headers/Location" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SruFiling" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/sru/filings/{filing}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/sruFiling"
+    get:
+      tags: [tax forms]
+      operationId: getSruFiling
+      summary: Files that were made for a tax return
+      responses:
+        "200":
+          description: The filing, with the rows as they were.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SruFiling" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/sru/filings/{filing}/files/{file}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - $ref: "#/components/parameters/sruFiling"
+      - name: file
+        in: path
+        required: true
+        schema: { enum: [INFO.SRU, BLANKETTER.SRU] }
+    get:
+      tags: [tax forms]
+      operationId: getSruFile
+      summary: One of the two files for Skatteverket
+      description: The same each time, byte for byte.
+      responses:
+        "200":
+          description: The file, in ISO 8859-1.
+          headers:
+            Content-Disposition: { $ref: "#/components/headers/Content-Disposition" }
+            Content-Security-Policy: { $ref: "#/components/headers/Content-Security-Policy" }
+          content:
+            text/plain: { schema: { type: string, format: binary } }
+        default: { $ref: "#/components/responses/Problem" }
+
   /companies/{company}/invoice-settings:
     parameters:
       - $ref: "#/components/parameters/company"
@@ -4012,6 +4184,12 @@ components:
       required: true
       description: The key of a fiscal year.
       schema: { type: string, minLength: 1, maxLength: 16 }
+    sruFiling:
+      name: filing
+      in: path
+      required: true
+      description: The number of a filing.
+      schema: { type: integer, minimum: 1 }
     vatPeriod:
       name: period
       in: path
@@ -6128,6 +6306,239 @@ components:
         return: { $ref: "#/components/schemas/VatReturn" }
         posted: { type: integer, minimum: 0, description: How many vouchers were posted. }
         transfer: { $ref: "#/components/schemas/Voucher" }
+
+    SruForm:
+      description: The tax form that a company has rows of.
+      enum: [INK2R, NE]
+
+    SruPeriod:
+      type: string
+      description: >
+        The period of taxation that a fiscal year belongs to: the year that
+        it ends in, and P1 to P4 after the month.
+      pattern: "^[0-9]{4}P[1-4]$"
+
+    SruSuggestion:
+      type: object
+      required: [account, number, name, suggested]
+      additionalProperties: false
+      properties:
+        account: { $ref: "#/components/schemas/Id" }
+        number: { type: string }
+        name: { type: string }
+        current:
+          type: string
+          description: The codes that the account has. Absent if it has none.
+        suggested:
+          type: string
+          description: "A field, `7281`, or two: `7411/7510` is 7411 when what the pair's accounts come to is positive and 7510 when it is not."
+        review:
+          type: string
+          description: Why somebody should look at it, when the number does not settle where the account belongs.
+
+    SruSuggestions:
+      type: object
+      required: [form, table, items, etag]
+      additionalProperties: false
+      properties:
+        form: { $ref: "#/components/schemas/SruForm" }
+        table: { type: string, description: "The table that the codes are from." }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/SruSuggestion" }
+        etag: { $ref: "#/components/schemas/ETagValue" }
+
+    SruSuggestionsAccepted:
+      type: object
+      required: [accounts, etag]
+      additionalProperties: false
+      properties:
+        accounts:
+          type: array
+          minItems: 1
+          maxItems: 5000
+          items: { $ref: "#/components/schemas/Id" }
+        etag: { type: string, description: The `etag` of the suggestions. }
+
+    SruCodesChanged:
+      type: object
+      required: [changed]
+      additionalProperties: false
+      properties:
+        changed: { type: integer, minimum: 0 }
+
+    SruState:
+      description: >
+        `open`: no files have been made of the year. `filed`: the last files
+        say what the books say. `changed`: they do not. `none`: the company
+        has no tax form here.
+      enum: [open, filed, changed, none]
+
+    SruYear:
+      type: object
+      required: [year, start, end, closed, period, state, filings]
+      additionalProperties: false
+      properties:
+        year: { type: string, description: The key of the fiscal year. }
+        start: { $ref: "#/components/schemas/Date" }
+        end: { $ref: "#/components/schemas/Date" }
+        closed: { type: boolean }
+        form: { $ref: "#/components/schemas/SruForm" }
+        period: { $ref: "#/components/schemas/SruPeriod" }
+        state: { $ref: "#/components/schemas/SruState" }
+        filings: { type: integer, minimum: 0, description: How many times files were made of the year. }
+        filed_at:
+          $ref: "#/components/schemas/Time"
+          description: When the last files were made.
+
+    SruYears:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        legal_form:
+          enum: [limited-company, sole-trader]
+          description: What the company is said to be.
+        suggested_legal_form:
+          enum: [limited-company, sole-trader]
+          description: What its organisation number and its chart of accounts point to, for the one who is to say.
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/SruYear" }
+
+    SruAccount:
+      type: object
+      required: [id, number, name, amount]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        number: { type: string }
+        name: { type: string }
+        amount:
+          $ref: "#/components/schemas/Amount"
+          description: In the sign of the row.
+
+    SruRow:
+      type: object
+      required: [code, row, part, title, amount, exact, accounts]
+      additionalProperties: false
+      properties:
+        code: { type: string, description: "The field: `7201`." }
+        row: { type: string, description: "What the form calls it: `2.1`." }
+        part:
+          enum: [assets, equity-liabilities, result, year]
+          description: "`year` is the result of the year."
+        sign:
+          enum: ["+", "-"]
+          description: What the form prints before the amount. A field with `-` is filed as a positive amount.
+        title: { type: string }
+        amount: { type: integer, description: "In whole kronor, as it is filed." }
+        exact: { $ref: "#/components/schemas/Amount" }
+        accounts:
+          type: array
+          items: { $ref: "#/components/schemas/SruAccount" }
+        result_added:
+          $ref: "#/components/schemas/Amount"
+          description: The result of the year, when it is in the row without having been moved to an account of it.
+
+    SruFinding:
+      type: object
+      required: [id, stops, text, accounts, fields]
+      additionalProperties: false
+      properties:
+        id: { type: string, description: "A stable code: `sru.account-without-code`." }
+        stops: { type: boolean, description: The files cannot be made as it is. }
+        text: { type: string }
+        accounts:
+          type: array
+          description: Their numbers.
+          items: { type: string }
+        fields:
+          type: array
+          description: Their codes.
+          items: { type: string }
+        amount: { $ref: "#/components/schemas/Amount" }
+
+    SruFile:
+      type: object
+      required: [name, size, sha256]
+      additionalProperties: false
+      properties:
+        name: { enum: [INFO.SRU, BLANKETTER.SRU] }
+        size: { type: integer, minimum: 1 }
+        sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+
+    SruFiledRow:
+      type: object
+      required: [code, amount]
+      additionalProperties: false
+      properties:
+        code: { type: string }
+        amount: { type: integer }
+
+    NewSruFiling:
+      type: object
+      required: [statement_etag]
+      additionalProperties: false
+      properties:
+        statement_etag: { type: string, description: The `etag` of the rows of the year. }
+
+    SruFiling:
+      type: object
+      required: [number, year, start, end, form, period, fields_of, made_at, result, rows, files]
+      additionalProperties: false
+      properties:
+        number: { type: integer, minimum: 1 }
+        year: { type: string, description: The key of the fiscal year. }
+        start: { $ref: "#/components/schemas/Date" }
+        end: { $ref: "#/components/schemas/Date" }
+        form: { $ref: "#/components/schemas/SruForm" }
+        period: { $ref: "#/components/schemas/SruPeriod" }
+        fields_of: { $ref: "#/components/schemas/SruPeriod" }
+        made_at: { $ref: "#/components/schemas/Time" }
+        made_by: { type: string }
+        result: { $ref: "#/components/schemas/Amount" }
+        rows:
+          type: array
+          description: The fields that are not zero, as they are in the file.
+          items: { $ref: "#/components/schemas/SruFiledRow" }
+        files:
+          type: array
+          items: { $ref: "#/components/schemas/SruFile" }
+
+    SruStatement:
+      type: object
+      required: [year, start, end, currency, period, rows, findings, stopped, state, filings, etag]
+      additionalProperties: false
+      properties:
+        year: { type: string, description: The key of the fiscal year. }
+        start: { $ref: "#/components/schemas/Date" }
+        end: { $ref: "#/components/schemas/Date" }
+        currency: { type: string }
+        legal_form: { enum: [limited-company, sole-trader] }
+        form: { $ref: "#/components/schemas/SruForm" }
+        period: { $ref: "#/components/schemas/SruPeriod" }
+        fields_of:
+          $ref: "#/components/schemas/SruPeriod"
+          description: The period that the fields were read for, which is an earlier one when the server has none for the year's.
+        rows:
+          type: array
+          description: Every field, in the order of the form. Empty without a form.
+          items: { $ref: "#/components/schemas/SruRow" }
+        result:
+          $ref: "#/components/schemas/Amount"
+          description: Of the year; a profit is positive.
+        findings:
+          type: array
+          description: Those that stop first.
+          items: { $ref: "#/components/schemas/SruFinding" }
+        stopped: { type: boolean }
+        state: { $ref: "#/components/schemas/SruState" }
+        filings:
+          type: array
+          description: The files that were made of the year, the first first.
+          items: { $ref: "#/components/schemas/SruFiling" }
+        etag: { $ref: "#/components/schemas/ETagValue" }
 
     LedgerLine:
       type: object

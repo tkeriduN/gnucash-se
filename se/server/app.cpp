@@ -207,6 +207,10 @@ status_for (const gcse::Error& error)
         {"vat.currency-not-sek", 409},
         {"vat.organisation-number-missing", 409},
         {"vat.check-failed", 409},
+        {"sru.suggestions-missing", 503},
+        {"sru.no-form", 409},
+        {"sru.stopped", 409},
+        {"sru.unchanged", 409},
         {"conflict", 412},
         {"request.too-large", 413},
         {"request.media-type", 415},
@@ -1650,7 +1654,7 @@ const std::array<Route, 66> routes_table {{
      Permission::EventsRead, false, false, false, nullptr},
 }};
 
-/* These, those of the invoicing and those of the bank. */
+/* These, and those of the invoicing, the bank and the tax forms. */
 const std::vector<Route>&
 all_routes ()
 {
@@ -1661,6 +1665,8 @@ all_routes ()
         routes.insert (routes.end (), more.begin (), more.end ());
         auto bank {bank_routes ()};
         routes.insert (routes.end (), bank.begin (), bank.end ());
+        auto tax_forms {tax_form_routes ()};
+        routes.insert (routes.end (), tax_forms.begin (), tax_forms.end ());
         return routes;
     } ()};
     return all;

@@ -18,6 +18,7 @@ Exits with 77 (skipped) where PyYAML or jsonschema is missing, unless
 GCSE_REQUIRE_CONTRACT is set.
 """
 
+import decimal
 import hashlib
 import json
 import os
@@ -674,6 +675,7 @@ def books(host, client):
 
     vat(client, accounts)
     pdfs(client, accounts)
+    tax_forms(client, accounts)
     invoicing(client, accounts)
     sie(client)
     bank(client, accounts)
@@ -1226,6 +1228,128 @@ def vat(client, accounts):
     fixed = post(f"/vouchers/{late.json['id']}/correction",
                  {"date": "2026-02-10", "reason": "Dubbelt", "vat_period": "202601"})
     assert fixed.json["correction"]["vat_period"] == "202601", fixed.json
+    assert call("POST", "/verify", expect=200).json == {"issues": []}
+
+
+def tax_forms(client, accounts):
+    """The rows of a year in the tax form: the codes of the accounts, the
+    rows, and the files that are made of them."""
+    get, post, call = client.get, client.post, client.call
+    # The company is a limited company, and the files need its address.
+    assert get("").json["legal_form"] == "limited-company"
+    settings = get("/invoice-settings")
+    content = {key: value for key, value in settings.json.items()
+               if key not in ("etag", "logo", "remarks", "numbers_begun")}
+    content["address"] = {"street": "Storgatan 1", "postal_code": "111 22", "city": "Stockholm"}
+    call("PUT", "/invoice-settings", content, headers={"If-Match": settings.headers["etag"]}, expect=200)
+
+    # The codes that the numbers of the accounts suggest.
+    suggested = get("/sru/suggestions").json
+    offered = {item["number"]: item for item in suggested["items"]}
+    assert (suggested["form"], offered["1930"]["suggested"], offered["8999"]["suggested"]) == (
+        "INK2R", "7281", "7450/7550"), suggested
+    # One that had another code says which.
+    assert offered["3002"]["current"] == "7410 R1", offered["3002"]
+    wanted = {"accounts": [item["account"] for item in suggested["items"]], "etag": suggested["etag"]}
+    post("/sru/suggestions", wanted | {"etag": "stale"}, expect=412)
+    post("/sru/suggestions", {"accounts": [], "etag": suggested["etag"]}, expect=400)
+    post("/sru/suggestions", {"accounts": ["none"], "etag": suggested["etag"]}, expect=422)
+    assert post("/sru/suggestions", wanted, expect=200).json == {"changed": len(suggested["items"])}
+    assert get("/sru/suggestions").json["items"] == []
+    assert get(f"/accounts/{accounts['1930']}").json["reporting_code"] == "7281"
+
+    # The years, the latest first, and the rows of one that is posted.
+    years = get("/sru/years").json
+    assert years["legal_form"] == "limited-company", years
+    listed = {year["year"]: year for year in years["items"]}
+    assert [year["year"] for year in years["items"]] == sorted(listed, reverse=True), years
+    assert (listed["2025"]["form"], listed["2025"]["period"], listed["2025"]["state"], listed["2025"]["filings"]) == (
+        "INK2R", "2025P4", "open", 0), listed["2025"]
+    rows = get("/sru/years/2025")
+    assert rows.json["etag"] == rows.headers["etag"].strip('"'), rows.headers
+    assert (rows.json["form"], rows.json["period"], rows.json["state"], rows.json["filings"]) == (
+        "INK2R", "2025P4", "open", []), rows.json
+    by_code = {row["code"]: row for row in rows.json["rows"]}
+    balance = {row["number"]: row["closing"] for row in
+               get("/reports/trial-balance?from=2025-01-01&to=2025-12-31").json["rows"]}
+    # What is at the bank is in its field, which is filed in whole kronor,
+    # towards zero.
+    bank = by_code["7281"]
+    behind = {account["number"]: account["amount"] for account in bank["accounts"]}
+    assert behind["1930"] == balance["1930"], (bank, balance)
+    assert decimal.Decimal(bank["exact"]) == sum(map(decimal.Decimal, behind.values())), bank
+    assert bank["amount"] == int(decimal.Decimal(bank["exact"])), bank
+    assert "sign" not in bank and by_code["7410"]["sign"] == "+" and by_code["7513"]["sign"] == "-", by_code
+    get("/sru/years/2031", expect=404)
+    get("/sru/years/2025?language=en", expect=400)
+    made_pdfs = get("/api/v1/server", login=False).json["pdf"]
+    paper = get("/sru/years/2025?format=pdf&language=en&download=true&accounts=false",
+                expect=200 if made_pdfs else 501)
+    if made_pdfs:
+        assert paper.headers["content-type"] == "application/pdf" and paper.body.startswith(b"%PDF-"), paper
+        named = paper.headers["content-disposition"]
+        assert named.startswith("attachment; filename*=UTF-8''Tax%20form%20rows%20"), named
+
+    # The files, of the rows that were looked at and of no others.
+    filings = "/sru/years/2025/filings"
+    stopping = [finding for finding in rows.json["findings"] if finding["stops"]]
+    assert not rows.json["stopped"] and not stopping, rows.json["findings"]
+    looked_at = {"statement_etag": rows.json["etag"]}
+    post(filings, {}, expect=400)
+    post(filings, {"statement_etag": "stale"}, expect=412)
+    post("/sru/years/2031/filings", looked_at, expect=404)
+    once = {"Idempotency-Key": "sru-2025-0001"}
+    made = post(filings, looked_at, headers=once)
+    assert (made.json["number"], made.json["year"], made.json["form"], made.json["period"]) == (
+        1, "2025", "INK2R", "2025P4"), made.json
+    assert made.headers["location"].endswith("/sru/filings/1"), made.headers
+    assert {row["code"]: row["amount"] for row in made.json["rows"]} == {
+        code: row["amount"] for code, row in by_code.items() if row["amount"]}, made.json
+    assert post(filings, looked_at, headers=once).json == made.json
+    after = get("/sru/years/2025")
+    assert (after.json["state"], [one["number"] for one in after.json["filings"]]) == ("filed", [1]), after.json
+    again = post(filings, {"statement_etag": after.json["etag"]}, expect=409)
+    assert again.json["code"] == "sru.unchanged", again.json
+    assert get("/sru/filings/1").json == made.json
+    get("/sru/filings/2", expect=404)
+    get("/sru/filings/first", expect=404)
+    for file in made.json["files"]:
+        content = get(f"/sru/filings/1/files/{file['name']}")
+        assert content.headers["content-type"] == "text/plain; charset=iso-8859-1", content.headers
+        assert content.headers["content-disposition"] == f"attachment; filename*=UTF-8''{file['name']}", content.headers
+        assert (len(content.body), hashlib.sha256(content.body).hexdigest()) == (file["size"], file["sha256"]), file
+    blocks = get("/sru/filings/1/files/BLANKETTER.SRU").body.decode("iso-8859-1")
+    assert blocks.startswith("#BLANKETT INK2R-2025P4\r\n#IDENTITET 165561111112 "), blocks
+    assert f"\r\n#UPPGIFT 7281 {bank['amount']}\r\n" in blocks and blocks.endswith("#BLANKETTSLUT\r\n#FIL_SLUT\r\n"), blocks
+    information = get("/sru/filings/1/files/INFO.SRU").body.decode("iso-8859-1")
+    assert "\r\n#ORGNR 165561111112\r\n" in information and "\r\n#POSTNR 11122\r\n" in information, information
+    get("/sru/filings/1/files/ANNAN.SRU", expect=404)
+    get("/sru/filings/2/files/INFO.SRU", expect=404)
+
+    # The books say something else afterwards: new files, and the first ones stay.
+    rent = get(f"/accounts/{accounts['5010']}")
+    call("PATCH", f"/accounts/{accounts['5010']}", {"reporting_code": "7514"},
+         headers={"If-Match": rent.headers["etag"]}, expect=200)
+    changed = get("/sru/years/2025")
+    assert changed.json["state"] == "changed", changed.json
+    assert "sru.changed" in [finding["id"] for finding in changed.json["findings"]], changed.json["findings"]
+    second = post(filings, {"statement_etag": changed.json["etag"]})
+    assert second.json["number"] == 2, second.json
+    assert get("/sru/filings/1").json == made.json
+    listed = {year["year"]: year for year in get("/sru/years").json["items"]}
+    assert (listed["2025"]["state"], listed["2025"]["filings"]) == ("filed", 2), listed["2025"]
+    assert "filed_at" in listed["2025"], listed["2025"]
+
+    # A company that nobody has said what it is has no form.
+    company = get("")
+    nobody = call("PATCH", "", {"legal_form": ""}, headers={"If-Match": company.json["etag"]}, expect=200)
+    get("/sru/suggestions", expect=409)
+    without = get("/sru/years").json
+    assert "legal_form" not in without and without["suggested_legal_form"] == "limited-company", without
+    assert {year["state"] for year in without["items"]} == {"none"}, without
+    none = get("/sru/years/2025").json
+    assert (none["rows"], none["state"], none["stopped"]) == ([], "none", True) and "form" not in none, none
+    call("PATCH", "", {"legal_form": "limited-company"}, headers={"If-Match": nobody.json["etag"]}, expect=200)
     assert call("POST", "/verify", expect=200).json == {"issues": []}
 
 

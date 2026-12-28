@@ -235,6 +235,25 @@
         "later": "Bokförd senare",
         "at-bank-later": "Hos banken senare"
       }
+    },
+    "sru": {
+      "title": "Räkenskapsschema",
+      "taxation-period": "Beskattningsperiod",
+      "fields-of": "Fält enligt blanketten för",
+      "field": "Fält",
+      "row": "Punkt",
+      "filed": "Lämnas",
+      "parts": {
+        "assets": "Tillgångar",
+        "equity-liabilities": "Eget kapital och skulder",
+        "result": "Resultaträkning",
+        "year": "Årets resultat"
+      },
+      "result-added": "Årets resultat, inte omfört",
+      "not-made": "Inga filer är gjorda för året.",
+      "made": "Filer gjorda",
+      "number": "nummer",
+      "stops": "Hindrar filerna"
     }
   },
   "en": {
@@ -473,6 +492,25 @@
         "later": "Entered later",
         "at-bank-later": "At the bank later"
       }
+    },
+    "sru": {
+      "title": "Tax form rows",
+      "taxation-period": "Period of taxation",
+      "fields-of": "Fields as in the form for",
+      "field": "Field",
+      "row": "Item",
+      "filed": "Filed",
+      "parts": {
+        "assets": "Assets",
+        "equity-liabilities": "Equity and liabilities",
+        "result": "Income statement",
+        "year": "Result of the year"
+      },
+      "result-added": "The result of the year, not carried",
+      "not-made": "No files have been made of the year.",
+      "made": "Files made",
+      "number": "number",
+      "stops": "Keeps the files from being made"
     }
   }
 }

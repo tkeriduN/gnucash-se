@@ -29,7 +29,8 @@ const std::vector<Permission> in_a_company {
     Permission::BooksVerify,     Permission::ReportsRead,
     Permission::EventsRead,      Permission::InvoicesRead,
     Permission::InvoicesWrite,   Permission::InvoicesIssue,
-    Permission::BankRead,        Permission::BankWrite};
+    Permission::BankRead,        Permission::BankWrite,
+    Permission::SruFile};
 
 int
 rank (Role role)
@@ -95,6 +96,7 @@ permission_name (Permission permission)
     case Permission::InvoicesIssue: return "invoices.issue";
     case Permission::BankRead: return "bank.read";
     case Permission::BankWrite: return "bank.write";
+    case Permission::SruFile: return "sru.file";
     case Permission::Session: return "session";
     }
     return "";
@@ -121,6 +123,7 @@ role_has (Role role, Permission permission)
     case Permission::FiscalYearsWrite:
     case Permission::BooksVerify:
     case Permission::InvoicesIssue:
+    case Permission::SruFile:
         return role == Role::Administrator || role == Role::Accountant;
     case Permission::HistoryRead:
         return role != Role::Clerk;

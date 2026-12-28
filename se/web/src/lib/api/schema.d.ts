@@ -1405,6 +1405,150 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/companies/{company}/sru/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Accounts whose numbers suggest other reporting codes than they have
+         * @description The codes are fields of the tax form that the company has rows of (`legal_form` of the company; 409 `sru.no-form` when nobody has said what it is), from the table that goes with the chart of accounts that the company was created from, or else with BAS. Nothing is changed by them before someone accepts them. An account with `review` is one whose number does not settle where it belongs.
+         */
+        get: operations["listSruSuggestions"];
+        put?: never;
+        /**
+         * Give accounts the reporting codes that are suggested
+         * @description Those of the accounts that are named. The `etag` is that of the suggestions that were looked at; if they are others by now, the answer is 412 and nothing is changed.
+         */
+        post: operations["acceptSruSuggestions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/sru/years": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The fiscal years and how far the tax form of each has come
+         * @description The latest year first. A limited company has the rows of INK2R and a sole trader the balance sheet and the income statement of NE; a company that nobody has said what it is has no form, and `suggested_legal_form` says what its organisation number and its chart of accounts point to.
+         */
+        get: operations["listSruYears"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/sru/years/{year}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                /** @description The key of a fiscal year. */
+                year: components["parameters"]["year"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The rows of a fiscal year in the tax form
+         * @description Every field of the form with what the year comes to in it, in whole kronor, and the accounts behind it. The accounts of the balance sheet are what they stand at on the last day of the year; the others are what the year moved, without the voucher that carries its result. The vouchers that are not posted are counted, so that the rows can be looked at before the year is posted. `findings` say what is wrong or worth looking at; one that `stops` has to be dealt with before the files can be made.
+         */
+        get: operations["getSruStatement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/sru/years/{year}/filings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                /** @description The key of a fiscal year. */
+                year: components["parameters"]["year"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make the files of the rows of a year
+         * @description Makes `INFO.SRU` and `BLANKETTER.SRU` of the rows as they are and keeps them, with the rows, as they were made: what is fetched later is what was made. The request names the `etag` of the rows that were looked at; if anything has changed since, the answer is 412 and nothing is made. Refused while a finding stops (409 `sru.stopped`), and when the last files of the year already say what the books say (409 `sru.unchanged`). Files that were made are never removed; when the books say something else later, new ones are made.
+         *
+         *     Nothing is sent to Skatteverket: the files are to be uploaded there, where the rest of the tax return is filled in and signed.
+         */
+        post: operations["createSruFiling"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/sru/filings/{filing}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                /** @description The number of a filing. */
+                filing: components["parameters"]["sruFiling"];
+            };
+            cookie?: never;
+        };
+        /** Files that were made for a tax return */
+        get: operations["getSruFiling"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/sru/filings/{filing}/files/{file}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                /** @description The number of a filing. */
+                filing: components["parameters"]["sruFiling"];
+                file: "INFO.SRU" | "BLANKETTER.SRU";
+            };
+            cookie?: never;
+        };
+        /**
+         * One of the two files for Skatteverket
+         * @description The same each time, byte for byte.
+         */
+        get: operations["getSruFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/companies/{company}/invoice-settings": {
         parameters: {
             query?: never;
@@ -3959,6 +4103,167 @@ export interface components {
             posted: number;
             transfer?: components["schemas"]["Voucher"];
         };
+        /**
+         * @description The tax form that a company has rows of.
+         * @enum {unknown}
+         */
+        SruForm: "INK2R" | "NE";
+        /** @description The period of taxation that a fiscal year belongs to: the year that it ends in, and P1 to P4 after the month. */
+        SruPeriod: string;
+        SruSuggestion: {
+            account: components["schemas"]["Id"];
+            number: string;
+            name: string;
+            /** @description The codes that the account has. Absent if it has none. */
+            current?: string;
+            /** @description A field, `7281`, or two: `7411/7510` is 7411 when what the pair's accounts come to is positive and 7510 when it is not. */
+            suggested: string;
+            /** @description Why somebody should look at it, when the number does not settle where the account belongs. */
+            review?: string;
+        };
+        SruSuggestions: {
+            form: components["schemas"]["SruForm"];
+            /** @description The table that the codes are from. */
+            table: string;
+            items: components["schemas"]["SruSuggestion"][];
+            etag: components["schemas"]["ETagValue"];
+        };
+        SruSuggestionsAccepted: {
+            accounts: components["schemas"]["Id"][];
+            /** @description The `etag` of the suggestions. */
+            etag: string;
+        };
+        SruCodesChanged: {
+            changed: number;
+        };
+        /**
+         * @description `open`: no files have been made of the year. `filed`: the last files say what the books say. `changed`: they do not. `none`: the company has no tax form here.
+         * @enum {unknown}
+         */
+        SruState: "open" | "filed" | "changed" | "none";
+        SruYear: {
+            /** @description The key of the fiscal year. */
+            year: string;
+            start: components["schemas"]["Date"];
+            end: components["schemas"]["Date"];
+            closed: boolean;
+            form?: components["schemas"]["SruForm"];
+            period: components["schemas"]["SruPeriod"];
+            state: components["schemas"]["SruState"];
+            /** @description How many times files were made of the year. */
+            filings: number;
+            /** @description When the last files were made. */
+            filed_at?: components["schemas"]["Time"];
+        };
+        SruYears: {
+            /**
+             * @description What the company is said to be.
+             * @enum {unknown}
+             */
+            legal_form?: "limited-company" | "sole-trader";
+            /**
+             * @description What its organisation number and its chart of accounts point to, for the one who is to say.
+             * @enum {unknown}
+             */
+            suggested_legal_form?: "limited-company" | "sole-trader";
+            items: components["schemas"]["SruYear"][];
+        };
+        SruAccount: {
+            id: components["schemas"]["Id"];
+            number: string;
+            name: string;
+            /** @description In the sign of the row. */
+            amount: components["schemas"]["Amount"];
+        };
+        SruRow: {
+            /** @description The field: `7201`. */
+            code: string;
+            /** @description What the form calls it: `2.1`. */
+            row: string;
+            /**
+             * @description `year` is the result of the year.
+             * @enum {unknown}
+             */
+            part: "assets" | "equity-liabilities" | "result" | "year";
+            /**
+             * @description What the form prints before the amount. A field with `-` is filed as a positive amount.
+             * @enum {unknown}
+             */
+            sign?: "+" | "-";
+            title: string;
+            /** @description In whole kronor, as it is filed. */
+            amount: number;
+            exact: components["schemas"]["Amount"];
+            accounts: components["schemas"]["SruAccount"][];
+            /** @description The result of the year, when it is in the row without having been moved to an account of it. */
+            result_added?: components["schemas"]["Amount"];
+        };
+        SruFinding: {
+            /** @description A stable code: `sru.account-without-code`. */
+            id: string;
+            /** @description The files cannot be made as it is. */
+            stops: boolean;
+            text: string;
+            /** @description Their numbers. */
+            accounts: string[];
+            /** @description Their codes. */
+            fields: string[];
+            amount?: components["schemas"]["Amount"];
+        };
+        SruFile: {
+            /** @enum {unknown} */
+            name: "INFO.SRU" | "BLANKETTER.SRU";
+            size: number;
+            sha256: string;
+        };
+        SruFiledRow: {
+            code: string;
+            amount: number;
+        };
+        NewSruFiling: {
+            /** @description The `etag` of the rows of the year. */
+            statement_etag: string;
+        };
+        SruFiling: {
+            number: number;
+            /** @description The key of the fiscal year. */
+            year: string;
+            start: components["schemas"]["Date"];
+            end: components["schemas"]["Date"];
+            form: components["schemas"]["SruForm"];
+            period: components["schemas"]["SruPeriod"];
+            fields_of: components["schemas"]["SruPeriod"];
+            made_at: components["schemas"]["Time"];
+            made_by?: string;
+            result: components["schemas"]["Amount"];
+            /** @description The fields that are not zero, as they are in the file. */
+            rows: components["schemas"]["SruFiledRow"][];
+            files: components["schemas"]["SruFile"][];
+        };
+        SruStatement: {
+            /** @description The key of the fiscal year. */
+            year: string;
+            start: components["schemas"]["Date"];
+            end: components["schemas"]["Date"];
+            currency: string;
+            /** @enum {unknown} */
+            legal_form?: "limited-company" | "sole-trader";
+            form?: components["schemas"]["SruForm"];
+            period: components["schemas"]["SruPeriod"];
+            /** @description The period that the fields were read for, which is an earlier one when the server has none for the year's. */
+            fields_of?: components["schemas"]["SruPeriod"];
+            /** @description Every field, in the order of the form. Empty without a form. */
+            rows: components["schemas"]["SruRow"][];
+            /** @description Of the year; a profit is positive. */
+            result?: components["schemas"]["Amount"];
+            /** @description Those that stop first. */
+            findings: components["schemas"]["SruFinding"][];
+            stopped: boolean;
+            state: components["schemas"]["SruState"];
+            /** @description The files that were made of the year, the first first. */
+            filings: components["schemas"]["SruFiling"][];
+            etag: components["schemas"]["ETagValue"];
+        };
         LedgerLine: {
             voucher_id: components["schemas"]["Id"];
             /** @description E.g. `A 12`; absent for one that is not posted. */
@@ -5895,6 +6200,8 @@ export interface components {
         template: components["schemas"]["Id"];
         /** @description The key of a fiscal year. */
         year: string;
+        /** @description The number of a filing. */
+        sruFiling: number;
         vatPeriod: components["schemas"]["VatPeriodKey"];
         /** @description `true` leaves out the vouchers that are not posted. Without it, and with `false`, everything that is entered counts. */
         postedOnly: boolean;
@@ -8635,6 +8942,200 @@ export interface operations {
                 };
                 content: {
                     "application/xml": string;
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listSruSuggestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The suggestions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SruSuggestions"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    acceptSruSuggestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SruSuggestionsAccepted"];
+            };
+        };
+        responses: {
+            /** @description How many accounts were changed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SruCodesChanged"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listSruYears: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The years. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SruYears"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getSruStatement: {
+        parameters: {
+            query?: {
+                /** @description `json`, which is what is answered when nothing is said, or `pdf`. A PDF is the whole report, set for print, in PDF/A-2a and PDF/UA-1. It has no pages of the answer, so `limit` and `after` do not go with it, and a report with more lines than the server sets is refused with 422 `report.too-large`: a shorter period is to be chosen. The answer has a `Content-Disposition` with a name for the file and is not to be kept by anything on the way. A server without Typst answers 501 `pdf.unavailable`, which `pdf` of `GET /server` says beforehand; 503 `pdf.too-slow` and `server.busy` are answered when the report took too long to set and when too many are waiting to be. */
+                format?: components["parameters"]["reportFormat"];
+                /** @description With `format=pdf`: the language of the PDF. The language of the company if it is not said. */
+                language?: components["parameters"]["reportLanguage"];
+                /** @description With `format=pdf`: to be saved, and not shown. */
+                download?: components["parameters"]["reportDownload"];
+                /** @description With `format=pdf`: `false` leaves the accounts out, so that the headings of the report, or the boxes of the VAT report, stand alone with their sums. */
+                accounts?: components["parameters"]["reportAccounts"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                /** @description The key of a fiscal year. */
+                year: components["parameters"]["year"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rows. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SruStatement"];
+                    "application/pdf": string;
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createSruFiling: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                /** @description The key of a fiscal year. */
+                year: components["parameters"]["year"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSruFiling"];
+            };
+        };
+        responses: {
+            /** @description What was made. */
+            201: {
+                headers: {
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SruFiling"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getSruFiling: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                /** @description The number of a filing. */
+                filing: components["parameters"]["sruFiling"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The filing, with the rows as they were. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SruFiling"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getSruFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                /** @description The number of a filing. */
+                filing: components["parameters"]["sruFiling"];
+                file: "INFO.SRU" | "BLANKETTER.SRU";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file, in ISO 8859-1. */
+            200: {
+                headers: {
+                    "Content-Disposition": components["headers"]["Content-Disposition"];
+                    "Content-Security-Policy": components["headers"]["Content-Security-Policy"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
             default: components["responses"]["Problem"];

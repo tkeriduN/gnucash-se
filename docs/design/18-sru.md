@@ -219,6 +219,41 @@ there, and neither are the two fields of a pair that is one row.
 - The identity number of a sole trader is in the file, where it has to be. It is not written in the processing
   history, in a log or in an address.
 
+### As built (`feat/sru-api`)
+
+- **Seven operations** (179 in all) under `/companies/{company}/sru`: `listSruSuggestions` and
+  `acceptSruSuggestions` (the codes that the numbers of the accounts suggest, as for the boxes of the VAT
+  return), `listSruYears`, `getSruStatement` (JSON or PDF), `createSruFiling`, `getSruFiling` and `getSruFile`.
+  The routes are in `se/server/tax-form-routes.cpp`.
+- **Making the files is saving them.** There is no draft to fetch: `createSruFiling` makes both files of the
+  rows as they are and keeps them, and what is fetched afterwards is what was kept. The request names the etag
+  of the rows that were looked at (412 otherwise), as the reporting of a VAT period does. It is refused while
+  a finding stops (409 `sru.stopped`) and when the last files of the year already say what the books say (409
+  `sru.unchanged`).
+- **What is kept** is a sealed record of the kind `tax-form-filing`, numbered in its own series: the year, the
+  form, the period, the rows that are not zero and the two files as they were made (base64), with the SHA-256
+  of each. The files are kept and not made again, so that a later version of the program, or a company that
+  has changed its name or its address since, still gives the bytes that were made. The entry in the processing
+  history names the form, the period, the year and the checksum of `BLANKETTER.SRU`; the check of the books
+  holds the record against it.
+- **The state** of a year is worked out and not stored: `filed` when the form, the period, the days of the
+  year and the rows that are not zero are those of the last filing, `changed` otherwise, with the remark
+  `sru.changed`. Files that were made are never taken away.
+- **A new permission**, `sru.file`, for the administrator and the accountant, makes the files. The rows and
+  the files are read with `reports.read`; the suggestions are read with `accounts.read` and accepted with
+  `accounts.write`.
+- **The suggestions** come from the table of the company's form that goes with the chart of accounts the
+  company was created from, or else the first of the form (BAS 2026). A company that nobody has said what it
+  is has none (409 `sru.no-form`). Accepting is one entry in the processing history, which names each account
+  with the code it had and the one it got.
+- **The files are answered** as `text/plain; charset=iso-8859-1`, always as attachments, with the names that
+  Skatteverket asks for. `INFO.SRU` says `GnuCash SE` and its version as the program.
+- **The PDF** is the template `se/data/pdf/sru.typ`: the fields that are not empty under the parts of the form,
+  with what is in the books and what is filed, the accounts behind them unless `accounts=false`, the findings,
+  and when files were made.
+- **`gcse`**: `sru years`, `sru show YEAR`, `sru suggest [--accept …]`, `sru make YEAR` and
+  `sru files FILING --output DIRECTORY`, which writes both files with their names and writes over nothing.
+
 ## 8. What has not been tried
 
 - **No file has been uploaded at Skatteverket.** The entrance for test files for 2026P4 opened 2026-12-15 and

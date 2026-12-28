@@ -377,7 +377,7 @@ TEST (Http, Journal)
 TEST (Http, RouteTable)
 {
     auto routes {App::routes ()};
-    EXPECT_EQ (routes.size (), 143U);
+    EXPECT_EQ (routes.size (), 150U);
     std::set<std::string> operations;
     for (const auto& route : routes)
     {
@@ -491,11 +491,11 @@ TEST_F (HttpTest, ServerInformation)
     /* The caller's role here and what it lets them do: no more is said
      * of the company in the list. */
     EXPECT_EQ (company.at ("role").as_string (), "administrator");
-    EXPECT_EQ (company.at ("permissions").as_array ().size (), 20U);
+    EXPECT_EQ (company.at ("permissions").as_array ().size (), 21U);
     EXPECT_FALSE (company.contains ("etag"));
     EXPECT_FALSE (company.contains ("lock_date"));
     for (const auto& [role, count] : std::map<std::string, size_t> {
-             {"accountant", 19}, {"clerk", 11}, {"reader", 9}})
+             {"accountant", 20}, {"clerk", 11}, {"reader", 9}})
     {
         auto seen = call ("GET", "/api/v1/companies", "", {}, role)
                         .items ()[0].as_object ();
@@ -740,6 +740,10 @@ TEST_F (HttpTest, RoleMatrix)
         {"getBankLine", "arcl"},      {"createBankMatch", "arc"},
         {"getBankMatch", "arcl"},     {"deleteBankMatch", "arc"},
         {"getBankReconciliation", "arcl"},
+        {"listSruSuggestions", "arcl"}, {"acceptSruSuggestions", "ar"},
+        {"listSruYears", "arcl"},     {"getSruStatement", "arcl"},
+        {"createSruFiling", "ar"},    {"getSruFiling", "arcl"},
+        {"getSruFile", "arcl"},
         {"getHealth", "arcl"},       {"getServer", "arcl"},
         {"getOpenApi", "arcl"},      {"createSession", "arcl"},
         {"createSessionCode", "arcl"}, {"getSession", "arcl"},
@@ -2980,6 +2984,205 @@ TEST_F (HttpTest, WhatAClerkRemoves)
 /* A clerk says what the lines of a statement are, and enters vouchers for
  * them. A payment of invoices is entered by one who may enter payments,
  * whichever way it comes. */
+/* The rows of a year in the tax form: the codes are suggested and accepted,
+ * the rows are looked at, and the files are made of them and fetched. */
+TEST_F (HttpTest, TheRowsOfATaxFormAndTheirFiles)
+{
+    /* The number of the fixture is none; one that is, and an address. */
+    auto company {get ("")};
+    ASSERT_EQ (call ("PATCH", "", R"({"organisation_number": "556000-0175"})",
+                     {{"if-match", company.etag ()}}).status (), 200);
+    auto settings {m_company->invoicing ().settings ()};
+    ASSERT_TRUE (settings.has_value ());
+    gcse::InvoiceSettingsContent content {*settings};
+    content.address = {"Storgatan 1", "111 22", "Stockholm", ""};
+    ASSERT_TRUE (m_company->invoicing ().update_settings (content, settings->etag));
+
+    ASSERT_EQ (post ("/fiscal-years", json::object {{"start", "2025-01-01"},
+                                                    {"end", "2025-12-31"}}).status (), 201);
+    ASSERT_EQ (post ("/vouchers", voucher ("2025-03-01", "1000.50", "1930", "3001"))
+                   .status (), 201);
+    ASSERT_EQ (post ("/vouchers", voucher ("2025-04-01", "400.25")).status (), 201);
+
+    /* No account has a code: the rows cannot be filed. */
+    auto years {get ("/sru/years")};
+    ASSERT_EQ (years.status (), 200) << years.response.body;
+    EXPECT_EQ (years.text ("legal_form"), "limited-company");
+    ASSERT_EQ (years.items ().size (), 1U);
+    EXPECT_EQ (years.items ()[0].at ("year").as_string (), "2025");
+    EXPECT_EQ (years.items ()[0].at ("form").as_string (), "INK2R");
+    EXPECT_EQ (years.items ()[0].at ("period").as_string (), "2025P4");
+    EXPECT_EQ (years.items ()[0].at ("state").as_string (), "open");
+    EXPECT_FALSE (years.items ()[0].as_object ().contains ("filed_at"));
+    auto rows {get ("/sru/years/2025")};
+    ASSERT_EQ (rows.status (), 200) << rows.response.body;
+    EXPECT_TRUE (rows.body.at ("stopped").as_bool ());
+    EXPECT_EQ (rows.header ("ETag"), "\"" + rows.etag () + "\"");
+    auto looked_at {[] (const Answer& rows)
+    {
+        return json::serialize (
+            json::object {{"statement_etag", rows.text ("etag")}});
+    }};
+    auto too_early {call ("POST", "/sru/years/2025/filings", looked_at (rows))};
+    EXPECT_EQ (too_early.status (), 409) << too_early.response.body;
+    EXPECT_EQ (too_early.code (), "sru.stopped");
+
+    /* The codes that the numbers of the accounts suggest. */
+    auto suggested {get ("/sru/suggestions")};
+    ASSERT_EQ (suggested.status (), 200) << suggested.response.body;
+    EXPECT_EQ (suggested.text ("form"), "INK2R");
+    EXPECT_FALSE (suggested.text ("table").empty ());
+    ASSERT_EQ (suggested.items ().size (), 5U) << suggested.response.body;
+    json::array all;
+    for (const auto& item : suggested.items ())
+    {
+        if (item.at ("number").as_string () == "1930")
+        {
+            EXPECT_EQ (item.at ("suggested").as_string (), "7281");
+            EXPECT_FALSE (item.as_object ().contains ("current"));
+        }
+        if (item.at ("number").as_string () == "8999")
+        {
+            EXPECT_EQ (item.at ("suggested").as_string (), "7450/7550");
+        }
+        all.push_back (item.at ("account"));
+    }
+    auto stale {post ("/sru/suggestions", json::object {{"accounts", all},
+                                                        {"etag", "other"}})};
+    EXPECT_EQ (stale.status (), 412) << stale.response.body;
+    EXPECT_EQ (post ("/sru/suggestions", json::object {{"accounts", json::array {}},
+                                                       {"etag", suggested.etag ()}})
+                   .text ("field"), "accounts");
+    auto nobody {post ("/sru/suggestions",
+                       json::object {{"accounts", json::array {"no-such-account"}},
+                                     {"etag", suggested.etag ()}})};
+    EXPECT_EQ (nobody.status (), 422) << nobody.response.body;
+    EXPECT_EQ (nobody.code (), "account.not-found");
+    auto accepted {post ("/sru/suggestions", json::object {{"accounts", all},
+                                                           {"etag", suggested.etag ()}})};
+    ASSERT_EQ (accepted.status (), 200) << accepted.response.body;
+    EXPECT_EQ (accepted.body.at ("changed").as_int64 (), 5);
+    EXPECT_TRUE (get ("/sru/suggestions").items ().empty ());
+    EXPECT_EQ (get ("/accounts/" + m_accounts["1930"]).text ("reporting_code"), "7281");
+
+    /* The year has to be posted. */
+    rows = get ("/sru/years/2025");
+    EXPECT_TRUE (rows.body.at ("stopped").as_bool ());
+    ASSERT_EQ (lock ("2025-12-31").status (), 200);
+    rows = get ("/sru/years/2025");
+    ASSERT_EQ (rows.status (), 200) << rows.response.body;
+    EXPECT_FALSE (rows.body.at ("stopped").as_bool ()) << rows.response.body;
+    EXPECT_EQ (rows.text ("state"), "open");
+    EXPECT_EQ (rows.text ("form"), "INK2R");
+    EXPECT_EQ (rows.text ("result"), "600.25");
+    int with_amounts {0};
+    for (const auto& row : rows.body.at ("rows").as_array ())
+    {
+        with_amounts += row.at ("amount").as_int64 () != 0;
+        if (row.at ("code").as_string () == "7281")
+        {
+            EXPECT_EQ (row.at ("amount").as_int64 (), 600);
+            EXPECT_EQ (row.at ("exact").as_string (), "600.25");
+            EXPECT_EQ (row.at ("part").as_string (), "assets");
+            EXPECT_FALSE (row.as_object ().contains ("sign"));
+            EXPECT_EQ (row.at ("accounts").as_array ().size (), 1U);
+        }
+        if (row.at ("code").as_string () == "7513")
+        {
+            EXPECT_EQ (row.at ("sign").as_string (), "-");
+        }
+    }
+    EXPECT_EQ (with_amounts, 5);
+    EXPECT_EQ (get ("/sru/years/2031").status (), 404);
+    EXPECT_EQ (get ("/sru/years/2031").code (), "fiscal-year.not-found");
+
+    /* The files are made of the rows that were looked at, and of no others. */
+    EXPECT_EQ (call ("POST", "/sru/years/2025/filings", "{}").status (), 400);
+    auto other_rows {call ("POST", "/sru/years/2025/filings",
+                           R"({"statement_etag": "other"})")};
+    EXPECT_EQ (other_rows.status (), 412) << other_rows.response.body;
+    EXPECT_EQ (call ("POST", "/sru/years/2025/filings",
+                     R"({"statement_etag": "other", "force": true})").status (),
+               400);
+    Headers once {{"idempotency-key", "files-0001"}};
+    auto made {call ("POST", "/sru/years/2025/filings", looked_at (rows), once)};
+    ASSERT_EQ (made.status (), 201) << made.response.body;
+    EXPECT_EQ (made.body.at ("number").as_int64 (), 1);
+    EXPECT_EQ (made.header ("Location"), m_base + "/sru/filings/1");
+    EXPECT_EQ (made.text ("form"), "INK2R");
+    EXPECT_EQ (made.text ("period"), "2025P4");
+    EXPECT_EQ (made.text ("made_by"), "anna");
+    EXPECT_EQ (std::string {made.text ("made_at")}.back (), 'Z');
+    EXPECT_EQ (made.body.at ("rows").as_array ().size (), 5U);
+    ASSERT_EQ (made.body.at ("files").as_array ().size (), 2U);
+    /* The same request again is answered with what was made. */
+    auto repeated {call ("POST", "/sru/years/2025/filings", looked_at (rows),
+                         once)};
+    EXPECT_EQ (repeated.status (), 201) << repeated.response.body;
+    EXPECT_EQ (repeated.body.at ("number").as_int64 (), 1);
+
+    rows = get ("/sru/years/2025");
+    EXPECT_EQ (rows.text ("state"), "filed");
+    ASSERT_EQ (rows.body.at ("filings").as_array ().size (), 1U);
+    auto again {call ("POST", "/sru/years/2025/filings", looked_at (rows))};
+    EXPECT_EQ (again.status (), 409) << again.response.body;
+    EXPECT_EQ (again.code (), "sru.unchanged");
+    years = get ("/sru/years");
+    EXPECT_EQ (years.items ()[0].at ("state").as_string (), "filed");
+    EXPECT_EQ (years.items ()[0].at ("filings").as_int64 (), 1);
+    EXPECT_TRUE (years.items ()[0].as_object ().contains ("filed_at"));
+
+    /* What was made, and its two files. */
+    auto filing {get ("/sru/filings/1")};
+    ASSERT_EQ (filing.status (), 200) << filing.response.body;
+    EXPECT_EQ (filing.body.at ("rows"), made.body.at ("rows"));
+    for (const char* none : {"/sru/filings/2", "/sru/filings/0", "/sru/filings/x",
+                             "/sru/filings/2/files/INFO.SRU"})
+    {
+        auto answer {get (none)};
+        EXPECT_EQ (answer.status (), 404) << none;
+        EXPECT_EQ (answer.code (), "sru-filing.not-found") << none;
+    }
+    auto no_file {get ("/sru/filings/1/files/ANNAN.SRU")};
+    EXPECT_EQ (no_file.status (), 404);
+    EXPECT_EQ (no_file.code (), "sru-file.not-found");
+    for (const char* name : {"INFO.SRU", "BLANKETTER.SRU"})
+    {
+        auto file {get (std::string {"/sru/filings/1/files/"} + name)};
+        ASSERT_EQ (file.status (), 200) << name;
+        EXPECT_EQ (file.header ("Content-Type"), "text/plain; charset=iso-8859-1");
+        EXPECT_NE (file.header ("Content-Disposition").find ("attachment"),
+                   std::string::npos);
+        EXPECT_NE (file.header ("Content-Disposition").find (name), std::string::npos);
+        EXPECT_FALSE (file.header ("Content-Security-Policy").empty ());
+    }
+    auto blocks {get ("/sru/filings/1/files/BLANKETTER.SRU").response.body};
+    EXPECT_NE (blocks.find ("#BLANKETT INK2R-2025P4\r\n"), std::string::npos) << blocks;
+    EXPECT_NE (blocks.find ("\r\n#UPPGIFT 7281 600\r\n"), std::string::npos) << blocks;
+    auto info {get ("/sru/filings/1/files/INFO.SRU").response.body};
+    EXPECT_NE (info.find ("\r\n#PROGRAM GnuCash SE "), std::string::npos) << info;
+    EXPECT_NE (info.find ("\r\n#ORGNR 165560000175\r\n"), std::string::npos) << info;
+
+    /* A reader looks, and makes nothing. */
+    EXPECT_EQ (call ("GET", "/sru/years/2025", "", {}, "reader").status (), 200);
+    EXPECT_EQ (call ("GET", "/sru/filings/1/files/INFO.SRU", "", {}, "reader")
+                   .status (), 200);
+    EXPECT_EQ (call ("POST", "/sru/years/2025/filings", looked_at (rows), {},
+                     "clerk").status (), 403);
+    EXPECT_EQ (call ("POST", "/sru/suggestions", "{}", {}, "clerk").status (), 403);
+
+    /* A company that nobody has said what it is has no codes to suggest. */
+    ASSERT_EQ (call ("PATCH", "", R"({"legal_form": ""})",
+                     {{"if-match", get ("").etag ()}}).status (), 200);
+    auto no_form {get ("/sru/suggestions")};
+    EXPECT_EQ (no_form.status (), 409) << no_form.response.body;
+    EXPECT_EQ (no_form.code (), "sru.no-form");
+    years = get ("/sru/years");
+    EXPECT_FALSE (years.body.as_object ().contains ("legal_form"));
+    EXPECT_EQ (years.text ("suggested_legal_form"), "limited-company");
+    EXPECT_EQ (years.items ()[0].at ("state").as_string (), "none");
+}
+
 TEST_F (HttpTest, AClerkEntersNoPaymentFromTheBank)
 {
     const std::string payment {R"({"how": "payment", "lines": [{"line": "none-1"}],

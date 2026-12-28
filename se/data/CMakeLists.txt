@@ -23,7 +23,7 @@ set (se_SRU sru/bas-2026-ink2r.json sru/bas-2026-ne.json)
 set (se_SRU_FORMS sru/forms/ink2r-2026p4.json sru/forms/ne-2026p4.json)
 # The names of the countries are those of the CLDR (Unicode License v3).
 set (se_PDF pdf/base.typ pdf/countries.json pdf/format.typ pdf/invoice.typ
-  pdf/bank-reconciliation.typ pdf/journal.typ pdf/ledger.typ pdf/letter.typ pdf/open-items.typ pdf/reminder.typ pdf/statement.typ pdf/texts.json pdf/trial-balance.typ pdf/vat.typ)
+  pdf/bank-reconciliation.typ pdf/journal.typ pdf/ledger.typ pdf/letter.typ pdf/open-items.typ pdf/reminder.typ pdf/sru.typ pdf/statement.typ pdf/texts.json pdf/trial-balance.typ pdf/vat.typ)
 # Inter 4.1, as its makers publish it (github.com/rsms/inter), and Last Resort
 # 18.000 of the Unicode Consortium (github.com/unicode-org/last-resort-font),
 # which has a sign for every character that Inter lacks. Both are under the

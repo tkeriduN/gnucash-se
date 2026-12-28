@@ -50,6 +50,7 @@ enum class Permission
     InvoicesIssue, ///< Issuing, crediting, payments and reminders.
     BankRead,  ///< The accounts at banks, their statements and lines.
     BankWrite, ///< Reading statements in, and what is done with their lines.
+    SruFile,   ///< Making the files of a tax form.
     Session, ///< Asking who one is; every role, once logged in.
 };
 

@@ -33030,3 +33030,21 @@ msgstr "Företaget antas vara en enskild firma."
 
 msgid "The company is taken to be a limited company."
 msgstr "Företaget antas vara ett aktiebolag."
+
+#. Translators: how many accounts, the name of the list that the
+#. codes are from, and each account with its code: "1930 7281".
+#, c-format
+msgid "%d accounts were given reporting codes from the list %s: %s."
+msgstr "%d konton fick redovisningskoder ur listan %s: %s."
+
+#. Translators: the number of the filing, the name of a tax form
+#. with its period ("INK2R 2026P4"), the first and the last day of
+#. a fiscal year, and the checksum of a file. The checksum of what
+#. is kept follows.
+#, c-format
+msgid ""
+"Files for the tax return, number %s: the rows of %s %s for the fiscal year "
+"%s to %s. SHA-256 of BLANKETTER.SRU: %s."
+msgstr ""
+"Filer för deklarationen, nummer %s: raderna i %s %s för räkenskapsåret %s "
+"till %s. SHA-256 för BLANKETTER.SRU: %s."
