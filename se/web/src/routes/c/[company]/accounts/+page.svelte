@@ -375,6 +375,12 @@ stands on each account so far this fiscal year.
 					>
 						{a.reviewVatBoxes}
 					</Button>
+					<Button
+						variant="outline"
+						href={resolve('/c/[company]/accounts/sru-codes', { company: params.company })}
+					>
+						{a.reviewSruCodes}
+					</Button>
 				{/if}
 				<Button onclick={() => openForm(null)}>
 					<PlusIcon aria-hidden="true" />

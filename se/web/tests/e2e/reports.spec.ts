@@ -234,6 +234,7 @@ test('the journal is the books in the order they were entered', async ({
 		'Balansrapport',
 		'Resultatrapport',
 		'Moms',
+		'Deklaration',
 		'Grundbok'
 	]);
 });

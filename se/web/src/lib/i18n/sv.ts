@@ -41,6 +41,7 @@ export const sv = {
 		balanceReport: 'Balansrapport',
 		resultReport: 'Resultatrapport',
 		vat: 'Moms',
+		sru: 'Deklaration',
 		journal: 'Grundbok',
 		history: 'Behandlingshistorik',
 		fiscalYears: 'Räkenskapsår',
@@ -152,6 +153,7 @@ export const sv = {
 		reportingCodeHelp:
 			'Koder för inkomstdeklarationen, till exempel 7410. Flera skiljs åt med mellanslag. Ett par som 7411/7510 har en kod för positivt saldo och en för negativt.',
 		reviewVatBoxes: 'Momsrutor',
+		reviewSruCodes: 'Redovisningskoder',
 		headingBadge: 'Rubrik',
 		hiddenBadge: 'Dolt',
 		edit: (account: string) => `Ändra ${account}`,
@@ -636,6 +638,127 @@ export const sv = {
 			leftOutTitle: 'Konton utan förslag',
 			leftOutHelp: 'De har med moms eller försäljning att göra men får ingen ruta av sig själva.',
 			backToAccounts: 'Till kontoplanen'
+		}
+	},
+	sru: {
+		title: 'Deklaration',
+		intro:
+			'Räkenskapsschemat i inkomstdeklarationen räknas fram ur kontonas redovisningskoder, räkenskapsår för räkenskapsår. Filerna som görs här innehåller räkenskapsschemat och laddas upp hos Skatteverket. Resten av deklarationen görs inte här, och den skrivs under hos Skatteverket.',
+		noFormTitle: 'Företagsformen är inte vald',
+		noForm: 'Välj i inställningarna om företaget är ett aktiebolag eller en enskild firma.',
+		noFormAsk:
+			'En administratör väljer i inställningarna om företaget är ett aktiebolag eller en enskild firma.',
+		suggestedForm: (form: string) =>
+			`Organisationsnumret och kontoplanen tyder på: ${form.toLowerCase()}.`,
+		toSettings: 'Till inställningarna',
+		suggestionsWaiting: (count: number) =>
+			count === 1
+				? '1 konto har en annan redovisningskod än den som föreslås, eller ingen.'
+				: `${count} konton har en annan redovisningskod än den som föreslås, eller ingen.`,
+		seeSuggestions: 'Granska förslagen',
+		caption: 'Räkenskapsår, senaste först',
+		year: 'Räkenskapsår',
+		form: 'Blankett',
+		forms: {
+			INK2R: 'INK2R, räkenskapsschemat för aktiebolag',
+			NE: 'NE, balans- och resultatdelen för enskild firma'
+		},
+		period: 'Beskattningsperiod',
+		state: 'Läge',
+		states: {
+			open: 'Inga filer gjorda',
+			filed: 'Filer gjorda',
+			changed: 'Ändrad efter filerna',
+			none: 'Ingen blankett'
+		},
+		running: 'Pågår',
+		filedAt: 'Filer gjorda',
+		listHelp:
+			'Programmet vet att filer har gjorts, inte att de är inlämnade. Deklarationen är lämnad när den är underskriven hos Skatteverket.',
+		empty: 'Inga räkenskapsår är upplagda än.',
+		backToList: 'Till deklarationen',
+		statementTitle: (days: string) => `Räkenskapsschema ${days}`,
+		result: 'Årets resultat',
+		rowsCaption: (days: string) => `Blankettens fält för ${days}`,
+		allFields: 'Visa tomma fält',
+		noRows: 'Inget konto med redovisningskod har något belopp det här året.',
+		field: 'Fält',
+		row: 'Rad',
+		item: 'Rad i blanketten',
+		amount: 'Enligt bokföringen',
+		filed: 'Deklareras',
+		filedHelp: 'hela kronor',
+		parts: {
+			assets: 'Tillgångar',
+			'equity-liabilities': 'Eget kapital och skulder',
+			result: 'Resultat',
+			year: 'Årets resultat'
+		},
+		resultAdded: (amount: string) =>
+			`Här ingår årets resultat, som inte är omfört till ett konto: ${amount}`,
+		rowsHelp: (block: string) =>
+			`Fälten är Skatteverkets för ${block}. Beloppen lämnas i hela kronor, och ören stryks. Ett fält som blanketten skriver med minus lämnas som ett positivt belopp.`,
+		notesTitle: 'Att se över',
+		stopsTitle: 'Hindrar filerna',
+		findingFields: (fields: string) => `Fält: ${fields}.`,
+		findingAccounts: (accounts: string) => `Konton: ${accounts}.`,
+		make: {
+			title: 'Gör filerna',
+			again: 'Gör filerna igen',
+			intro:
+				'Filerna INFO.SRU och BLANKETTER.SRU görs av det som visas här, och det de säger sparas med historik. Ingenting skickas till Skatteverket.',
+			changed:
+				'Bokföringen säger något annat än de senaste filerna. Nya filer ersätter de förra i sin helhet.',
+			unchanged: 'Filerna är gjorda och bokföringen har inte ändrats sedan dess.',
+			open: 'Gör filerna …',
+			notAllowed: 'En administratör eller redovisare gör filerna.',
+			confirmTitle: (days: string) => `Göra filerna för ${days}?`,
+			confirmBody:
+				'Det som filerna säger sparas och går inte att ta bort. Ändras bokföringen senare görs nya filer.',
+			block: 'Blankettblock',
+			withNotes: (count: number) =>
+				count === 1
+					? 'Det finns 1 sak att se över. Den hindrar inte filerna.'
+					: `Det finns ${count} saker att se över. De hindrar inte filerna.`,
+			notSent:
+				'Ingenting skickas till Skatteverket. Deklarationen är lämnad först när den är underskriven där.',
+			confirm: 'Gör filerna',
+			done: (number: number) => `Filerna är gjorda (nr ${number})`,
+			nextStep: {
+				INK2R:
+					'Deklarationen är inte lämnad än. Filerna innehåller bara räkenskapsschemat (INK2R). Huvudblanketten (INK2) och de skattemässiga justeringarna (INK2S), som ett aktiebolag också lämnar, görs inte här. Det är inte prövat att Skatteverket tar emot räkenskapsschemat för sig: kontrollera hos Skatteverket hur resten lämnas innan filerna laddas upp i e-tjänsten för filöverföring. Deklarationen skrivs under hos Skatteverket.',
+				NE: 'Deklarationen är inte lämnad än. Filerna innehåller balans- och resultatdelen av NE-bilagan. Hämta båda filerna och läs in dem i Skatteverkets e-tjänst för inkomstdeklarationen, där resten fylls i och deklarationen skrivs under.'
+			},
+			changedMeanwhile:
+				'Något har registrerats eller ändrats sedan raderna visades. Här är de som de är nu.'
+		},
+		filingsTitle: 'Gjorda filer',
+		filingsCaption: 'Filer som har gjorts för räkenskapsåret',
+		filingsHelp:
+			'De senaste filerna gäller. Äldre filer finns kvar för att visa vad som togs fram då.',
+		filingNumber: 'Nr',
+		madeAt: 'Gjorda',
+		madeBy: 'Av',
+		files: 'Filer',
+		replaced: 'ersatt',
+		getFileOf: (name: string, number: number) => `Hämta ${name} från filerna nr ${number}`,
+		suggestions: {
+			title: 'Redovisningskoder för kontona',
+			intro: (form: string) =>
+				`Koderna är fält i ${form}, och förslagen följer kontonumren. Inget ändras förrän du har godkänt det. Se efter att kontona används så som deras namn säger.`,
+			caption: 'Konton där förslaget skiljer sig från vad kontot har',
+			none: 'ingen',
+			review: 'Att granska',
+			reviewHelp: (count: number) =>
+				count === 1
+					? '1 konto är märkt Att granska: kontonumret avgör inte ensamt var det hör hemma. Det är inte förvalt.'
+					: `${count} konton är märkta Att granska: kontonumret avgör inte ensamt var de hör hemma. De är inte förvalda.`,
+			accepted: (count: number) =>
+				count === 1
+					? '1 konto fick sin redovisningskod.'
+					: `${count} konton fick sina redovisningskoder.`,
+			changed: 'Kontoplanen har ändrats under tiden. Här är förslagen som de är nu.',
+			nothing: 'Kontona har redan de redovisningskoder som föreslås.'
 		}
 	},
 	bank: {
@@ -1288,6 +1411,14 @@ export const sv = {
 		deferralQuarter: 'Per kvartal',
 		deferralHelp:
 			'Andra affärshändelser än kontanta får bokföras senast 50 dagar efter utgången av månaden, eller av kvartalet för den som får vänta så länge. Regeln styr vad som räknas som försenat.',
+		legalForm: 'Företagsform',
+		legalFormOther: 'Annan eller inte vald',
+		legalForms: {
+			'limited-company': 'Aktiebolag',
+			'sole-trader': 'Enskild firma'
+		},
+		legalFormHelp:
+			'Avgör vilken blankett som räkenskapsschemat i deklarationen görs för: INK2R för aktiebolag och NE för enskild firma.',
 		layout: 'Rapportuppställning',
 		layoutDefault: 'Förvald (efter kontotyp)',
 		layoutHelp:

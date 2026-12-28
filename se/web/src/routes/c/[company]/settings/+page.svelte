@@ -69,6 +69,7 @@ language, the start of the fiscal year) is shown and cannot be changed.
 
 	let name = $state('');
 	let organisationNumber = $state('');
+	let legalForm = $state('');
 	let defaultSeries = $state('');
 	let deferral = $state('month');
 	let layout = $state('');
@@ -86,6 +87,7 @@ language, the start of the fiscal year) is shown and cannot be changed.
 	function fill(from: Schemas['Company']) {
 		name = from.name;
 		organisationNumber = from.organisation_number ?? '';
+		legalForm = from.legal_form ?? '';
 		defaultSeries = from.default_series;
 		deferral = from.deferral;
 		layout = from.report_layout ?? '';
@@ -117,6 +119,9 @@ language, the start of the fiscal year) is shown and cannot be changed.
 			...(name.trim() !== info.name ? { name: name.trim() } : {}),
 			...(organisationNumber.trim() !== (info.organisation_number ?? '')
 				? { organisation_number: organisationNumber.trim() }
+				: {}),
+			...(legalForm !== (info.legal_form ?? '')
+				? { legal_form: legalForm as NonNullable<Schemas['CompanyChange']['legal_form']> }
 				: {}),
 			...(defaultSeries !== info.default_series ? { default_series: defaultSeries } : {}),
 			...(deferral !== info.deferral ? { deferral: deferral as 'month' | 'quarter' } : {}),
@@ -312,6 +317,24 @@ language, the start of the fiscal year) is shown and cannot be changed.
 						/>
 					</div>
 					<div class="flex flex-col gap-1.5">
+						<Label for="settings-legal-form">{s.legalForm}</Label>
+						<NativeSelect
+							id="settings-legal-form"
+							name="legal_form"
+							class="w-64"
+							aria-describedby="settings-legal-form-help"
+							bind:value={legalForm}
+						>
+							<option value="">{s.legalFormOther}</option>
+							{#each ['limited-company', 'sole-trader'] as const as form (form)}
+								<option value={form}>{s.legalForms[form]}</option>
+							{/each}
+						</NativeSelect>
+						<p id="settings-legal-form-help" class="text-xs text-muted-foreground">
+							{s.legalFormHelp}
+						</p>
+					</div>
+					<div class="flex flex-col gap-1.5">
 						<Label for="company-series">{s.defaultSeries}</Label>
 						<NativeSelect
 							id="company-series"
@@ -393,6 +416,8 @@ language, the start of the fiscal year) is shown and cannot be changed.
 						<dt class="text-muted-foreground">{t.company.organisationNumber}</dt>
 						<dd>{info.organisation_number}</dd>
 					{/if}
+					<dt id="settings-legal-form" class="text-muted-foreground">{s.legalForm}</dt>
+					<dd>{info.legal_form ? s.legalForms[info.legal_form] : s.legalFormOther}</dd>
 					<dt class="text-muted-foreground">{s.defaultSeries}</dt>
 					<dd>{info.default_series}</dd>
 					<dt class="text-muted-foreground">{s.deferral}</dt>
