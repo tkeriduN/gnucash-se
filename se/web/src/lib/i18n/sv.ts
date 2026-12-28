@@ -154,6 +154,10 @@ export const sv = {
 			'Koder för inkomstdeklarationen, till exempel 7410. Flera skiljs åt med mellanslag. Ett par som 7411/7510 har en kod för positivt saldo och en för negativt.',
 		reviewVatBoxes: 'Momsrutor',
 		reviewSruCodes: 'Redovisningskoder',
+		updateChart: 'Uppdatera kontoplanen',
+		leftChartBadge: (day: string) => `Inte i kontoplanen från ${day}`,
+		replacedBy: (account: string) => `Ersatt av ${account}`,
+		earlierName: (name: string, until: string) => `Hette ${name} före ${until}`,
 		headingBadge: 'Rubrik',
 		hiddenBadge: 'Dolt',
 		edit: (account: string) => `Ändra ${account}`,
@@ -759,6 +763,161 @@ export const sv = {
 					: `${count} konton fick sina redovisningskoder.`,
 			changed: 'Kontoplanen har ändrats under tiden. Här är förslagen som de är nu.',
 			nothing: 'Kontona har redan de redovisningskoder som föreslås.'
+		}
+	},
+	chartEdition: {
+		title: 'Uppdatera kontoplanen',
+		intro:
+			'Företagets konton jämförs med en nyare kontoplan, konto för konto på numret. Först visas vad som skulle ändras. Ingenting ändras förrän du har sett det och valt.',
+		noRight: 'Kontoplanen uppdateras av en administratör eller en redovisare.',
+		backToAccounts: 'Till kontoplanen',
+		template: 'Kontoplan att byta till',
+		current: (title: string) => `Företaget har nu: ${title}.`,
+		day: 'Gäller från',
+		dayNext: (day: string) => `Första dagen i nästa räkenskapsår, ${day}`,
+		dayCurrent: (day: string) => `Första dagen i det här räkenskapsåret, ${day}`,
+		dayHelp:
+			'Bytet gäller från första dagen i ett räkenskapsår. Äldre år behåller sina kontonamn och sin rapportuppställning.',
+		show: 'Visa vad som ändras',
+		reading: 'Kontoplanerna jämförs …',
+		planTitle: (title: string, day: string) => `${title} från ${day}`,
+		nothing: 'Företaget har redan den här kontoplanen. Det finns ingenting att ändra.',
+		fromUnknown:
+			'Programmet känner inte den kontoplan som företaget har nu. Därför kan inget konto sägas ha tagits bort: de som inte finns i den nya kontoplanen räknas som företagets egna.',
+		layout:
+			'Balansrapporten och resultatrapporten får den nya kontoplanens uppställning från den dagen.',
+		showAccounts: (count: number) => (count === 1 ? 'Visa kontot' : `Visa de ${count} kontona`),
+		account: 'Konto',
+		added: {
+			title: 'Nya konton',
+			count: (count: number) =>
+				count === 1 ? '1 konto läggs till.' : `${count} konton läggs till.`,
+			caption: 'Konton som läggs till'
+		},
+		names: {
+			title: 'Ändrade namn',
+			intro:
+				'Ett valt konto får kontoplanens namn från dagen för bytet. Äldre år visar namnet som gällde då. Ta bort markeringen för de konton som ska behålla sitt namn.',
+			caption: 'Konton som har ett annat namn i kontoplanen',
+			choose: 'Välj',
+			chooseAll: 'Ta alla nya namn',
+			chooseOne: (account: string) => `Ta det nya namnet för ${account}`,
+			oldName: 'Namn nu',
+			newName: 'Namn i kontoplanen',
+			chosen: (chosen: number, total: number) => `${chosen} av ${total} namn byts.`,
+			numbered: (count: number) =>
+				count === 1
+					? 'Ta bort numret som står först i namnet på 1 konto'
+					: `Ta bort numret som står först i namnet på ${count} konton`,
+			numberedHelp:
+				'I äldre kontoplaner börjar varje namn med kontots nummer. Namnet i övrigt är detsamma.'
+		},
+		places: {
+			title: 'Annan rubrik',
+			count: (count: number) =>
+				count === 1
+					? '1 konto flyttas till den rubrik det har i den nya kontoplanen.'
+					: `${count} konton flyttas till den rubrik de har i den nya kontoplanen.`
+		},
+		types: {
+			title: 'Annan kontotyp',
+			changed: (count: number) =>
+				count === 1
+					? '1 konto utan verifikationer byter kontotyp.'
+					: `${count} konton utan verifikationer byter kontotyp.`,
+			kept: 'Konton med verifikationer behåller sin kontotyp, även om de har en annan i den nya kontoplanen.',
+			caption: 'Konton som har en annan kontotyp i kontoplanen',
+			oldType: 'Typ nu',
+			newType: 'Typ i kontoplanen',
+			changes: 'Byts',
+			stays: 'Behålls'
+		},
+		gone: {
+			title: 'Konton som inte finns kvar',
+			usedIntro:
+				'Konton med verifikationer behålls och märks som utgångna från dagen för bytet. Ett sådant konto kan få en ersättare. Den visas då på kontot, och står det något på ett balanskonto flyttas saldot till ersättaren med en verifikation på dagen för bytet.',
+			caption: 'Konton med verifikationer som inte finns i den nya kontoplanen',
+			balance: 'Saldo dagen före',
+			replacement: 'Ersätts av',
+			replacementFor: (account: string) => `Ersättare för ${account}`,
+			replacementPlaceholder: 'Kontonummer',
+			suggested: (account: string) => `Förslag: ${account}`,
+			use: 'Använd förslaget',
+			useFor: (account: string) => `Använd förslaget för ${account}`,
+			look: 'Bör granskas',
+			because: {
+				'same-name': 'Kontot med samma namn.',
+				moved: 'Kontot har flyttat till ett annat nummer.',
+				narrower: 'Den nya kontoplanen delar upp kontot. Det här är det närmaste.'
+			},
+			hindrances: {
+				unknown: 'Det finns inget sådant konto efter bytet, eller så är det en rubrik.',
+				itself: 'Kontot kan inte ersätta sig självt.',
+				posted:
+					'Dagen för bytet är redan bokförd, så saldot kan inte flyttas. Lämna fältet tomt och flytta saldot för hand en senare dag.'
+			},
+			notMovable:
+				'Dagen för bytet är redan bokförd. Ett konto som det står något på kan därför inte få en ersättare här: saldot flyttas i så fall för hand en senare dag.',
+			unused: (count: number) =>
+				count === 1
+					? '1 konto utan verifikationer döljs.'
+					: `${count} konton utan verifikationer döljs.`,
+			unusedCaption: 'Konton utan verifikationer som döljs'
+		},
+		back: {
+			title: 'Konton som finns i kontoplanen igen',
+			intro:
+				'De märktes som utgångna vid ett tidigare byte. Märkningen tas bort. Ett konto som är dolt förblir dolt.'
+		},
+		own: {
+			title: 'Företagets egna konton',
+			intro: (count: number) =>
+				count === 1
+					? '1 konto finns i ingen av kontoplanerna. Det lämnas som det är.'
+					: `${count} konton finns i ingen av kontoplanerna. De lämnas som de är.`,
+			hide: (count: number) =>
+				count === 1
+					? 'Dölj det egna konto som saknar verifikationer'
+					: `Dölj de ${count} egna konton som saknar verifikationer`,
+			caption: 'Företagets egna konton'
+		},
+		look: {
+			title: 'Att se över efteråt',
+			intro:
+				'Det här pekar på konton som inte finns kvar i kontoplanen. Ingenting ändras i dem av bytet.',
+			caption: 'Det som pekar på konton som inte finns kvar',
+			what: 'Vad',
+			kinds: {
+				'voucher-template': 'Konteringsmall',
+				setting: 'Inställning för moms',
+				'invoice-setting': 'Inställning för fakturor',
+				article: 'Artikel',
+				customer: 'Kund',
+				supplier: 'Leverantör',
+				'bank-account': 'Bankkonto'
+			}
+		},
+		change: 'Uppdatera kontoplanen',
+		changing: 'Kontoplanen uppdateras …',
+		fixFirst: 'Rätta ersättarna som är markerade ovan först.',
+		confirmTitle: 'Uppdatera kontoplanen?',
+		confirmBody: (title: string, day: string) =>
+			`Företaget får kontoplanen ${title} från ${day}. Ett byte kan inte ångras, men det kan följas av ett nytt byte från ett senare år.`,
+		changed: 'Något har ändrats under tiden. Här är ändringarna som de skulle bli nu.',
+		done: {
+			title: 'Kontoplanen är uppdaterad',
+			summary: (title: string, day: string) => `Företaget har kontoplanen ${title} från ${day}.`,
+			added: (count: number) => `Nya konton: ${count}`,
+			renamed: (count: number) => `Nya namn: ${count}`,
+			moved: (count: number) => `Flyttade till en annan rubrik: ${count}`,
+			retyped: (count: number) => `Ny kontotyp: ${count}`,
+			hidden: (count: number) => `Dolda: ${count}`,
+			left: (count: number) => `Märkta som utgångna: ${count}`,
+			back: (count: number) => `Finns i kontoplanen igen: ${count}`,
+			voucher: 'Saldona flyttades med en verifikation, som är preliminär tills perioden bokförs.',
+			toVoucher: 'Visa verifikationen',
+			toAccounts: 'Visa kontoplanen',
+			next: 'Granska gärna förslagen till momsrutor och redovisningskoder: konton som företaget redan hade behåller sina.'
 		}
 	},
 	bank: {

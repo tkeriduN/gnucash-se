@@ -290,6 +290,36 @@ said.
   the server is certain of.
 - The gateway passes both on. Its own list of chart templates says `begin_with` as the book host's does.
 
+**As built (branch 12, `feat/web-chart-edition`).** The page `c/[company]/accounts/edition` ("Update the chart of
+accounts"), reached from the page of the accounts by whoever has `chart.change`; what is shown and what is sent
+is worked out in `src/lib/chart-edition/plan.ts`.
+
+- **What is chosen first:** one of the charts that a company can begin with (the first that the company does not
+  have is chosen beforehand), and the first day of the next fiscal year or of this one (the next is chosen
+  beforehand; a year that is closed is not offered). The plan is asked for with a button, and is taken away
+  when either choice is changed, so that what is on the screen is always the plan of what is chosen.
+- **The groups** are those of section 5, each under its own heading and only when it has something. The
+  accounts that are added, those that are hidden and the company's own are counted, with the list behind a
+  disclosure, since there can be a thousand of them.
+- **Names:** an account that has another name in the chart is **chosen beforehand** to take it, with a box for
+  each and one for all; the names that only differ by the number in front are one question. The plan of the
+  step said "the new name, or the company's own kept": taking the chart's name is what a company that updates
+  its chart most often wants, and every one of them is on the screen with its box.
+- **Replacements:** a field for each account that is gone and has vouchers, with the accounts that can be a
+  replacement as a list to choose from. The server's suggestion is shown beside the field with its reason and
+  is **not filled in**: a button takes it. A replacement that is no account after the change, that is the
+  account itself, or that would move a balance on a posted day is said at the field, and the change cannot be
+  asked for until it is put right.
+- **The change** is asked for in a dialog that says that it cannot be undone, with the key that the plan got
+  when it was read, so that asking again after a lost answer changes the chart once. A plan that is no longer
+  the plan (412) is read again and shown, and what was chosen is kept where the new plan still has it.
+- **Afterwards** the page says what was done, with the voucher that moved balances and the ways to the
+  suggestions for VAT boxes and reporting codes.
+- **The page of the accounts** says of an account when it left the chart, what took its place and the names it
+  had before.
+- An account's name is shown without the number that the older charts write in front of it, where the number
+  is shown beside it anyway.
+
 ## 8. What has not been tried
 
 (Filled in as the step is built.)

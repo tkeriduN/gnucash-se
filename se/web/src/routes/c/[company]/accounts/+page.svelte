@@ -38,6 +38,7 @@ stands on each account so far this fiscal year.
 	const a = $derived(t.accounts);
 	const path = $derived({ params: { path: { company: params.company } } });
 	const mayWrite = $derived(company.can('accounts.write'));
+	const mayChangeChart = $derived(company.can('chart.change'));
 	const types: AccountType[] = [
 		'asset',
 		'bank',
@@ -82,6 +83,7 @@ stands on each account so far this fiscal year.
 		);
 	});
 	const anyHidden = $derived(accounts.some((account) => account.hidden));
+	const byId = $derived(new Map(accounts.map((account) => [account.id, account])));
 
 	function label(account: Account): string {
 		return account.number ? `${account.number} ${account.name}` : account.name;
@@ -369,9 +371,17 @@ stands on each account so far this fiscal year.
 <div class="mx-auto flex max-w-5xl flex-col gap-4">
 	<div class="flex flex-wrap items-center justify-between gap-2">
 		<h1 class="text-xl font-semibold">{a.title}</h1>
-		{#if mayWrite}
+		{#if mayWrite || mayChangeChart}
 			<div class="flex flex-wrap gap-2">
-				{#if accounts.length > 0}
+				{#if mayChangeChart && accounts.length > 0}
+					<Button
+						variant="outline"
+						href={resolve('/c/[company]/accounts/edition', { company: params.company })}
+					>
+						{a.updateChart}
+					</Button>
+				{/if}
+				{#if mayWrite && accounts.length > 0}
 					<Button
 						variant="outline"
 						href={resolve('/c/[company]/accounts/vat-boxes', { company: params.company })}
@@ -385,10 +395,12 @@ stands on each account so far this fiscal year.
 						{a.reviewSruCodes}
 					</Button>
 				{/if}
-				<Button onclick={() => openForm(null)}>
-					<PlusIcon aria-hidden="true" />
-					{a.add}
-				</Button>
+				{#if mayWrite}
+					<Button onclick={() => openForm(null)}>
+						<PlusIcon aria-hidden="true" />
+						{a.add}
+					</Button>
+				{/if}
 			</div>
 		{/if}
 	</div>
@@ -513,7 +525,20 @@ stands on each account so far this fiscal year.
 									{account.name}
 									{#if account.placeholder}<Badge variant="outline">{a.headingBadge}</Badge>{/if}
 									{#if account.hidden}<Badge variant="secondary">{a.hiddenBadge}</Badge>{/if}
+									{#if account.left_chart}
+										<Badge variant="outline">{a.leftChartBadge(account.left_chart)}</Badge>
+									{/if}
 								</span>
+								{#if account.replaced_by && byId.has(account.replaced_by)}
+									<span class="block text-xs text-muted-foreground">
+										{a.replacedBy(label(byId.get(account.replaced_by)!))}
+									</span>
+								{/if}
+								{#each account.earlier_names ?? [] as earlier (earlier.until)}
+									<span class="block text-xs text-muted-foreground">
+										{a.earlierName(earlier.name, earlier.until)}
+									</span>
+								{/each}
 							</Table.Cell>
 							<Table.Cell>{a.types[account.type]}</Table.Cell>
 							<Table.Cell>{account.currency}</Table.Cell>

@@ -154,6 +154,10 @@ export const en: Messages = {
 			'Codes for the income tax return, e.g. 7410. Several are separated by spaces. A pair such as 7411/7510 has one code for a balance above zero and one for a balance below.',
 		reviewVatBoxes: 'VAT boxes',
 		reviewSruCodes: 'Reporting codes',
+		updateChart: 'Update the chart of accounts',
+		leftChartBadge: (day: string) => `Not in the chart from ${day}`,
+		replacedBy: (account: string) => `Replaced by ${account}`,
+		earlierName: (name: string, until: string) => `Was called ${name} before ${until}`,
 		headingBadge: 'Heading',
 		hiddenBadge: 'Hidden',
 		edit: (account: string) => `Change ${account}`,
@@ -768,6 +772,163 @@ export const en: Messages = {
 			changed:
 				'The chart of accounts was changed meanwhile. Here are the suggestions as they are now.',
 			nothing: 'The accounts already have the reporting codes that are suggested.'
+		}
+	},
+	chartEdition: {
+		title: 'Update the chart of accounts',
+		intro:
+			'The accounts of the company are held against a newer chart of accounts, account by account on the number. What would change is shown first. Nothing is changed until you have looked at it and chosen.',
+		noRight: 'The chart of accounts is updated by an administrator or an accountant.',
+		backToAccounts: 'To the chart of accounts',
+		template: 'Chart of accounts to change to',
+		current: (title: string) => `The company now has: ${title}.`,
+		day: 'In force from',
+		dayNext: (day: string) => `The first day of the next fiscal year, ${day}`,
+		dayCurrent: (day: string) => `The first day of this fiscal year, ${day}`,
+		dayHelp:
+			'The change is in force from the first day of a fiscal year. Earlier years keep the names of their accounts and the layout of their reports.',
+		show: 'Show what would change',
+		reading: 'The charts are being compared …',
+		planTitle: (title: string, day: string) => `${title} from ${day}`,
+		nothing: 'The company has this chart of accounts already. There is nothing to change.',
+		fromUnknown:
+			"The program does not know the chart of accounts that the company has now. No account can therefore be said to be taken away: those that are not in the new chart count as the company's own.",
+		layout:
+			'The balance report and the result report get the layout of the new chart from that day.',
+		showAccounts: (count: number) =>
+			count === 1 ? 'Show the account' : `Show the ${count} accounts`,
+		account: 'Account',
+		added: {
+			title: 'New accounts',
+			count: (count: number) =>
+				count === 1 ? '1 account is added.' : `${count} accounts are added.`,
+			caption: 'Accounts that are added'
+		},
+		names: {
+			title: 'Other names',
+			intro:
+				'An account that is chosen gets the name of the chart from the day of the change. Earlier years show the name that was in force then. Clear the mark of the accounts that are to keep their names.',
+			caption: 'Accounts that have another name in the chart',
+			choose: 'Choose',
+			chooseAll: 'Take every new name',
+			chooseOne: (account: string) => `Take the new name of ${account}`,
+			oldName: 'Name now',
+			newName: 'Name in the chart',
+			chosen: (chosen: number, total: number) => `${chosen} of ${total} names are changed.`,
+			numbered: (count: number) =>
+				count === 1
+					? 'Take away the number at the beginning of the name of 1 account'
+					: `Take away the number at the beginning of the names of ${count} accounts`,
+			numberedHelp:
+				'In older charts every name begins with the number of the account. The rest of the name is the same.'
+		},
+		places: {
+			title: 'Another heading',
+			count: (count: number) =>
+				count === 1
+					? '1 account is moved to the heading it has in the new chart.'
+					: `${count} accounts are moved to the headings they have in the new chart.`
+		},
+		types: {
+			title: 'Another type of account',
+			changed: (count: number) =>
+				count === 1
+					? '1 account without vouchers changes its type.'
+					: `${count} accounts without vouchers change their type.`,
+			kept: 'Accounts with vouchers keep their type, even if they have another in the new chart.',
+			caption: 'Accounts that have another type in the chart',
+			oldType: 'Type now',
+			newType: 'Type in the chart',
+			changes: 'Changed',
+			stays: 'Kept'
+		},
+		gone: {
+			title: 'Accounts that are no longer there',
+			usedIntro:
+				'Accounts with vouchers are kept and marked as no longer in the chart from the day of the change. Such an account can be given an account in its place. That one is then shown on the account, and what stands on an account of the balance sheet is moved to it by a voucher on the day of the change.',
+			caption: 'Accounts with vouchers that are not in the new chart',
+			balance: 'Balance the day before',
+			replacement: 'Replaced by',
+			replacementFor: (account: string) => `Replacement for ${account}`,
+			replacementPlaceholder: 'Account number',
+			suggested: (account: string) => `Suggested: ${account}`,
+			use: 'Use the suggestion',
+			useFor: (account: string) => `Use the suggestion for ${account}`,
+			look: 'To be looked at',
+			because: {
+				'same-name': 'The account with the same name.',
+				moved: 'The account has moved to another number.',
+				narrower: 'The new chart splits the account. This is the nearest one.'
+			},
+			hindrances: {
+				unknown: 'There is no such account after the change, or it is a heading.',
+				itself: 'The account cannot take its own place.',
+				posted:
+					'The day of the change is posted already, so the balance cannot be moved. Leave the field empty and move the balance by hand on a later day.'
+			},
+			notMovable:
+				'The day of the change is posted already. An account that something stands on can therefore not be given a replacement here: its balance is then moved by hand on a later day.',
+			unused: (count: number) =>
+				count === 1
+					? '1 account without vouchers is hidden.'
+					: `${count} accounts without vouchers are hidden.`,
+			unusedCaption: 'Accounts without vouchers that are hidden'
+		},
+		back: {
+			title: 'Accounts that are in the chart again',
+			intro:
+				'An earlier change marked them as no longer there. The mark is taken away. An account that is hidden stays hidden.'
+		},
+		own: {
+			title: "The company's own accounts",
+			intro: (count: number) =>
+				count === 1
+					? '1 account is in neither chart. It is left as it is.'
+					: `${count} accounts are in neither chart. They are left as they are.`,
+			hide: (count: number) =>
+				count === 1
+					? "Hide the account of the company's own that has no vouchers"
+					: `Hide the ${count} accounts of the company's own that have no vouchers`,
+			caption: "The company's own accounts"
+		},
+		look: {
+			title: 'To look over afterwards',
+			intro:
+				'These point at accounts that are no longer in the chart. Nothing is changed in them by the change.',
+			caption: 'What points at accounts that are no longer there',
+			what: 'What',
+			kinds: {
+				'voucher-template': 'Voucher template',
+				setting: 'Setting for VAT',
+				'invoice-setting': 'Setting for invoices',
+				article: 'Article',
+				customer: 'Customer',
+				supplier: 'Supplier',
+				'bank-account': 'Bank account'
+			}
+		},
+		change: 'Update the chart of accounts',
+		changing: 'The chart of accounts is being updated …',
+		fixFirst: 'Put right the replacements that are marked above first.',
+		confirmTitle: 'Update the chart of accounts?',
+		confirmBody: (title: string, day: string) =>
+			`The company gets the chart ${title} from ${day}. A change cannot be undone, but it can be followed by another one from a later year.`,
+		changed: 'Something has changed in the meantime. Here are the changes as they would be now.',
+		done: {
+			title: 'The chart of accounts is updated',
+			summary: (title: string, day: string) => `The company has the chart ${title} from ${day}.`,
+			added: (count: number) => `New accounts: ${count}`,
+			renamed: (count: number) => `New names: ${count}`,
+			moved: (count: number) => `Moved to another heading: ${count}`,
+			retyped: (count: number) => `New type of account: ${count}`,
+			hidden: (count: number) => `Hidden: ${count}`,
+			left: (count: number) => `Marked as no longer in the chart: ${count}`,
+			back: (count: number) => `In the chart again: ${count}`,
+			voucher:
+				'The balances were moved by a voucher, which is preliminary until the period is posted.',
+			toVoucher: 'Show the voucher',
+			toAccounts: 'Show the chart of accounts',
+			next: 'Have a look at the suggestions for VAT boxes and reporting codes: accounts that the company had already keep theirs.'
 		}
 	},
 	bank: {
