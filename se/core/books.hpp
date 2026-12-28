@@ -18,9 +18,12 @@
 #include <Transaction.h>
 #include <qofbook.h>
 
+#include <chrono>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace gcse
 {
@@ -61,6 +64,20 @@ public:
      *  company's currency: preliminary vouchers are counted. */
     virtual int64_t balance_on (const std::string& account,
                                 const std::string& date) const = 0;
+
+    /** A voucher on an account: what it puts there in hundredths of the
+     *  company's currency, and the day that it is dated. */
+    struct OnAccount
+    {
+        Transaction* trans {nullptr};
+        std::chrono::year_month_day date;
+        int64_t amount {0};
+    };
+    /** The vouchers that have lines on an account, each once, in the order
+     *  that the account has their first lines. Voided ones are left out. */
+    virtual std::vector<OnAccount> vouchers_on (const std::string& account) const = 0;
+    /** The day that a voucher is dated. */
+    virtual std::chrono::year_month_day day_of (const Transaction* trans) const = 0;
 
     /** Where the files are, if the company has a directory for them. */
     virtual const DocumentFiles* document_directory () const = 0;

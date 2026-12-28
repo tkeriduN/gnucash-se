@@ -412,6 +412,44 @@ test('the pictures of the README', async ({ browser }) => {
 		await expect(page.locator('#quick-line-preview')).toBeVisible();
 		await expect(page.getByText('was added.')).toHaveCount(0);
 		await picture(page, 'inbox');
+
+		// The bank: a statement is read in, and its lines are taken one by one.
+		// The fee of March is in the books already; when that is said, the fee
+		// of April is suggested to be entered in the same way.
+		await gateway.api('POST', `/companies/${company.id}/bank-accounts`, {
+			name: 'Business account',
+			account: ids.get('1930'),
+			bank: 'Nordbanken'
+		});
+		await page.goto(`${at}/bank/import`);
+		await page.locator('input[type=file]').setInputFiles({
+			name: 'statement 2026-04.csv',
+			mimeType: 'text/csv',
+			buffer: Buffer.from(
+				[
+					'Datum;Text;Belopp;Saldo',
+					'2026-03-31;Månadsavgift företagspaket;-95,00;66 530,00',
+					'2026-04-01;Hyra kontor april;-10 000,00;56 530,00',
+					'2026-04-09;Bg 5050-1055 Bergström & Co;63 750,00;120 280,00',
+					'2026-04-20;Kortköp 4821 Kjell & Company;-1 249,00;119 031,00',
+					'2026-04-24;Telia Sverige AB;-700,00;118 331,00',
+					'2026-04-30;Månadsavgift företagspaket;-95,00;118 236,00',
+					''
+				].join('\n'),
+				'utf8'
+			)
+		});
+		await page.getByRole('button', { name: 'Read in 6 lines' }).click();
+		await page.getByRole('link', { name: 'To the lines' }).click();
+		const lines = page.getByTestId('bank-lines');
+		await expect(lines.getByRole('button')).toHaveCount(6);
+		await page.getByTestId('bank-suggestions').getByRole('button', { name: 'Accept' }).click();
+		await expect(lines.getByRole('button')).toHaveCount(5);
+		await lines.getByRole('button', { name: /2026-04-30/ }).click();
+		await expect(page.getByTestId('bank-suggestions')).toContainText('6570');
+		// The notice of the line that was accepted would lie over the form.
+		await expect(page.getByText('The line is done.')).toBeHidden({ timeout: 15_000 });
+		await picture(page, 'bank');
 		await page.setViewportSize({ width: 1280, height: 800 });
 
 		await page.goto('/admin/users');

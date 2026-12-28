@@ -20,6 +20,7 @@
 #include <chrono>
 #include <functional>
 #include <tuple>
+#include <unordered_set>
 
 namespace gcse
 {
@@ -33,15 +34,6 @@ constexpr int64_t LARGEST_ROUNDING {100};
 constexpr size_t MOST_SUGGESTIONS {5};
 constexpr size_t MOST_VOUCHERS {3};
 constexpr size_t MOST_LINES {100};
-
-bank::Date
-day_of (const Transaction* trans)
-{
-    auto date {xaccTransGetDatePostedGDate (trans)};
-    return bank::Date {std::chrono::year {g_date_get_year (&date)},
-                       std::chrono::month {g_date_get_month (&date)},
-                       std::chrono::day {static_cast<unsigned> (g_date_get_day (&date))}};
-}
 
 bank::Date
 today ()
@@ -89,22 +81,7 @@ with_prefix (const char* prefix, const std::string& field)
 std::vector<Bank::Impl::Entry>
 Bank::Impl::entries_of (const std::string& account) const
 {
-    std::vector<Entry> entries;
-    auto found {books.account_with_id (account)};
-    if (!found)
-        return entries;
-    std::unordered_map<const Transaction*, size_t> place;
-    for (auto split : xaccAccountGetSplits (found))
-    {
-        auto trans {xaccSplitGetParent (split)};
-        if (!trans || xaccTransGetVoidStatus (trans))
-            continue;
-        auto [at, fresh] = place.try_emplace (trans, entries.size ());
-        if (fresh)
-            entries.push_back ({trans, day_of (trans), 0});
-        entries[at->second].amount += minor_value (split);
-    }
-    return entries;
+    return books.vouchers_on (account);
 }
 
 int64_t
@@ -124,9 +101,24 @@ Bank::Impl::match_on (const std::string& voucher,
                       const std::string& bank_account) const
 {
     auto found {of_voucher.find (voucher)};
-    if (found == of_voucher.end ())
-        return nullptr;
-    for (const auto& one : found->second)
+    return found == of_voucher.end () ? nullptr
+                                      : match_among (found->second, bank_account);
+}
+
+const Bank::Impl::MatchOf*
+Bank::Impl::match_on (const Transaction* voucher,
+                      const std::string& bank_account) const
+{
+    auto found {of_transaction.find (*xaccTransGetGUID (voucher))};
+    return found == of_transaction.end ()
+               ? nullptr : match_among (*found->second, bank_account);
+}
+
+const Bank::Impl::MatchOf*
+Bank::Impl::match_among (const std::vector<MatchOf>& matches,
+                         const std::string& bank_account) const
+{
+    for (const auto& one : matches)
         if (auto accounts {accounts_of.find (one.match)};
             accounts != accounts_of.end () &&
             std::ranges::find (accounts->second, bank_account) !=
@@ -202,9 +194,28 @@ Bank::Impl::suggesting () const
                 mine.todo.push_back (ref);
                 lines.push_back ({ref.date, left_of (ref)});
             }
+        /* A line is only held against a voucher of its amount that is
+         * within some days of it, so the others need not be looked at:
+         * the account may have tens of thousands, and the lines that are
+         * left are few and late. */
+        std::unordered_set<int64_t> amounts;
+        std::chrono::sys_days first {}, last {};
+        for (const auto& line : lines)
+        {
+            auto day {std::chrono::sys_days {line.date}};
+            if (amounts.empty () || day < first)
+                first = day;
+            if (amounts.empty () || day > last)
+                last = day;
+            amounts.insert (line.amount);
+        }
+        first -= std::chrono::days {matching.days};
+        last += std::chrono::days {matching.days};
         std::vector<bank::Dated> vouchers;
         for (const auto& entry : entries_of (mine.book_account))
-            if (entry.amount != 0 && !match_on (id_of_trans (entry.trans), id))
+            if (auto day {std::chrono::sys_days {entry.date}};
+                entry.amount != 0 && day >= first && day <= last &&
+                amounts.contains (entry.amount) && !match_on (entry.trans, id))
             {
                 mine.free.push_back (entry);
                 vouchers.push_back ({entry.date, entry.amount});
@@ -884,10 +895,23 @@ Bank::reconciliation (const std::string& account, const std::string& date,
     if (order.empty () || *day < order.front ().date)
         return result;
 
+    /* The vouchers on the account, and the match that each has here. Its
+     * day is known from that: only for a voucher that is not on the account
+     * any more, or is voided, are the books asked. */
+    auto entries {m->entries_of (kept.account)};
+    std::vector<const Impl::MatchOf*> held_against (entries.size (), nullptr);
+    std::unordered_map<const Impl::HeldMatch*, bank::Date> day_of_voucher;
+    day_of_voucher.reserve (entries.size ());
+    for (size_t i {0}; i < entries.size (); ++i)
+        if ((held_against[i] = m->match_on (entries[i].trans, account)))
+            day_of_voucher.emplace (held_against[i]->match, entries[i].date);
+
     /* The lines, and what has been done with them. */
     std::vector<bank::ReconciledLine> lines;
+    lines.reserve (order.size ());
     std::vector<bank::ReconciledMatch> matches;
     std::unordered_map<const Impl::HeldMatch*, size_t> place;
+    place.reserve (order.size ());
     for (const auto& ref : order)
     {
         auto& line {lines.emplace_back ()};
@@ -903,26 +927,30 @@ Bank::reconciliation (const std::string& account, const std::string& date,
             if (fresh)
             {
                 auto& match {matches.emplace_back ()};
-                if (auto trans {taken.of->voucher.empty ()
-                                    ? nullptr
-                                    : m->books.transaction_with_id (taken.of->voucher)})
-                    match.voucher = day_of (trans);
+                if (auto known {day_of_voucher.find (taken.of)};
+                    known != day_of_voucher.end ())
+                    match.voucher = known->second;
+                else if (auto trans {taken.of->voucher.empty ()
+                                         ? nullptr
+                                         : m->books.transaction_with_id (taken.of->voucher)})
+                    match.voucher = m->books.day_of (trans);
             }
             matches[at->second].lines.push_back (ref.date);
             line.taken.push_back ({at->second, taken.amount});
         }
     }
-    auto entries {m->entries_of (kept.account)};
     std::vector<bank::ReconciledVoucher> vouchers;
-    for (const auto& entry : entries)
+    vouchers.reserve (entries.size ());
+    for (size_t i {0}; i < entries.size (); ++i)
     {
+        const auto& entry {entries[i]};
         auto& voucher {vouchers.emplace_back ()};
         voucher.date = entry.date;
         voucher.amount = entry.amount;
         if (entry.date < order.front ().date || entry.date > *day)
             continue;
-        if (auto of {m->match_on (id_of_trans (entry.trans), account)})
-            if (auto at {place.find (of->match)}; at != place.end ())
+        if (held_against[i])
+            if (auto at {place.find (held_against[i]->match)}; at != place.end ())
                 voucher.match = at->second;
     }
     auto reconciled {bank::reconcile (lines, matches, vouchers, *day)};

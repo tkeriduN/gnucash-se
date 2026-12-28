@@ -176,6 +176,8 @@ test('an invoice is written, with a new customer, and issued', async ({ signedIn
 	await page.keyboard.press('Control+Enter');
 	await expect(page.getByText('Utkastet är sparat')).toBeVisible();
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Utkast till faktura');
+	// The heading is there a moment before the address is the draft's.
+	await expect(page).not.toHaveURL(/\/invoices\/new$/);
 	await page.reload();
 	await expect(cell(page, 'Text', 2)).toHaveValue('Resa');
 

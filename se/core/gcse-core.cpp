@@ -39,6 +39,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <clocale>
 #include <cstdio>
 #include <cstdlib>
@@ -47,6 +48,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <tuple>
 #include <unordered_map>
@@ -3323,6 +3325,7 @@ struct Company::Impl final : Books
     void build_registers () const
     {
         registers.clear ();
+        on_accounts.clear ();
         qof_collection_foreach (
             qof_book_get_collection (book, GNC_ID_TRANS),
             [] (QofInstance* instance, gpointer data)
@@ -3360,6 +3363,8 @@ struct Company::Impl final : Books
         if (registers_given_up)
             return false;
         auto touched {gnc_se_take_touched (book)};
+        if (!registers.built || touched.all || !touched.transactions.empty ())
+            on_accounts.clear ();
         if (!registers.built || touched.all)
             build_registers ();
         else
@@ -3566,6 +3571,133 @@ struct Company::Impl final : Books
                 return gnc_numeric_convert (summed.sums[0], 100,
                                             GNC_HOW_RND_ROUND_HALF_UP).num;
         return 0;
+    }
+
+    /* --- The vouchers on an account, for those who look at them all --- */
+
+    static std::chrono::year_month_day day_in_books (const Transaction* trans)
+    {
+        auto date {xaccTransGetDatePostedGDate (trans)};
+        return std::chrono::year {g_date_get_year (&date)} /
+               std::chrono::month {static_cast<unsigned> (g_date_get_month (&date))} /
+               std::chrono::day {static_cast<unsigned> (g_date_get_day (&date))};
+    }
+
+    /* The day of a moment that is the one its date gives: the engine dates
+     * a voucher shortly before noon, UTC. */
+    static std::chrono::year_month_day day_of_moment (time64 posted)
+    {
+        using namespace std::chrono;
+        return year_month_day {sys_days {floor<days> (seconds {posted})}};
+    }
+
+    /* What a line puts on its account, in hundredths. */
+    static int64_t hundredths (const Split* split)
+    {
+        auto value {xaccSplitGetValue (split)};
+        if (gnc_numeric_denom (value) == 100)
+            return gnc_numeric_num (value);
+        return gnc_numeric_convert (value, 100, GNC_HOW_RND_ROUND_HALF_UP).num;
+    }
+
+    /* Asking the engine whether a voucher is voided and which day it has
+     * means looking through what is kept with it, twice for each voucher;
+     * the registers were told when the voucher was saved. Nothing if they
+     * do not know a voucher that the account has. */
+    std::optional<std::vector<OnAccount>>
+    vouchers_on_account (const ::Account* account, bool from_registers) const
+    {
+        const auto& splits {xaccAccountGetSplits (account)};
+        std::vector<OnAccount> result;
+        result.reserve (splits.size ());
+        constexpr auto left_out {std::numeric_limits<size_t>::max ()};
+        std::unordered_map<const Transaction*, size_t> place;
+        place.reserve (splits.size ());
+        const Transaction* last {nullptr};
+        size_t last_at {left_out};
+        for (auto split : splits)
+        {
+            auto trans {xaccSplitGetParent (split)};
+            if (!trans)
+                continue;
+            if (trans != last)
+            {
+                auto [at, fresh] = place.try_emplace (trans, left_out);
+                if (fresh && from_registers)
+                {
+                    auto filed {registers.filed.find (*xaccTransGetGUID (trans))};
+                    if (filed == registers.filed.end ())
+                        return std::nullopt;
+                    if (!filed->second.voided)
+                    {
+                        at->second = result.size ();
+                        result.push_back (
+                            {trans,
+                             filed->second.plain_date
+                                 ? day_of_moment (filed->second.posted)
+                                 : day_in_books (trans),
+                             0});
+                    }
+                }
+                else if (fresh && !xaccTransGetVoidStatus (trans))
+                {
+                    at->second = result.size ();
+                    result.push_back ({trans, day_in_books (trans), 0});
+                }
+                last = trans;
+                last_at = at->second;
+            }
+            if (last_at != left_out)
+                result[last_at].amount += hundredths (split);
+        }
+        return result;
+    }
+
+    /* What was worked out for an account is kept until a transaction is
+     * saved: the one who looks at a statement asks again and again. */
+    mutable std::map<std::string, std::vector<OnAccount>> on_accounts;
+
+    std::vector<OnAccount> vouchers_on (const std::string& account) const override
+    {
+        auto found {account_with_id (account)};
+        if (!found)
+            return {};
+        const std::vector<OnAccount>* kept {nullptr};
+        /* Bringing the registers up to date forgets what was kept, if
+         * anything has been saved since. */
+        if (registers_ready ())
+        {
+            if (auto had {on_accounts.find (account)}; had != on_accounts.end ())
+                kept = &had->second;
+            else if (auto fresh {vouchers_on_account (found, true)})
+                kept = &on_accounts.emplace (account, std::move (*fresh)).first->second;
+        }
+        if (kept && !checking)
+            return *kept;
+        auto worked_out {*vouchers_on_account (found, false)};
+        if (kept &&
+            !std::ranges::equal (*kept, worked_out,
+                                 [] (const OnAccount& a, const OnAccount& b)
+                                 {
+                                     return a.trans == b.trans && a.date == b.date &&
+                                            a.amount == b.amount;
+                                 }))
+            registers_differ ("The vouchers on an account");
+        return worked_out;
+    }
+
+    std::chrono::year_month_day day_of (const Transaction* trans) const override
+    {
+        if (registers_ready ())
+            if (auto filed {registers.filed.find (*xaccTransGetGUID (trans))};
+                filed != registers.filed.end () && filed->second.plain_date)
+            {
+                auto day {day_of_moment (filed->second.posted)};
+                if (checking && day != day_in_books (trans))
+                    registers_differ ("The day of a voucher");
+                return day;
+            }
+        return day_in_books (trans);
     }
 
     /* --- The list of vouchers ----------------------------------------- */
