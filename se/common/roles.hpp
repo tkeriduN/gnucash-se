@@ -48,6 +48,8 @@ enum class Permission
     InvoicesRead,  ///< Invoices, their registers and what is owed.
     InvoicesWrite, ///< Registers and drafts; suppliers' invoices.
     InvoicesIssue, ///< Issuing, crediting, payments and reminders.
+    BankRead,  ///< The accounts at banks, their statements and lines.
+    BankWrite, ///< Reading statements in, and what is done with their lines.
     Session, ///< Asking who one is; every role, once logged in.
 };
 

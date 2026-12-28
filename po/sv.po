@@ -32967,3 +32967,29 @@ msgstr "Den betalades till %s och betalas nu till %s."
 #. Translators: no way to pay a supplier is known.
 msgid "nothing known"
 msgstr "ingen känd uppgift"
+
+#. Translators: the name of an account at a bank.
+#, c-format
+msgid "Bank account %s was entered."
+msgstr "Bankkontot %s lades upp."
+
+#, c-format
+msgid "Bank account %s was changed."
+msgstr "Bankkontot %s ändrades."
+
+#, c-format
+msgid "Bank account %s was deleted."
+msgstr "Bankkontot %s togs bort."
+
+#. Translators: the number of a bank statement, the name of the
+#. account at the bank, how many lines, the first and the last
+#. day, and the name of the file.
+#, c-format
+msgid "Bank statement %s was read in for %s: %s lines, %s to %s, from the file %s."
+msgstr "Kontoutdrag %s lästes in för %s: %s rader, %s till %s, ur filen %s."
+
+#. Translators: the numbers of the first and the last of
+#. some lines, and the number of the bank statement.
+#, c-format
+msgid "Lines %s to %s of bank statement %s."
+msgstr "Rad %s till %s i kontoutdrag %s."

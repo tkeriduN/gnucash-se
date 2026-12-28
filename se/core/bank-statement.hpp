@@ -205,6 +205,8 @@ File read (std::string_view bytes, const Options& options = {});
 
 /** "2026-03-31" */
 std::string format_date (const Date& date);
+/** An amount in hundredths as a finding says it: "-15.50". */
+std::string format_amount (int64_t hundredths);
 
 } // namespace gcse::bank
 

@@ -415,6 +415,18 @@ Catalog::load (const std::string& directory)
         rules.reference_rates = *rates;
         rules.house_work = *house_work;
     }
+    /* The files of banks. As for the rest, the file does not have to be
+     * there. */
+    if (std::ifstream in {directory + "/bank/formats.json"})
+    {
+        std::stringstream content;
+        content << in.rdbuf ();
+        auto formats {gcse::bank::formats_from_json (content.str ())};
+        if (!formats)
+            return std::unexpected (directory + "/bank/formats.json: " +
+                                    formats.error ());
+        catalog->m_bank_formats = std::move (*formats);
+    }
     /* The charts of accounts to start from; there may be none. */
     auto read_charts {[&] () -> std::expected<void, std::string> {
         auto path {directory + "/charts.json"};

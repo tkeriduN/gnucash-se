@@ -1879,6 +1879,12 @@ File::lines () const
 }
 
 std::string
+format_amount (int64_t hundredths)
+{
+    return plain (hundredths);
+}
+
+std::string
 format_date (const Date& date)
 {
     auto two {[] (unsigned value) {

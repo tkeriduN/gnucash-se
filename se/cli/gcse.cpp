@@ -138,6 +138,17 @@ const char* usage_text {
     "  sie check FILE [CHOICE ...]\n"
     "  sie import FILE [CHOICE ...] [--confirmed] [--yes]\n"
     "  sie list\n"
+    "  bank list\n"
+    "  bank show BANK-ACCOUNT\n"
+    "  bank add NAME ACCOUNT [bank=NAME] [number=NUMBER]\n"
+    "  bank set BANK-ACCOUNT FIELD=VALUE ...\n"
+    "  bank rm BANK-ACCOUNT\n"
+    "  bank check BANK-ACCOUNT FILE [--layout COLUMNS]\n"
+    "  bank import BANK-ACCOUNT FILE [--layout COLUMNS] [--confirmed] [--yes]\n"
+    "  bank statements [--bank-account BANK-ACCOUNT] [--limit N] [--all]\n"
+    "  bank lines [--bank-account BANK-ACCOUNT] [--statement N] [--from DATE]\n"
+    "             [--to DATE] [--state todo|done|struck] [--text TEXT] [--newest]\n"
+    "             [--limit N] [--all]\n"
     "  customer list [--text TEXT] [--hidden] [--limit N] [--all]\n"
     "  customer show CUSTOMER\n"
     "  customer add NAME [FIELD=VALUE ...]\n"
@@ -240,6 +251,16 @@ const char* usage_text {
     "--series A:V,B:W (the series here for each in the file),\n"
     "--difference-account NUMBER, --lock-date DATE or --redate. --confirmed says\n"
     "that what has to be confirmed is right, which --yes alone does not.\n"
+    "\n"
+    "\"bank import\" reads the lines of a statement in that are not there\n"
+    "already, after showing what it would do: a CSV file, rows copied out of\n"
+    "the internet bank, a workbook (xlsx) or ISO 20022 (camt). Nothing is\n"
+    "entered in the books by it. A BANK-ACCOUNT is the number of its account\n"
+    "in the books, its name or its id. COLUMNS say which column of a table is\n"
+    "which, counted from 1, when the file does not: \"date=1 text=2+3\n"
+    "amount=4 balance=5\", and header_row, first_row, value_date, counterparty,\n"
+    "reference, bank_id, paid_in, paid_out, currency, account, clearing,\n"
+    "decimal=, date_order=ymd|dmy|mdy and negate=yes.\n"
     "\n"
     "A CUSTOMER, a SUPPLIER and an ARTICLE are a number or an id. A FIELD is\n"
     "named as in the API, with a dot for what is inside another:\n"
@@ -796,6 +817,15 @@ public:
             {"sie check", &Program::sie_check},
             {"sie import", &Program::sie_import},
             {"sie list", &Program::sie_list},
+            {"bank list", &Program::bank_list},
+            {"bank show", &Program::bank_show},
+            {"bank add", &Program::bank_add},
+            {"bank set", &Program::bank_set},
+            {"bank rm", &Program::bank_rm},
+            {"bank check", &Program::bank_check},
+            {"bank import", &Program::bank_import},
+            {"bank statements", &Program::bank_statements},
+            {"bank lines", &Program::bank_lines},
             {"customer list", &Program::register_list<Register::Customers>},
             {"customer show", &Program::register_show<Register::Customers>},
             {"customer add", &Program::register_add<Register::Customers>},
@@ -2875,6 +2905,366 @@ private:
         return exit_ok;
     }
 
+    /* --- Bank --- */
+
+    /* The account at a bank that is this account of the books, or has this
+     * name or this id. */
+    std::string bank_account_id (const std::string& reference)
+    {
+        auto all {call ("GET", base () + "/bank-accounts")};
+        for (auto by : {"account_number", "name", "id"})
+            for (const auto& one : list (all.json, "items"))
+                if (text (one, by) == reference)
+                    return text (one, "id");
+        throw Failure {exit_refused, "There is no bank account " + reference + "."};
+    }
+
+    /* The statement with this number, or with this id. */
+    std::string bank_statement_id (const std::string& reference)
+    {
+        if (reference.size () == 32 &&
+            reference.find_first_not_of ("0123456789abcdef") == std::string::npos)
+            return reference;
+        std::string after;
+        do
+        {
+            auto page {call ("GET", base () + "/bank-statements?limit=1000" +
+                                        (after.empty () ? "" : "&after=" + after))};
+            for (const auto& one : list (page.json, "items"))
+                if (text (one, "number") == reference)
+                    return text (one, "id");
+            after = text (page.json, "next");
+        } while (!after.empty ());
+        throw Failure {exit_refused, "There is no statement " + reference + "."};
+    }
+
+    /* --layout "date=1 text=2+3 amount=4": which column is which, as the
+     * address has it. */
+    std::string bank_layout () const
+    {
+        if (!has ("layout"))
+            return "";
+        static const std::set<std::string> columns {
+            "header_row", "first_row", "date", "value_date", "counterparty",
+            "reference", "bank_id", "amount", "paid_in", "paid_out", "balance",
+            "currency", "account", "clearing"};
+        auto number {[] (const std::string& name, const std::string& value)
+                     {
+                         int64_t read {0};
+                         auto end {value.data () + value.size ()};
+                         if (auto done {std::from_chars (value.data (), end, read)};
+                             done.ec != std::errc {} || done.ptr != end)
+                             wrong_use (name + " in --layout is a number.");
+                         return read;
+                     }};
+        json::object layout;
+        std::stringstream all {option ("layout")};
+        for (std::string one; all >> one;)
+        {
+            auto equals {one.find ('=')};
+            if (equals == std::string::npos || equals == 0)
+                wrong_use ("--layout is NAME=VALUE for each column, with a blank "
+                           "between them: date=1 text=2+3 amount=4.");
+            auto name {one.substr (0, equals)};
+            auto value {one.substr (equals + 1)};
+            if (columns.count (name))
+                layout[name] = number (name, value);
+            else if (name == "text")
+            {
+                json::array parts;
+                std::stringstream each {value};
+                for (std::string part; std::getline (each, part, '+');)
+                    parts.push_back (number (name, part));
+                layout[name] = std::move (parts);
+            }
+            else if (name == "decimal" || name == "date_order")
+                layout[name] = value;
+            else if (name == "negate" && (value == "yes" || value == "no"))
+                layout[name] = value == "yes";
+            else
+                wrong_use ("\"" + one + "\" is not known in --layout.");
+        }
+        return "layout=" + encoded (json::serialize (layout));
+    }
+
+    Reply check_bank (const std::string& account, const std::string& content)
+    {
+        auto layout {bank_layout ()};
+        return taken (m_client.request (
+            "POST",
+            base () + "/bank-accounts/" + account + "/statement-check" +
+                (layout.empty () ? "" : "?" + layout),
+            content, {{"Content-Type", "application/octet-stream"}}));
+    }
+
+    static std::string bank_lines_of (const json::value& from, const char* name,
+                                      std::vector<std::vector<std::string>>& rows)
+    {
+        for (const auto& one : list (from, name))
+            rows.push_back ({text (one, "date"), text (one, "amount"),
+                             text (one, "balance"), text (one, "text"),
+                             text (one, "counterparty"), text (one, "reference"),
+                             text (one, "state")});
+        return text (from, "next");
+    }
+
+    void show_bank (const json::value& check)
+    {
+        auto format {text (check, "format")};
+        pairs ({{"Kind", text (check, "kind") +
+                             (format.empty () ? "" : " (" + format + ")")},
+                {"Bank", text (check, "bank")},
+                {"Character set", text (check, "encoding")},
+                {"Account in the file", text (check, "account")},
+                {"Period", text (check, "from").empty ()
+                               ? "" : text (check, "from") + " to " + text (check, "to")},
+                {"Balance before", text (check, "opening")},
+                {"Balance after", text (check, "closing")},
+                {"Lines", text (check, "lines") + " in the file, " +
+                              text (check, "new_lines") + " new, " +
+                              text (check, "known_lines") + " here already"},
+                {"In", text (check, "money_in")},
+                {"Out", text (check, "money_out")}});
+        std::vector<std::vector<std::string>> rows;
+        bank_lines_of (check, "first_lines", rows);
+        for (auto& row : rows)
+            row.pop_back ();
+        if (!rows.empty ())
+        {
+            std::cout << "\n";
+            table ({"Day", "Amount>", "Balance>", "Text", "Counterparty", "Reference"},
+                   rows);
+        }
+        /* The table as it is in the file, with the numbers of its columns,
+         * when somebody has to say which is which. */
+        bool unclear {false};
+        for (const auto& one : list (check, "findings"))
+            unclear = unclear || text (one, "code") == "bank.layout-unknown" ||
+                text (one, "code") == "bank.layout-guessed";
+        if (unclear && !list (check, "preview").empty ())
+        {
+            size_t width {0};
+            for (const auto& row : list (check, "preview"))
+                width = std::max (width, row.as_array ().size ());
+            std::vector<std::string> heading {"Row>"};
+            for (size_t column {1}; column <= width; ++column)
+                heading.push_back (std::to_string (column));
+            rows.clear ();
+            const auto& numbers {list (check, "preview_rows")};
+            for (size_t i {0}; i < list (check, "preview").size (); ++i)
+            {
+                std::vector<std::string> row {
+                    i < numbers.size () ? json::serialize (numbers[i]) : ""};
+                for (const auto& cell : list (check, "preview")[i].as_array ())
+                    row.push_back (std::string {cell.as_string ()});
+                row.resize (width + 1);
+                rows.push_back (std::move (row));
+            }
+            std::cout << "\n";
+            table (heading, rows);
+        }
+        rows.clear ();
+        for (const auto& one : list (check, "findings"))
+            rows.push_back ({text (one, "weight"), text (one, "code"),
+                             text (one, "row") == "0" ? "" : text (one, "row"),
+                             text (one, "detail")});
+        if (!rows.empty ())
+        {
+            std::cout << "\n";
+            table ({"", "What", "Row>", "About"}, rows);
+            if (text (check, "more_findings") != "0")
+                std::cout << "(And " << text (check, "more_findings") << " more.)\n";
+        }
+    }
+
+    int bank_list ()
+    {
+        no_more (0);
+        auto all {call ("GET", base () + "/bank-accounts")};
+        if (raw (all))
+            return exit_ok;
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& one : list (all.json, "items"))
+            rows.push_back ({text (one, "account_number"), text (one, "name"),
+                             text (one, "bank"), text (one, "number"),
+                             text (one, "statements"), text (one, "lines"),
+                             text (one, "last_date"), text (one, "last_balance"),
+                             text (one, "hidden") == "true" ? "hidden" : ""});
+        table ({"Account", "Name", "Bank", "Number", "Statements>", "Lines>",
+                "Through", "Balance>", ""}, rows);
+        return exit_ok;
+    }
+
+    int bank_show ()
+    {
+        auto id {bank_account_id (argument (0, "which bank account"))};
+        no_more (1);
+        auto one {call ("GET", base () + "/bank-accounts/" + id)};
+        if (!raw (one))
+            show_fields (one.json);
+        return exit_ok;
+    }
+
+    int bank_add ()
+    {
+        json::object wanted {
+            {"name", argument (0, "what the bank account is called")},
+            {"account", account_id (argument (1, "which account of the books"))}};
+        for (size_t i = 2; i < arguments (); ++i)
+            set_field (wanted, argument (i, ""));
+        auto made {call ("POST", base () + "/bank-accounts", wanted,
+                         {{"Idempotency-Key", random_key ()}})};
+        if (!raw (made))
+            show_fields (made.json);
+        return exit_ok;
+    }
+
+    int bank_set ()
+    {
+        auto path {base () + "/bank-accounts/" +
+                   bank_account_id (argument (0, "which bank account"))};
+        argument (1, "what to change");
+        auto current {call ("GET", path)};
+        json::object wanted;
+        for (auto name : {"name", "account", "bank", "number", "hidden"})
+            if (auto had {current.json.as_object ().if_contains (name)})
+                wanted[name] = *had;
+        for (size_t i = 1; i < arguments (); ++i)
+            set_field (wanted, argument (i, ""));
+        auto changed {call ("PUT", path, wanted,
+                            {{"If-Match", current.header ("etag")}})};
+        if (!raw (changed))
+            show_fields (changed.json);
+        return exit_ok;
+    }
+
+    int bank_rm ()
+    {
+        auto reference {argument (0, "which bank account")};
+        no_more (1);
+        auto path {base () + "/bank-accounts/" + bank_account_id (reference)};
+        auto current {call ("GET", path)};
+        call ("DELETE", path, nullptr, {{"If-Match", current.header ("etag")}});
+        if (!m_json)
+            std::cout << "The bank account " << reference << " is removed.\n";
+        return exit_ok;
+    }
+
+    int bank_check ()
+    {
+        auto account {bank_account_id (argument (0, "which bank account"))};
+        auto content {content_of (argument (1, "which file"))};
+        no_more (2);
+        auto check {check_bank (account, content)};
+        if (!raw (check))
+            show_bank (check.json);
+        return check.json.as_object ().at ("stopped").as_bool () ? exit_refused
+                                                                 : exit_ok;
+    }
+
+    int bank_import ()
+    {
+        auto account {bank_account_id (argument (0, "which bank account"))};
+        auto file {argument (1, "which file")};
+        no_more (2);
+        auto content {content_of (file)};
+        auto check {check_bank (account, content)};
+        if (!m_json)
+        {
+            show_bank (check.json);
+            std::cout << "\n";
+        }
+        const auto& found {check.json.as_object ()};
+        if (found.at ("stopped").as_bool ())
+            throw Failure {exit_refused, "It cannot be read in as it is."};
+        bool to_confirm {found.at ("to_confirm").as_bool ()};
+        if (to_confirm && !has ("confirmed") && has ("yes"))
+            throw Failure {exit_refused,
+                           "There is something to confirm: look at it, and give "
+                           "--confirmed if it is right."};
+        confirm (to_confirm ? "Is what has to be confirmed right, and are the lines "
+                              "to be read in?"
+                            : "Read the lines in?");
+        auto layout {bank_layout ()};
+        auto made {taken (m_client.request (
+            "POST",
+            base () + "/bank-accounts/" + account + "/statements?name=" +
+                encoded (file.substr (file.rfind ('/') + 1)) + "&plan_etag=" +
+                encoded (text (check.json, "etag")) +
+                (to_confirm ? "&confirmed=true" : "") +
+                (layout.empty () ? "" : "&" + layout),
+            content,
+            {{"Content-Type", "application/octet-stream"},
+             {"Idempotency-Key", random_key ()}}))};
+        if (raw (made))
+            return exit_ok;
+        std::cout << "Statement " << text (made.json, "number") << " made: "
+                  << text (made.json, "lines") << " lines read in.\n";
+        return exit_ok;
+    }
+
+    int bank_statements ()
+    {
+        no_more (0);
+        std::string query {"?limit=" + (has ("limit") ? encoded (option ("limit"))
+                                                     : std::string {"100"})};
+        if (has ("bank-account"))
+            query += "&bank_account=" + bank_account_id (option ("bank-account"));
+        std::vector<std::vector<std::string>> rows;
+        std::string after;
+        do
+        {
+            auto page {call ("GET", base () + "/bank-statements" + query +
+                                        (after.empty () ? "" : "&after=" + after))};
+            raw (page);
+            for (const auto& one : list (page.json, "items"))
+                rows.push_back ({text (one, "number"), text (one, "made_at"),
+                                 text (one, "file_name"), text (one, "from"),
+                                 text (one, "to"), text (one, "lines"),
+                                 text (one, "closing")});
+            after = text (page.json, "next");
+        } while (!after.empty () && has ("all"));
+        if (m_json)
+            return exit_ok;
+        table ({"No>", "Read in", "File", "From", "To", "Lines>", "Balance after>"},
+               rows);
+        if (!after.empty ())
+            std::cout << "(There are more; --all shows every one.)\n";
+        return exit_ok;
+    }
+
+    int bank_lines ()
+    {
+        no_more (0);
+        std::string query {"?limit=" + (has ("limit") ? encoded (option ("limit"))
+                                                     : std::string {"100"})};
+        if (has ("bank-account"))
+            query += "&bank_account=" + bank_account_id (option ("bank-account"));
+        if (has ("statement"))
+            query += "&statement=" + bank_statement_id (option ("statement"));
+        for (auto name : {"from", "to", "state", "text"})
+            if (has (name))
+                query += std::string {"&"} + name + "=" + encoded (option (name));
+        if (has ("newest"))
+            query += "&order=desc";
+        std::vector<std::vector<std::string>> rows;
+        std::string after;
+        do
+        {
+            auto page {call ("GET", base () + "/bank-lines" + query +
+                                        (after.empty () ? "" : "&after=" + after))};
+            raw (page);
+            after = bank_lines_of (page.json, "items", rows);
+        } while (!after.empty () && has ("all"));
+        if (m_json)
+            return exit_ok;
+        table ({"Day", "Amount>", "Balance>", "Text", "Counterparty", "Reference",
+                "State"}, rows);
+        if (!after.empty ())
+            std::cout << "(There are more; --all shows every one.)\n";
+        return exit_ok;
+    }
+
     /* --- Customers, suppliers, articles and the settings of invoices --- */
 
     /* What holds from a day on, such as the reference rate; without a value it
@@ -4636,6 +5026,7 @@ main (int argc, char** argv)
         ("kind", value (), "")("encoding", value (), "")
         ("difference-account", value (), "")("lock-date", value (), "")
         ("redate", "")("confirmed", "")("remove", "")
+        ("bank-account", value (), "")("statement", value (), "")("newest", "")
         ("pdf", "")("language", value (), "")("compare", "")("layout", value (), "")
         ("server-account", "")("host", value (), "")("port", value (), "")
         ("security", value (), "")("username", value (), "")("password-stdin", "")

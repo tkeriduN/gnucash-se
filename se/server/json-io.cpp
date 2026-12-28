@@ -373,6 +373,7 @@ to_json (const gcse::Document& document)
     if (document.import > 0)
         object["import"] = document.import;
     put (object, "invoice", document.invoice);
+    put (object, "bank_statement", document.bank_statement);
     json::array vouchers;
     for (const auto& voucher : document.vouchers)
     {

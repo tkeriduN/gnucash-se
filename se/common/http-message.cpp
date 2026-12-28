@@ -92,8 +92,19 @@ is_upload (const Request& request)
     auto what {path.substr (company_ends)};
     if (request.method == "PUT")
         return what == "/invoice-settings/logo";
-    return request.method == "POST" &&
-        (what == "/documents" || what == "/sie/check" || what == "/sie/imports");
+    if (request.method != "POST")
+        return false;
+    if (what == "/documents" || what == "/sie/check" || what == "/sie/imports")
+        return true;
+    /* A statement of one account at a bank, to look at or to read in. */
+    const std::string bank {"/bank-accounts/"};
+    if (what.compare (0, bank.size (), bank) != 0)
+        return false;
+    auto account_ends {what.find ('/', bank.size ())};
+    if (account_ends == std::string::npos || account_ends == bank.size ())
+        return false;
+    auto of_account {what.substr (account_ends)};
+    return of_account == "/statement-check" || of_account == "/statements";
 }
 
 Response

@@ -18,6 +18,7 @@
 #include "payment-types.hpp"
 #include "supplier-invoice-types.hpp"
 
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -204,6 +205,16 @@ public:
     bool uses_account (const std::string& id) const;
     /** The files that the invoicing has among those of the documents. */
     std::vector<StoredFile> files () const;
+
+    /** The records of a book are told of to one who asks, and that is the
+     *  invoicing: another part of the command layer that keeps records
+     *  (the bank import) is told here which of them have been put or
+     *  removed, all of them the first time and when all may have changed.
+     *  look() finds out now. */
+    using RecordListener =
+        std::function<void (bool all, const std::vector<std::string>& ids)>;
+    void listen (RecordListener listener);
+    void look () const;
 
 private:
     struct Impl;

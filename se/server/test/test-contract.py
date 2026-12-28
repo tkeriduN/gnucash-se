@@ -667,6 +667,7 @@ def books(host, client):
     pdfs(client, accounts)
     invoicing(client, accounts)
     sie(client)
+    bank(client, accounts)
     cash_method(client, accounts["1930"])
 
 
@@ -1311,6 +1312,128 @@ def sie(client):
     changed = client.call("PUT", f"/vouchers/{voucher['id']}", {"date": voucher["date"], "text": "Löner", "lines": lines},
                           headers={"If-Match": voucher["etag"]}, expect=200).json
     assert [line.get("objects") for line in changed["lines"]] == [line.get("objects") for line in voucher["lines"]]
+    assert client.call("POST", "/verify", expect=200).json == {"issues": []}
+
+
+BANK_MAY = """Datum;Text;Belopp;Saldo
+2026-05-04;Hyra maj;-8 000,00;42 000,00
+2026-05-06;Kund AB faktura 12;12 500,00;54 500,00
+2026-05-06;Kortköp Biltema;-99,00;54 401,00
+""".encode()
+
+# Rows copied out of the internet bank: nothing says which column is which.
+BANK_ROWS = "Swish;2026-05-11;2026-05-11;250,00;54 651,00\nSwish;2026-05-11;2026-05-11;250,00;54 901,00\n".encode()
+
+
+def bank(client, accounts):
+    """The accounts at banks, and the statements that are read in for them."""
+    get, post, call = client.get, client.post, client.call
+    sends = {"Content-Type": "application/octet-stream"}
+    assert get("/bank-accounts").json == {"items": []}
+    wanted = {"name": "Företagskonto", "account": accounts["1930"], "bank": "Nordea",
+              "number": "SE45 5000 0000 0583 9825 7466"}
+    made = post("/bank-accounts", wanted, headers={"Idempotency-Key": "bank-account-0001"})
+    assert post("/bank-accounts", wanted, headers={"Idempotency-Key": "bank-account-0001"}).json == made.json
+    account = made.json
+    assert (account["account_number"], account["statements"], account["lines"]) == ("1930", 0, 0), account
+    assert made.headers["location"].endswith(f"/bank-accounts/{account['id']}")
+    post("/bank-accounts", wanted | {"name": "En gång till", "number": ""}, expect=409)
+    post("/bank-accounts", {"name": "Utan konto", "account": "none"}, expect=422)
+    post("/bank-accounts", {"name": "Utan konto", "colour": "red"}, expect=400)
+    one = f"/bank-accounts/{account['id']}"
+    assert get(one).json == account
+    get("/bank-accounts/none", expect=404)
+    call("PUT", one, wanted, expect=428)
+    call("PUT", one, wanted, headers={"If-Match": '"stale"'}, expect=412)
+    account = call("PUT", one, wanted | {"name": "Företagskontot"}, headers={"If-Match": made.headers["etag"]},
+                   expect=200).json
+    assert account["name"] == "Företagskontot", account
+
+    # Another one, that nothing is read in for, can be removed; and the
+    # account of the books that it was is free again.
+    giro = post("/accounts", {"number": "1920", "name": "Plusgiro", "type": "bank"})
+    spare = post("/bank-accounts", {"name": "Plusgirot", "account": giro.json["id"], "hidden": True})
+    assert [each["name"] for each in get("/bank-accounts").json["items"]] == ["Företagskontot", "Plusgirot"]
+    call("DELETE", f"/accounts/{giro.json['id']}", headers={"If-Match": giro.headers["etag"]}, expect=409)
+    call("DELETE", f"/bank-accounts/{spare.json['id']}", headers={"If-Match": spare.headers["etag"]}, expect=204)
+    call("DELETE", f"/accounts/{giro.json['id']}", headers={"If-Match": giro.headers["etag"]}, expect=204)
+
+    # A statement is looked at, and then that is read in.
+    checked = post(f"{one}/statement-check", BANK_MAY, headers=sends, expect=200).json
+    assert (checked["kind"], checked["stopped"], checked["lines"], checked["new_lines"]) == ("table", False, 3, 3), checked
+    assert (checked["from"], checked["to"], checked["money_in"], checked["money_out"]) == (
+        "2026-05-04", "2026-05-06", "12500.00", "8099.00"), checked
+    assert (checked["opening"], checked["closing"]) == ("50000.00", "54401.00"), checked
+    assert [line["amount"] for line in checked["first_lines"]] == ["-8000.00", "12500.00", "-99.00"], checked
+    not_one = post(f"{one}/statement-check", b"%PDF-1.7 kontoutdrag", headers=sends, expect=200).json
+    assert not_one["stopped"] and not_one["findings"][0]["code"] == "bank.is-pdf", not_one
+    post(f"{one}/statement-check?layout=columns", BANK_MAY, headers=sends, expect=400)
+    post(f"{one}/statement-check?layout=%7B%22date%22%3A99%7D", BANK_MAY, headers=sends, expect=422)
+    post(f"/bank-accounts/none/statement-check", BANK_MAY, headers=sends, expect=404)
+
+    def reading(check, name="maj.csv", more=""):
+        return f"{one}/statements?name={name}&plan_etag={check['etag']}{more}"
+
+    post(reading({"etag": "stale"}), BANK_MAY, headers=sends, expect=412)
+    post(f"{one}/statements?name=maj.csv", BANK_MAY, headers=sends, expect=400)
+    post(reading(checked, ""), BANK_MAY, headers=sends, expect=422)
+    keyed = sends | {"Idempotency-Key": "bank-statement-0001"}
+    read_in = post(reading(checked, more="&confirmed=false"), BANK_MAY, headers=keyed)
+    statement = read_in.json
+    assert post(reading(checked, more="&confirmed=false"), BANK_MAY, headers=keyed).json == statement
+    assert (statement["number"], statement["lines"], statement["known_lines"], statement["file_name"]) == (
+        1, 3, 0, "maj.csv"), statement
+    assert read_in.headers["location"].endswith(f"/bank-statements/{statement['id']}")
+    again = post(f"{one}/statement-check", BANK_MAY, headers=sends, expect=200).json
+    assert again["stopped"] and (again["new_lines"], again["known_lines"]) == (0, 3), again
+    assert "bank.nothing-new" in [each["code"] for each in again["findings"]], again
+    post(reading(again), BANK_MAY, headers=sends, expect=409)
+
+    # Rows without headings: the columns are told from what is in them,
+    # which somebody has to confirm, or they are pointed out.
+    guessed = post(f"{one}/statement-check", BANK_ROWS, headers=sends, expect=200).json
+    assert guessed["to_confirm"] and not guessed["stopped"] and guessed["preview"], guessed
+    post(reading(guessed, "rader.txt"), BANK_ROWS, headers=sends, expect=409)
+    columns = "layout=%7B%22date%22%3A2%2C%22text%22%3A%5B1%5D%2C%22amount%22%3A4%2C%22balance%22%3A5%7D"
+    pointed = post(f"{one}/statement-check?{columns}", BANK_ROWS, headers=sends, expect=200).json
+    assert (pointed["to_confirm"], pointed["new_lines"], pointed["layout"]["date"]) == (False, 2, 2), pointed
+    second = post(reading(pointed, "rader.txt", f"&{columns}"), BANK_ROWS, headers=sends).json
+    assert (second["number"], second["lines"]) == (2, 2), second
+
+    account = get(one).json
+    assert (account["statements"], account["lines"], account["last_date"], account["last_balance"]) == (
+        2, 5, "2026-05-11", "54901.00"), account
+    assert account["layout"]["amount"] == 4, account
+
+    # The statements, the last one first, and their lines.
+    page = get(f"/bank-statements?bank_account={account['id']}&limit=1").json
+    assert page["items"] == [second] and page["next"], page
+    assert get(f"/bank-statements?limit=1&after={page['next']}").json == {"items": [statement]}
+    assert get(f"/bank-statements/{statement['id']}").json == statement
+    get("/bank-statements/none", expect=404)
+    get("/bank-statements?after=nowhere", expect=400)
+    lines = get("/bank-lines").json["items"]
+    assert [line["amount"] for line in lines] == ["-8000.00", "12500.00", "-99.00", "250.00", "250.00"], lines
+    assert [line["balance"] for line in lines][-2:] == ["54651.00", "54901.00"], lines
+    assert {line["state"] for line in lines} == {"todo"} and lines[3]["id"] != lines[4]["id"], lines
+    of_one = get(f"/bank-lines?bank_account={account['id']}&statement={statement['id']}&from=2026-05-05"
+                 f"&to=2026-05-06&state=todo&text=biltema&order=desc&limit=1").json
+    assert [line["text"] for line in of_one["items"]] == ["Kortköp Biltema"] and "next" not in of_one, of_one
+    first = get("/bank-lines?order=desc&limit=2").json
+    assert [line["id"] for line in first["items"]] == [lines[4]["id"], lines[3]["id"]], first
+    rest = get(f"/bank-lines?order=desc&limit=2&after={first['next']}").json
+    assert [line["id"] for line in rest["items"]] == [lines[2]["id"], lines[1]["id"]], rest
+    assert get(f"/bank-lines/{lines[0]['id']}").json == lines[0]
+    get("/bank-lines/none", expect=404)
+    get("/bank-lines?state=perhaps", expect=400)
+
+    # The file is among the documents, with its statement, and not in the inbox.
+    kept = get(f"/documents/{statement['document']}")
+    assert (kept.json["bank_statement"], kept.json["name"]) == (statement["id"], "maj.csv"), kept.json
+    assert statement["document"] not in [each["id"] for each in get("/documents?inbox=true").json["items"]]
+    call("DELETE", f"/documents/{statement['document']}", headers={"If-Match": kept.headers["etag"]}, expect=409)
+    # An account with statements stays, and so does its account of the books.
+    call("DELETE", one, headers={"If-Match": get(one).headers["etag"]}, expect=409)
     assert client.call("POST", "/verify", expect=200).json == {"issues": []}
 
 

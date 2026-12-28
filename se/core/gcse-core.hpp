@@ -463,6 +463,9 @@ struct Document
     /** The invoice that the document is the PDF of: kept with it. */
     std::string invoice;
     std::string etag;
+    /** The bank statement that the document is the file of: kept with it,
+     *  and not in the inbox. */
+    std::string bank_statement {};
 };
 
 /** A document whose file is in place (DocumentFiles::store()). */
@@ -1143,6 +1146,7 @@ struct SieImport
  *  "reload-required", until the company has been closed and opened
  *  again. */
 class Invoicing;
+class Bank;
 
 class Company
 {
@@ -1242,6 +1246,8 @@ public:
 
     /** Customers, articles, invoices and what is owed (invoicing.hpp). */
     Invoicing& invoicing ();
+    /** The accounts at banks and their statements (bank.hpp). */
+    Bank& bank ();
 
     static constexpr size_t most_template_lines = 40;
 

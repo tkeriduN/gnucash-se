@@ -1248,8 +1248,14 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                                               {"detail", failure.detail},
                                               {"request_id", turn->note.request_id}});
                   }};
+        /* How the book host stopped is on its way to the control database
+         * by another thread, and may not be there yet: what is put in the
+         * trash says it, so it is written here first. */
+        std::optional<bool> clean;
+        if (host)
+            clean = host->clean_stop;
         bool asked {makers.ask (
-            [id, name, by, config = settings.config] () -> Removed
+            [id, name, by, clean, config = settings.config] () -> Removed
             {
                 Removed removed;
                 try
@@ -1258,8 +1264,12 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                     if (!database)
                         removed.company = std::unexpected (database.error ());
                     else
+                    {
+                        if (clean)
+                            (*database)->set_clean_stop (id, *clean);
                         removed.company = gcse::gateway::remove_company (
                             config, **database, id, name, by, &removed.problem);
+                    }
                 }
                 catch (const std::exception& error)
                 {
