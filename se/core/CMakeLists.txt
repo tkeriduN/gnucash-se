@@ -26,7 +26,7 @@ add_library (gcse-core STATIC gcse-core.cpp gcse-core.hpp books.hpp
   bank-import.cpp bank-import.hpp bank-statement.cpp bank-statement.hpp
   bank-match.cpp bank-match.hpp bank-matching.cpp
   document-files.cpp document-files.hpp sie.cpp sie.hpp
-  sie-import.cpp sie-import.hpp vat.cpp vat.hpp)
+  sie-import.cpp sie-import.hpp sru.cpp sru.hpp vat.cpp vat.hpp)
 set_target_properties (gcse-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories (gcse-core
   PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}

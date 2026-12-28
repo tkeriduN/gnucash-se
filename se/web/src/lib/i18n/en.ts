@@ -2761,6 +2761,7 @@ export const en: Messages = {
 		'company.language-unknown': 'There is no such language.',
 		'company.language-mismatch': "The server runs another language than the company's.",
 		'company.not-gnucash-se': 'The books are not GnuCash SE books.',
+		'company.legal-form-unknown': 'A company is a limited company or a sole trader here.',
 		'account.not-found': 'There is no such account.',
 		'account.number-taken': 'The account number is already in use.',
 		'account.in-use': 'The account is in use and cannot be removed.',

@@ -1,0 +1,313 @@
+{
+ "//": "SPDX-License-Identifier: AGPL-3.0-or-later. SPDX-FileCopyrightText: 2026 Isak Adamssvärd. The fields B1-B16 and R1-R11 of NE from the period 2026P4, from Skatteverket's table NE_SKV2161-14-02-26-02; what the form has after R11 is not here. The titles in English are our own. Design: docs/design/18-sru.md.",
+ "format": 1,
+ "form": "NE",
+ "period": "2026P4",
+ "first_day": "7011",
+ "last_day": "7012",
+ "result": {
+  "profit": "7440",
+  "loss": "",
+  "equity": "7300"
+ },
+ "pairs": [],
+ "fields": [
+  {
+   "code": "7200",
+   "row": "B1",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Immateriella anläggningstillgångar",
+    "en": "Intangible fixed assets"
+   }
+  },
+  {
+   "code": "7210",
+   "row": "B2",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Byggnader och markanläggningar",
+    "en": "Buildings and land improvements"
+   }
+  },
+  {
+   "code": "7211",
+   "row": "B3",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Mark och andra tillgångar som inte får skrivas av",
+    "en": "Land and other assets that may not be depreciated"
+   }
+  },
+  {
+   "code": "7212",
+   "row": "B4",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Maskiner och inventarier",
+    "en": "Machinery and equipment"
+   }
+  },
+  {
+   "code": "7213",
+   "row": "B5",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Övriga anläggningstillgångar",
+    "en": "Other fixed assets"
+   }
+  },
+  {
+   "code": "7240",
+   "row": "B6",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Varulager",
+    "en": "Stock"
+   }
+  },
+  {
+   "code": "7250",
+   "row": "B7",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Kundfordringar",
+    "en": "Accounts receivable"
+   }
+  },
+  {
+   "code": "7260",
+   "row": "B8",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Övriga fordringar",
+    "en": "Other receivables"
+   }
+  },
+  {
+   "code": "7280",
+   "row": "B9",
+   "part": "assets",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Kassa och bank",
+    "en": "Cash and bank"
+   }
+  },
+  {
+   "code": "7300",
+   "row": "B10",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Eget kapital",
+    "en": "Equity"
+   }
+  },
+  {
+   "code": "7320",
+   "row": "B11",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Obeskattade reserver",
+    "en": "Untaxed reserves"
+   }
+  },
+  {
+   "code": "7330",
+   "row": "B12",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Avsättningar",
+    "en": "Provisions"
+   }
+  },
+  {
+   "code": "7380",
+   "row": "B13",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Låneskulder",
+    "en": "Loans"
+   }
+  },
+  {
+   "code": "7381",
+   "row": "B14",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Skatteskulder",
+    "en": "Tax liabilities"
+   }
+  },
+  {
+   "code": "7382",
+   "row": "B15",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Leverantörsskulder",
+    "en": "Accounts payable"
+   }
+  },
+  {
+   "code": "7383",
+   "row": "B16",
+   "part": "equity-liabilities",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Övriga skulder",
+    "en": "Other liabilities"
+   }
+  },
+  {
+   "code": "7400",
+   "row": "R1",
+   "part": "result",
+   "negative": true,
+   "sign": "+",
+   "title": {
+    "sv": "Försäljning och utfört arbete samt övriga momspliktiga intäkter",
+    "en": "Sales and work done, and other income subject to VAT"
+   }
+  },
+  {
+   "code": "7401",
+   "row": "R2",
+   "part": "result",
+   "negative": true,
+   "sign": "+",
+   "title": {
+    "sv": "Momsfria intäkter",
+    "en": "Income exempt from VAT"
+   }
+  },
+  {
+   "code": "7402",
+   "row": "R3",
+   "part": "result",
+   "negative": true,
+   "sign": "+",
+   "title": {
+    "sv": "Bil- och bostadsförmån m.m.",
+    "en": "Car and housing benefits etc."
+   }
+  },
+  {
+   "code": "7403",
+   "row": "R4",
+   "part": "result",
+   "negative": true,
+   "sign": "+",
+   "title": {
+    "sv": "Ränteintäkter m.m.",
+    "en": "Interest income etc."
+   }
+  },
+  {
+   "code": "7500",
+   "row": "R5",
+   "part": "result",
+   "negative": true,
+   "sign": "-",
+   "title": {
+    "sv": "Varor, material och tjänster",
+    "en": "Goods, materials and services"
+   }
+  },
+  {
+   "code": "7501",
+   "row": "R6",
+   "part": "result",
+   "negative": true,
+   "sign": "-",
+   "title": {
+    "sv": "Övriga externa kostnader",
+    "en": "Other external costs"
+   }
+  },
+  {
+   "code": "7502",
+   "row": "R7",
+   "part": "result",
+   "negative": true,
+   "sign": "-",
+   "title": {
+    "sv": "Anställd personal",
+    "en": "Employees"
+   }
+  },
+  {
+   "code": "7503",
+   "row": "R8",
+   "part": "result",
+   "negative": true,
+   "sign": "-",
+   "title": {
+    "sv": "Räntekostnader m.m.",
+    "en": "Interest costs etc."
+   }
+  },
+  {
+   "code": "7504",
+   "row": "R9",
+   "part": "result",
+   "negative": true,
+   "sign": "-",
+   "title": {
+    "sv": "Avskrivningar och nedskrivningar byggnader och markanläggningar",
+    "en": "Depreciation and write-downs of buildings and land improvements"
+   }
+  },
+  {
+   "code": "7505",
+   "row": "R10",
+   "part": "result",
+   "negative": true,
+   "sign": "-",
+   "title": {
+    "sv": "Avskrivningar och nedskrivningar maskiner, inventarier och immateriella tillgångar",
+    "en": "Depreciation and write-downs of machinery, equipment and intangible assets"
+   }
+  },
+  {
+   "code": "7440",
+   "row": "R11",
+   "part": "year",
+   "negative": true,
+   "sign": "*",
+   "title": {
+    "sv": "Bokfört resultat",
+    "en": "Result in the books"
+   }
+  }
+ ]
+}

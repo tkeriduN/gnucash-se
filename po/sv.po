@@ -33017,3 +33017,16 @@ msgstr "En bankrad ströks: %s, %s. Orsak: %s"
 #, c-format
 msgid "What was done with bank lines was taken back: %s, %s."
 msgstr "Det som gjorts med bankrader togs tillbaka: %s, %s."
+
+#. Translators: how many accounts, and the name of the list
+#. that says which fields of a tax form they belong to.
+#, c-format
+msgid "%d of them have reporting codes, as in the list %s."
+msgstr "%d av dem har redovisningskoder enligt listan %s."
+
+#. Translators: what kind of company it is.
+msgid "The company is taken to be a sole trader."
+msgstr "Företaget antas vara en enskild firma."
+
+msgid "The company is taken to be a limited company."
+msgstr "Företaget antas vara ett aktiebolag."

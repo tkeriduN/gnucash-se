@@ -5,7 +5,8 @@
  *  @brief What comes with the program as data: the charts of accounts
  *  that a company can start from (se/data/charts.json), the layouts of the
  *  reports (se/data/report-layouts/) and the boxes of the VAT return for
- *  the accounts of a chart (se/data/vat/), and what invoices are posted on
+ *  the accounts of a chart (se/data/vat/), the fields of the tax forms and
+ *  the accounts that belong to them (se/data/sru/), and what invoices are posted on
  *  (se/data/invoicing/). Read once, when the book host
  *  starts. Design: docs/design/10-reports-and-closing.md and 13-vat.md.
  */
@@ -103,6 +104,20 @@ public:
      *  same file says, or as the program has it. */
     const gcse::bank::Matching& bank_matching () const { return m_bank_matching; }
 
+    /** The fields of the tax forms, each from a period on
+     *  (se/data/sru/forms/). */
+    const std::vector<gcse::sru::Form>& tax_forms () const { return m_tax_forms; }
+    /** Which field of a tax form the accounts of a chart belong to
+     *  (se/data/sru/). */
+    const std::vector<gcse::sru::Table>& tax_form_tables () const
+    { return m_tax_form_tables; }
+    /** The table to suggest codes from for a company with the form: the one
+     *  that goes with the chart it was created from, or else the first of
+     *  the form, since a chart that has come from elsewhere most often
+     *  follows BAS; nothing if there is none of the form. */
+    const gcse::sru::Table* tax_form_table (const std::string& chart,
+                                            std::string_view form) const;
+
     /** The layout for any chart of accounts. */
     static constexpr const char* default_layout = "by-type";
 
@@ -113,6 +128,8 @@ private:
     std::vector<gcse::InvoicingRules> m_invoicing;
     std::vector<gcse::bank::Format> m_bank_formats;
     gcse::bank::Matching m_bank_matching;
+    std::vector<gcse::sru::Form> m_tax_forms;
+    std::vector<gcse::sru::Table> m_tax_form_tables;
 };
 
 } // namespace gcse::http

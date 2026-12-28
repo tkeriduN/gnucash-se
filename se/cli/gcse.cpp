@@ -67,6 +67,7 @@ const char* usage_text {
     "  company show\n"
     "  company set [--name NAME] [--organisation-number NUMBER]\n"
     "              [--default-series CODE] [--deferral month|quarter]\n"
+    "              [--legal-form limited-company|sole-trader]\n"
     "              [--vat-period none|month|quarter|year] [--vat-start DATE]\n"
     "              [--vat-above-40-million=yes|no]\n"
     "              [--vat-settlement-account ACCOUNT]\n"
@@ -1190,6 +1191,7 @@ private:
     {
         pairs ({{"Company", text (company, "name")},
                 {"Organisation number", text (company, "organisation_number")},
+                {"Legal form", text (company, "legal_form")},
                 {"Id", text (company, "id")},
                 {"Currency", text (company, "currency")},
                 {"Language", text (company, "language")},
@@ -1219,6 +1221,7 @@ private:
               std::pair {"organisation-number", "organisation_number"},
               std::pair {"default-series", "default_series"},
               std::pair {"deferral", "deferral"},
+              std::pair {"legal-form", "legal_form"},
               std::pair {"vat-period", "vat_period"},
               std::pair {"vat-start", "vat_start"}})
             if (has (name))
@@ -5396,6 +5399,7 @@ main (int argc, char** argv)
         ("vat-above-40-million", value ()->implicit_value ("yes"), "")
         ("vat-settlement-account", value (), "")
         ("vat-rounding-account", value (), "")("return", value (), "")
+        ("legal-form", value (), "")
         ("without-transfer", "")("accept", "")
         ("kind", value (), "")("encoding", value (), "")
         ("difference-account", value (), "")("lock-date", value (), "")

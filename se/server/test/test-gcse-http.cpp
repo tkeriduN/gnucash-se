@@ -825,6 +825,20 @@ TEST_F (HttpTest, Company)
     EXPECT_EQ (call ("PATCH", "", R"({"deferral": "year"})", current).status (),
                422);
 
+    /* What the company is: as its number says, until somebody says else. */
+    EXPECT_EQ (company.text ("legal_form"), "limited-company");
+    auto no_form {call ("PATCH", "", R"({"legal_form": "partnership"})", current)};
+    EXPECT_EQ (no_form.status (), 422);
+    EXPECT_EQ (no_form.code (), "company.legal-form-unknown");
+    EXPECT_EQ (no_form.text ("field"), "legal_form");
+    auto trader {call ("PATCH", "", R"({"legal_form": "sole-trader"})", current)};
+    ASSERT_EQ (trader.status (), 200) << trader.response.body;
+    EXPECT_EQ (trader.text ("legal_form"), "sole-trader");
+    auto nobody {call ("PATCH", "", R"({"legal_form": ""})",
+                       {{"if-match", trader.etag ()}})};
+    ASSERT_EQ (nobody.status (), 200) << nobody.response.body;
+    EXPECT_FALSE (nobody.body.as_object ().contains ("legal_form"));
+
     /* Series. */
     auto series {get ("/series")};
     ASSERT_EQ (series.status (), 200);

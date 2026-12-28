@@ -238,6 +238,9 @@ def charts(host, client, storage):
     accounts = get("/accounts").json["items"]
     assert len(accounts) == 1280
     assert {account["currency"] for account in accounts} == {"SEK"}
+    # The company is a limited company by its number: the accounts have the fields of INK2R.
+    codes = {account["number"]: account.get("reporting_code", "") for account in accounts}
+    assert (codes["1930"], codes["3001"], codes["8999"]) == ("7281", "7410", "7450/7550"), codes
     # The same request again is the same answer; another one is refused.
     assert post("/chart", {"template": "bas-2026-ab-k2"},
                 headers={"Idempotency-Key": "chart-0001"}).json == loaded.json
@@ -623,6 +626,12 @@ def books(host, client):
                   expect=200)
     assert chosen.json["report_layout"] == "bas-2026"
     assert get("/reports/balance?from=2025-01-01&to=2025-12-31").json["layout"] == "bas-2026"
+    # What the company is: said, taken back and said again.
+    said = chosen
+    for form in ("sole-trader", "", "limited-company"):
+        said = call("PATCH", "", {"legal_form": form}, headers={"If-Match": said.json["etag"]}, expect=200)
+        assert said.json.get("legal_form", "") == form, said.json
+    call("PATCH", "", {"legal_form": "partnership"}, headers={"If-Match": said.json["etag"]}, expect=422)
     # The journal: the vouchers in the order they were entered.
     journal = get("/vouchers?sort=entered&limit=1000").json["items"]
     assert [voucher["sequence"] for voucher in journal] == sorted(voucher["sequence"] for voucher in journal)

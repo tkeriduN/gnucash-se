@@ -432,6 +432,51 @@ Catalog::load (const std::string& directory)
                                     matching.error ());
         catalog->m_bank_matching = *matching;
     }
+    /* The fields of the tax forms, and which of them the accounts of a
+     * chart belong to; the charts name the tables. */
+    auto text_in {[] (const std::filesystem::path& file)
+                  {
+                      std::ifstream in {file};
+                      std::stringstream content;
+                      content << in.rdbuf ();
+                      return content.str ();
+                  }};
+    for (const auto& file : json_files (directory + "/sru/forms"))
+    {
+        auto form {gcse::sru::form_from_json (text_in (file))};
+        if (!form)
+            return std::unexpected (file.string () + ": " + form.error ());
+        catalog->m_tax_forms.push_back (std::move (*form));
+    }
+    for (const auto& file : json_files (directory + "/sru"))
+    {
+        auto table {gcse::sru::table_from_json (text_in (file))};
+        if (!table)
+            return std::unexpected (file.string () + ": " + table.error ());
+        if (table->id != file.stem ().string ())
+            return std::unexpected (file.string () + ": the id is not the "
+                                    "name of the file");
+        /* Every code is a field of the form, in some period of it. */
+        for (const auto& span : table->spans)
+        {
+            std::string_view code {span.code};
+            auto slash {code.find ('/')};
+            for (auto half : {code.substr (0, slash),
+                              slash == std::string_view::npos
+                                  ? code : code.substr (slash + 1)})
+                if (std::none_of (catalog->m_tax_forms.begin (),
+                                  catalog->m_tax_forms.end (),
+                                  [&] (const gcse::sru::Form& form)
+                                  {
+                                      return form.form == table->form &&
+                                          form.find (half);
+                                  }))
+                    return std::unexpected (
+                        file.string () + ": " + std::string {half} +
+                        " is not a field of " + table->form);
+        }
+        catalog->m_tax_form_tables.push_back (std::move (*table));
+    }
     /* The charts of accounts to start from; there may be none. */
     auto read_charts {[&] () -> std::expected<void, std::string> {
         auto path {directory + "/charts.json"};
@@ -482,6 +527,28 @@ Catalog::load (const std::string& directory)
                     return wrong (chart.source.id + ": there is no vat/" + vat +
                                   ".json");
                 chart.source.vat = entry->suggestions;
+            }
+            if (auto tables {object.if_contains ("sru")})
+            {
+                if (!tables->is_array ())
+                    return wrong (chart.source.id + ": \"sru\" is a list");
+                for (const auto& name : tables->as_array ())
+                {
+                    auto table {std::find_if (
+                        catalog->m_tax_form_tables.begin (),
+                        catalog->m_tax_form_tables.end (),
+                        [&name] (const gcse::sru::Table& one)
+                        {
+                            return name.is_string () &&
+                                one.id == std::string_view {
+                                    name.as_string ().data (),
+                                    name.as_string ().size ()};
+                        })};
+                    if (table == catalog->m_tax_form_tables.end ())
+                        return wrong (chart.source.id + ": \"sru\" names a "
+                                      "table that there is no file of");
+                    chart.source.sru.push_back (*table);
+                }
             }
             auto title {texts_of (object, "title", true)};
             if (!title)
@@ -545,6 +612,21 @@ Catalog::vat_for_chart (const std::string& id) const
             if (entry.suggestions.id == from->source.vat.id)
                 return &entry;
     return m_vat.empty () ? nullptr : &m_vat.front ();
+}
+
+const gcse::sru::Table*
+Catalog::tax_form_table (const std::string& id, std::string_view form) const
+{
+    if (auto from {chart (id)})
+        for (const auto& table : from->source.sru)
+            if (table.form == form)
+                for (const auto& kept : m_tax_form_tables)
+                    if (kept.id == table.id)
+                        return &kept;
+    for (const auto& table : m_tax_form_tables)
+        if (table.form == form)
+            return &table;
+    return nullptr;
 }
 
 const ChartTemplate*

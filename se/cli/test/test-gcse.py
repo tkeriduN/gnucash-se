@@ -634,6 +634,12 @@ class TheBooks(Cli):
         company = self.json("Company", "company", "set", "--name", "Kommandobolaget AB", "--deferral", "quarter")
         self.assertEqual(company["name"], "Kommandobolaget AB")
         self.assertEqual(self.json("Company", "company", "show")["deferral"], "quarter")
+        self.assertEqual(company["legal_form"], "limited-company")
+        self.assertRegex(self.ok("company", "show"), r"Legal form:\s+limited-company")
+        self.assertEqual(self.json("Company", "company", "set", "--legal-form", "sole-trader")["legal_form"],
+                         "sole-trader")
+        self.assertEqual(self.json("Company", "company", "set", "--legal-form", "limited-company")["legal_form"],
+                         "limited-company")
 
         self.assertIn("Series B added.", self.ok("series", "add", "B", "--description", "Bank", "--continuous"))
         series = self.json("SeriesList", "series", "list")

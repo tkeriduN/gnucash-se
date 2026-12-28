@@ -3008,6 +3008,11 @@ export interface components {
             /** @description The template that the chart of accounts was read from, if it was. */
             chart_template?: string;
             /**
+             * @description What the company is, which decides the tax form that it has rows of. Absent if nobody has said, and the organisation number and the chart of accounts did not say when the company was made.
+             * @enum {unknown}
+             */
+            legal_form?: "limited-company" | "sole-trader";
+            /**
              * @description How often VAT is reported; `year` is the fiscal year. Absent if nothing has been chosen.
              * @enum {unknown}
              */
@@ -3030,6 +3035,11 @@ export interface components {
             deferral?: "month" | "quarter";
             /** @description The `id` of a layout of the reports. */
             report_layout?: string;
+            /**
+             * @description What the company is; empty for that nobody has said.
+             * @enum {unknown}
+             */
+            legal_form?: "limited-company" | "sole-trader" | "";
             /**
              * @description How often VAT is reported; `year` is the fiscal year. Chosen without a start, it starts with the fiscal year that it is today.
              * @enum {unknown}
