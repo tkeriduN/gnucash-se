@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+"""Make a company with an older chart of accounts, for trying the change to a
+newer edition on.
+
+    GCSE_KEY=KEY util/se/example-chart http://127.0.0.1:8743
+
+The key is one to the gateway's API (gcse-gateway key add) of an
+administrator of the organisation.
+
+The company gets the basic accounts of BAS 2019 and books for last year and
+this one. They are laid out so that every group of the change has something
+in it when the chart is updated to BAS 2026:
+
+- something stands on an account that the newer chart does not have (1580),
+  which has a suggested replacement, and a cost is entered on another (6410);
+- the company has two accounts of its own, one with vouchers and one without;
+- a voucher template points at an account that is gone.
+
+The change itself is not made: that is what there is to try, in the web
+client under the chart of accounts, or with gcse chart plan and gcse chart
+change. For example companies only. Only Python's standard library.
+"""
+
+import datetime
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+
+NAME = "Äldre Kontoplanen AB"
+NUMBER = "556000-0183"
+CHART = "bas-2019-k2"
+
+
+class Api:
+    def __init__(self, address, key):
+        self.address = f"{address.rstrip('/')}/api/v1"
+        self.key = key
+
+    def call(self, method, path, body=None):
+        data = None if body is None else json.dumps(body).encode()
+        request = urllib.request.Request(self.address + path, method=method, data=data)
+        request.add_header("Authorization", "Bearer " + self.key)
+        if data is not None:
+            request.add_header("Content-Type", "application/json")
+        if method == "POST":
+            request.add_header("Idempotency-Key", uuid.uuid4().hex)
+        try:
+            with urllib.request.urlopen(request, timeout=300) as answer:
+                return json.load(answer)
+        except urllib.error.HTTPError as error:
+            sys.exit(f"example-chart: {method} {path}: {error.code} {error.read().decode()}")
+
+
+def main():
+    key = os.environ.get("GCSE_KEY")
+    if len(sys.argv) != 2 or not key:
+        sys.exit(__doc__)
+    api = Api(sys.argv[1], key)
+
+    if any(one["name"] == NAME for one in api.call("GET", "/companies?all=true")["items"]):
+        sys.exit(f"example-chart: there is a company called {NAME} already")
+    made = api.call(
+        "POST", "/companies", {"name": NAME, "organisation_number": NUMBER, "chart": CHART}
+    )
+    # Its books are loaded before anything is done with them.
+    for _ in range(600):
+        listed = api.call("GET", "/companies?all=true")["items"]
+        if next(one for one in listed if one["id"] == made["id"])["state"] == "ready":
+            break
+        time.sleep(0.2)
+    else:
+        sys.exit("example-chart: the company did not get ready")
+    books = "/companies/" + urllib.parse.quote(made["id"])
+
+    for number, name, kind in (
+        ("1935", "Sparkonto hos en annan bank", "bank"),
+        ("5095", "Hyra av lager i hamnen", "expense"),
+    ):
+        api.call("POST", books + "/accounts", {"number": number, "name": name, "type": kind})
+    account = {one["number"]: one["id"] for one in api.call("GET", books + "/accounts")["items"]}
+
+    this = datetime.date.today().year
+    vouchers = 0
+    for year, entries in (
+        (
+            this - 1,
+            (
+                ("01-02", "Aktiekapital", "1930", "2081", "50000.00"),
+                ("02-10", "Lokalhyra, kvartal 1", "5010", "1930", "12000.00"),
+                ("03-15", "Försäljning", "1930", "3001", "40000.00"),
+                ("06-20", "Styrelsearvode", "6410", "1930", "6000.00"),
+                ("09-01", "Insättning på sparkontot", "1935", "1930", "10000.00"),
+                ("11-28", "Kortköp som inte har betalats ut", "1580", "3001", "1800.00"),
+            ),
+        ),
+        (
+            this,
+            (
+                ("01-15", "Lokalhyra, kvartal 1", "5010", "1930", "12000.00"),
+                ("01-20", "Kortköp som inte har betalats ut", "1580", "3001", "2400.00"),
+                ("02-03", "Utbetalt från kortföretaget", "1930", "1580", "1800.00"),
+                ("03-05", "Styrelsearvode", "6410", "1930", "6000.00"),
+            ),
+        ),
+    ):
+        for day, text, debit, credit, amount in entries:
+            api.call(
+                "POST",
+                books + "/vouchers",
+                {
+                    "date": f"{year}-{day}",
+                    "text": text,
+                    "lines": [
+                        {"account": account[debit], "amount": amount},
+                        {"account": account[credit], "amount": "-" + amount},
+                    ],
+                },
+            )
+            vouchers += 1
+
+    api.call(
+        "POST",
+        books + "/voucher-templates",
+        {
+            "name": "Styrelsearvode",
+            "text": "Styrelsearvode",
+            "lines": [
+                {"account": account["6410"], "share": "percent", "side": "debit", "value": "100"},
+                {"account": account["1930"], "share": "rest"},
+            ],
+        },
+    )
+
+    print(f"example-chart: {NAME} has the chart {CHART}, {vouchers} vouchers and a voucher template")
+    print("example-chart: update its chart under Kontoplan (Chart of accounts) in the web client")
+
+
+if __name__ == "__main__":
+    main()

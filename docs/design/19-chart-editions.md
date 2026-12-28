@@ -320,6 +320,57 @@ is worked out in `src/lib/chart-edition/plan.ts`.
 - An account's name is shown without the number that the older charts write in front of it, where the number
   is shown beside it anyway.
 
-## 8. What has not been tried
+## 8. Measured, and what has not been tried
 
-(Filled in as the step is built.)
+`util/se/chart-measure`, 2026-12-27, in an optimised build through the gateway: a company with BAS 2019 (K2) and
+50,000 vouchers over five years on some sixty accounts, updated to BAS 2026 for limited companies (K2) from the
+first day of the latest year, with every name taken and every suggested replacement.
+
+| | SQLite | PostgreSQL |
+|---|---|---|
+| The plan (median of five) | 94 ms | 96 ms |
+| The change: 900 accounts added, 380 renamed, 88 moved, 26 hidden, one voucher | 1.5 s | 2.2 s |
+| Memory of the book host after loading / at most, with the change | 411 / 424 MB | not known / 371 MB |
+| The check of the books afterwards | 1.5 s, nothing found | 1.2 s, nothing found |
+
+| Median of twenty, before → after the change | SQLite | PostgreSQL |
+|---|---|---|
+| Trial balance, the year before | 2.2 → 4.4 ms | 2.3 → 2.8 ms |
+| Balance report, this year | 2.7 → 4.7 ms | 2.4 → 3.9 ms |
+| Result report, the year before | 3.9 → 5.8 ms | 3.1 → 4.8 ms |
+| General ledger of the bank account (50,000 lines, 200 shown) | 162 → 157 ms | 109 → 112 ms |
+| Voucher list, the 50 latest | 4.0 → 2.8 ms | 2.9 → 2.9 ms |
+| The accounts | 11 → 39 ms | 8.4 → 36 ms |
+
+The reports take a few milliseconds longer. There are three times as many accounts afterwards, which is the likely
+reason; it was not looked into. The trial balance
+of an earlier year is the same row by row, with names and amounts, in both.
+
+The memory right after loading was read wrongly with PostgreSQL (20 MB; the reason is in design 17, section 8). The
+limit is 750 MB.
+
+The change is one command and holds up the company's other requests while it is made. It is made once a year at
+most.
+
+Not tried: BAS 2027, which was not published when this was built; a chart that somebody has changed in many ways of
+their own over the years; and a company whose accounts are in several currencies, for which there are only the tests.
+
+## 9. Security review
+
+The web client for the tax return and the change of edition were reviewed before the merge (2026-12-27), by reading
+the code. No vulnerability was found. What was noted along the way, and what became of it:
+
+- **A name with a control character, or with more earlier names than there is room for, made the change impossible:**
+  the engine refused it in the middle of the change, which was undone and the books read again, every time it was asked
+  for. Control characters are now remembered as spaces, and a list that would be too long is refused before anything
+  is done.
+- **An account that comes back in a later edition was still marked as gone.** It is a group of its own in the plan now
+  (section 5).
+- **The key of the plan did not cover the names of the company's own accounts**, which are shown and can be hidden. It
+  does.
+- **A balance could be moved into or out of a box of the VAT return**, and would have been VAT of the first period of
+  the year. That is refused (section 5).
+- **`gcse sru files`** writes both files or none, readable by the user alone: for a sole trader they hold a personal
+  identity number.
+- The change takes the permission `chart.change`, and the plan and everything it names are of the company in the
+  address. A template is named by its id in the server's catalog and is never a path.

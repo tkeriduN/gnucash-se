@@ -468,6 +468,23 @@ test('the pictures of the README', async ({ browser }) => {
 		).toBeVisible();
 		await picture(page, 'tax-return');
 
+		// A company with an older chart, and what the newer one would change.
+		// The names of accounts are Swedish: they are those of BAS.
+		expect(
+			spawnSync('../../util/se/example-chart', [gateway.url], {
+				env: { ...process.env, GCSE_KEY: gateway.key }
+			}).status
+		).toBe(0);
+		const everyone = await gateway.api<{ items: Company[] }>('GET', '/companies?all=true');
+		const older = everyone.items.find((one) => one.name === 'Äldre Kontoplanen AB');
+		await page.goto(`/c/${older?.id}/accounts/edition`);
+		await page.getByRole('button', { name: 'Show what would change' }).click();
+		await expect(page.getByTestId('plan-heading')).toBeVisible();
+		await page
+			.getByRole('heading', { name: 'Accounts that are no longer there' })
+			.evaluate((heading) => heading.scrollIntoView({ block: 'start' }));
+		await picture(page, 'chart-edition');
+
 		await page.goto('/admin/users');
 		await table();
 		await picture(page, 'users');

@@ -149,6 +149,8 @@ TEST (Xml, what_is_not_well_formed_is_refused)
 {
     EXPECT_EQ (xml::parse ("").error (), xml::Fault::NOT_XML);
     EXPECT_EQ (xml::parse ("Datum;Text;Belopp").error (), xml::Fault::NOT_XML);
+    /* "<?xml" in EBCDIC. */
+    EXPECT_EQ (xml::parse ("\x4c\x6f\xa7\x94\x93").error (), xml::Fault::NOT_XML);
     EXPECT_EQ (xml::parse ("<a><b></a>").error (), xml::Fault::NOT_XML);
     EXPECT_EQ (xml::parse ("<a>text").error (), xml::Fault::NOT_XML);
     EXPECT_EQ (xml::parse ("<a/><b/>").error (), xml::Fault::NOT_XML);
@@ -180,6 +182,21 @@ TEST (Xml, a_declaration_is_refused_before_anything_is_fetched_or_unfolded)
                xml::Fault::DECLARATION);
     /* An entity that nobody declared is not well-formed. */
     EXPECT_EQ (xml::parse ("<a>&x;</a>").error (), xml::Fault::NOT_XML);
+}
+
+TEST (Xml, a_character_set_where_a_declaration_would_not_be_found_is_refused)
+{
+    for (auto named : {"UTF-8", "utf-8", "ISO-8859-1", "windows-1252"})
+        EXPECT_TRUE (xml::parse ("<?xml version=\"1.0\" encoding=\"" +
+                                 std::string {named} + "\"?><a/>")
+                         .has_value ()) << named;
+    EXPECT_TRUE (xml::parse ("\xef\xbb\xbf<?xml version='1.0'?><a/>").has_value ());
+    EXPECT_EQ (xml::parse ("<?xml version=\"1.0\" encoding=\"UTF-7\"?>"
+                           "+ADwAIQ-DOCTYPE a+AD4-<a/>")
+                   .error (),
+               xml::Fault::NOT_XML);
+    EXPECT_EQ (xml::parse ("<?xml version='1.0' encoding='IBM037'?><a/>").error (),
+               xml::Fault::NOT_XML);
 }
 
 TEST (Xml, there_are_limits_to_how_much_is_read)

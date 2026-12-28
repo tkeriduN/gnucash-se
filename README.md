@@ -41,7 +41,7 @@ interfaces still change, and it is not ready to keep a company's real books.
 | Built | Next, in this order |
 |---|---|
 | Fixed locks, voucher numbering, corrections, processing history and fiscal years in the engine | SIE export, single sign-on, installers |
-| A book host per company with API v1 (181 operations) and the command-line client `gcse` | Change of BAS edition, annual reports (iXBRL) |
+| A book host per company with API v1 (181 operations) and the command-line client `gcse` | Annual reports (iXBRL) |
 | The web client: registration, voucher list and search, general ledger, trial balance, journal, balance and result reports, posting, corrections, history, fiscal years, settings | |
 | The gateway: sign-in, sessions, API keys, roles per company, several companies, administration in the web client | |
 | Charts of accounts from BAS 2026 (limited companies, sole traders) and report layouts that follow the chart | |
@@ -52,6 +52,7 @@ interfaces still change, and it is not ready to keep a company's real books.
 | Customers, suppliers, articles and invoices: PDF with a payment reference and a QR code, sending, payments, credit notes, currencies, reminders with interest, supplier invoices from the inbox, lists of what is owed that agree with the books, the deductions for house work (ROT and RUT) with the file for Skatteverket, and the cash method. The file has not been tried in Skatteverket's e-service | |
 | Bank statements: read in from the internet bank's file (CSV, Excel, ISO 20022) or from pasted rows after a check of what would be read in, held against the vouchers and invoices that they are, with suggestions from how lines like them were entered before, and a reconciliation of the bank's balance and the books'. Nothing is entered without being accepted. Not tried with a file from each of the four banks whose layouts are known | |
 | The income tax return, as far as the books go: the balance sheet and the income statement of INK2R (limited companies) and of NE (sole traders) for a fiscal year, worked out from a reporting code per account, with the accounts behind each field, checks of what is in the way, a PDF, and the files (SRU) for Skatteverket. The rest of the return is not made here. No file has been uploaded at Skatteverket yet, and it is not known whether a limited company can send INK2R by itself | |
+| A newer edition of the chart of accounts: a company with an older BAS chart, as one that moved here with a SIE file often has, is updated to BAS 2026 from the first day of a fiscal year. What would change is shown first, group by group; names, and what takes the place of an account that is gone, are chosen by somebody, and nothing is guessed. Earlier years keep the names and the report layout that they had. BAS 2027 is added as data when it is published | |
 
 The plan in full is in [`docs/roadmap.md`](docs/roadmap.md).
 
@@ -147,6 +148,12 @@ what would be made of it, what does not come along, and what there is to decide.
 that they had. Several years are chosen at once and imported one after the other.
 
 ![The check of a SIE file: whether the balances agree, the file, what is read in and the choices](docs/images/sie-import.png)
+
+**A newer chart of accounts.** The accounts are held against a newer edition of BAS, and what would change is
+shown first: new accounts, other names, and accounts that are gone, with a suggestion for what takes their
+place. The change is in force from the first day of a fiscal year, and earlier years keep the names that they had.
+
+![What a newer chart of accounts would change, with the accounts that are gone and their replacements](docs/images/chart-edition.png)
 
 **Posting.** Before anything is posted the program shows what will happen: which vouchers get which numbers.
 Posting locks the period.

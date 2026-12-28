@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+"""How long it takes to change the chart of accounts to another edition in a
+company with many vouchers, and what the reports cost afterwards.
+
+Run INSIDE the build container, from a build directory with an optimised
+build (see util/se/k1-measure):
+
+  cd .build/release
+  FUTURE_BUILD=release ../../util/se/future-env ../../util/se/pg-env \\
+      ../../util/se/chart-measure [--storages "sqlite postgres"]
+          [--vouchers 50000] [--years 5] [--calls 20] [--out chart]
+
+For each storage a gateway is made with one company, which has the basic
+accounts of BAS 2019. Through the API it gets --vouchers vouchers over
+--years years, the last of which is this one, on some sixty of its accounts,
+among them accounts that BAS 2026 does not have; every year but the last two
+is posted. Then the gateway is started again and measured, by one user alone:
+
+- the reports and the voucher list, --calls times each;
+- the plan of the change to BAS 2026 from the first day of this year;
+- the change itself, with every new name and the replacements that are
+  suggested;
+- the same reports and the same list again, and the check of the books.
+
+The trial balance of an earlier year is held against itself, before and
+after: the accounts and the amounts are to be the same, and the names those
+that the accounts had then.
+
+The result is written as text on standard out and as JSON in --out, where the
+gateway's log is kept too.
+Design: docs/design/19-chart-editions.md section 8.
+"""
+
+import argparse
+import datetime
+import importlib.machinery
+import importlib.util
+import json
+import os
+import random
+import shutil
+import statistics
+import sys
+import time
+import uuid
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+LOAD = os.path.join(HERE, "..", "..", "se", "tools", "gcse-load.py")
+FROM, TO = "bas-2019-k2", "bas-2026-ab-k2"
+# Accounts of the older chart that the newer one does not have.
+GONE = ["1580", "6410"]
+
+
+def module(name, path):
+    """A script beside this one, whose name says nothing of Python."""
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    made = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(made)
+    return made
+
+
+sys.dont_write_bytecode = True
+k1 = module("k1", os.path.join(HERE, "k1-measure"))
+load = module("load", LOAD)
+
+
+class Company:
+    def __init__(self, gateway, company):
+        self.caller = load.Caller(gateway.url, gateway.admin)
+        self.path = f"/companies/{company}"
+
+    def call(self, method, path, body=None):
+        """(what was answered, seconds)."""
+        headers = {"Idempotency-Key": uuid.uuid4().hex} if method == "POST" else {}
+        status, parsed, spent, _ = self.caller.call(method, self.path + path, body, headers)
+        if not 200 <= status < 300:
+            raise RuntimeError(f"{method} {path}: {status} {json.dumps(parsed, ensure_ascii=False)}")
+        return parsed, spent
+
+    def __getitem__(self, path):
+        return self.call("GET", path)[0]
+
+
+def fill(company, arguments, first_year):
+    """The vouchers, year by year; the earlier years are posted."""
+    accounts = [one for one in company["/accounts"]["items"] if one["number"] and not one["placeholder"]]
+    by_number = {one["number"]: one["id"] for one in accounts}
+    chance = random.Random(19)
+    # The accounts of the result that things are entered on, and the two
+    # that are gone; the bank account is the other side of every voucher.
+    result = [one["number"] for one in accounts if one["number"][0] in "3456" and one["number"] not in GONE]
+    used = chance.sample(result, min(60, len(result))) + GONE
+    bank = by_number["1930"]
+    each = arguments.vouchers // arguments.years
+    began = time.monotonic()
+    for year in range(first_year, first_year + arguments.years):
+        for number in range(each):
+            day = datetime.date(year, 1, 1) + datetime.timedelta(days=number * 365 // each)
+            account = chance.choice(used)
+            cents = chance.randrange(1000, 500000)
+            # Income comes in and costs go out; what stands on 1580 comes and goes.
+            if account[0] == "3" or (account == "1580" and number % 2):
+                cents = -cents
+            amount = f"{abs(cents) // 100}.{abs(cents) % 100:02}"
+            sign = "-" if cents < 0 else ""
+            other = "" if cents < 0 else "-"
+            company.call("POST", "/vouchers", {"date": day.isoformat(), "text": f"Voucher {number + 1} of {year}",
+                                               "lines": [{"account": by_number[account], "amount": sign + amount},
+                                                         {"account": bank, "amount": other + amount}]})
+        if year < first_year + arguments.years - 2:
+            through = f"{year}-12-31"
+            plan = company[f"/lock/plan?date={through}"]
+            company.call("POST", "/lock", {"date": through, "plan_etag": plan["etag"]})
+        print(f"  {year}: {each} vouchers, {time.monotonic() - began:.0f} s since the beginning", flush=True)
+    return by_number
+
+
+def questions(company, by_number, year):
+    """The questions that are asked before and after, by name."""
+    earlier, this = year - 1, year
+    return {
+        "trial balance, last year": f"/reports/trial-balance?from={earlier}-01-01&to={earlier}-12-31",
+        "trial balance, this year": f"/reports/trial-balance?from={this}-01-01&to={this}-12-31",
+        "general ledger of 1930, last year, 200 lines":
+            f"/reports/ledger?account={by_number['1930']}&from={earlier}-01-01&to={earlier}-12-31&limit=200",
+        "general ledger of 1580, this year, 200 lines":
+            f"/reports/ledger?account={by_number['1580']}&from={this}-01-01&to={this}-12-31&limit=200",
+        "balance report, this year": f"/reports/balance?from={this}-01-01&to={this}-12-31",
+        "result report, last year": f"/reports/result?from={earlier}-01-01&to={earlier}-12-31",
+        "voucher list, 50 latest": "/vouchers?limit=50&order=desc",
+        "accounts": "/accounts",
+    }
+
+
+def asked(company, wanted, calls):
+    """{name: median milliseconds}, written out as it goes."""
+    found = {}
+    for name, path in wanted.items():
+        spent = sorted(company.call("GET", path)[1] * 1000 for _ in range(calls))
+        found[name] = {"median_ms": round(statistics.median(spent), 1), "max_ms": round(spent[-1], 1)}
+        print(f"| {name} | {found[name]['median_ms']} | {found[name]['max_ms']} |", flush=True)
+    return found
+
+
+def rows_of(company, year):
+    """The trial balance of a year as {account: (name, opening, closing)}."""
+    report = company[f"/reports/trial-balance?from={year}-01-01&to={year}-12-31"]
+    return {row["account"]: (row.get("name"), row.get("opening"), row.get("closing")) for row in report["rows"]}
+
+
+def measure(storage, arguments, build):
+    gateway = k1.Gateway(build, storage)
+    try:
+        made = gateway.command("company", "add", "--name", "Mätbolaget AB", "--organisation-number", "556000-0001",
+                               "--chart", FROM, "--administrator", "k1admin")
+        gateway.start()
+        year = datetime.date.today().year
+        print(f"\n## {storage}: {arguments.vouchers} vouchers over {arguments.years} years", flush=True)
+        began = time.monotonic()
+        by_number = fill(Company(gateway, made["id"]), arguments, year - arguments.years + 1)
+        print(f"made in {time.monotonic() - began:.0f} s", flush=True)
+        gateway.stop()
+
+        gateway.start()
+        result = {"rss_mb": gateway.memory(made)[0]}
+        print(f"memory after loading: {result['rss_mb']} MB (Rss)", flush=True)
+        company = Company(gateway, made["id"])
+        wanted = questions(company, by_number, year)
+
+        print("\n### Before the change\n\n| Question | Median, ms | Longest, ms |\n|---|---|---|", flush=True)
+        result["before"] = asked(company, wanted, arguments.calls)
+        rows_before = rows_of(company, year - 2)
+
+        day = f"{year}-01-01"
+        plans = []
+        for _ in range(5):
+            plan, spent = company.call("GET", f"/chart-edition?template={TO}&from={day}")
+            plans.append(spent * 1000)
+        result["plan_ms"] = {"median": round(statistics.median(plans), 1), "max": round(max(plans), 1)}
+        result["plan"] = {name: len(plan[name]) for name in ("added", "names", "places", "types", "gone", "own", "look")}
+        print(f"\n### The change\n\nthe plan: median {result['plan_ms']['median']} ms of five, longest "
+              f"{result['plan_ms']['max']} ms; {json.dumps(result['plan'])}; balances can be moved: "
+              f"{plan['balances_movable']}", flush=True)
+        replacements = [{"account": one["key"], "by": one["suggested"]["by"]} for one in plan["gone"]
+                        if one["used"] and "suggested" in one
+                        and (plan["balances_movable"] or not float(one.get("balance", "0")))]
+        done, spent = company.call("POST", "/chart-edition", {
+            "template": TO, "from": day, "plan_etag": plan["etag"], "all_names": True,
+            "replacements": replacements})
+        result["change_s"], result["done"] = round(spent, 2), done
+        print(f"the change: {spent:.2f} s; {json.dumps(done, ensure_ascii=False)}", flush=True)
+
+        print("\n### After the change\n\n| Question | Median, ms | Longest, ms |\n|---|---|---|", flush=True)
+        result["after"] = asked(company, wanted, arguments.calls)
+        rows_after = rows_of(company, year - 2)
+        result["earlier_year_the_same"] = rows_before == rows_after
+        print(f"\nthe trial balance of {year - 2}, row by row with names and amounts, is the same as before: "
+              f"{result['earlier_year_the_same']} ({len(rows_before)} rows)", flush=True)
+        if not result["earlier_year_the_same"]:
+            for account in sorted(set(rows_before) | set(rows_after)):
+                if rows_before.get(account) != rows_after.get(account):
+                    print(f"  {account}: {rows_before.get(account)} -> {rows_after.get(account)}", flush=True)
+
+        checked, spent = company.call("POST", "/verify")
+        result["verify_s"], result["verify"] = round(spent, 2), checked
+        print(f"the check of the books: {spent:.2f} s; {json.dumps(checked, ensure_ascii=False)[:300]}", flush=True)
+        result["rss_mb_after"], result["peak_mb"] = gateway.memory(made)[0], gateway.peak_memory(made)
+        print(f"memory of the book host afterwards: {result['rss_mb_after']} MB (Rss), at most "
+              f"{result['peak_mb']} MB since it was started", flush=True)
+        return result
+    finally:
+        gateway.stop()
+        shutil.copyfile(gateway.log, os.path.join(arguments.out, f"{storage}-gateway.log"))
+        gateway.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="How long a change of the chart of accounts takes in large books.")
+    parser.add_argument("--storages", default="sqlite postgres")
+    parser.add_argument("--vouchers", type=int, default=50000)
+    parser.add_argument("--years", type=int, default=5)
+    parser.add_argument("--calls", type=int, default=20)
+    parser.add_argument("--out", default="chart")
+    arguments = parser.parse_args()
+    if arguments.years < 3:
+        parser.error("--years is at least 3: a year to post, last year and this one")
+    build = os.getcwd()
+    if not os.path.exists(os.path.join(build, "bin", "gcse-gateway")):
+        print("chart-measure: bin/gcse-gateway is missing; run from the build directory", file=sys.stderr)
+        return 1
+    os.makedirs(arguments.out, exist_ok=True)
+    results = {}
+    for storage in arguments.storages.split():
+        if storage == "postgres" and not os.environ.get("GCSE_PG_URL"):
+            print("chart-measure: GCSE_PG_URL is not set; run through pg-env", file=sys.stderr)
+            return 1
+        results[storage] = measure(storage, arguments, build)
+        with open(os.path.join(arguments.out, "chart.json"), "w", encoding="utf-8") as file:
+            json.dump(results, file, indent=1, ensure_ascii=False)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -151,8 +151,10 @@ paid, and the voucher of that is then held against the line.
 				document.getElementById(`bank-part-${id}`)?.focus();
 				return;
 			}
-			// One invoice alone takes what the line has: all of it, or a part.
-			parts.push(chosen.size === 1 ? { invoice: id } : { invoice: id, amount: toApi(amount) });
+			// One invoice alone takes what the line has: all of it, or a part. An amount that
+			// somebody has typed is sent, and has to be what the line has.
+			const untouched = chosen.size === 1 && amount === kept.get(id)?.open;
+			parts.push(untouched ? { invoice: id } : { invoice: id, amount: toApi(amount) });
 		}
 		sending = true;
 		try {

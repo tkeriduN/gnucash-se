@@ -496,9 +496,11 @@ PostgreSQL 28 ms and 81 ms. The check of the books found nothing.
 
 PostgreSQL was measured twice. The first time the memory right after loading was read as 27 MB, which a book host
 with these books cannot have; the times were as in the table (queue wait 14 ms), and the memory afterwards the
-same. The gateway's log was not kept, so why is not known. The script keeps the log now and takes the time of
-the load from the start that it measures; the second time, which is the one in the table, the reading was 494 MB
-and the log shows one start in good order.
+same. The second time, which is the one in the table, the reading was 494 MB. The same thing happened again when
+the change of chart was measured, and then the reason was found: the script read `/proc/PID/smaps_rollup`, which
+the kernel (6.1) cuts short when another thread of the process changes its memory meanwhile. In a trial, 102 of 400
+readings of a process of 310 MB were too low, some as low as 4 MB, while `VmRSS` was right every time. The script
+reads that now. The highest use of memory was always taken from `VmHWM` and is not affected.
 
 **It did not pass at first, three times over**, and each time a sample of the engine thread
 (`.build/prof/sample`) showed where the time went:
@@ -534,3 +536,30 @@ time.
 **The example.** `util/se/example-bank` gives a company with example data two statements for the account 1930:
 an older one that is dealt with, as somebody would have done it, and a newer one with a line of every kind left
 to do. `util/se/web-preview bank` does it for the example company of the preview.
+
+## 9. Security review
+
+The bank and the tax return were reviewed together before the merge (2026-12-27), by reading the code. No
+vulnerability was found. What was looked at closest: the readers of files that somebody else has made (zip, XML,
+tables), the permission of every operation, that a number of another company leads nowhere, and what is written into
+the files and pages that are given out. What was noted along the way:
+
+- **What stops a file is always said.** The list of findings has a limit, and beyond it a finding that stops the
+  import was only counted. A file with 2,000 rows that could not be read could then be read in without a line, as an
+  empty statement. What stops is kept whatever the limit is.
+- **An amount has one limit** (999,999,999,999.99), however it is written in the file, and sums of amounts from files
+  stay at the largest number there is instead of becoming another one (`bank::added`).
+- **XML in a character set that is not read is refused** by the name that its declaration gives. The search for a
+  document type is over the bytes, and would not find one that is written in other bytes. A document has to begin
+  with `<`, which one in EBCDIC does not. The parser fetches nothing and unfolds nothing in any case.
+- **Control characters do not come with the text** of a line, also those from U+0080 on, which `gcse` would otherwise
+  give to a terminal.
+- **`gcse` writes no control characters to a terminal**, whoever they came from: the server, a file or an error.
+- **An amount that is typed for a single invoice is sent.** The web client left it out, and the payment became what
+  the line had. It is now refused when it is something else.
+- **To enter a payment from a bank line takes `invoices.issue` as well.** The route asks for it, not the command
+  layer, which does not know who has which role. A new way in has to ask as well.
+- **Taking back what was done with a line leaves the voucher or the payment where it is**, so it is no way around the
+  permission for payments.
+- **The tables over lines and matches point into what is kept**, and are right only after `refresh()`, which every
+  public operation of the bank begins with. A new one has to.

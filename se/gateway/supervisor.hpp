@@ -93,9 +93,14 @@ struct SupervisorSettings
  *  Called on the network thread. */
 struct SupervisorEvents
 {
-    /** The book host of the company is started (false) or was stopped
-     *  in good order (true): what to remember until the next start. */
-    std::function<void (const std::string& id, bool clean)> clean_stop;
+    /** The book host of the company is about to be started, and from then on
+     *  has not been stopped in good order. That is remembered before it is
+     *  started, however the gateway itself may end: @a then is called on the
+     *  network thread when it is. */
+    std::function<void (const std::string& id, std::function<void ()> then)> starting;
+    /** It was stopped in good order, or was not started after all: what to
+     *  remember until the next start. */
+    std::function<void (const std::string& id)> clean_stop;
     /** The company got ready, in so many milliseconds. */
     std::function<void (const std::string& id, int64_t milliseconds)> loaded;
     /** The state of a company's book host changed. */

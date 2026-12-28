@@ -18,8 +18,13 @@ locally on one computer. What Swedish law requires but does not fit into GnuCash
 - every report as an archivable PDF, sent by e-mail from the company's own account with a log of what was sent,
 - invoices to customers and from suppliers with payments, reminders, ROT and RUT, by the invoice method or the
   cash method (mervärdesskattelagen, the VAT Act, ch. 7 and 17),
-- on the way: SIE export; later SRU, iXBRL and switching between yearly editions of BAS (the standard Swedish
-  chart of accounts).
+- bank statements read in from the internet bank's file and held against the vouchers and invoices that they
+  are, with the file kept as it came (BFL ch. 7 § 1) and a reconciliation of the bank's balance and the books',
+- the balance sheet and the income statement of the income tax return (INK2R, NE) worked out from the books,
+  with the files (SRU) for Skatteverket,
+- a change of the chart of accounts to a newer edition of BAS (the standard Swedish chart of accounts), in
+  which earlier years keep the names and the report layout that they had,
+- on the way: SIE export; later iXBRL for the annual report.
 
 What is built today is the engine (`libgnucash/se`), the book host with its API (`gcse-server`), the command
 `gcse`, the web client (`se/web`) and the gateway for several users and several companies (`gcse-gateway`).
@@ -85,11 +90,11 @@ outside SE are detected and reported as errors; see
 | [`deviations-from-upstream.md`](deviations-from-upstream.md) | everything the fork changes in upstream's files |
 | [`build-environment.md`](build-environment.md) | building and testing the fork |
 | [`operations.md`](operations.md) | running the gateway on a server: set-up, backup, upgrading, troubleshooting |
-| [`design/`](design/) | designs, one per feature: 01 locks and numbering, 02 correction voucher, 03 processing history, 04 fiscal years, 05 server architecture and measurement, 06 the engine for a server, 07 the command layer, 08 the book host, API v1 and `gcse`, 09 the web client, 10 reports and closing of the books, 11 the gateway and the measurement for checkpoint K1, 12 supporting documents, 13 VAT |
+| [`design/`](design/) | designs, one per feature: 01 locks and numbering, 02 correction voucher, 03 processing history, 04 fiscal years, 05 server architecture and measurement, 06 the engine for a server, 07 the command layer, 08 the book host, API v1 and `gcse`, 09 the web client, 10 reports and closing of the books, 11 the gateway and the measurement for checkpoint K1, 12 supporting documents, 13 VAT, 14 SIE import, 15 PDF and mail, 16 invoices, 17 bank import, 18 tax forms (SRU), 19 editions of the chart of accounts |
 | [`../se/README.md`](../se/README.md) | the directory for server, API and web client, and its licence |
 
 The BAS chart of accounts is used (decision 2026-12-06, see `roadmap.md`): the account templates for BAS 2026
-are in `data/accounts/sv_SE/`. BAS's own delivery in JSON format is licensed and is not used
+are in `data/accounts/sv_SE/`, beside those of BAS 2019 for companies that come with an older chart. BAS's own delivery in JSON format is licensed and is not used
 (`swedish-requirements.md`, section B4).
 
 ## Licence

@@ -347,6 +347,10 @@ user's page.
   our previous stop was not clean (`clean_stop = 0`): then the lock left behind by the engine can only be
   ours. If the previous stop was clean, someone else has the book open (an ordinary GnuCash reviewing it):
   the company becomes `locked` and the lock is never broken by itself.
+- That the stop was not clean is written to the control database **before** the book host is started, and the
+  start waits for it. (Until 2026-12-27 it was written at the same time as the book host was started. A gateway
+  that was killed in that moment left a lock behind that the next one took for someone else's.) If the start is
+  called off in between, the note is taken back.
 
 ### 6.4 Starting a book host
 
@@ -764,7 +768,7 @@ The limits are in design 05 section 7. What it has not been possible to measure 
   plan). S2: 20 users without a pause for two minutes. S3: S1 while someone checks the books and posts a
   month. Proposal: the limit of 100 ms queue wait is judged against S1; S2 and S3 are reported.
 - **Reading:** queue wait and engine time from `Server-Timing`, which the gateway lets through and adds its
-  own time to; memory per company from `/proc/PID/smaps_rollup`; server start from the measured load time;
+  own time to; memory per company from `/proc/PID` (`VmRSS`, and `smaps_rollup` for what is shared); server start from the measured load time;
   the web client's start with Playwright from sign-in to the first view; companies per GB by starting 5, 10
   and 20 copies.
 

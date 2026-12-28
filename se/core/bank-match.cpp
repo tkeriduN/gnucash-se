@@ -563,11 +563,11 @@ reconcile (const std::vector<ReconciledLine>& lines,
     for (size_t i {0}; i < lines.size (); ++i)
     {
         const auto& line {lines[i]};
-        sum += line.amount;
+        sum = added (sum, line.amount);
         bool counted {line.date <= day};
         if (line.balance)
         {
-            auto before {*line.balance - sum};
+            auto before {added (*line.balance, -sum)};
             if (!first_said)
                 first_said = before;
             if (counted)
@@ -577,7 +577,7 @@ reconcile (const std::vector<ReconciledLine>& lines,
         }
         if (!counted)
             continue;
-        counted_sum += line.amount;
+        counted_sum = added (counted_sum, line.amount);
         if (!result.bank_date || *result.bank_date < line.date)
             result.bank_date = line.date;
         /* Less what there was before, so far. */
@@ -586,22 +586,22 @@ reconcile (const std::vector<ReconciledLine>& lines,
         for (const auto& taken : line.taken)
             if (taken.match < there.size () && there[taken.match])
             {
-                left -= taken.amount;
+                left = added (left, -taken.amount);
                 if (early[taken.match])
-                    result.early += taken.amount;
+                    result.early = added (result.early, taken.amount);
             }
         if (left != 0)
         {
             result.bank_only.push_back ({i, left});
-            result.bank_only_sum += left;
+            result.bank_only_sum = added (result.bank_only_sum, left);
         }
     }
     auto before {last_said ? last_said : next_said};
     if (before)
     {
-        result.bank_balance = result.bank_balance.value_or (0) + *before;
+        result.bank_balance = added (result.bank_balance.value_or (0), *before);
         result.bank_opening = first_said;
-        result.unread = *before - *first_said;
+        result.unread = added (*before, -*first_said);
     }
     else
         result.bank_balance.reset ();
@@ -616,7 +616,7 @@ reconcile (const std::vector<ReconciledLine>& lines,
             there[*voucher.match])
             continue;
         result.book_only.push_back (i);
-        result.book_only_sum += voucher.amount;
+        result.book_only_sum = added (result.book_only_sum, voucher.amount);
     }
     return result;
 }

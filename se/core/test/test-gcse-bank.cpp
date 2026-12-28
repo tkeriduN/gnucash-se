@@ -653,6 +653,17 @@ TEST_P (BankTest, a_file_says_which_account_it_is_of)
     expect_sound ();
 }
 
+TEST_P (BankTest, control_characters_do_not_come_with_the_text)
+{
+    auto ours {*account ("Företagskonto", "1930", iban)};
+    /* U+009B begins a command to a terminal, as the escape character does. */
+    ASSERT_TRUE (read_in (ours.id, "maj.xml", camt (
+        camt_of ("SE4550000000058398257466", "0.00", "5.00",
+                 entry ("2026-05-31", "5.00", "CRDT", "B-1",
+                        "R\xc3\xa4nta\xc2\x9b" "31m \xc2\xa7")))));
+    EXPECT_EQ (lines ({}), "05-31 5.00 Ränta 31m §");
+}
+
 TEST_P (BankTest, what_does_not_follow_on_what_was_read_has_to_be_confirmed)
 {
     auto to {*account ("Företagskonto")};

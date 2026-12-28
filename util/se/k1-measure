@@ -77,6 +77,23 @@ def free_port():
         return probe.getsockname()[1]
 
 
+def memory_of(pid):
+    """The memory of a process in MB: (Rss, Pss).
+
+    Pss is only in smaps_rollup, which the kernel (6.1) cuts short when the
+    process changes its memory meanwhile: a reading can then be far too low,
+    and never too high, so the highest of several is taken.
+    """
+    with open(f"/proc/{pid}/status") as status:
+        rss = next(int(line.split()[1]) for line in status if line.startswith("VmRSS:")) / 1024
+    pss = 0
+    for _ in range(10):
+        with open(f"/proc/{pid}/smaps_rollup") as rollup:
+            pss = max(pss, next(int(line.split()[1]) for line in rollup if line.startswith("Pss:")) / 1024)
+        time.sleep(0.01)
+    return round(rss), round(pss)
+
+
 class Gateway:
     """A gateway in a directory of its own, with short paths (the sockets)."""
 
@@ -171,13 +188,7 @@ class Gateway:
 
     def memory(self, company):
         """The memory of the book host in MB: (Rss, Pss)."""
-        found = {}
-        with open(f"/proc/{self.book_host(company)}/smaps_rollup") as rollup:
-            for line in rollup:
-                name, _, rest = line.partition(":")
-                if name in ("Rss", "Pss"):
-                    found[name] = int(rest.split()[0]) / 1024
-        return round(found["Rss"]), round(found["Pss"])
+        return memory_of(self.book_host(company))
 
     def peak_memory(self, company):
         """The most memory that the book host has had since it was started, in MB."""
@@ -315,12 +326,11 @@ def main():
                 started = gateway.start()
                 memory = [gateway.memory(company) for company in adopted]
                 rss, pss = sum(one[0] for one in memory), sum(one[1] for one in memory)
-                with open(f"/proc/{gateway.process.pid}/smaps_rollup") as rollup:
-                    own = next(int(line.split()[1]) / 1024 for line in rollup if line.startswith("Rss:"))
+                own = memory_of(gateway.process.pid)[0]
                 print(f"{count} companies: running after {started:.1f} s, the book hosts {rss} MB (Rss), {pss} MB (Pss), "
-                      f"the gateway {own:.0f} MB; {1024 * count / pss:.1f} companies per GB", flush=True)
+                      f"the gateway {own} MB; {1024 * count / pss:.1f} companies per GB", flush=True)
                 whole["density"][count] = {"started_s": round(started, 1), "rss_mb": rss, "pss_mb": pss,
-                                           "gateway_mb": round(own), "per_gb": round(1024 * count / pss, 1)}
+                                           "gateway_mb": own, "per_gb": round(1024 * count / pss, 1)}
                 gateway.stop()
         finally:
             gateway.close()
