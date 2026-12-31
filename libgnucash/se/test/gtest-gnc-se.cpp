@@ -1356,10 +1356,13 @@ TEST_F (SeTest, closing_a_fiscal_year_locks_it)
     EXPECT_FALSE (gnc_se_book_define_fiscal_year (m_book, date (2025, 1, 1),
                                                   date (2026, 3, 31)).ok);
 
-    /* A year that has not ended cannot be closed. */
-    GDate today;
-    gnc_gdate_set_today (&today);
-    EXPECT_FALSE (gnc_se_close_fiscal_year (m_book, today, "IA").ok);
+    /* A year that has not ended cannot be closed. The year of tomorrow
+     * is one whatever day it is: on its last day a year can be closed,
+     * as a period can be posted through today. */
+    GDate tomorrow;
+    gnc_gdate_set_today (&tomorrow);
+    g_date_add_days (&tomorrow, 1);
+    EXPECT_FALSE (gnc_se_close_fiscal_year (m_book, tomorrow, "IA").ok);
     EXPECT_TRUE (gnc_se_verify (m_book).empty ());
 }
 
