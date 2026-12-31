@@ -114,8 +114,62 @@ The command layer fills in a `File` from the books of one fiscal year (`Company:
 - `gcse sie export --type 4 --year 2026 --output FILE`.
 - The web client: a section on the SIE page, with the type, the year and what the file will hold.
 
+### As built (`feat/sie-export`)
+
+**Where it is.** `Company::sie_export` in `se/core/gcse-core.cpp` fills in a `sie::File` from the books and hands
+it to the writer of section 2; `SieExportQuery`, `SieExport` and `SieRemark` in `gcse-core.hpp`. Two operations
+in `se/server/app.cpp` and `openapi.yaml` (183 in all), `gcse sie export`, and in the web client the page
+`routes/c/[company]/sie/export` with `src/lib/sie/export.ts`.
+
+**What differs from sections 3 and 4 as they were first written.**
+
+| Planned | Built | Why |
+|---|---|---|
+| One address that answers with JSON or with the file, by `Accept` | `GET …/sie/export` says what the file would hold, `GET …/sie/export/file` is the file, with the same parameters | The web client fetches the file with a link, and a browser that follows a link sends an `Accept` of its own |
+| `?type=4&year=2026` | `year` (the key of a fiscal year, or a day in one), `type` (`1` to `4`, `4` if it is not said) and `preliminary` | A day says which year as well as its key does, for a year that is not a calendar year |
+| `gcse sie export --type 4 --year 2026 --output FILE` | `gcse sie export YEAR [--type N] [--preliminary] [--output FILE]`; without `--output` it says what the file would hold and writes nothing | The year is what the command is about, as for `gcse vat` and `gcse sru` |
+| A section on the SIE page | A page of its own, *SIE export*, beside *SIE import* in the menu | The import page is long, and the two are not done on the same occasion |
+| Remarks: accounts without a type, preliminary vouchers left out | `sie-export.year-open` (the year is not closed: the file shows the books as they are now) and `sie-export.opening-not-zero` (the opening balances do not come to zero: the result of the year before has not been moved to equity). The number of preliminary vouchers is a number of its own in the reply | Every account here has a kind, so none is without a type. The two that are said are what a reader of the file would otherwise find out as a difference |
+| Preliminary vouchers "are left out unless they are asked for" | When they are asked for they are in the file **without numbers**, after the posted ones | They have none here until they are posted, and a number made up for the file would be taken for one of the series |
+
+**The file is named** after the company, the year and the type: `Testbolaget AB 2025 SIE4.se`, with what is
+not a letter, a digit or a space taken out of the company's name. It is sent as `application/octet-stream`
+with a `Content-Disposition` that says the name, like the other files of the program.
+
+**Who may.** Whoever may read the reports (`reports.read`): all four roles. The file holds what the journal,
+the ledger and the two reports show, and nothing of the invoices, the supporting documents or the history.
+
+**Checked** (section 5): `SieTest` in `se/core/test/test-gcse-core.cpp`, in every storage: a year is written as
+each of the four types and holds what it should; a file of type 4 is read into an empty company with the
+import of design 14 and gives the same trial balance, the same vouchers with the same series and numbers,
+and a clean check of the books; preliminary and voided vouchers; what is refused (a year that is not there,
+a type that is none) and what is remarked on. `HttpTest.TheBooksAsASieFile`, the contract test, `gcse` and a
+test in a browser, which fetches a file of type 4 and one of type 1 and looks into them.
+
 ## 5. Checks
 
 - A file of type 4 from a company is imported into an empty company, and the two have the same trial balance
   and the same vouchers.
 - The SIE group's test service (sietest.sie.se) is tried with the files of the made-up example company.
+
+### As built (`feat/sie-export`)
+
+**The test service** (tried 2026-12-31 with files of the made-up company of `util/se/example-sie`, moved in and
+written out again: 300 vouchers in three series, objects in two dimensions):
+
+- The file of type 4 and the file of type 1, **with their checksum records taken out**, pass everything that the
+  service looks at: the file extension, `#FLAGGA` first, CR/LF, codepage 437, the syntax, the mandatory
+  records, and that every voucher balances. Its one remark is that the file has no year to compare with
+  (`#RAR -1`), which the made-up company does not have.
+- **With the checksum records, as the program writes the files, the service answers "internal server error"**
+  and tests nothing; for a file of type 1 as well as of type 4, and whatever the checksum is. The records are
+  where other programs put them (after `#FLAGGA` and last), and the sums are the same as a calculation made
+  apart from the program gives (a few lines of Python with zlib's CRC-32 over the labels and fields). Whether
+  the service fails in the same way on the checksums of other programs is not known: only our own files were
+  sent to it.
+- The files are still written with the checksum. The specification describes it, the programs that are most
+  used write it, and the older files of other programs that have one are found right by our reader, which
+  works it out the same way (design 14).
+
+**Not done:** types 2 and 3 were not sent to the service (they differ from type 4 in which records they hold,
+which the tests of section 2 check); a file with a year to compare with was not sent.

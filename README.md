@@ -40,14 +40,15 @@ interfaces still change, and it is not ready to keep a company's real books.
 
 | Built | Next, in this order |
 |---|---|
-| Fixed locks, voucher numbering, corrections, processing history and fiscal years in the engine | SIE export, single sign-on, installers |
-| A book host per company with API v1 (181 operations) and the command-line client `gcse` | Annual reports (iXBRL) |
+| Fixed locks, voucher numbering, corrections, processing history and fiscal years in the engine | Single sign-on, installers |
+| A book host per company with API v1 (183 operations) and the command-line client `gcse` | Annual reports (iXBRL) |
 | The web client: registration, voucher list and search, general ledger, trial balance, journal, balance and result reports, posting, corrections, history, fiscal years, settings | |
 | The gateway: sign-in, sessions, API keys, roles per company, several companies, administration in the web client | |
 | Charts of accounts from BAS 2026 (limited companies, sole traders) and report layouts that follow the chart | |
 | Supporting documents: an inbox, and the document beside the voucher | |
 | VAT: a box in the VAT return per account, the report of a period, and the file for Skatteverket, the Swedish Tax Agency. The file has not been tried in Skatteverket's e-service yet | |
 | SIE import: a company moves here from another program with its numbers, and vouchers are read in from a payroll program for example. It reads SIE types 1–4 of format 4C, and has not been tried with recent exports from the programs that are most used today | |
+| SIE export: the books of a fiscal year as a SIE file of type 1, 2, 3 or 4 (format 4C), with the balances of the year before, the objects and the vouchers with their series and numbers, in codepage 437 with a checksum. A file that is written here is read in again as the same books. Without its checksum records it passes the SIE group's test service; with them, the service fails with an error of its own | |
 | Every report as a PDF made on the server (PDF/A and PDF/UA), sent by e-mail from the company's own account, with a log of what was sent; invitations of new users by e-mail. Not tried with a real mail service yet | |
 | Customers, suppliers, articles and invoices: PDF with a payment reference and a QR code, sending, payments, credit notes, currencies, reminders with interest, supplier invoices from the inbox, lists of what is owed that agree with the books, the deductions for house work (ROT and RUT) with the file for Skatteverket, and the cash method. The file has not been tried in Skatteverket's e-service | |
 | Bank statements: read in from the internet bank's file (CSV, Excel, ISO 20022) or from pasted rows after a check of what would be read in, held against the vouchers and invoices that they are, with suggestions from how lines like them were entered before, and a reconciliation of the bank's balance and the books'. Nothing is entered without being accepted. Not tried with a file from each of the four banks whose layouts are known | |
