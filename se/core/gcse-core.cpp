@@ -5235,6 +5235,449 @@ struct Company::Impl final : Books
                                     _("Vouchers"), GncSePeriodType::FISCAL_YEAR);
     }
 
+    /* --- SIE export --------------------------------------------------- */
+
+    static int64_t hundredths (gnc_numeric value)
+    {
+        return gnc_numeric_num (
+            gnc_numeric_convert (value, 100, GNC_HOW_RND_ROUND_HALF_UP));
+    }
+
+    /* What a file says a company is (#FTYP), of those that it knows. */
+    static std::string sie_company_type (const std::string& legal_form)
+    {
+        return legal_form == "limited-company" ? "AB"
+               : legal_form == "sole-trader" ? "E" : "";
+    }
+
+    /* "556000-0100": with the hyphen that a file is to have. A number of
+     * twelve digits loses its century. */
+    static std::string sie_organisation_number (const std::string& number)
+    {
+        std::string digits;
+        for (unsigned char c : number)
+            if (c >= '0' && c <= '9')
+                digits += static_cast<char> (c);
+        if (digits.size () == 12)
+            digits.erase (0, 2);
+        if (digits.size () != 10)
+            return number;
+        return digits.substr (0, 6) + "-" + digits.substr (6);
+    }
+
+    /* The books of a year as a SIE file (design 20). One pass over the
+     * vouchers through the last day of the year gives the balances, the
+     * changes of the periods, what of them belongs to objects and the
+     * vouchers themselves, so that the file agrees with itself. */
+    Result<SieExport> sie_export (const SieExportQuery& query) const
+    {
+        if (query.type < 1 || query.type > 4)
+            return refuse ("sie-export.type-unknown",
+                           "A SIE file is of type 1, 2, 3 or 4.", "type");
+        if (100 % fraction != 0)
+            return refuse ("sie-export.currency",
+                           "A SIE file has amounts in hundredths, and the "
+                           "currency of the company has smaller parts.");
+        std::optional<GncSeFiscalYear> year;
+        for (const auto& one : gnc_se_book_get_fiscal_years (book))
+            if (one.key == query.year)
+                year = one;
+        if (!year)
+            if (auto day {parse_date (query.year)})
+                year = gnc_se_book_get_fiscal_year (book, *day);
+        if (!year)
+            return refuse ("fiscal-year.not-found",
+                           "The company has no such fiscal year.", "year");
+        GDate before {year->start};
+        g_date_subtract_days (&before, 1);
+        auto previous {gnc_se_book_get_fiscal_year (book, before)};
+
+        using Month = std::chrono::year_month;
+        struct Sums
+        {
+            int64_t before {0};   /* Through the day before the year before. */
+            int64_t previous {0}; /* In the year before. */
+            int64_t current {0};
+            std::map<Month, int64_t> months[2]; /* Of the two years. */
+            bool of_result {false};
+        };
+        std::unordered_map<const ::Account*, Sums> sums;
+        /* By the number of the account, the dimension and the object. */
+        std::map<std::tuple<std::string, std::string, std::string>, Sums>
+            object_sums;
+        std::map<std::pair<std::string, std::string>, std::string> object_names;
+
+        sie::File file;
+        SieExport result {};
+        result.type = query.type;
+        result.posted_only = query.posted_only;
+
+        Selection wanted;
+        wanted.to = year->end;
+        if (query.posted_only)
+            wanted.posted = true;
+        wanted.limit = std::numeric_limits<size_t>::max ();
+        bool earlier {false};
+        std::optional<GDate> last_day;
+        for (auto trans : select (wanted).items)
+        {
+            auto day {xaccTransGetDatePostedGDate (trans)};
+            int slot {g_date_compare (&day, &year->start) >= 0 ? 2
+                      : g_date_compare (&day, &previous.start) >= 0 ? 1 : 0};
+            /* What a file that was read in said that its first year opened
+             * with stands the day before that year: it is what the year
+             * opens with here too, and no year before to compare with. */
+            if (slot < 2 && !earlier)
+            {
+                auto origin {gnc_se_trans_get_origin (trans)};
+                earlier = !origin || origin->voucher != "#IB";
+            }
+            if (slot == 2)
+                last_day = day;
+            Month month {std::chrono::year {g_date_get_year (&day)},
+                         std::chrono::month {
+                             static_cast<unsigned> (g_date_get_month (&day))}};
+            auto add {[slot, month] (Sums& to, int64_t amount)
+            {
+                if (slot == 0)
+                {
+                    to.before += amount;
+                    return;
+                }
+                (slot == 1 ? to.previous : to.current) += amount;
+                to.months[slot - 1][month] += amount;
+            }};
+            bool in_file {slot == 2 && query.type == 4};
+            std::vector<std::pair<int64_t, sie::Row>> rows;
+            for (auto node = xaccTransGetSplitList (trans); node; node = node->next)
+            {
+                auto split {GNC_SPLIT (node->data)};
+                auto account {xaccSplitGetAccount (split)};
+                if (!account)
+                    continue;
+                auto amount {hundredths (xaccSplitGetValue (split))};
+                auto& of_account {sums[account]};
+                of_account.of_result =
+                    is_result_type (xaccAccountGetType (account));
+                add (of_account, amount);
+                if (query.type < 3)
+                    continue;
+                auto number {text (xaccAccountGetCode (account))};
+                auto objects {gnc_se_split_get_objects (split)};
+                for (const auto& object : objects)
+                {
+                    auto& of_object {
+                        object_sums[{number, object.dimension, object.code}]};
+                    of_object.of_result = of_account.of_result;
+                    add (of_object, amount);
+                    auto& name {object_names[{object.dimension, object.code}]};
+                    if (!object.name.empty ())
+                        name = object.name;
+                }
+                if (!in_file)
+                    continue;
+                sie::Row row {number, {}, amount, std::nullopt,
+                              text (xaccSplitGetMemo (split)), 0};
+                for (const auto& object : objects)
+                    row.objects.push_back ({object.dimension, object.code});
+                rows.emplace_back (gnc_se_split_get_line (split), std::move (row));
+            }
+            if (slot == 2 && !gnc_se_trans_is_locked (trans))
+                ++result.preliminary;
+            if (!in_file)
+                continue;
+            std::stable_sort (rows.begin (), rows.end (),
+                              [] (const auto& a, const auto& b)
+                              { return a.first < b.first; });
+            sie::Voucher voucher {};
+            voucher.series = series_of (trans);
+            if (auto number {gnc_se_trans_get_number (trans)}; number > 0)
+                voucher.number = std::to_string (number);
+            voucher.date = sie_date (day);
+            voucher.text = text (xaccTransGetDescription (trans));
+            auto origin {gnc_se_trans_get_origin (trans)};
+            if (origin && origin->entered)
+                voucher.entered = sie_date (*origin->entered);
+            else if (auto entered {
+                         time64_to_gdate (xaccTransGetDateEntered (trans))};
+                     g_date_valid (&entered))
+                voucher.entered = sie_date (entered);
+            if (origin)
+                voucher.signature = origin->signature;
+            for (auto& row : rows)
+                voucher.rows.push_back (std::move (row.second));
+            file.vouchers.push_back (std::move (voucher));
+        }
+        if (query.posted_only)
+        {
+            Selection others;
+            others.from = year->start;
+            others.to = year->end;
+            others.posted = false;
+            others.limit = std::numeric_limits<size_t>::max ();
+            result.preliminary = static_cast<int> (select (others).items.size ());
+        }
+        /* Those that were voided before they came here have their numbers
+         * and no rows, so that the series are whole in the file as well. */
+        if (query.type == 4)
+            for (const auto& one : voided ())
+            {
+                if (g_date_compare (&one.date, &year->start) < 0 ||
+                    g_date_compare (&one.date, &year->end) > 0)
+                    continue;
+                sie::Voucher voucher {};
+                voucher.series = one.voucher.series;
+                voucher.number = std::to_string (one.voucher.number);
+                voucher.date = sie_date (one.date);
+                voucher.text = one.voucher.text;
+                if (one.voucher.origin)
+                {
+                    if (auto entered {parse_date (one.voucher.origin->entered)})
+                        voucher.entered = sie_date (*entered);
+                    voucher.signature = one.voucher.origin->signature;
+                }
+                file.vouchers.push_back (std::move (voucher));
+                ++result.voided;
+            }
+        /* A series at a time, in the order of its numbers; what has no
+         * number yet comes last, in the order that it was entered. */
+        std::stable_sort (
+            file.vouchers.begin (), file.vouchers.end (),
+            [] (const sie::Voucher& a, const sie::Voucher& b)
+            {
+                auto key {[] (const sie::Voucher& one)
+                {
+                    return std::tuple {
+                        std::string_view {one.series}, one.number.empty (),
+                        one.number.empty () ? 0LL : std::atoll (one.number.c_str ())};
+                }};
+                return key (a) < key (b);
+            });
+        result.vouchers = static_cast<int> (file.vouchers.size ());
+
+        /* The year before is there to compare with if the company has it,
+         * or has anything from before the year. */
+        bool with_previous {previous.stored || earlier};
+        file.years[0] = {sie_date (year->start), sie_date (year->end)};
+        if (with_previous)
+            file.years[-1] = {sie_date (previous.start), sie_date (previous.end)};
+
+        auto year_end {format_date (year->end)};
+        int64_t opening_sum {0};
+        std::optional<std::string> without_number;
+        auto list {gnc_account_get_descendants_sorted (root ())};
+        for (auto node = list; node; node = node->next)
+        {
+            auto account {static_cast<::Account*> (node->data)};
+            auto found {sums.find (account)};
+            bool used {found != sums.end ()};
+            auto number {text (xaccAccountGetCode (account))};
+            bool digits {!number.empty () &&
+                         std::all_of (number.begin (), number.end (),
+                                      [] (unsigned char c)
+                                      { return c >= '0' && c <= '9'; })};
+            /* Headings and hidden accounts are in the file only if
+             * something is on them. */
+            if (!used && (!digits || xaccAccountGetPlaceholder (account) ||
+                          xaccAccountGetHidden (account)))
+                continue;
+            if (!digits)
+            {
+                if (!without_number)
+                    without_number = number.empty ()
+                        ? name_on (account, year_end) : number;
+                continue;
+            }
+            auto type {xaccAccountGetType (account)};
+            sie::Account told {};
+            told.number = number;
+            told.name = name_on (account, year_end);
+            told.type = type == ACCT_TYPE_INCOME ? 'I'
+                        : type == ACCT_TYPE_EXPENSE ? 'K'
+                        : type == ACCT_TYPE_LIABILITY || type == ACCT_TYPE_EQUITY ||
+                              type == ACCT_TYPE_PAYABLE || type == ACCT_TYPE_CREDIT
+                            ? 'S' : 'T';
+            /* Codes with one space between; a pair is one code. */
+            auto kept {gnc_se_account_get_reporting_code (account)};
+            for (std::string_view rest {kept}; !rest.empty ();)
+            {
+                auto space {rest.find (' ')};
+                if (space != 0)
+                    told.sru.emplace_back (rest.substr (0, space));
+                rest = space == std::string_view::npos ? std::string_view {}
+                                                       : rest.substr (space + 1);
+            }
+            file.accounts.push_back (std::move (told));
+            if (!used)
+                continue;
+            const auto& of_account {found->second};
+            if (of_account.of_result)
+            {
+                if (with_previous)
+                    file.results.push_back ({-1, number, of_account.previous});
+                file.results.push_back ({0, number, of_account.current});
+            }
+            else
+            {
+                auto opening {of_account.before + of_account.previous};
+                if (with_previous)
+                {
+                    file.opening.push_back ({-1, number, of_account.before});
+                    file.closing.push_back ({-1, number, opening});
+                }
+                file.opening.push_back ({0, number, opening});
+                file.closing.push_back ({0, number, opening + of_account.current});
+                opening_sum += opening;
+            }
+            for (int which = with_previous ? 0 : 1; which < 2; ++which)
+                for (const auto& [month, amount] : of_account.months[which])
+                    file.periods.push_back ({which - 1, month, number, amount});
+        }
+        g_list_free (list);
+        if (without_number)
+            return refuse ("sie-export.account-number",
+                           "An account that the file would have has no number "
+                           "of digits only, which a SIE file must have: " +
+                               *without_number + ".");
+        std::sort (file.accounts.begin (), file.accounts.end (),
+                   [] (const sie::Account& a, const sie::Account& b)
+                   { return a.number < b.number; });
+        auto by_account {[] (const auto& a, const auto& b)
+                         { return std::tie (a.year, a.account) <
+                               std::tie (b.year, b.account); }};
+        /* The year of the file first, as files have them. */
+        auto year_first {[&by_account] (const auto& a, const auto& b)
+                         { return a.year != b.year ? a.year > b.year
+                                                   : by_account (a, b); }};
+        std::stable_sort (file.opening.begin (), file.opening.end (), year_first);
+        std::stable_sort (file.closing.begin (), file.closing.end (), year_first);
+        std::stable_sort (file.results.begin (), file.results.end (), year_first);
+        std::stable_sort (file.periods.begin (), file.periods.end (),
+                          [] (const sie::PeriodBalance& a,
+                              const sie::PeriodBalance& b)
+                          { return std::tie (b.year, a.period, a.account) <
+                                std::tie (a.year, b.period, b.account); });
+        result.accounts = static_cast<int> (file.accounts.size ());
+
+        for (const auto& [key, of_object] : object_sums)
+        {
+            const auto& [number, dimension, code] = key;
+            sie::ObjectRef object {dimension, code};
+            if (!of_object.of_result)
+            {
+                auto opening {of_object.before + of_object.previous};
+                if (with_previous)
+                {
+                    file.object_opening.push_back (
+                        {-1, number, object, of_object.before});
+                    file.object_closing.push_back ({-1, number, object, opening});
+                }
+                file.object_opening.push_back ({0, number, object, opening});
+                file.object_closing.push_back (
+                    {0, number, object, opening + of_object.current});
+            }
+            for (int which = with_previous ? 0 : 1; which < 2; ++which)
+                for (const auto& [month, amount] : of_object.months[which])
+                    file.object_periods.push_back (
+                        {which - 1, month, number, object, amount});
+        }
+        std::stable_sort (file.object_opening.begin (), file.object_opening.end (),
+                          [] (const auto& a, const auto& b) { return a.year > b.year; });
+        std::stable_sort (file.object_closing.begin (), file.object_closing.end (),
+                          [] (const auto& a, const auto& b) { return a.year > b.year; });
+        std::stable_sort (file.object_periods.begin (), file.object_periods.end (),
+                          [] (const auto& a, const auto& b)
+                          { return std::tie (b.year, a.period) <
+                                std::tie (a.year, b.period); });
+
+        /* The dimensions that the company has named, and those that are
+         * used without a name, unless the specification names them (1 to
+         * 19). An object is called by its code if it has no name. */
+        std::set<std::string> named;
+        for (const auto& one : gnc_se_book_get_dimensions (book))
+        {
+            file.dimensions.push_back ({one.number, one.name, one.parent});
+            named.insert (one.number);
+        }
+        for (const auto& [key, name] : object_names)
+        {
+            const auto& [dimension, code] = key;
+            file.objects.push_back ({dimension, code, name.empty () ? code : name});
+            auto reserved {dimension.size () <= 2 &&
+                           std::atoi (dimension.c_str ()) >= 1 &&
+                           std::atoi (dimension.c_str ()) <= 19};
+            if (!reserved && named.insert (dimension).second)
+                file.dimensions.push_back ({dimension, dimension, ""});
+        }
+        result.objects = static_cast<int> (file.objects.size ());
+
+        file.type = query.type;
+        file.program = query.program;
+        file.program_version = query.program_version;
+        GDate today;
+        gnc_gdate_set_today (&today);
+        file.written = sie_date (today);
+        file.written_by = query.written_by;
+        file.company = gnc_se_book_get_setting (book, "company-name");
+        file.organisation_number = sie_organisation_number (
+            gnc_se_book_get_setting (book, "organisation-number"));
+        file.company_type =
+            sie_company_type (gnc_se_book_get_setting (book, "legal-form"));
+        if (auto settings {invoicing->settings ()})
+        {
+            file.address.street = settings->address.street;
+            file.address.postal = settings->address.postal_code;
+            if (!settings->address.city.empty ())
+                file.address.postal +=
+                    (file.address.postal.empty () ? "" : " ") +
+                    settings->address.city;
+            file.address.phone = settings->phone;
+        }
+        if (gnc_se_book_get_setting (book, "chart-template").starts_with ("bas-"))
+            file.chart_type = "EUBAS97";
+        file.currency = text (gnc_commodity_get_mnemonic (currency));
+        /* What the balances of the periods cover: through the day that the
+         * books are posted through if that is in the year and only what is
+         * posted is in the file, and otherwise through the month of the
+         * last voucher. */
+        GDate covers {year->end};
+        auto lock {gnc_se_book_get_lock_date (book)};
+        if (query.posted_only && lock && g_date_compare (&*lock, &year->end) < 0 &&
+            g_date_compare (&*lock, &year->start) >= 0)
+            covers = *lock;
+        else if (last_day && (!lock || g_date_compare (&*lock, &year->end) < 0))
+        {
+            covers = *last_day;
+            g_date_set_day (&covers,
+                            g_date_get_days_in_month (g_date_get_month (&covers),
+                                                      g_date_get_year (&covers)));
+            if (g_date_compare (&covers, &year->end) > 0)
+                covers = year->end;
+        }
+        file.covers = sie_date (covers);
+
+        /* What whoever takes the file should know. */
+        if (opening_sum != 0)
+            result.remarks.push_back ({"sie-export.opening-not-zero",
+                                       sie::format_amount (opening_sum)});
+        if (!year->closed)
+            result.remarks.push_back ({"sie-export.year-open", year->key});
+
+        auto written {sie::write (file)};
+        result.bytes = std::move (written.bytes);
+        result.replaced = written.replaced;
+        result.year = to_year (*year);
+        if (with_previous)
+            result.previous = to_year (previous);
+        auto name {file.company};
+        std::replace_if (name.begin (), name.end (),
+                         [] (char c) { return c == '/' || c == '\\'; }, '-');
+        name = clean_file_name (name);
+        result.file_name = (name.empty () ? std::string {"SIE"} : name) + " " +
+            year->key + " SIE" + std::to_string (query.type) + ".se";
+        return result;
+    }
+
     std::vector<Transaction*> all_vouchers () const
     {
         struct Collect
@@ -8037,6 +8480,16 @@ Company::sie_imports () const
     for (const auto& stored : gnc_se_book_get_imports (m->book))
         result.push_back (Impl::decode_import (stored));
     return result;
+}
+
+/* --- SIE export ------------------------------------------------------- */
+
+Result<SieExport>
+Company::sie_export (const SieExportQuery& query) const
+{
+    if (m->broken)
+        return Impl::reload ();
+    return m->sie_export (query);
 }
 
 } // namespace gcse

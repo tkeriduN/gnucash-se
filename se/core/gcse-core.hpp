@@ -1377,6 +1377,49 @@ struct SieImport
     std::string series;      ///< "A 1-295, B 1-12".
 };
 
+/** What a SIE file of the books is to hold. */
+struct SieExportQuery
+{
+    /** 1: the balances of the year; 2: those of the periods too; 3: and
+     *  what of them belongs to objects; 4: and the vouchers. */
+    int type = 4;
+    std::string year;        ///< The key of a fiscal year, or a day in one.
+    bool posted_only = true; ///< Without what is preliminary.
+    std::string program;     ///< What writes the file, and its version.
+    std::string program_version;
+    std::string written_by;  ///< Who asked for it; may be empty.
+};
+
+/** Something about a file that whoever takes it should know. */
+struct SieRemark
+{
+    std::string code;        ///< "sie-export.opening-not-zero", …
+    std::string detail;      ///< An amount or a number, as text.
+};
+
+/** The books of a fiscal year as a SIE file. */
+struct SieExport
+{
+    int type;
+    std::string file_name;   ///< What to call it: the company, the year, ".se".
+    FiscalYear year;
+    /** The year before, whose balances are in the file to compare with. */
+    std::optional<FiscalYear> previous;
+    bool posted_only;
+    int accounts;
+    int vouchers;            ///< With the voided ones; 0 unless type 4.
+    int voided;              ///< Of them: written without rows.
+    /** Preliminary vouchers of the year: left out if posted_only, and
+     *  otherwise in the file, without numbers. */
+    int preliminary;
+    int objects;             ///< 0 unless type 3 or 4.
+    /** Characters that the character set of the files lacks, written as
+     *  "?". */
+    int replaced;
+    std::vector<SieRemark> remarks;
+    std::string bytes;       ///< The file: codepage 437, with a checksum.
+};
+
 /* --- The company's books ---------------------------------------------- */
 
 /** One company's books. If a command fails after it has begun to change
@@ -1655,6 +1698,11 @@ public:
                                   const std::string& etag, bool confirmed);
     /** The imports that were made, the first one first. */
     Result<std::vector<SieImport>> sie_imports () const;
+    /** The books of a fiscal year as a SIE file of type 1 to 4 (edition
+     *  4C), with the year before to compare with. Nothing is changed and
+     *  nothing is kept: the same question gives the same file as long as
+     *  the books are the same, but for the day it says it was written. */
+    Result<SieExport> sie_export (const SieExportQuery& query) const;
 
 private:
     struct Impl;

@@ -7,6 +7,7 @@
  */
 
 #include "core-fixture.hpp"
+#include "sie.hpp"
 
 TEST_P (CoreTest, a_company_is_created_and_opened_again)
 {
@@ -4161,6 +4162,362 @@ TEST_P (SieTest, a_change_in_what_was_imported_is_found)
     ASSERT_EQ (issues.size (), 2u);
     EXPECT_EQ (issues[0].code, "import-changed");
     EXPECT_EQ (issues[0].number, 1);
+}
+
+/* --- SIE export ------------------------------------------------------- */
+
+/* The amounts of a list of balances of a year, by account. */
+static std::map<std::string, int64_t>
+amounts_of (const std::vector<sie::Balance>& balances, int year)
+{
+    std::map<std::string, int64_t> result;
+    for (const auto& one : balances)
+        if (one.year == year)
+            result[one.account] += one.amount;
+    return result;
+}
+
+/* Those of what a file was written from that are not zero. */
+static std::map<std::string, int64_t>
+not_zero (const std::map<std::string, int64_t>& amounts)
+{
+    std::map<std::string, int64_t> result;
+    for (const auto& [account, amount] : amounts)
+        if (amount != 0)
+            result.emplace (account, amount);
+    return result;
+}
+
+/* A voucher of a file as text, to compare with: its series, number, day,
+ * text and rows. */
+static std::string
+told (const sie::Voucher& voucher)
+{
+    auto text {voucher.series + " " + voucher.number + " " +
+               sie::format_date (voucher.date) + " " + voucher.text};
+    for (const auto& row : voucher.rows)
+    {
+        text += " | " + row.account + " " + sie::format_amount (row.amount);
+        for (const auto& object : row.objects)
+            text += " {" + object.dimension + " " + object.code + "}";
+    }
+    return text;
+}
+
+TEST_P (SieTest, the_books_of_a_year_are_written_as_a_file)
+{
+    auto first {write_year (2025, {{"1930", 10000000}, {"2081", -5000000},
+                                   {"2440", -5000000}}, 60, 11)};
+    ASSERT_TRUE (import (first.text).has_value ());
+    auto second {write_year (2026, first.balances, 40, 12)};
+    if (std::string {GetParam ()} == "xml")
+        g_usleep (1100000);
+    auto made {import (second.text)};
+    ASSERT_TRUE (made.has_value ()) << code (made) << made.error ().message;
+
+    auto written {m_company->sie_export (
+        {4, "2026", true, "GnuCash SE", "1.2", "anna"})};
+    ASSERT_TRUE (written.has_value ()) << code (written);
+    EXPECT_EQ (written->type, 4);
+    EXPECT_EQ (written->file_name, "Testbolaget AB 2026 SIE4.se");
+    EXPECT_EQ (written->year.start, "2026-01-01");
+    ASSERT_TRUE (written->previous.has_value ());
+    EXPECT_EQ (written->previous->end, "2025-12-31");
+    EXPECT_EQ (written->vouchers, second.vouchers);
+    EXPECT_EQ (written->voided, 0);
+    EXPECT_EQ (written->preliminary, 0);
+    EXPECT_EQ (written->objects, 1);
+    EXPECT_EQ (written->replaced, 0);
+    /* The year was imported and posted, and nobody has closed it. */
+    ASSERT_EQ (written->remarks.size (), 1u);
+    EXPECT_EQ (written->remarks[0].code, "sie-export.year-open");
+
+    auto file {sie::read (written->bytes)};
+    EXPECT_TRUE (file.findings.empty ())
+        << file.findings[0].code << " " << file.findings[0].detail;
+    EXPECT_EQ (file.checksum, sie::Checksum::RIGHT);
+    EXPECT_EQ (file.encoding, sie::Encoding::CP437);
+    EXPECT_EQ (file.type, 4);
+    EXPECT_EQ (file.program, "GnuCash SE");
+    EXPECT_EQ (file.program_version, "1.2");
+    EXPECT_EQ (file.written_by, "anna");
+    EXPECT_EQ (file.company, "Testbolaget AB");
+    EXPECT_EQ (file.organisation_number, "556000-0000");
+    EXPECT_EQ (file.currency, "SEK");
+    EXPECT_EQ (sie::format_date (file.years.at (0).start), "2026-01-01");
+    EXPECT_EQ (sie::format_date (file.years.at (-1).end), "2025-12-31");
+    EXPECT_EQ (sie::format_date (*file.covers), "2026-12-31");
+    /* The accounts of the file, with what was said of them. */
+    std::map<std::string, sie::Account> accounts;
+    for (const auto& account : file.accounts)
+        accounts[account.number] = account;
+    EXPECT_EQ (accounts.at ("1930").type, 'T');
+    EXPECT_EQ (accounts.at ("1930").sru, Strings {"7281"});
+    EXPECT_EQ (accounts.at ("2081").type, 'S');
+    EXPECT_EQ (accounts.at ("3001").type, 'I');
+    EXPECT_EQ (accounts.at ("5010").type, 'K');
+    EXPECT_EQ (accounts.at ("7777").name, "Eget");
+    /* The balances are those that the two years were written with. */
+    EXPECT_EQ (amounts_of (file.opening, 0), not_zero (first.balances));
+    EXPECT_EQ (amounts_of (file.closing, -1), not_zero (first.balances));
+    EXPECT_EQ (amounts_of (file.closing, 0), not_zero (second.balances));
+    EXPECT_EQ (amounts_of (file.results, 0), not_zero (second.results));
+    EXPECT_EQ (amounts_of (file.results, -1), not_zero (first.results));
+    /* The months of an account come to what the year changed on it. */
+    std::map<std::string, int64_t> months;
+    for (const auto& one : file.periods)
+        if (one.year == 0)
+            months[one.account] += one.amount;
+    for (const auto& [account, amount] : second.results)
+        EXPECT_EQ (months[account], amount) << account;
+    for (const auto& [account, amount] : second.balances)
+        EXPECT_EQ (months[account],
+                   amount - (first.balances.contains (account)
+                                 ? first.balances.at (account) : 0)) << account;
+    /* What belongs to the object is a part of that. */
+    ASSERT_EQ (file.objects.size (), 1u);
+    EXPECT_EQ (file.objects[0].name, "Norr");
+    ASSERT_EQ (file.dimensions.size (), 1u);
+    EXPECT_EQ (file.dimensions[0].name, "Avdelning");
+    std::map<std::string, int64_t> of_object, in_vouchers;
+    for (const auto& one : file.object_periods)
+        if (one.year == 0)
+            of_object[one.account] += one.amount;
+    /* The vouchers are those of the file that was read in, with their
+     * series and numbers. */
+    std::set<std::string> here, there;
+    for (const auto& voucher : file.vouchers)
+    {
+        here.insert (told (voucher));
+        EXPECT_EQ (voucher.sum (), 0) << told (voucher);
+        EXPECT_TRUE (voucher.entered.has_value ());
+        for (const auto& row : voucher.rows)
+            if (!row.objects.empty ())
+                in_vouchers[row.account] += row.amount;
+    }
+    for (const auto& voucher : sie::read (second.text).vouchers)
+        there.insert (told (voucher));
+    EXPECT_EQ (here, there);
+    EXPECT_EQ (not_zero (of_object), not_zero (in_vouchers));
+    /* A series at a time, by number. */
+    for (size_t i = 1; i < file.vouchers.size (); ++i)
+    {
+        const auto& a {file.vouchers[i - 1]};
+        const auto& b {file.vouchers[i]};
+        EXPECT_TRUE (a.series < b.series ||
+                     (a.series == b.series &&
+                      std::stoi (a.number) < std::stoi (b.number)))
+            << told (a) << " before " << told (b);
+    }
+
+    /* The other types hold less, and the same of what they hold. */
+    for (int type : {1, 2, 3})
+    {
+        auto less {m_company->sie_export ({type, "2026-07-01", true, "", "", ""})};
+        ASSERT_TRUE (less.has_value ()) << code (less);
+        EXPECT_EQ (less->vouchers, 0);
+        EXPECT_EQ (less->objects, type == 3 ? 1 : 0);
+        EXPECT_EQ (less->file_name,
+                   "Testbolaget AB 2026 SIE" + std::to_string (type) + ".se");
+        auto read {sie::read (less->bytes)};
+        EXPECT_TRUE (read.findings.empty ());
+        EXPECT_EQ (read.type, type);
+        EXPECT_TRUE (read.vouchers.empty ());
+        EXPECT_EQ (read.periods.empty (), type == 1);
+        EXPECT_EQ (read.object_periods.empty (), type < 3);
+        EXPECT_EQ (amounts_of (read.closing, 0), not_zero (second.balances));
+        EXPECT_EQ (amounts_of (read.results, 0), not_zero (second.results));
+    }
+    EXPECT_TRUE (found ().empty ());
+}
+
+TEST_P (SieTest, a_file_that_is_written_is_read_in_elsewhere)
+{
+    auto first {write_year (2025, {{"1930", 10000000}, {"2081", -10000000}},
+                            50, 21)};
+    ASSERT_TRUE (import (first.text).has_value ());
+    auto second {write_year (2026, first.balances, 30, 22)};
+    if (std::string {GetParam ()} == "xml")
+        g_usleep (1100000);
+    ASSERT_TRUE (import (second.text).has_value ());
+
+    /* What the books say, to compare with. */
+    auto say {[this] ()
+    {
+        Strings said;
+        for (auto year : {"2025", "2026"})
+        {
+            auto balance {m_company->trial_balance (
+                std::string {year} + "-01-01", std::string {year} + "-12-31")};
+            EXPECT_TRUE (balance.has_value ());
+            for (const auto& row : balance->rows)
+                said.push_back (std::string {year} + " " + row.number + " " +
+                                row.name + " " + row.type + " " + row.opening +
+                                " " + row.debit + " " + row.credit + " " +
+                                row.closing);
+        }
+        for (const auto& voucher : all ().items)
+        {
+            if (voucher.date < "2025-01-01")
+                continue;
+            auto text {voucher.voucher + " " + voucher.date + " " + voucher.text +
+                       (voucher.posted ? " posted" : " preliminary")};
+            for (const auto& line : voucher.lines)
+            {
+                text += " | " + line.account_number + " " + line.amount;
+                for (const auto& object : line.objects)
+                    text += " {" + object.dimension + " " + object.code + " " +
+                        object.name + "}";
+            }
+            said.push_back (text);
+        }
+        std::sort (said.begin (), said.end ());
+        return said;
+    }};
+    auto before {say ()};
+    ASSERT_GT (before.size (), 80u);
+    auto year_one {m_company->sie_export ({4, "2025", true, "GnuCash SE", "", ""})};
+    auto year_two {m_company->sie_export ({4, "2026", true, "GnuCash SE", "", ""})};
+    ASSERT_TRUE (year_one.has_value ()) << code (year_one);
+    ASSERT_TRUE (year_two.has_value ()) << code (year_two);
+
+    /* Another company, with nothing in it. */
+    m_company.reset ();
+    m_uri = another_store ("copy");
+    auto created {Company::create (m_uri, new_company ())};
+    ASSERT_TRUE (created.has_value ()) << created.error ().code;
+    m_company = std::move (*created);
+    ASSERT_NO_FATAL_FAILURE (open_with_documents ());
+
+    auto moved {import (year_one->bytes)};
+    ASSERT_TRUE (moved.has_value ()) << code (moved) << moved.error ().message;
+    EXPECT_TRUE (m_found.empty ()) << m_found[0];
+    if (std::string {GetParam ()} == "xml")
+        g_usleep (1100000);
+    moved = import (year_two->bytes);
+    ASSERT_TRUE (moved.has_value ()) << code (moved) << moved.error ().message;
+    EXPECT_TRUE (m_found.empty ()) << m_found[0];
+    EXPECT_EQ (say (), before);
+    EXPECT_TRUE (found ().empty ());
+    EXPECT_EQ (m_company->sie_imports ()->at (0).program, "GnuCash SE");
+}
+
+TEST_P (SieTest, what_is_preliminary_or_voided_in_a_file)
+{
+    auto file {head ("2025") +
+        "#VER A 1 20250110 Hyra\r\n{\r\n#TRANS 5010 {} 100\r\n"
+        "#TRANS 1930 {} -100\r\n}\r\n"
+        "#VER A 2 20250111 \"Fel fr\x86n b\x94rjan\"\r\n{\r\n}\r\n"
+        "#VER A 3 20250112 Varor\r\n{\r\n#TRANS 4010 {} 40\r\n"
+        "#TRANS 1930 {} -40\r\n}\r\n"};
+    SieChoices choices;
+    choices.kind = "books";
+    choices.lock_date = "2025-06-30";
+    auto made {import (file, choices, true)};
+    ASSERT_TRUE (made.has_value ()) << code (made) << made.error ().message;
+    std::map<std::string, std::string> ids;
+    for (const auto& account : *m_company->accounts ())
+        ids[account.number] = account.id;
+    if (std::string {GetParam ()} == "xml")
+        g_usleep (1100000);
+    auto entered {m_company->create_voucher (
+        {"2025-08-01", "Inte bokf\u00f6rd \u2013 \u0141", "",
+         {{ids["5010"], "7.00", "", "", "", ""},
+          {ids["1930"], "-7.00", "", "", "", ""}}})};
+    ASSERT_TRUE (entered.has_value ()) << code (entered);
+
+    auto posted {m_company->sie_export ({4, "2025", true, "GnuCash SE", "", ""})};
+    ASSERT_TRUE (posted.has_value ()) << code (posted);
+    EXPECT_EQ (posted->vouchers, 3);
+    EXPECT_EQ (posted->voided, 1);
+    EXPECT_EQ (posted->preliminary, 1);
+    EXPECT_EQ (posted->replaced, 0);
+    EXPECT_FALSE (posted->previous.has_value ());
+    auto read {sie::read (posted->bytes)};
+    EXPECT_TRUE (read.findings.empty ());
+    EXPECT_FALSE (read.years.contains (-1));
+    ASSERT_EQ (read.vouchers.size (), 3u);
+    EXPECT_EQ (read.vouchers[1].number, "2");
+    EXPECT_EQ (read.vouchers[1].text, "Fel fr\u00e5n b\u00f6rjan");
+    EXPECT_TRUE (read.vouchers[1].rows.empty ());
+    /* The balances are of what is posted, through the day that the books
+     * are posted through. */
+    EXPECT_EQ (sie::format_date (*read.covers), "2025-06-30");
+    EXPECT_EQ (amounts_of (read.closing, 0).at ("1930"), -14000);
+    EXPECT_EQ (amounts_of (read.results, 0).at ("5010"), 10000);
+
+    /* With what is preliminary: it has no number, its dash is a hyphen,
+     * and the letter that the codepage lacks is a question mark. */
+    auto whole {m_company->sie_export ({4, "2025", false, "GnuCash SE", "", ""})};
+    ASSERT_TRUE (whole.has_value ()) << code (whole);
+    EXPECT_EQ (whole->vouchers, 4);
+    EXPECT_EQ (whole->preliminary, 1);
+    EXPECT_EQ (whole->replaced, 1);
+    read = sie::read (whole->bytes);
+    ASSERT_EQ (read.vouchers.size (), 4u);
+    EXPECT_EQ (read.vouchers[3].number, "");
+    EXPECT_EQ (read.vouchers[3].text, "Inte bokf\u00f6rd - ?");
+    EXPECT_EQ (sie::format_date (*read.covers), "2025-08-31");
+    EXPECT_EQ (amounts_of (read.closing, 0).at ("1930"), -14700);
+    EXPECT_EQ (amounts_of (read.results, 0).at ("5010"), 10700);
+}
+
+TEST_P (SieTest, what_cannot_be_a_file_is_refused_and_what_is_odd_is_said)
+{
+    auto file {head ("2025") +
+        "#VER A 1 20250110 Hyra\r\n{\r\n#TRANS 5010 {} 50\r\n"
+        "#TRANS 1930 {} -50\r\n}\r\n"};
+    SieChoices choices;
+    choices.kind = "books";
+    auto made {import (file, choices, true)};
+    ASSERT_TRUE (made.has_value ()) << code (made) << made.error ().message;
+    EXPECT_EQ (code (m_company->sie_export ({0, "2025", true, "", "", ""})),
+               "sie-export.type-unknown");
+    EXPECT_EQ (code (m_company->sie_export ({5, "2025", true, "", "", ""})),
+               "sie-export.type-unknown");
+    EXPECT_EQ (code (m_company->sie_export ({4, "", true, "", "", ""})),
+               "fiscal-year.not-found");
+    EXPECT_EQ (code (m_company->sie_export ({4, "1899", true, "", "", ""})),
+               "fiscal-year.not-found");
+    /* The year after: nobody has moved the result of the first one, and
+     * so the balances that it opens with do not come to zero. */
+    auto next {m_company->sie_export ({1, "2026-03-01", true, "", "", ""})};
+    ASSERT_TRUE (next.has_value ()) << code (next);
+    EXPECT_EQ (next->year.start, "2026-01-01");
+    ASSERT_TRUE (next->previous.has_value ());
+    ASSERT_EQ (next->remarks.size (), 2u);
+    EXPECT_EQ (next->remarks[0].code, "sie-export.opening-not-zero");
+    EXPECT_EQ (next->remarks[0].detail, "-50.00");
+    EXPECT_EQ (next->remarks[1].code, "sie-export.year-open");
+    auto read {sie::read (next->bytes)};
+    EXPECT_EQ (amounts_of (read.results, -1).at ("5010"), 5000);
+    EXPECT_TRUE (amounts_of (read.results, 0).empty ());
+
+    /* An account whose number a file cannot hold, once something is on
+     * it. */
+    std::map<std::string, std::string> ids;
+    for (const auto& account : *m_company->accounts ())
+        ids[account.number] = account.id;
+    auto odd {m_company->create_account ({"19A", "Kassa i l\u00e5da", "cash"})};
+    if (!odd)
+    {
+        /* Such a number cannot be given here, then. */
+        EXPECT_EQ (code (odd), "account.number-invalid");
+        return;
+    }
+    EXPECT_TRUE (m_company->sie_export ({4, "2025", true, "", "", ""}).has_value ());
+    if (std::string {GetParam ()} == "xml")
+        g_usleep (1100000);
+    ASSERT_TRUE (m_company->create_voucher (
+        {"2026-02-01", "L\u00e5dan", "",
+         {{odd->id, "5.00", "", "", "", ""},
+          {ids["1930"], "-5.00", "", "", "", ""}}}).has_value ());
+    auto refused {m_company->sie_export ({4, "2026-02-01", false, "", "", ""})};
+    EXPECT_EQ (code (refused), "sie-export.account-number");
+    EXPECT_NE (refused.error ().message.find ("19A"), std::string::npos);
+    /* What is posted has nothing on it. */
+    EXPECT_TRUE (
+        m_company->sie_export ({4, "2026-02-01", true, "", "", ""}).has_value ());
 }
 
 INSTANTIATE_TEST_SUITE_P (Storage, SieTest, ::testing::ValuesIn (storages ()));
