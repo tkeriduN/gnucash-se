@@ -242,7 +242,11 @@ class BookHost:
     def base(self):
         return f"/api/v1/companies/{self.company}"
 
-    def connection(self, timeout=30):
+    def connection(self, timeout=120):
+        """A connection for one request. The longest request of the tests,
+        a change of the edition of the chart of a company with books, takes
+        half a minute under the address sanitizer on a machine that does
+        other things as well."""
         if self.socket_path:
             return UnixConnection(self.socket_path, timeout)
         return http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
