@@ -27,6 +27,8 @@ constexpr size_t MOST_FINDINGS {5000};
 constexpr int MOST_OF_A_KIND {1000}; /* Findings with the same code. */
 constexpr size_t MOST_SAMPLES {8};
 constexpr int MOST_UNREAD {50};     /* Kinds of records that are unknown. */
+/* Balances per object are kept but not used: no more than this of each. */
+constexpr size_t MOST_OBJECT_BALANCES {1000000};
 
 /* --- Character sets --------------------------------------------------- */
 
@@ -425,7 +427,7 @@ parse_year (std::string_view text)
 /* Records of the standard that say nothing that is used here. */
 const std::set<std::string_view> read_past {
     "#FORMAT", "#PROSA", "#FTYP", "#FNR", "#BKOD", "#ADRESS", "#TAXAR",
-    "#ENHET", "#OIB", "#OUB"};
+    "#ENHET"};
 /* Of those, what says how the file is written, and not what is in it. */
 const std::set<std::string_view> of_the_file {"#FORMAT", "#FNR"};
 
@@ -762,9 +764,19 @@ private:
         else if (label == "#VALUTA")
             m_file.currency = text (fields, 0);
         else if (label == "#OIB" || label == "#OUB")
+        {
             unread (Unread::OBJECT_BALANCES);
+            object_balance (fields, label == "#OIB" ? m_file.object_opening
+                                                    : m_file.object_closing);
+        }
         else if (read_past.contains (label))
         {
+            /* Kept for whoever wants to look; an import uses neither. */
+            if (label == "#FTYP")
+                m_file.company_type = text (fields, 0);
+            else if (label == "#ADRESS")
+                m_file.address = {text (fields, 0), text (fields, 1),
+                                  text (fields, 2), text (fields, 3)};
             if (!of_the_file.contains (label))
                 unread (Unread::RECORD, label);
         }
@@ -838,9 +850,35 @@ private:
         if (!year || !period || account.empty () || !amount)
             return malformed (label);
         if (listed && !fields[3].list.empty ())
+        {
             unread (Unread::OBJECT_PERIODS);
+            const auto& list {fields[3].list};
+            if (list.size () == 2 && *amount != 0 &&
+                m_file.object_periods.size () < MOST_OBJECT_BALANCES)
+                m_file.object_periods.push_back (
+                    {*year, *period, account,
+                     {clean (list[0]), clean (list[1])}, *amount});
+        }
         else if (*amount != 0)
             m_file.periods.push_back ({*year, *period, account, *amount});
+    }
+
+    /* What is wrong in these is let be: nothing is made of them here. */
+    void object_balance (const std::vector<Field>& fields,
+                         std::vector<ObjectBalance>& into)
+    {
+        auto year {parse_year (text (fields, 0))};
+        auto account {text (fields, 1)};
+        if (fields.size () < 4 || !fields[2].is_list ||
+            fields[2].list.size () != 2)
+            return;
+        auto amount {parse_amount (text (fields, 3))};
+        if (!year || account.empty () || !amount || *amount == 0 ||
+            into.size () >= MOST_OBJECT_BALANCES)
+            return;
+        into.push_back ({*year, account,
+                         {clean (fields[2].list[0]), clean (fields[2].list[1])},
+                         *amount});
     }
 
     void voucher (const std::vector<Field>& fields, bool list_unclosed)
@@ -1068,6 +1106,326 @@ read (std::string_view bytes, std::optional<Encoding> encoding)
     }
     reader.end ();
     return file;
+}
+
+/* --- The writer ------------------------------------------------------- */
+
+namespace
+{
+
+/* What stands in for a character that codepage 437 lacks, when something
+ * plain does: the marks that programs put in place of those on the keyboard,
+ * and spaces of other widths. */
+const char*
+plain_for (char32_t c)
+{
+    switch (c)
+    {
+    case 0x2018: case 0x2019: case 0x201a: case 0x2032: return "'";
+    case 0x201c: case 0x201d: case 0x201e: case 0x2033: return "\"";
+    case 0x2010: case 0x2011: case 0x2012: case 0x2013: case 0x2014:
+    case 0x2212: return "-";
+    case 0x2026: return "...";
+    case 0x2002: case 0x2003: case 0x2009: case 0x200a: case 0x202f:
+        return " ";
+    case 0x200b: case 0x200c: case 0x200d: case 0xfeff: return "";
+    case 0x20ac: return "EUR";
+    default: return nullptr;
+    }
+}
+
+class Writer
+{
+public:
+    explicit Writer (Written& out) : m_out {out} {}
+
+    /* A record begins with its label, has its fields, and is ended. */
+    Writer& label (std::string_view label)
+    {
+        m_out.bytes += label;
+        if (m_summing)
+            m_crc.add (label);
+        return *this;
+    }
+
+    /* A field that is a number, a date or a code. It is written as it is
+     * when that can be done, and within quotation marks when not. */
+    Writer& field (std::string_view text) { return put (text, false); }
+    /* A field that is a name or a text: always within quotation marks. */
+    Writer& text (std::string_view text) { return put (text, true); }
+    Writer& number (int64_t value) { return put (std::to_string (value), false); }
+    Writer& amount (int64_t hundredths)
+    {
+        return put (format_amount (hundredths), false);
+    }
+    Writer& date (const Date& date)
+    {
+        char text[32];
+        std::snprintf (text, sizeof text, "%04d%02u%02u",
+                       static_cast<int> (date.year ()),
+                       static_cast<unsigned> (date.month ()),
+                       static_cast<unsigned> (date.day ()));
+        return put (text, false);
+    }
+    Writer& period (const std::chrono::year_month& period)
+    {
+        char text[32];
+        std::snprintf (text, sizeof text, "%04d%02u",
+                       static_cast<int> (period.year ()),
+                       static_cast<unsigned> (period.month ()));
+        return put (text, false);
+    }
+
+    /* A list of objects: the braces are not of the checksum (10.14). */
+    Writer& objects (const std::vector<ObjectRef>& objects)
+    {
+        m_out.bytes += " {";
+        bool first {true};
+        for (const auto& object : objects)
+        {
+            if (!first)
+                m_out.bytes += ' ';
+            first = false;
+            m_out.bytes += written (object.dimension, false);
+            m_out.bytes += ' ';
+            m_out.bytes += written (object.code, true);
+        }
+        m_out.bytes += '}';
+        return *this;
+    }
+
+    void end () { m_out.bytes += "\r\n"; }
+
+    /* The braces around the rows of a voucher, on lines of their own (5.4). */
+    void brace (char which)
+    {
+        m_out.bytes += which;
+        m_out.bytes += "\r\n";
+    }
+
+    void sum_from_here ()
+    {
+        m_out.bytes += "#KSUMMA\r\n";
+        m_summing = true;
+    }
+
+    void sum ()
+    {
+        m_summing = false;
+        m_out.bytes += "#KSUMMA " + std::to_string (m_crc.value ()) + "\r\n";
+    }
+
+private:
+    Written& m_out;
+    Crc m_crc;
+    bool m_summing = false;
+
+    Writer& put (std::string_view text, bool quoted)
+    {
+        m_out.bytes += ' ';
+        m_out.bytes += written (text, quoted);
+        return *this;
+    }
+
+    /* A field as it stands in the file, and into the checksum as it is read
+     * (10.14): in codepage 437, without the marks around it and without the
+     * backslash before a mark inside it. */
+    std::string written (std::string_view text, bool quoted)
+    {
+        std::string plain;
+        while (!text.empty ())
+        {
+            auto c {take_utf8 (text).value_or (0xfffd)};
+            if (c < 0x80)
+            {
+                /* 5.7: no control characters. */
+                plain += c < 32 || c == 127 ? ' ' : static_cast<char> (c);
+                continue;
+            }
+            auto found {std::find (CP437_HIGH.begin (), CP437_HIGH.end (), c)};
+            if (found != CP437_HIGH.end ())
+                plain += static_cast<char> (0x80 + (found - CP437_HIGH.begin ()));
+            else if (auto instead {plain_for (c)})
+                plain += instead;
+            else
+            {
+                plain += '?';
+                ++m_out.replaced;
+            }
+        }
+        /* A backslash last in a field would be read as one before the mark
+         * that ends it. A space after it is taken away by whoever reads. */
+        if (!plain.empty () && plain.back () == '\\')
+        {
+            plain += ' ';
+            quoted = true;
+        }
+        if (m_summing)
+            m_crc.add (plain);
+        quoted = quoted || plain.empty () ||
+            plain.find_first_of (" \"{}") != std::string::npos;
+        if (!quoted)
+            return plain;
+        std::string result {"\""};
+        for (auto c : plain)
+        {
+            if (c == '"')
+                result += '\\';
+            result += c;
+        }
+        return result + '"';
+    }
+};
+
+void
+write_balances (Writer& writer, const char* label,
+                const std::vector<Balance>& balances)
+{
+    for (const auto& balance : balances)
+        if (balance.amount != 0)
+            writer.label (label).number (balance.year).field (balance.account)
+                .amount (balance.amount).end ();
+}
+
+void
+write_object_balances (Writer& writer, const char* label,
+                       const std::vector<ObjectBalance>& balances)
+{
+    for (const auto& balance : balances)
+        if (balance.amount != 0)
+            writer.label (label).number (balance.year).field (balance.account)
+                .objects ({balance.object}).amount (balance.amount).end ();
+}
+
+void
+write_voucher (Writer& writer, const Voucher& voucher)
+{
+    writer.label ("#VER").field (voucher.series).field (voucher.number)
+        .date (voucher.date);
+    /* Chapter 12: the fields have their places, so that an empty one before
+     * one that is filled in is written; those last are left out. */
+    bool signed_by {!voucher.signature.empty ()};
+    bool entered {voucher.entered || signed_by};
+    if (!voucher.text.empty () || entered)
+        writer.text (voucher.text);
+    if (voucher.entered)
+        writer.date (*voucher.entered);
+    else if (signed_by)
+        writer.field ("");
+    if (signed_by)
+        writer.text (voucher.signature);
+    writer.end ();
+    writer.brace ('{');
+    for (const auto& row : voucher.rows)
+    {
+        writer.label ("#TRANS").field (row.account).objects (row.objects)
+            .amount (row.amount);
+        if (row.date || !row.text.empty ())
+        {
+            if (row.date)
+                writer.date (*row.date);
+            else
+                writer.field ("");
+            if (!row.text.empty ())
+                writer.text (row.text);
+        }
+        writer.end ();
+    }
+    writer.brace ('}');
+}
+
+} // namespace
+
+Written
+write (const File& file)
+{
+    Written out;
+    Writer writer {out};
+    int type {std::clamp (file.type, 1, 4)};
+
+    /* 5.12: the flag, what the file is, the chart of accounts, and then the
+     * balances and the vouchers. */
+    writer.label ("#FLAGGA").field ("0").end ();
+    writer.sum_from_here ();
+    writer.label ("#PROGRAM").text (file.program).field (file.program_version)
+        .end ();
+    writer.label ("#FORMAT").field ("PC8").end ();
+    writer.label ("#GEN").date (file.written.value_or (Date {}));
+    if (!file.written_by.empty ())
+        writer.text (file.written_by);
+    writer.end ();
+    writer.label ("#SIETYP").number (type).end ();
+    if (!file.company_type.empty ())
+        writer.label ("#FTYP").field (file.company_type).end ();
+    if (!file.organisation_number.empty ())
+        writer.label ("#ORGNR").field (file.organisation_number).end ();
+    if (!file.address.empty ())
+        writer.label ("#ADRESS").text (file.address.contact)
+            .text (file.address.street).text (file.address.postal)
+            .text (file.address.phone).end ();
+    writer.label ("#FNAMN").text (file.company).end ();
+    /* The year of the file first, and those before it after that. */
+    for (auto year {file.years.rbegin ()}; year != file.years.rend (); ++year)
+        writer.label ("#RAR").number (year->first).date (year->second.start)
+            .date (year->second.end).end ();
+    if (type != 1 && file.covers)
+        writer.label ("#OMFATTN").date (*file.covers).end ();
+    if (!file.chart_type.empty ())
+        writer.label ("#KPTYP").field (file.chart_type).end ();
+    if (!file.currency.empty ())
+        writer.label ("#VALUTA").field (file.currency).end ();
+
+    for (const auto& account : file.accounts)
+    {
+        writer.label ("#KONTO").field (account.number).text (account.name)
+            .end ();
+        if (account.type)
+            writer.label ("#KTYP").field (account.number)
+                .field (std::string (1, account.type)).end ();
+        for (const auto& code : account.sru)
+            writer.label ("#SRU").field (account.number).field (code).end ();
+    }
+    if (type >= 3)
+    {
+        for (const auto& dimension : file.dimensions)
+        {
+            if (dimension.parent.empty ())
+                writer.label ("#DIM").field (dimension.number)
+                    .text (dimension.name).end ();
+            else
+                writer.label ("#UNDERDIM").field (dimension.number)
+                    .text (dimension.name).field (dimension.parent).end ();
+        }
+        for (const auto& object : file.objects)
+            writer.label ("#OBJEKT").field (object.dimension)
+                .text (object.code).text (object.name).end ();
+    }
+
+    write_balances (writer, "#IB", file.opening);
+    write_balances (writer, "#UB", file.closing);
+    if (type >= 3)
+    {
+        write_object_balances (writer, "#OIB", file.object_opening);
+        write_object_balances (writer, "#OUB", file.object_closing);
+    }
+    write_balances (writer, "#RES", file.results);
+    if (type >= 2)
+        for (const auto& period : file.periods)
+            if (period.amount != 0)
+                writer.label ("#PSALDO").number (period.year)
+                    .period (period.period).field (period.account)
+                    .objects ({}).amount (period.amount).end ();
+    if (type >= 3)
+        for (const auto& period : file.object_periods)
+            if (period.amount != 0)
+                writer.label ("#PSALDO").number (period.year)
+                    .period (period.period).field (period.account)
+                    .objects ({period.object}).amount (period.amount).end ();
+    if (type == 4)
+        for (const auto& voucher : file.vouchers)
+            write_voucher (writer, voucher);
+    writer.sum ();
+    return out;
 }
 
 std::string

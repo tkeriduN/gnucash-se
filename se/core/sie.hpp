@@ -4,9 +4,10 @@
 /** @file sie.hpp
  *  @brief Reads SIE files of type 1 to 4, according to "SIE filformat"
  *  edition 4C (2025-08-06), and what programs write that is not quite
- *  according to it. Knows nothing of the engine or of a company; what is
- *  made of the file is for gcse-core.cpp.
- *  Design: docs/design/14-sie-import.md.
+ *  according to it; and writes them, as the edition says and no other way.
+ *  Knows nothing of the engine or of a company; what is made of a file, and
+ *  what a file is made of, is for gcse-core.cpp.
+ *  Design: docs/design/14-sie-import.md and 20-sie-export.md.
  */
 
 #ifndef GCSE_SIE_HPP
@@ -143,6 +144,42 @@ struct PeriodBalance
     int64_t amount;               ///< The change in the period.
 };
 
+/** #OIB and #OUB: what of an account's balance belongs to an object. */
+struct ObjectBalance
+{
+    int year;
+    std::string account;
+    ObjectRef object;
+    int64_t amount;
+    bool operator== (const ObjectBalance&) const = default;
+};
+
+/** #PSALDO with an object: what of the change in the period belongs to it. */
+struct ObjectPeriod
+{
+    int year;
+    std::chrono::year_month period;
+    std::string account;
+    ObjectRef object;
+    int64_t amount;
+    bool operator== (const ObjectPeriod&) const = default;
+};
+
+/** #ADRESS: who to ask, and where the company is. */
+struct Address
+{
+    std::string contact;
+    std::string street;
+    std::string postal;           ///< Postcode and town.
+    std::string phone;
+    bool operator== (const Address&) const = default;
+    bool empty () const
+    {
+        return contact.empty () && street.empty () && postal.empty () &&
+            phone.empty ();
+    }
+};
+
 struct Row
 {
     std::string account;
@@ -192,6 +229,8 @@ struct File
     int type = 1;                 ///< 1, 2, 3 or 4; 1 if it is not said.
     std::string company;
     std::string organisation_number;
+    std::string company_type;     ///< #FTYP, e.g. "AB" or "E".
+    Address address;
     std::string chart_type;       ///< #KPTYP, e.g. "EUBAS97".
     std::string currency = "SEK";
     Checksum checksum = Checksum::NONE;
@@ -210,6 +249,12 @@ struct File
     /** #PSALDO for the account as a whole; what is per object is left out,
      *  since it is a part of that. */
     std::vector<PeriodBalance> periods;
+    /** What the file says per object. It is kept for the writer and for
+     *  whoever wants to look; an import reads none of it in, and says so
+     *  (not_read). */
+    std::vector<ObjectBalance> object_opening; ///< #OIB.
+    std::vector<ObjectBalance> object_closing; ///< #OUB.
+    std::vector<ObjectPeriod> object_periods;
     std::vector<Voucher> vouchers;
     /** Rows that were added to (#RTRANS) and removed from (#BTRANS)
      *  vouchers in the other program. They are counted and no more: the
@@ -238,6 +283,26 @@ bool is_sie (std::string_view bytes);
  *  only finding. */
 File read (std::string_view bytes,
            std::optional<Encoding> encoding = std::nullopt);
+
+/** A file as it is written. */
+struct Written
+{
+    std::string bytes;            ///< In codepage 437, lines ended by CR LF.
+    /** Characters that codepage 437 lacks and nothing plain stands in for:
+     *  they are written as "?". */
+    int replaced = 0;
+};
+
+/** Write a file of its type (1 to 4), with a checksum (chapter 10). What
+ *  the type may not hold (chapter 6) is left out, so that one File can be
+ *  written as each type; balances of zero are left out as well (5.17).
+ *  Everything else is written as it is given: that the rows of a voucher
+ *  come to zero, and that the vouchers of a series are in order, is for
+ *  whoever fills in the File. Of the File these are used: type, program,
+ *  program_version, written, written_by, company, organisation_number,
+ *  company_type, address, chart_type, currency, years, accounts,
+ *  dimensions, objects, the balances, covers, periods and vouchers. */
+Written write (const File& file);
 
 /** "2026-03-31" */
 std::string format_date (const Date& date);

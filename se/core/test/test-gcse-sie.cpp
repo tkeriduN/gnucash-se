@@ -481,3 +481,480 @@ TEST (SieTest, damaged_files)
         EXPECT_LE (file.findings.size (), 200u);
     }
 }
+
+/* --- The writer (design 20) ------------------------------------------- */
+
+using std::chrono::year;
+using std::chrono::month;
+using std::chrono::day;
+
+static Date
+on (int y, unsigned m, unsigned d)
+{
+    return Date {year {y}, month {m}, day {d}};
+}
+
+/* A file with one of everything that is written. */
+static File
+everything ()
+{
+    File file;
+    file.type = 4;
+    file.program = "GnuCash SE";
+    file.program_version = "0.1";
+    file.written = on (2027, 1, 15);
+    file.written_by = "Anna Ek";
+    file.company = "Åkes \"Bygg\" & Söner AB";
+    file.organisation_number = "556000-0001";
+    file.company_type = "AB";
+    file.address = {"Åke Ö", "Storgatan 1", "211 20 MALMÖ", "040-123 45"};
+    file.chart_type = "EUBAS97";
+    file.currency = "SEK";
+    file.years[0] = {on (2026, 1, 1), on (2026, 12, 31)};
+    file.years[-1] = {on (2025, 1, 1), on (2025, 12, 31)};
+    file.covers = on (2026, 12, 31);
+    file.accounts = {{"1930", "Företagskonto", 'T', {"7281"}, 0},
+                     {"3001", "Försäljning inom Sverige, 25 % moms", 'I',
+                      {"7410", "7510"}, 0},
+                     {"5010", "Lokalhyra", 'K', {}, 0},
+                     {"2081", "Aktiekapital", 'S', {"7301"}, 0}};
+    file.dimensions = {{"1", "Kostnadsställe", ""}, {"6", "Projekt", ""},
+                       {"21", "Underprojekt", "6"}};
+    file.objects = {{"1", "100", "Norra kontoret"}, {"6", "P 1", "Bygget"}};
+    file.opening = {{0, "1930", 10050}, {0, "2081", -10050},
+                    {-1, "1930", 5000}, {-1, "2081", -5000}};
+    file.closing = {{0, "1930", 110050}, {0, "2081", -10050},
+                    {-1, "1930", 10050}, {-1, "2081", -10050}};
+    file.results = {{0, "3001", -120000}, {0, "5010", 20000},
+                    {-1, "3001", -5050}};
+    file.periods = {{0, {year {2026}, month {1}}, "3001", -120000},
+                    {0, {year {2026}, month {2}}, "5010", 20000}};
+    file.object_opening = {{0, "1930", {"1", "100"}, 4000}};
+    file.object_closing = {{0, "1930", {"1", "100"}, 9000}};
+    file.object_periods = {
+        {0, {year {2026}, month {1}}, "3001", {"6", "P 1"}, -40000}};
+    Voucher first {"A", "1", on (2026, 1, 15), "Försäljning januari",
+                   on (2026, 1, 16), "anna", {}, 0};
+    first.rows = {{"1930", {}, 120000, {}, "", 0},
+                  {"3001", {{"1", "100"}, {"6", "P 1"}}, -120000,
+                   on (2026, 1, 14), "Rad två", 0}};
+    Voucher second {"A", "2", on (2026, 2, 1), "", {}, "", {}, 0};
+    second.rows = {{"5010", {}, 20000, {}, "Hyra \"kontor\"", 0},
+                   {"1930", {}, -20000, {}, "", 0}};
+    file.vouchers = {first, second};
+    return file;
+}
+
+static size_t
+count (const std::string& bytes, const std::string& label)
+{
+    size_t found {0};
+    for (auto at {bytes.find (label + " ")}; at != std::string::npos;
+         at = bytes.find (label + " ", at + 1))
+        if (at == 0 || bytes[at - 1] == '\n')
+            ++found;
+    return found;
+}
+
+TEST (SieWriter, what_is_written_is_read_back)
+{
+    auto given {everything ()};
+    auto written {write (given)};
+    EXPECT_EQ (written.replaced, 0);
+    auto file {read (written.bytes)};
+    EXPECT_EQ (file.encoding, Encoding::CP437);
+    EXPECT_FALSE (file.stopped ());
+    EXPECT_EQ (file.checksum, Checksum::RIGHT);
+    for (const auto& finding : file.findings)
+        ADD_FAILURE () << finding.code << " " << finding.detail << " on line "
+                       << finding.line;
+    EXPECT_FALSE (file.read_before);
+    EXPECT_EQ (file.type, 4);
+    EXPECT_EQ (file.program, given.program);
+    EXPECT_EQ (file.program_version, given.program_version);
+    EXPECT_EQ (file.written, given.written);
+    EXPECT_EQ (file.written_by, given.written_by);
+    EXPECT_EQ (file.company, given.company);
+    EXPECT_EQ (file.organisation_number, given.organisation_number);
+    EXPECT_EQ (file.company_type, given.company_type);
+    EXPECT_EQ (file.address, given.address);
+    EXPECT_EQ (file.chart_type, given.chart_type);
+    EXPECT_EQ (file.currency, given.currency);
+    EXPECT_EQ (file.covers, given.covers);
+    ASSERT_EQ (file.years.size (), 2u);
+    EXPECT_EQ (file.years[0].start, on (2026, 1, 1));
+    EXPECT_EQ (file.years[-1].end, on (2025, 12, 31));
+    ASSERT_EQ (file.accounts.size (), given.accounts.size ());
+    for (size_t i = 0; i < given.accounts.size (); ++i)
+    {
+        EXPECT_EQ (file.accounts[i].number, given.accounts[i].number);
+        EXPECT_EQ (file.accounts[i].name, given.accounts[i].name);
+        EXPECT_EQ (file.accounts[i].type, given.accounts[i].type);
+        EXPECT_EQ (file.accounts[i].sru, given.accounts[i].sru);
+    }
+    ASSERT_EQ (file.dimensions.size (), 3u);
+    EXPECT_EQ (file.dimensions[2].name, "Underprojekt");
+    EXPECT_EQ (file.dimensions[2].parent, "6");
+    ASSERT_EQ (file.objects.size (), 2u);
+    EXPECT_EQ (file.objects[1].code, "P 1");
+    EXPECT_EQ (file.objects[1].name, "Bygget");
+    auto same {[] (const std::vector<Balance>& got,
+                   const std::vector<Balance>& given)
+               {
+                   ASSERT_EQ (got.size (), given.size ());
+                   for (size_t i = 0; i < given.size (); ++i)
+                   {
+                       EXPECT_EQ (got[i].year, given[i].year);
+                       EXPECT_EQ (got[i].account, given[i].account);
+                       EXPECT_EQ (got[i].amount, given[i].amount);
+                   }
+               }};
+    same (file.opening, given.opening);
+    same (file.closing, given.closing);
+    same (file.results, given.results);
+    ASSERT_EQ (file.periods.size (), 2u);
+    EXPECT_EQ (file.periods[1].period,
+               (std::chrono::year_month {year {2026}, month {2}}));
+    EXPECT_EQ (file.periods[1].account, "5010");
+    EXPECT_EQ (file.periods[1].amount, 20000);
+    EXPECT_EQ (file.object_opening, given.object_opening);
+    EXPECT_EQ (file.object_closing, given.object_closing);
+    EXPECT_EQ (file.object_periods, given.object_periods);
+    ASSERT_EQ (file.vouchers.size (), 2u);
+    for (size_t i = 0; i < 2; ++i)
+    {
+        const auto& got {file.vouchers[i]};
+        const auto& was {given.vouchers[i]};
+        EXPECT_EQ (got.series, was.series);
+        EXPECT_EQ (got.number, was.number);
+        EXPECT_EQ (got.date, was.date);
+        EXPECT_EQ (got.text, was.text);
+        EXPECT_EQ (got.entered, was.entered);
+        EXPECT_EQ (got.signature, was.signature);
+        EXPECT_EQ (got.sum (), 0);
+        ASSERT_EQ (got.rows.size (), was.rows.size ());
+        for (size_t row = 0; row < was.rows.size (); ++row)
+        {
+            EXPECT_EQ (got.rows[row].account, was.rows[row].account);
+            EXPECT_EQ (got.rows[row].objects, was.rows[row].objects);
+            EXPECT_EQ (got.rows[row].amount, was.rows[row].amount);
+            EXPECT_EQ (got.rows[row].date, was.rows[row].date);
+            EXPECT_EQ (got.rows[row].text, was.rows[row].text);
+        }
+    }
+    /* Written once more from what was read, the file is the same. */
+    file.written_by = given.written_by;
+    EXPECT_EQ (write (file).bytes, written.bytes);
+}
+
+TEST (SieWriter, a_type_holds_what_it_may_and_no_more)
+{
+    /* Chapter 6. Of what is optional, what there is something to say of is
+     * written too. */
+    struct Held
+    {
+        int type;
+        std::vector<std::string> there, not_there;
+    };
+    const std::vector<std::string> always {
+        "#FLAGGA", "#PROGRAM", "#FORMAT", "#GEN", "#SIETYP", "#FNAMN", "#RAR",
+        "#KONTO", "#KTYP", "#SRU", "#IB", "#UB", "#RES", "#ORGNR", "#FTYP",
+        "#ADRESS", "#KPTYP", "#VALUTA"};
+    const std::vector<Held> types {
+        {1, {}, {"#OMFATTN", "#PSALDO", "#DIM", "#UNDERDIM", "#OBJEKT", "#OIB",
+                 "#OUB", "#VER", "#TRANS"}},
+        {2, {"#OMFATTN", "#PSALDO"},
+         {"#DIM", "#UNDERDIM", "#OBJEKT", "#OIB", "#OUB", "#VER", "#TRANS"}},
+        {3, {"#OMFATTN", "#PSALDO", "#DIM", "#UNDERDIM", "#OBJEKT", "#OIB",
+             "#OUB"}, {"#VER", "#TRANS"}},
+        {4, {"#OMFATTN", "#PSALDO", "#DIM", "#UNDERDIM", "#OBJEKT", "#OIB",
+             "#OUB", "#VER", "#TRANS"}, {}}};
+    for (const auto& held : types)
+    {
+        SCOPED_TRACE (held.type);
+        auto file {everything ()};
+        file.type = held.type;
+        auto bytes {write (file).bytes};
+        for (const auto& label : always)
+            EXPECT_GT (count (bytes, label), 0u) << label;
+        for (const auto& label : held.there)
+            EXPECT_GT (count (bytes, label), 0u) << label;
+        for (const auto& label : held.not_there)
+            EXPECT_EQ (count (bytes, label), 0u) << label;
+        /* 7.2: no labels but those of the standard. */
+        EXPECT_EQ (count (bytes, "#RTRANS") + count (bytes, "#BTRANS") +
+                   count (bytes, "#PBUDGET") + count (bytes, "#PROSA"), 0u);
+        auto back {read (bytes)};
+        EXPECT_EQ (back.type, held.type);
+        EXPECT_EQ (back.checksum, Checksum::RIGHT);
+        EXPECT_FALSE (back.stopped ());
+        /* † of chapter 6: the year before as well. */
+        EXPECT_EQ (count (bytes, "#RAR"), 2u);
+        EXPECT_EQ (back.closing_years, (std::set<int> {-1, 0}));
+        /* Per period, the account as a whole and, from type 3, its part
+         * per object. */
+        EXPECT_EQ (count (bytes, "#PSALDO"),
+                   held.type == 1 ? 0u : held.type == 2 ? 2u : 3u);
+    }
+}
+
+TEST (SieWriter, the_order_of_the_records)
+{
+    /* 5.12, and 10.4 for the two of the checksum. */
+    auto bytes {write (everything ()).bytes};
+    EXPECT_TRUE (bytes.starts_with ("#FLAGGA 0\r\n#KSUMMA\r\n#PROGRAM "));
+    std::vector<size_t> at;
+    for (auto label : {"\r\n#FNAMN ", "\r\n#KONTO ", "\r\n#IB ", "\r\n#VER ",
+                       "\r\n#KSUMMA "})
+    {
+        at.push_back (bytes.find (label));
+        ASSERT_NE (at.back (), std::string::npos) << label;
+    }
+    EXPECT_TRUE (std::is_sorted (at.begin (), at.end ()));
+    /* The last record is the sum, and nothing is after it. */
+    auto last {bytes.rfind ("\r\n#KSUMMA ")};
+    EXPECT_EQ (bytes.find ("\r\n", last + 2), bytes.size () - 2);
+    /* Every line is ended in the way of DOS, and none is empty. */
+    for (size_t i = 0; i < bytes.size (); ++i)
+        if (bytes[i] == '\n')
+        {
+            ASSERT_GT (i, 1u);
+            EXPECT_EQ (bytes[i - 1], '\r');
+            EXPECT_NE (bytes[i - 2], '\n');
+        }
+    /* The year of the file is said before the one it is held against. */
+    EXPECT_LT (bytes.find ("#RAR 0 20260101 20261231"),
+               bytes.find ("#RAR -1 20250101 20251231"));
+}
+
+TEST (SieWriter, the_checksum_is_that_of_the_fields)
+{
+    /* Worked out apart from the program (zlib's CRC-32 of the labels and
+     * the fields as they are read, one after the other): chapter 10. */
+    File file;
+    file.type = 1;
+    file.program = "P";
+    file.program_version = "1";
+    file.written = on (2026, 1, 2);
+    file.company = "Å \"B\"";
+    file.currency.clear ();
+    EXPECT_EQ (write (file).bytes,
+               "#FLAGGA 0\r\n#KSUMMA\r\n#PROGRAM \"P\" 1\r\n#FORMAT PC8\r\n"
+               "#GEN 20260102\r\n#SIETYP 1\r\n#FNAMN \"\x8f \\\"B\\\"\"\r\n"
+               "#KSUMMA 2593548855\r\n");
+}
+
+TEST (SieWriter, texts)
+{
+    auto name_of {[] (const std::string& name)
+                  {
+                      File file;
+                      file.company = name;
+                      auto written {write (file)};
+                      auto from {written.bytes.find ("#FNAMN ") + 7};
+                      return std::pair {
+                          written.bytes.substr (
+                              from, written.bytes.find ("\r\n", from) - from),
+                          written.replaced};
+                  }};
+    using Said = std::pair<std::string, int>;
+    /* Codepage 437 has the Swedish letters, and some more. */
+    EXPECT_EQ (name_of ("åäöÅÄÖéü"),
+               (Said {"\"\x86\x84\x94\x8f\x8e\x99\x82\x81\"", 0}));
+    /* 5.7: a mark inside a text has a backslash before it. */
+    EXPECT_EQ (name_of ("Kassa \"special\""),
+               (Said {"\"Kassa \\\"special\\\"\"", 0}));
+    /* No control characters. */
+    EXPECT_EQ (name_of ("En\trad\nmed\x7f mera"),
+               (Said {"\"En rad med  mera\"", 0}));
+    /* What the code page lacks: something plain where there is such a
+     * thing, and otherwise a question mark that is counted. */
+    EXPECT_EQ (name_of ("Bo’s “Bygg” – 1…2 €"),
+               (Said {"\"Bo's \\\"Bygg\\\" - 1...2 EUR\"", 0}));
+    EXPECT_EQ (name_of ("Łódź 東京"), (Said {"\"?\xa2" "d? ??\"", 4}));
+    /* What is not UTF-8 at all is one question mark a byte. */
+    EXPECT_EQ (name_of ("A\xff" "B"), (Said {"\"A?B\"", 1}));
+    /* A backslash last would take the mark that ends the text with it. */
+    EXPECT_EQ (name_of ("C:\\"), (Said {"\"C:\\ \"", 0}));
+    for (const std::string name : {"C:\\", "a \\\" b", "{x}", "\"", "a\\\"",
+                                   "\\", "#VER A 1", "}"})
+    {
+        File file;
+        file.type = 4;
+        file.company = name;
+        file.accounts = {{name == "\"" ? "19 30" : "1930", name, 'T', {}, 0}};
+        Voucher voucher {name, name, on (2026, 1, 1), name, {}, name, {}, 0};
+        voucher.rows = {{"1930", {{"1", name}}, 100, {}, name, 0},
+                        {"1930", {}, -100, {}, "", 0}};
+        file.vouchers = {voucher};
+        auto back {read (write (file).bytes)};
+        SCOPED_TRACE (name);
+        EXPECT_TRUE (back.findings.empty ());
+        EXPECT_EQ (back.checksum, Checksum::RIGHT);
+        EXPECT_EQ (back.company, name);
+        ASSERT_EQ (back.accounts.size (), 1u);
+        EXPECT_EQ (back.accounts[0].name, name);
+        ASSERT_EQ (back.vouchers.size (), 1u);
+        EXPECT_EQ (back.vouchers[0].series, name);
+        EXPECT_EQ (back.vouchers[0].number, name);
+        EXPECT_EQ (back.vouchers[0].text, name);
+        EXPECT_EQ (back.vouchers[0].signature, name);
+        ASSERT_EQ (back.vouchers[0].rows.size (), 2u);
+        EXPECT_EQ (back.vouchers[0].rows[0].text, name);
+        ASSERT_EQ (back.vouchers[0].rows[0].objects.size (), 1u);
+        EXPECT_EQ (back.vouchers[0].rows[0].objects[0].code, name);
+    }
+}
+
+TEST (SieWriter, fields_have_their_places)
+{
+    /* Chapter 12: an empty field before one that is filled in is written,
+     * and those that are last are left out. */
+    File file;
+    file.type = 4;
+    Voucher voucher {"", "", on (2026, 3, 1), "", {}, "bo", {}, 0};
+    voucher.rows = {{"1930", {}, 12345, {}, "Text", 0},
+                    {"3001", {{"6", "7"}}, -12345, on (2026, 2, 28), "", 0},
+                    {"3001", {}, 0, {}, "", 0}};
+    file.vouchers = {voucher};
+    auto bytes {write (file).bytes};
+    EXPECT_NE (bytes.find ("#VER \"\" \"\" 20260301 \"\" \"\" \"bo\"\r\n{\r\n"
+                           "#TRANS 1930 {} 123.45 \"\" \"Text\"\r\n"
+                           "#TRANS 3001 {6 \"7\"} -123.45 20260228\r\n"
+                           "#TRANS 3001 {} 0.00\r\n}\r\n"),
+               std::string::npos) << bytes;
+    auto back {read (bytes)};
+    EXPECT_TRUE (back.findings.empty ());
+    ASSERT_EQ (back.vouchers.size (), 1u);
+    EXPECT_EQ (back.vouchers[0].signature, "bo");
+    EXPECT_FALSE (back.vouchers[0].entered);
+    /* A voucher without rows, which is how one that was voided is told. */
+    file.vouchers = {{"A", "7", on (2026, 3, 2), "Makulerad", {}, "", {}, 0}};
+    bytes = write (file).bytes;
+    EXPECT_NE (bytes.find ("#VER A 7 20260302 \"Makulerad\"\r\n{\r\n}\r\n"),
+               std::string::npos) << bytes;
+    back = read (bytes);
+    ASSERT_EQ (back.vouchers.size (), 1u);
+    EXPECT_TRUE (back.vouchers[0].rows.empty ());
+    EXPECT_FALSE (back.stopped ());
+}
+
+TEST (SieWriter, amounts_and_what_is_zero)
+{
+    File file;
+    file.type = 3;
+    file.years[0] = {on (2026, 1, 1), on (2026, 12, 31)};
+    file.opening = {{0, "1930", 0}, {0, "1940", 5}, {0, "2081", -100000000099}};
+    file.closing = {{0, "1930", 0}};
+    file.results = {{0, "3001", -1}};
+    file.periods = {{0, {year {2026}, month {1}}, "3001", 0},
+                    {0, {year {2026}, month {12}}, "3001", -1}};
+    file.object_opening = {{0, "1930", {"1", "A"}, 0}};
+    auto bytes {write (file).bytes};
+    /* 5.9: a point, two decimals, a minus sign before, and no plus sign;
+     * 5.17: what is zero is left out. */
+    EXPECT_EQ (count (bytes, "#IB"), 2u);
+    EXPECT_NE (bytes.find ("#IB 0 1940 0.05\r\n"), std::string::npos);
+    EXPECT_NE (bytes.find ("#IB 0 2081 -1000000000.99\r\n"), std::string::npos);
+    EXPECT_EQ (count (bytes, "#UB"), 0u);
+    EXPECT_EQ (count (bytes, "#OIB"), 0u);
+    EXPECT_NE (bytes.find ("#RES 0 3001 -0.01\r\n"), std::string::npos);
+    EXPECT_EQ (count (bytes, "#PSALDO"), 1u);
+    EXPECT_NE (bytes.find ("#PSALDO 0 202612 3001 {} -0.01\r\n"),
+               std::string::npos);
+    EXPECT_EQ (bytes.find ('+'), std::string::npos);
+    EXPECT_EQ (bytes.find (','), std::string::npos);
+}
+
+/* Files of others, which are not passed on, are read and written and read
+ * again when there is a directory of them (design 20, section 6). */
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+TEST (SieWriter, files_of_others_are_the_same_written_again)
+{
+    const char* where {std::getenv ("GCSE_SIE_FILES")};
+    if (!where || !*where)
+        GTEST_SKIP () << "GCSE_SIE_FILES is not set";
+    int tried {0}, lossy {0};
+    for (const auto& entry : std::filesystem::directory_iterator (where))
+    {
+        if (!entry.is_regular_file ())
+            continue;
+        std::ifstream in {entry.path (), std::ios::binary};
+        std::stringstream all;
+        all << in.rdbuf ();
+        auto first {read (all.str ())};
+        if (first.stopped () || first.type < 1)
+            continue;
+        SCOPED_TRACE (entry.path ().filename ().string ());
+        ++tried;
+        auto written {write (first)};
+        lossy += written.replaced > 0;
+        auto second {read (written.bytes)};
+        EXPECT_FALSE (second.stopped ());
+        EXPECT_EQ (second.checksum, Checksum::RIGHT);
+        EXPECT_EQ (second.type, first.type);
+        if (written.replaced == 0 && first.encoding_certain)
+        {
+            EXPECT_EQ (second.company, first.company);
+            ASSERT_EQ (second.accounts.size (), first.accounts.size ());
+            for (size_t i = 0; i < first.accounts.size (); ++i)
+                EXPECT_EQ (second.accounts[i].name, first.accounts[i].name);
+        }
+        EXPECT_EQ (second.years.size (), first.years.size ());
+        auto sum {[] (const std::vector<Balance>& balances)
+                  {
+                      int64_t total {0};
+                      for (const auto& one : balances)
+                          total += one.amount * (one.year + 3);
+                      return total;
+                  }};
+        EXPECT_EQ (second.opening.size (), first.opening.size ());
+        EXPECT_EQ (sum (second.opening), sum (first.opening));
+        EXPECT_EQ (second.closing.size (), first.closing.size ());
+        EXPECT_EQ (sum (second.closing), sum (first.closing));
+        EXPECT_EQ (second.results.size (), first.results.size ());
+        EXPECT_EQ (sum (second.results), sum (first.results));
+        if (first.type >= 2)
+        {
+            EXPECT_EQ (second.periods.size (), first.periods.size ());
+        }
+        if (first.type >= 3)
+        {
+            EXPECT_EQ (second.object_opening, first.object_opening);
+            EXPECT_EQ (second.object_closing, first.object_closing);
+            EXPECT_EQ (second.object_periods.size (),
+                       first.object_periods.size ());
+        }
+        if (first.type == 4)
+        {
+            ASSERT_EQ (second.vouchers.size (), first.vouchers.size ());
+            for (size_t i = 0; i < first.vouchers.size (); ++i)
+            {
+                const auto& was {first.vouchers[i]};
+                const auto& got {second.vouchers[i]};
+                EXPECT_EQ (got.date, was.date);
+                EXPECT_EQ (got.entered, was.entered);
+                ASSERT_EQ (got.rows.size (), was.rows.size ());
+                for (size_t row = 0; row < was.rows.size (); ++row)
+                {
+                    EXPECT_EQ (got.rows[row].account, was.rows[row].account);
+                    EXPECT_EQ (got.rows[row].amount, was.rows[row].amount);
+                    EXPECT_EQ (got.rows[row].date, was.rows[row].date);
+                    EXPECT_EQ (got.rows[row].objects, was.rows[row].objects);
+                }
+                if (written.replaced == 0 && first.encoding_certain)
+                {
+                    EXPECT_EQ (got.series, was.series);
+                    EXPECT_EQ (got.number, was.number);
+                    EXPECT_EQ (got.text, was.text);
+                }
+            }
+        }
+    }
+    std::cout << tried << " files written again, " << lossy
+              << " with characters that codepage 437 lacks\n";
+    EXPECT_GT (tried, 0);
+}
