@@ -402,6 +402,32 @@ class TheSie(Cli):
         self.assertEqual(self.gcse("sie", "check", pay, "--series", "L")[0], 2)
         self.assertEqual(self.gcse("sie", "check", self.file("x.txt", "Hej"))[0], 1)
 
+        # Out again: the books of the year as a file, which says what the one that was read in said.
+        told = self.ok("sie", "export", "2025")
+        self.assertRegex(told, r"\ASIE type 4 of 2025-01-01 to 2025-12-31: \d+ accounts, \d+ vouchers\.\n")
+        self.assertIn("1 of them voided, without rows.", told)
+        self.assertIn("1 preliminary left out.", told)
+        self.assertIn("The fiscal year is not closed", told)
+        less = self.json("SieExport", "sie", "export", "2025-06-01", "--type", "2")
+        self.assertEqual((less["type"], less["vouchers"], less["file_name"]), (2, 0, "Testbolaget AB 2025 SIE2.se"))
+        where = os.path.join(self.host.directory, "ut.se")
+        self.assertIn(f"Written to {where}.", self.ok("sie", "export", "2025", "--preliminary", "--output", where))
+        with open(where, "rb") as file:
+            written = file.read().decode("cp437")
+        for part in ('#FLAGGA 0\r\n#KSUMMA\r\n#PROGRAM "GnuCash SE" ', "\r\n#SIETYP 4\r\n", "\r\n#KONTO 5010 \"Hyra\"\r\n",
+                     '\r\n#DIM 1 "Avdelning"\r\n', '\r\n#OBJEKT 1 "N" "Norr"\r\n',
+                     '\r\n#VER A 1 20250115 "Hyra" 20250116 "eva"\r\n{\r\n', '#TRANS 5010 {1 "N"} 50.00',
+                     '\r\n#VER A 2 20250201 "Dubblett"', "Löner", "\r\n#KSUMMA "):
+            self.assertIn(part, written)
+        # An account that the file that was read in had and nothing is on stays out: it is hidden here.
+        self.assertNotIn("#KONTO 2440 ", written)
+        # The file is one that can be checked here as well, and nothing that is there is written over.
+        self.assertIn("GnuCash SE", self.gcse("sie", "check", where)[1])
+        self.assertEqual(self.gcse("sie", "export", "2025", "--output", where)[0], 2)
+        self.assertNotEqual(self.gcse("sie", "export", "1899")[0], 0)
+        self.assertNotEqual(self.gcse("sie", "export", "2025", "--type", "9")[0], 0)
+        self.assertEqual(self.gcse("sie", "export")[0], 2)
+
 
 class TheBank(Cli):
     def file(self, name, content):

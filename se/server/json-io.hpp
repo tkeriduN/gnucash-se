@@ -35,6 +35,7 @@ boost::json::object to_json (const gcse::ChartEditionPlan& plan);
 boost::json::object to_json (const gcse::ChartEditionDone& done);
 boost::json::object to_json (const gcse::SieCheck& check);
 boost::json::object to_json (const gcse::SieImport& made);
+boost::json::object to_json (const gcse::SieExport& made);
 boost::json::object to_json (const gcse::Voucher& voucher);
 boost::json::object to_json (const gcse::VoucherTemplate& made);
 boost::json::object to_json (const gcse::Document& document);

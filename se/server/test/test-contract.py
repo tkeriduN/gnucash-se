@@ -1563,6 +1563,23 @@ def sie(client):
     assert [line.get("objects") for line in changed["lines"]] == [line.get("objects") for line in voucher["lines"]]
     assert client.call("POST", "/verify", expect=200).json == {"issues": []}
 
+    # The books of a year as a file (design 20): what it would hold, and the file itself.
+    told = get("/sie/export?year=2026").json
+    assert (told["type"], told["posted_only"], told["year"]["start"][:4]) == (4, True, "2026"), told
+    file = get("/sie/export/file?year=2026")
+    assert file.body.startswith(b'#FLAGGA 0\r\n#KSUMMA\r\n#PROGRAM "GnuCash SE" '), file.body[:80]
+    assert len(file.body) == told["size"] and b"\r\n#KSUMMA " in file.body, told
+    assert told["file_name"].endswith(" SIE4.se") and "SIE4.se" in file.headers["content-disposition"], told
+    # The voucher that was imported is preliminary, and its line belongs to a project.
+    whole = get("/sie/export?year=2026-04-30&type=3&preliminary=true").json
+    assert (whole["type"], whole["posted_only"], whole["objects"], whole["vouchers"]) == (3, False, 1, 0), whole
+    assert whole["preliminary"] >= 1 and told["preliminary"] == whole["preliminary"], (told, whole)
+    periods = get("/sie/export/file?year=2026&type=2&preliminary=false").body
+    assert b"\r\n#SIETYP 2\r\n" in periods and b"#VER" not in periods and b"#OBJEKT" not in periods
+    get("/sie/export?year=2026&type=7", expect=400)
+    get("/sie/export/file", expect=400)
+    get("/sie/export/file?year=1899", expect=404)
+
 
 BANK_MAY = """Datum;Text;Belopp;Saldo
 2026-05-04;Hyra maj;-8 000,00;42 000,00

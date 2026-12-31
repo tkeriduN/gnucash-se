@@ -377,7 +377,7 @@ TEST (Http, Journal)
 TEST (Http, RouteTable)
 {
     auto routes {App::routes ()};
-    EXPECT_EQ (routes.size (), 152U);
+    EXPECT_EQ (routes.size (), 154U);
     std::set<std::string> operations;
     for (const auto& route : routes)
     {
@@ -697,6 +697,7 @@ TEST_F (HttpTest, RoleMatrix)
         {"getVatFile", "arcl"},
         {"checkSieFile", "ar"},       {"importSieFile", "ar"},
         {"listSieImports", "arcl"},
+        {"getSieExport", "arcl"},     {"getSieExportFile", "arcl"},
         {"getInvoiceSettings", "arcl"}, {"replaceInvoiceSettings", "a"},
         {"getInvoiceLogo", "arcl"},   {"setInvoiceLogo", "a"},
         {"deleteInvoiceLogo", "a"},   {"getInvoiceRules", "arcl"},
@@ -3187,6 +3188,94 @@ TEST_F (HttpTest, TheRowsOfATaxFormAndTheirFiles)
     EXPECT_FALSE (years.body.as_object ().contains ("legal_form"));
     EXPECT_EQ (years.text ("suggested_legal_form"), "limited-company");
     EXPECT_EQ (years.items ()[0].at ("state").as_string (), "none");
+}
+
+/* The books of a year as a SIE file (design 20). What the file holds is
+ * tested in the command layer. */
+TEST_F (HttpTest, TheBooksAsASieFile)
+{
+    ASSERT_EQ (post ("/vouchers", voucher ("2026-01-15", "1200.00")).status (), 201);
+    ASSERT_EQ (post ("/vouchers", voucher ("2026-02-15", "300.00")).status (), 201);
+    ASSERT_EQ (lock ("2026-01-31").status (), 200);
+    auto events {get ("/history").items ().size ()};
+
+    /* What a file would hold: what is posted, unless more is asked for. */
+    auto told {get ("/sie/export?year=2026")};
+    ASSERT_EQ (told.status (), 200) << told.response.body;
+    EXPECT_EQ (told.body.at ("type").as_int64 (), 4);
+    EXPECT_EQ (told.text ("file_name"), "Testbolaget AB 2026 SIE4.se");
+    EXPECT_EQ (told.body.at ("year").at ("start").as_string (), "2026-01-01");
+    EXPECT_FALSE (told.body.as_object ().contains ("previous"));
+    EXPECT_TRUE (told.body.at ("posted_only").as_bool ());
+    EXPECT_EQ (told.body.at ("vouchers").as_int64 (), 1);
+    EXPECT_EQ (told.body.at ("preliminary").as_int64 (), 1);
+    EXPECT_EQ (told.body.at ("voided").as_int64 (), 0);
+    EXPECT_EQ (told.body.at ("replaced").as_int64 (), 0);
+    ASSERT_EQ (told.body.at ("remarks").as_array ().size (), 1U);
+    EXPECT_EQ (told.body.at ("remarks").as_array ()[0].at ("code").as_string (),
+               "sie-export.year-open");
+
+    auto file {get ("/sie/export/file?year=2026")};
+    ASSERT_EQ (file.status (), 200) << file.response.body;
+    EXPECT_EQ (file.header ("Content-Type"), "application/octet-stream");
+    EXPECT_NE (file.header ("Content-Disposition").find ("attachment"),
+               std::string::npos);
+    EXPECT_NE (file.header ("Content-Disposition")
+                   .find ("Testbolaget%20AB%202026%20SIE4.se"), std::string::npos)
+        << file.header ("Content-Disposition");
+    EXPECT_FALSE (file.header ("Content-Security-Policy").empty ());
+    const auto& bytes {file.response.body};
+    EXPECT_EQ (static_cast<int64_t> (bytes.size ()), told.body.at ("size").as_int64 ());
+    EXPECT_EQ (bytes.find ("#FLAGGA 0\r\n#KSUMMA\r\n#PROGRAM \"GnuCash SE\" "), 0U)
+        << bytes.substr (0, 80);
+    for (const char* line : {"\r\n#FORMAT PC8\r\n", "\r\n#SIETYP 4\r\n",
+                             "\r\n#FNAMN \"Testbolaget AB\"\r\n",
+                             "\r\n#RAR 0 20260101 20261231\r\n",
+                             "\r\n#OMFATTN 20260131\r\n",
+                             "\r\n#UB 0 1930 -1200.00\r\n",
+                             "\r\n#RES 0 5010 1200.00\r\n",
+                             "\r\n#PSALDO 0 202601 5010 {} 1200.00\r\n",
+                             "\r\n#VER A 1 20260115 \"Hyra\" ",
+                             "\r\n#TRANS 5010 {} 1200.00\r\n"})
+        EXPECT_NE (bytes.find (line), std::string::npos) << line << "\n" << bytes;
+    EXPECT_EQ (bytes.find ("20260215"), std::string::npos);
+    EXPECT_NE (bytes.find ("\r\n#KSUMMA "), std::string::npos);
+
+    /* The other types, and what is preliminary. */
+    auto balances {get ("/sie/export/file?year=2026-06-30&type=1")};
+    ASSERT_EQ (balances.status (), 200);
+    EXPECT_NE (balances.response.body.find ("\r\n#SIETYP 1\r\n"), std::string::npos);
+    EXPECT_EQ (balances.response.body.find ("#VER"), std::string::npos);
+    EXPECT_EQ (balances.response.body.find ("#PSALDO"), std::string::npos);
+    EXPECT_NE (balances.header ("Content-Disposition").find ("SIE1.se"),
+               std::string::npos);
+    auto whole {get ("/sie/export?year=2026&type=4&preliminary=true")};
+    ASSERT_EQ (whole.status (), 200);
+    EXPECT_EQ (whole.body.at ("vouchers").as_int64 (), 2);
+    EXPECT_FALSE (whole.body.at ("posted_only").as_bool ());
+    auto with_all {get ("/sie/export/file?year=2026&preliminary=true")};
+    EXPECT_NE (with_all.response.body.find ("\r\n#VER A \"\" 20260215 \"Hyra\" "),
+               std::string::npos) << with_all.response.body;
+
+    /* What is asked for wrongly. */
+    for (const char* path : {"/sie/export", "/sie/export/file",
+                             "/sie/export?year=2026&type=5",
+                             "/sie/export?year=2026&type=4I",
+                             "/sie/export/file?year=2026&preliminary=perhaps"})
+    {
+        auto wrong {get (path)};
+        EXPECT_EQ (wrong.status (), 400) << path;
+        EXPECT_EQ (wrong.code (), "request.invalid") << path;
+    }
+    auto no_year {get ("/sie/export?year=1899")};
+    EXPECT_EQ (no_year.status (), 404) << no_year.response.body;
+    EXPECT_EQ (no_year.code (), "fiscal-year.not-found");
+    EXPECT_EQ (get ("/sie/export/file?year=nonsense").status (), 404);
+
+    /* Whoever reads the reports may take the file, and it changes nothing. */
+    EXPECT_EQ (call ("GET", "/sie/export/file?year=2026", "", {}, "reader").status (),
+               200);
+    EXPECT_EQ (get ("/history").items ().size (), events);
 }
 
 /* The chart of accounts is changed to another edition as it was looked at

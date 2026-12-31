@@ -148,6 +148,7 @@ const char* usage_text {
     "  sie check FILE [CHOICE ...]\n"
     "  sie import FILE [CHOICE ...] [--confirmed] [--yes]\n"
     "  sie list\n"
+    "  sie export YEAR [--type 1|2|3|4] [--preliminary] [--output FILE]\n"
     "  bank list\n"
     "  bank show BANK-ACCOUNT\n"
     "  bank add NAME ACCOUNT [bank=NAME] [number=NUMBER]\n"
@@ -276,6 +277,12 @@ const char* usage_text {
     "--series A:V,B:W (the series here for each in the file),\n"
     "--difference-account NUMBER, --lock-date DATE or --redate. --confirmed says\n"
     "that what has to be confirmed is right, which --yes alone does not.\n"
+    "\n"
+    "\"sie export\" writes the books of a fiscal year as a SIE file: of type 4\n"
+    "(with the vouchers) unless --type says 1 (balances of the year), 2 (of the\n"
+    "months too) or 3 (and of objects). YEAR is the key of a fiscal year, or a\n"
+    "day in one. Without --output it only says what the file would hold.\n"
+    "--preliminary takes the vouchers that are not posted too.\n"
     "\n"
     "\"bank import\" reads the lines of a statement in that are not there\n"
     "already, after showing what it would do: a CSV file, rows copied out of\n"
@@ -903,6 +910,7 @@ public:
             {"sie check", &Program::sie_check},
             {"sie import", &Program::sie_import},
             {"sie list", &Program::sie_list},
+            {"sie export", &Program::sie_export},
             {"bank list", &Program::bank_list},
             {"bank show", &Program::bank_show},
             {"bank add", &Program::bank_add},
@@ -3354,6 +3362,61 @@ private:
                              text (one, "vouchers"), text (one, "series")});
         table ({"No>", "Imported", "File", "Read as", "Vouchers>", "Series"}, rows);
         return exit_ok;
+    }
+
+    /* The books of a year as a SIE file: what it would hold, and with
+     * --output the file itself. */
+    int sie_export ()
+    {
+        auto query {"?year=" + encoded (argument (0, "which fiscal year"))};
+        no_more (1);
+        if (has ("type"))
+            query += "&type=" + encoded (option ("type"));
+        if (has ("preliminary"))
+            query += "&preliminary=true";
+        auto where {has ("output") ? option ("output") : std::string {}};
+        auto told {call ("GET", base () + "/sie/export" + query)};
+        /* The file alone on standard out, if that is where it goes. */
+        if (where != "-" && !raw (told))
+        {
+            auto year {told.json.as_object ().at ("year")};
+            std::cout << "SIE type " << text (told.json, "type") << " of "
+                      << text (year, "start") << " to " << text (year, "end")
+                      << ": " << text (told.json, "accounts") << " accounts";
+            if (text (told.json, "type") == "4")
+                std::cout << ", " << vouchers (text (told.json, "vouchers"));
+            std::cout << ".\n";
+            if (text (told.json, "voided") != "0")
+                std::cout << text (told.json, "voided")
+                          << " of them voided, without rows.\n";
+            if (text (told.json, "preliminary") != "0")
+                std::cout << text (told.json, "preliminary")
+                          << (text (told.json, "posted_only") == "yes"
+                                  ? " preliminary left out.\n"
+                                  : " preliminary, without numbers.\n");
+            if (text (told.json, "replaced") != "0")
+                std::cout << text (told.json, "replaced")
+                          << " characters that the files have no place for are "
+                             "written as \"?\".\n";
+            for (const auto& remark : list (told.json, "remarks"))
+            {
+                auto code {text (remark, "code")};
+                if (code == "sie-export.opening-not-zero")
+                    std::cout << "The opening balances come to "
+                              << text (remark, "detail")
+                              << ": the result of an earlier year has not been "
+                                 "moved.\n";
+                else if (code == "sie-export.year-open")
+                    std::cout << "The fiscal year is not closed: the file is of "
+                                 "the books as they are now.\n";
+                else
+                    std::cout << code << " " << text (remark, "detail") << "\n";
+            }
+        }
+        if (where.empty ())
+            return exit_ok;
+        return write_out (call ("GET", base () + "/sie/export/file" + query).body,
+                          where);
     }
 
     /* --- Bank --- */
@@ -5826,7 +5889,7 @@ main (int argc, char** argv)
         ("all-names", "")("suggested", "")("hide-own", "")
         ("kind", value (), "")("encoding", value (), "")
         ("difference-account", value (), "")("lock-date", value (), "")
-        ("redate", "")("confirmed", "")("remove", "")
+        ("redate", "")("confirmed", "")("remove", "")("preliminary", "")
         ("bank-account", value (), "")("statement", value (), "")("newest", "")
         ("suggest", "")
         ("pdf", "")("language", value (), "")("compare", "")("layout", value (), "")

@@ -749,6 +749,30 @@ to_json (const gcse::SieImport& made)
 }
 
 json::object
+to_json (const gcse::SieExport& made)
+{
+    json::object object {{"type", made.type},
+                         {"file_name", made.file_name},
+                         {"year", to_json (made.year)},
+                         {"posted_only", made.posted_only},
+                         {"accounts", made.accounts},
+                         {"vouchers", made.vouchers},
+                         {"voided", made.voided},
+                         {"preliminary", made.preliminary},
+                         {"objects", made.objects},
+                         {"replaced", made.replaced},
+                         {"size", made.bytes.size ()}};
+    if (made.previous)
+        object["previous"] = to_json (*made.previous);
+    json::array remarks;
+    for (const auto& remark : made.remarks)
+        remarks.push_back (json::object {{"code", remark.code},
+                                         {"detail", remark.detail}});
+    object["remarks"] = std::move (remarks);
+    return object;
+}
+
+json::object
 to_json (const gcse::LockOutcome& outcome)
 {
     return {{"date", outcome.date}, {"posted", outcome.posted}};

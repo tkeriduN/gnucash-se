@@ -1298,6 +1298,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/companies/{company}/sie/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * What a SIE file of the books of a fiscal year would hold
+         * @description The books of a fiscal year as a SIE file of type 1 to 4 (edition 4C), with the balances of the year before to compare with: how much is in it, what to call it, and what whoever takes it should know. `getSieExportFile` with the same address gives the file. Nothing is changed and nothing is kept.
+         */
+        get: operations["getSieExport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/sie/export/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The books of a fiscal year as a SIE file
+         * @description The file that `getSieExport` tells of: in codepage 437, as the specification says, with a checksum (`#KSUMMA`). Posted vouchers have their series and numbers; those that were voided before they came here are written without rows, so that the series are whole; preliminary ones, when they are asked for, have no numbers. Characters that the codepage lacks are written as `?`.
+         */
+        get: operations["getSieExportFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/companies/{company}/vat/boxes": {
         parameters: {
             query?: never;
@@ -4068,6 +4112,37 @@ export interface components {
             /** @description E.g. `A 1-295, B 1-12`. */
             series?: string;
         };
+        SieExport: {
+            type: number;
+            /** @description What to call the file: the company, the year and `.se`. */
+            file_name: string;
+            year: components["schemas"]["FiscalYear"];
+            /** @description The year before, whose balances are in the file to compare with. */
+            previous?: components["schemas"]["FiscalYear"];
+            posted_only: boolean;
+            accounts: number;
+            /** @description With the voided ones; 0 unless the type is 4. */
+            vouchers: number;
+            /** @description Of the vouchers; written without rows. */
+            voided: number;
+            /** @description Preliminary vouchers of the year: left out if `posted_only`, and otherwise in the file, without numbers. */
+            preliminary: number;
+            /** @description 0 unless the type is 3 or 4. */
+            objects: number;
+            /** @description Characters that codepage 437 lacks, written as `?`. */
+            replaced: number;
+            /** @description The size of the file in bytes. */
+            size: number;
+            remarks: components["schemas"]["SieExportRemark"][];
+        };
+        SieExportRemark: {
+            /**
+             * @description `sie-export.opening-not-zero`: the opening balances come to `detail` and not to zero, since the result of an earlier year has not been moved to equity. `sie-export.year-open`: the fiscal year is not closed, and the file is of the books as they are now.
+             * @enum {unknown}
+             */
+            code: "sie-export.opening-not-zero" | "sie-export.year-open";
+            detail: string;
+        };
         SieImportList: {
             items: components["schemas"]["SieImport"][];
         };
@@ -6409,6 +6484,12 @@ export interface components {
         /** @description The number of a filing. */
         sruFiling: number;
         vatPeriod: components["schemas"]["VatPeriodKey"];
+        /** @description The key of a fiscal year, such as `2026`, or a day in one. */
+        sieExportYear: string;
+        /** @description `1`: the balances of the year. `2`: those of the months too. `3`: and what of them belongs to objects. `4`, which it is without this: and the vouchers. */
+        sieExportType: "1" | "2" | "3" | "4";
+        /** @description `true` takes the vouchers that are not posted too. Without it the file is of what is posted. */
+        sieExportPreliminary: boolean;
         /** @description `true` leaves out the vouchers that are not posted. Without it, and with `false`, everything that is entered counts. */
         postedOnly: boolean;
         /** @description `previous-year` adds columns for the same period a year earlier. */
@@ -9014,6 +9095,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SieImport"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getSieExport: {
+        parameters: {
+            query: {
+                /** @description The key of a fiscal year, such as `2026`, or a day in one. */
+                year: components["parameters"]["sieExportYear"];
+                /** @description `1`: the balances of the year. `2`: those of the months too. `3`: and what of them belongs to objects. `4`, which it is without this: and the vouchers. */
+                type?: components["parameters"]["sieExportType"];
+                /** @description `true` takes the vouchers that are not posted too. Without it the file is of what is posted. */
+                preliminary?: components["parameters"]["sieExportPreliminary"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the file would hold. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SieExport"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getSieExportFile: {
+        parameters: {
+            query: {
+                /** @description The key of a fiscal year, such as `2026`, or a day in one. */
+                year: components["parameters"]["sieExportYear"];
+                /** @description `1`: the balances of the year. `2`: those of the months too. `3`: and what of them belongs to objects. `4`, which it is without this: and the vouchers. */
+                type?: components["parameters"]["sieExportType"];
+                /** @description `true` takes the vouchers that are not posted too. Without it the file is of what is posted. */
+                preliminary?: components["parameters"]["sieExportPreliminary"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file. */
+            200: {
+                headers: {
+                    "Content-Disposition": components["headers"]["Content-Disposition"];
+                    "Content-Security-Policy": components["headers"]["Content-Security-Policy"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
                 };
             };
             default: components["responses"]["Problem"];

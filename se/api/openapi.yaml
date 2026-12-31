@@ -2068,6 +2068,59 @@ paths:
               schema: { $ref: "#/components/schemas/SieImport" }
         default: { $ref: "#/components/responses/Problem" }
 
+  /companies/{company}/sie/export:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [sie]
+      operationId: getSieExport
+      summary: What a SIE file of the books of a fiscal year would hold
+      description: >
+        The books of a fiscal year as a SIE file of type 1 to 4 (edition 4C),
+        with the balances of the year before to compare with: how much is in
+        it, what to call it, and what whoever takes it should know.
+        `getSieExportFile` with the same address gives the file. Nothing is
+        changed and nothing is kept.
+      parameters:
+        - $ref: "#/components/parameters/sieExportYear"
+        - $ref: "#/components/parameters/sieExportType"
+        - $ref: "#/components/parameters/sieExportPreliminary"
+      responses:
+        "200":
+          description: What the file would hold.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SieExport" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/sie/export/file:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [sie]
+      operationId: getSieExportFile
+      summary: The books of a fiscal year as a SIE file
+      description: >
+        The file that `getSieExport` tells of: in codepage 437, as the
+        specification says, with a checksum (`#KSUMMA`). Posted vouchers have
+        their series and numbers; those that were voided before they came here
+        are written without rows, so that the series are whole; preliminary
+        ones, when they are asked for, have no numbers. Characters that the
+        codepage lacks are written as `?`.
+      parameters:
+        - $ref: "#/components/parameters/sieExportYear"
+        - $ref: "#/components/parameters/sieExportType"
+        - $ref: "#/components/parameters/sieExportPreliminary"
+      responses:
+        "200":
+          description: The file.
+          headers:
+            Content-Disposition: { $ref: "#/components/headers/Content-Disposition" }
+            Content-Security-Policy: { $ref: "#/components/headers/Content-Security-Policy" }
+          content:
+            application/octet-stream: { schema: { type: string, format: binary } }
+        default: { $ref: "#/components/responses/Problem" }
+
   /companies/{company}/vat/boxes:
     parameters:
       - $ref: "#/components/parameters/company"
@@ -4282,6 +4335,27 @@ components:
       in: path
       required: true
       schema: { $ref: "#/components/schemas/VatPeriodKey" }
+    sieExportYear:
+      name: year
+      in: query
+      required: true
+      description: The key of a fiscal year, such as `2026`, or a day in one.
+      schema: { type: string, minLength: 1, maxLength: 10 }
+    sieExportType:
+      name: type
+      in: query
+      description: >
+        `1`: the balances of the year. `2`: those of the months too. `3`: and
+        what of them belongs to objects. `4`, which it is without this: and the
+        vouchers.
+      schema: { enum: ["1", "2", "3", "4"] }
+    sieExportPreliminary:
+      name: preliminary
+      in: query
+      description: >
+        `true` takes the vouchers that are not posted too. Without it the file
+        is of what is posted.
+      schema: { type: boolean }
     postedOnly:
       name: posted
       in: query
@@ -6221,6 +6295,47 @@ components:
         balance_vouchers: { type: integer }
         accounts: { type: integer, description: Accounts that were made. }
         series: { type: string, description: "E.g. `A 1-295, B 1-12`." }
+
+    SieExport:
+      type: object
+      required: [type, file_name, year, posted_only, accounts, vouchers, voided, preliminary, objects, replaced, size, remarks]
+      additionalProperties: false
+      properties:
+        type: { type: integer, minimum: 1, maximum: 4 }
+        file_name: { type: string, description: "What to call the file: the company, the year and `.se`." }
+        year: { $ref: "#/components/schemas/FiscalYear" }
+        previous:
+          $ref: "#/components/schemas/FiscalYear"
+          description: The year before, whose balances are in the file to compare with.
+        posted_only: { type: boolean }
+        accounts: { type: integer }
+        vouchers: { type: integer, description: "With the voided ones; 0 unless the type is 4." }
+        voided: { type: integer, description: Of the vouchers; written without rows. }
+        preliminary:
+          type: integer
+          description: >
+            Preliminary vouchers of the year: left out if `posted_only`, and
+            otherwise in the file, without numbers.
+        objects: { type: integer, description: "0 unless the type is 3 or 4." }
+        replaced: { type: integer, description: "Characters that codepage 437 lacks, written as `?`." }
+        size: { type: integer, description: The size of the file in bytes. }
+        remarks:
+          type: array
+          items: { $ref: "#/components/schemas/SieExportRemark" }
+
+    SieExportRemark:
+      type: object
+      required: [code, detail]
+      additionalProperties: false
+      properties:
+        code:
+          description: >
+            `sie-export.opening-not-zero`: the opening balances come to
+            `detail` and not to zero, since the result of an earlier year has
+            not been moved to equity. `sie-export.year-open`: the fiscal year
+            is not closed, and the file is of the books as they are now.
+          enum: [sie-export.opening-not-zero, sie-export.year-open]
+        detail: { type: string }
 
     SieImportList:
       type: object

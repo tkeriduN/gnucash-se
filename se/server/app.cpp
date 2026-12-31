@@ -128,6 +128,8 @@ status_for (const gcse::Error& error)
         {"sie.chart-missing", 503},
         {"sie.not-confirmed", 409},
         {"sie.import-failed", 409},
+        {"sie-export.account-number", 409},
+        {"sie-export.currency", 409},
         {"auth.forbidden", 403},
         {"request.origin", 403},
         {"not-found", 404},
@@ -492,6 +494,60 @@ chart_for_sie (const gcse::Company& company,
     return entry ? std::make_shared<gcse::ChartSource> (entry->source) : nullptr;
 }
 
+/* A SIE file is always to be saved. It is in codepage 437, which no browser
+ * has a name for. */
+Response
+sie_file (const std::string& name, std::string content)
+{
+    Response response;
+    response.headers.emplace_back ("Content-Type", "application/octet-stream");
+    response.headers.emplace_back ("Content-Disposition", disposition (name, false));
+    response.headers.emplace_back ("Content-Security-Policy",
+                                   "default-src 'none'; frame-ancestors 'none'");
+    response.body = std::move (content);
+    return response;
+}
+
+/* The books of a year as a SIE file, or what such a file would hold.
+ * Design: docs/design/20-sie-export.md. */
+Made
+sie_export (const Context& context, bool file)
+{
+    gcse::SieExportQuery wanted;
+    if (auto type {query (context, "type")}; !type.empty ())
+    {
+        if (type.size () != 1 || type[0] < '1' || type[0] > '4')
+            return bad_query ("type", "1, 2, 3 or 4 is expected.");
+        wanted.type = type[0] - '0';
+    }
+    wanted.year = query (context, "year");
+    if (wanted.year.empty ())
+        return bad_query ("year",
+                          "The key of a fiscal year, or a day in one, is needed.");
+    auto preliminary {yes_or_no (context, "preliminary")};
+    if (!preliminary)
+        return bad_query ("preliminary", "true or false is expected.");
+    wanted.posted_only = !preliminary->value_or (false);
+    wanted.program = "GnuCash SE";
+    wanted.program_version = GCSE_VERSION;
+    wanted.written_by = context.identity.user;
+    return [wanted, file] (gcse::Company& company)
+    {
+        auto made {company.sie_export (wanted)};
+        if (!made)
+        {
+            /* The year is what the address asks for: one that is not
+             * there is not found, as with a fiscal year by its key. */
+            auto error {made.error ()};
+            if (error.code == "fiscal-year.not-found")
+                error.field.clear ();
+            return problem (error);
+        }
+        return file ? sie_file (made->file_name, std::move (made->bytes))
+                    : json_response (200, to_json (*made));
+    };
+}
+
 /* A voucher after something was done about a document on it. */
 Response
 with_document (const gcse::Result<gcse::Voucher>& voucher, const std::string& id,
@@ -570,7 +626,7 @@ year_start (gcse::Company& company, const std::string& key)
         gcse::Error {"fiscal-year.not-found", "There is no such fiscal year.", ""});
 }
 
-const std::array<Route, 66> routes_table {{
+const std::array<Route, 68> routes_table {{
     {"GET", "/health", "getHealth", Permission::None, false, false, false,
      nullptr},
     {"GET", "/server", "getServer", Permission::None, false, false, false,
@@ -1511,6 +1567,13 @@ const std::array<Route, 66> routes_table {{
              return response;
          };
      }, true},
+    /* What the books are as a file. Design: docs/design/20-sie-export.md. */
+    {"GET", "/companies/{company}/sie/export", "getSieExport",
+     Permission::ReportsRead, false, false, false,
+     [] (const Context& context) -> Made { return sie_export (context, false); }},
+    {"GET", "/companies/{company}/sie/export/file", "getSieExportFile",
+     Permission::ReportsRead, false, false, false,
+     [] (const Context& context) -> Made { return sie_export (context, true); }},
 
     /* VAT. Design: docs/design/13-vat.md. */
     {"GET", "/companies/{company}/vat/boxes", "listVatBoxes",
