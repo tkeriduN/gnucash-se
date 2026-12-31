@@ -14,6 +14,7 @@ import ContactIcon from '@lucide/svelte/icons/contact';
 import FileCheckIcon from '@lucide/svelte/icons/file-check';
 import FileDownIcon from '@lucide/svelte/icons/file-down';
 import FileInputIcon from '@lucide/svelte/icons/file-input';
+import FileOutputIcon from '@lucide/svelte/icons/file-output';
 import FilePlusIcon from '@lucide/svelte/icons/file-plus';
 import FileStackIcon from '@lucide/svelte/icons/file-stack';
 import HandCoinsIcon from '@lucide/svelte/icons/hand-coins';
@@ -293,6 +294,14 @@ export function destinations(company: string): Destination[] {
 			href: resolve('/c/[company]/sie', { company }),
 			icon: FileInputIcon,
 			permission: 'posting.lock'
+		},
+		{
+			id: 'sie-export',
+			group: 'system',
+			label: (t) => t.nav.sieExport,
+			href: resolve('/c/[company]/sie/export', { company }),
+			icon: FileOutputIcon,
+			permission: 'reports.read'
 		},
 		{
 			// Only behind the gateway is there a permission of this name.

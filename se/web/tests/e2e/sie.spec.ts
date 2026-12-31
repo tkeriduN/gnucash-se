@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
+import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import { expect, expectAccessible, picture, test, type BookHost } from './bookhost';
 
@@ -246,6 +247,50 @@ test('an import that got no answer can be asked for again', async ({ signedIn: p
 	await bringIn.click();
 	await expect(page.locator('#sie-done')).toContainText('Import 3 är klar');
 	expect((await vouchersOf(host)).filter((one) => !one.posted)).toHaveLength(2);
+});
+
+test('the books of the year are taken out as a file', async ({ signedIn: page }) => {
+	await page
+		.getByRole('navigation', { name: 'Huvudmeny' })
+		.getByRole('link', { name: 'SIE-export' })
+		.click();
+	await expect(page.getByRole('heading', { level: 1, name: 'SIE-export' })).toBeVisible();
+	// The year that has ended is the one that is offered.
+	await expect(page.getByLabel('Räkenskapsår')).toHaveValue(String(year));
+	await expect(page.getByRole('radio', { name: /^Allt, med verifikationerna/ })).toBeChecked();
+	const told = page.getByRole('region', { name: 'Det här kommer med i filen' });
+	await expect(told).toContainText(`Räkenskapsåret ${year}-01-01 – ${year}-12-31.`);
+	await expect(told).toContainText('2 verifikationer.');
+	await expect(told).toContainText('Räkenskapsåret är inte avslutat');
+	await expectAccessible(page);
+	await picture(page, 'sie-export');
+
+	const get = told.getByRole('link', { name: 'Hämta filen' });
+	let downloading = page.waitForEvent('download');
+	await get.click();
+	let download = await downloading;
+	expect(download.suggestedFilename()).toMatch(new RegExp(`${year} SIE4\\.se$`));
+	let file = readFileSync(await download.path()).toString('latin1');
+	expect(file.startsWith('#FLAGGA 0\r\n#KSUMMA\r\n#PROGRAM "GnuCash SE" ')).toBe(true);
+	for (const part of [
+		'#SIETYP 4\r\n',
+		`#RAR 0 ${year}0101 ${year}1231\r\n`,
+		'#VER A 1 ',
+		'#KSUMMA '
+	])
+		expect(file).toContain(part);
+
+	// Balances only: no vouchers are counted, and none are in the file.
+	await page.getByRole('radio', { name: /^Årssaldon/ }).check();
+	await expect(told).not.toContainText('verifikationer.');
+	await expect(told).toContainText('SIE1.se');
+	downloading = page.waitForEvent('download');
+	await get.click();
+	download = await downloading;
+	expect(download.suggestedFilename()).toMatch(/SIE1\.se$/);
+	file = readFileSync(await download.path()).toString('latin1');
+	expect(file).toContain('#SIETYP 1\r\n');
+	expect(file).not.toContain('#VER');
 });
 
 test('on a phone and in English and dark, the page is whole', async ({ signedIn: page, host }) => {

@@ -47,6 +47,7 @@ export const sv = {
 		fiscalYears: 'Räkenskapsår',
 		bank: 'Bank',
 		sie: 'SIE-import',
+		sieExport: 'SIE-export',
 		sent: 'Skickat',
 		groups: {
 			books: 'Bokföring',
@@ -1219,6 +1220,71 @@ export const sv = {
 			sum: 'Summa',
 			cut: (shown: number, all: number) => `De första ${shown} av ${all} visas. PDF:en har alla.`
 		}
+	},
+	sieExport: {
+		title: 'SIE-export',
+		intro:
+			'Här tar du ut bokföringen för ett räkenskapsår som en SIE-fil, till exempel till revisorn, redovisningsbyrån eller ett annat program. Filen följer SIE-formatet, utgåva 4C. Inget ändras i bokföringen.',
+		noYears: 'Företaget har inga räkenskapsår upplagda än.',
+		year: 'Räkenskapsår',
+		type: 'Vad filen ska innehålla',
+		types: {
+			'4': {
+				name: 'Allt, med verifikationerna (typ 4)',
+				holds: 'Kontoplan, saldon och alla verifikationer. Välj den här för att flytta bokföringen.'
+			},
+			'1': {
+				name: 'Årssaldon (typ 1)',
+				holds: 'Kontoplan med ingående och utgående saldon och årets resultat.'
+			},
+			'2': {
+				name: 'Periodsaldon (typ 2)',
+				holds: 'Som typ 1, och dessutom förändringen månad för månad.'
+			},
+			'3': {
+				name: 'Objektsaldon (typ 3)',
+				holds: 'Som typ 2, och dessutom saldon per kostnadsställe, projekt och andra objekt.'
+			}
+		},
+		preliminary: 'Ta med preliminära verifikationer',
+		toldTitle: 'Det här kommer med i filen',
+		period: (start: string, end: string) => `Räkenskapsåret ${start} – ${end}.`,
+		previous: (start: string, end: string) =>
+			`Saldon för året före, ${start} – ${end}, som jämförelse.`,
+		accounts: (count: number) => (count === 1 ? '1 konto.' : `${count} konton.`),
+		vouchers: (count: number) => (count === 1 ? '1 verifikation.' : `${count} verifikationer.`),
+		voided: (count: number) =>
+			count === 1
+				? ' 1 av dem är makulerad och skrivs utan rader, så att nummerserien är obruten.'
+				: ` ${count} av dem är makulerade och skrivs utan rader, så att nummerserien är obruten.`,
+		preliminaryOut: (count: number) =>
+			count === 1
+				? '1 preliminär verifikation i året kommer inte med.'
+				: `${count} preliminära verifikationer i året kommer inte med.`,
+		preliminaryIn: (count: number) =>
+			count === 1
+				? '1 preliminär verifikation kommer med, utan nummer.'
+				: `${count} preliminära verifikationer kommer med, utan nummer.`,
+		objects: (count: number) => (count === 1 ? '1 objekt.' : `${count} objekt.`),
+		replacedTitle: 'Några tecken går inte att skriva i en SIE-fil',
+		replaced: (count: number) =>
+			count === 1
+				? '1 tecken finns inte i SIE-formatets teckenuppsättning och skrivs som ett frågetecken.'
+				: `${count} tecken finns inte i SIE-formatets teckenuppsättning och skrivs som frågetecken.`,
+		remarks: {
+			'sie-export.opening-not-zero': {
+				title: 'De ingående saldona summerar inte till noll',
+				text: (amount: string) =>
+					`Skillnaden är ${amount}. Det beror oftast på att resultatet för ett tidigare år inte är överfört till eget kapital. Ett annat program kan vägra läsa filen.`
+			},
+			'sie-export.year-open': {
+				title: 'Räkenskapsåret är inte avslutat',
+				text: () => 'Filen visar bokföringen som den är nu. Den kan ändras tills året avslutas.'
+			}
+		},
+		get: 'Hämta filen',
+		help: 'SIE-filer slutar på .se och är skrivna med den teckenuppsättning som formatet kräver. De ser därför konstiga ut om de öppnas i en textredigerare.',
+		toImport: 'Till SIE-importen'
 	},
 	sie: {
 		title: 'SIE-import',
@@ -3119,6 +3185,11 @@ export const sv = {
 		'sie.stopped': 'Filen kan inte importeras som den är. Granska den igen för att se varför.',
 		'sie.not-confirmed': 'Det finns något i filen som måste bekräftas innan den importeras.',
 		'sie.import-failed': 'Importen gick inte att genomföra. Inget har ändrats.',
+		'sie-export.type-unknown': 'En SIE-fil är av typ 1, 2, 3 eller 4.',
+		'sie-export.currency':
+			'En SIE-fil har belopp med två decimaler, och företagets valuta har fler.',
+		'sie-export.account-number':
+			'Ett konto som skulle komma med i filen har ett kontonummer som inte bara består av siffror. Det går inte att skriva i en SIE-fil. Ändra kontonumret och försök igen.',
 		'sie.chart-missing': 'Servern har ingen kontoplan att hämta kontotyper från.',
 		'document.reason-missing': 'Skriv varför underlaget är fel.',
 		'template.not-found': 'Konteringsmallen finns inte.',

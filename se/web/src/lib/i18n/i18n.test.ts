@@ -106,6 +106,7 @@ function serverCodes(): string[] {
 		'sru',
 		'sru-filing',
 		'sru-file',
+		'sie-export',
 		'sie',
 		'bank',
 		'bank-account',
@@ -193,7 +194,10 @@ function serverCodes(): string[] {
 		'sru.not-in-kronor',
 		'sru.identity-missing',
 		'sru.sender-incomplete',
-		'sru.changed'
+		'sru.changed',
+		// What is said of a SIE file of the books: the page has texts of its own.
+		'sie-export.opening-not-zero',
+		'sie-export.year-open'
 	]);
 	const logged = new Set([
 		'user.created',

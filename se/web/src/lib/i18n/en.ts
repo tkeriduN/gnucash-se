@@ -46,6 +46,7 @@ export const en: Messages = {
 		fiscalYears: 'Fiscal years',
 		bank: 'Bank',
 		sie: 'SIE import',
+		sieExport: 'SIE export',
 		sent: 'Sent',
 		groups: {
 			books: 'Bookkeeping',
@@ -1234,6 +1235,72 @@ export const en: Messages = {
 			cut: (shown: number, all: number) =>
 				`The first ${shown} of ${all} are shown. The PDF has all.`
 		}
+	},
+	sieExport: {
+		title: 'SIE export',
+		intro:
+			'Here you take out the books of a fiscal year as a SIE file, for the auditor, the accountant or another program. The file follows the SIE format, edition 4C. Nothing is changed in the books.',
+		noYears: 'The company has no fiscal years set up yet.',
+		year: 'Fiscal year',
+		type: 'What the file is to hold',
+		types: {
+			'4': {
+				name: 'Everything, with the vouchers (type 4)',
+				holds: 'Chart of accounts, balances and all vouchers. Choose this to move the books.'
+			},
+			'1': {
+				name: 'Balances of the year (type 1)',
+				holds: 'Chart of accounts with opening and closing balances and the result of the year.'
+			},
+			'2': {
+				name: 'Balances of the periods (type 2)',
+				holds: 'As type 1, and the change month by month as well.'
+			},
+			'3': {
+				name: 'Balances of objects (type 3)',
+				holds: 'As type 2, and balances per cost centre, project and other objects as well.'
+			}
+		},
+		preliminary: 'Include preliminary vouchers',
+		toldTitle: 'This is what the file will hold',
+		period: (start: string, end: string) => `The fiscal year ${start} – ${end}.`,
+		previous: (start: string, end: string) =>
+			`Balances of the year before, ${start} – ${end}, to compare with.`,
+		accounts: (count: number) => (count === 1 ? '1 account.' : `${count} accounts.`),
+		vouchers: (count: number) => (count === 1 ? '1 voucher.' : `${count} vouchers.`),
+		voided: (count: number) =>
+			count === 1
+				? ' 1 of them is voided and written without rows, so that the number series is unbroken.'
+				: ` ${count} of them are voided and written without rows, so that the number series is unbroken.`,
+		preliminaryOut: (count: number) =>
+			count === 1
+				? '1 preliminary voucher in the year is left out.'
+				: `${count} preliminary vouchers in the year are left out.`,
+		preliminaryIn: (count: number) =>
+			count === 1
+				? '1 preliminary voucher is included, without a number.'
+				: `${count} preliminary vouchers are included, without numbers.`,
+		objects: (count: number) => (count === 1 ? '1 object.' : `${count} objects.`),
+		replacedTitle: 'Some characters cannot be written in a SIE file',
+		replaced: (count: number) =>
+			count === 1
+				? '1 character is not in the character set of the SIE format and is written as a question mark.'
+				: `${count} characters are not in the character set of the SIE format and are written as question marks.`,
+		remarks: {
+			'sie-export.opening-not-zero': {
+				title: 'The opening balances do not come to zero',
+				text: (amount: string) =>
+					`The difference is ${amount}. Most often the result of an earlier year has not been moved to equity. Another program may refuse to read the file.`
+			},
+			'sie-export.year-open': {
+				title: 'The fiscal year is not closed',
+				text: () =>
+					'The file shows the books as they are now. They can change until the year is closed.'
+			}
+		},
+		get: 'Get the file',
+		help: 'SIE files end in .se and are written in the character set that the format asks for. They therefore look odd when opened in a text editor.',
+		toImport: 'To the SIE import'
 	},
 	sie: {
 		title: 'SIE import',
@@ -3143,6 +3210,11 @@ export const en: Messages = {
 		'sie.stopped': 'The file cannot be imported as it is. Check it again to see why.',
 		'sie.not-confirmed': 'There is something in the file to confirm before it is imported.',
 		'sie.import-failed': 'The import could not be carried out. Nothing was changed.',
+		'sie-export.type-unknown': 'A SIE file is of type 1, 2, 3 or 4.',
+		'sie-export.currency':
+			'A SIE file has amounts with two decimals, and the currency of the company has more.',
+		'sie-export.account-number':
+			'An account that the file would hold has a number that is not digits only. A SIE file cannot hold it. Change the number of the account and try again.',
 		'sie.chart-missing':
 			'The server has no chart of accounts to take the types of the accounts from.',
 		'document.reason-missing': 'Say why the document is the wrong one.',
