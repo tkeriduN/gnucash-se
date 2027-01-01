@@ -10,6 +10,7 @@ import {
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
+	renameSync,
 	rmSync,
 	writeFileSync
 } from 'node:fs';
@@ -118,6 +119,84 @@ export class MailSink {
 	}
 }
 
+/**
+ * A sign-in service (OpenID Connect) to sign in through:
+ * se/gateway/test/sign-in-service.py, with the certificate of the SMTP
+ * server of the tests, which the gateway is told to trust. It is any number
+ * of services, one for each "realm"; who a realm knows is what a test
+ * tells it.
+ */
+export class SignInService {
+	readonly directory: string;
+	port = 0;
+	#mail: MailSink;
+	#process: ChildProcess | undefined;
+
+	constructor(directory: string, mail: MailSink) {
+		this.directory = join(directory, 'sign-in-service');
+		mkdirSync(this.directory, { recursive: true });
+		this.#mail = mail;
+	}
+
+	async start() {
+		const child = spawn(
+			'python3',
+			[
+				'-I',
+				resolve('../gateway/test/sign-in-service.py'),
+				'--out',
+				this.directory,
+				'--cert',
+				this.#mail.certificate,
+				'--key',
+				join(this.#mail.directory, 'sink.key')
+			],
+			{ stdio: ['ignore', 'pipe', 'inherit'] }
+		);
+		this.#process = child;
+		const first = await new Promise<string>((resolveLine, reject) => {
+			let seen = '';
+			child.stdout.on('data', (chunk: Buffer) => {
+				seen += chunk.toString();
+				if (seen.includes('\n')) resolveLine(seen.split('\n')[0]);
+			});
+			child.on('exit', (code) => reject(new Error(`sign-in-service.py ended with ${code}`)));
+		});
+		this.port = (JSON.parse(first) as { port: number }).port;
+	}
+
+	stop() {
+		this.#process?.kill();
+	}
+
+	/** What the service of a realm calls itself. */
+	issuer(realm: string): string {
+		return `https://127.0.0.1:${this.port}/${realm}`;
+	}
+
+	/** Say what a realm is: its client, and the people it knows. */
+	tell(realm: string, told: Record<string, unknown>) {
+		const path = join(this.directory, `${realm}.json`);
+		writeFileSync(`${path}.new`, JSON.stringify(told));
+		renameSync(`${path}.new`, path);
+	}
+}
+
+/** A port that nothing listens on now. */
+function freePort(): number {
+	const asked = spawnSync(
+		'python3',
+		[
+			'-I',
+			'-c',
+			'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
+		],
+		{ encoding: 'utf8' }
+	);
+	if (asked.status !== 0) throw new Error(`python3: ${asked.stderr}`);
+	return Number(asked.stdout);
+}
+
 export class Gateway {
 	readonly directory = mkdtempSync(join(tmpdir(), 'gcse-web-gateway-'));
 	readonly config = join(this.directory, 'gateway.conf');
@@ -126,6 +205,9 @@ export class Gateway {
 	readonly passwords = new Map<string, string>();
 	/** The SMTP server that the mail accounts of the tests send to. */
 	readonly mail = new MailSink(this.directory);
+	/** The sign-in service of the tests; it runs only where start() is
+	 *  asked for it. */
+	readonly service = new SignInService(this.directory, this.mail);
 	#process: ChildProcess | undefined;
 	#key = '';
 
@@ -159,16 +241,19 @@ export class Gateway {
 		return JSON.parse(done.stdout) as T;
 	}
 
-	/** A new gateway, with nobody in it. */
-	init() {
+	/** A new gateway, with nobody in it. With an address of its own, it
+	 *  listens where it says that it is: a sign-in service sends the browser
+	 *  back to that address. */
+	init(ownAddress = false) {
+		const port = ownAddress ? freePort() : 0;
 		writeFileSync(
 			this.config,
 			[
 				`data-dir = ${join(this.directory, 'data')}`,
-				// Where it listens is not known until it does; the links that
-				// its commands print are taken apart by the tests.
-				'public-url = http://127.0.0.1:8743',
-				'listen = 127.0.0.1:0',
+				// Where it listens is otherwise not known until it does; the
+				// links that its commands print are taken apart by the tests.
+				`public-url = http://127.0.0.1:${ownAddress ? port : 8743}`,
+				`listen = 127.0.0.1:${port}`,
 				`server-binary = ${BookHost.binary()}`,
 				`web-root = ${BookHost.webRoot()}`,
 				'[book-hosts]',
@@ -176,6 +261,10 @@ export class Gateway {
 				// The SMTP server of the tests is on this machine, with a
 				// certificate of its own.
 				'[mail]',
+				'allow-private-hosts = yes',
+				`ca-file = ${this.mail.certificate}`,
+				// So is the sign-in service of the tests.
+				'[sign-in]',
 				'allow-private-hosts = yes',
 				`ca-file = ${this.mail.certificate}`,
 				''
@@ -219,8 +308,9 @@ export class Gateway {
 	}
 
 	/** Start serving, and wait until every company can be worked with. */
-	async start(administrator: string) {
+	async start(administrator: string, withService = false) {
 		await this.mail.start('nej@exempel.se');
+		if (withService) await this.service.start();
 		this.#key = this.run<{ token: string }>('key', 'add', administrator).token;
 		const child = spawn(Gateway.binary(), ['serve', '--config', this.config, '--quiet'], {
 			env: this.#environment(),
@@ -254,6 +344,7 @@ export class Gateway {
 			await new Promise((done) => child.on('exit', done));
 		}
 		this.mail.stop();
+		this.service.stop();
 		rmSync(this.directory, { recursive: true, force: true });
 	}
 
@@ -322,11 +413,11 @@ class Stages {
 	#file = '';
 	#stage: Stage | undefined;
 
-	async for(file: string): Promise<Stage> {
+	async for(file: string, signInService = false): Promise<Stage> {
 		if (file !== this.#file || !this.#stage) {
 			await this.stop();
 			const gateway = new Gateway();
-			gateway.init();
+			gateway.init(signInService);
 			const links = {
 				anna: gateway.addUser('anna', 'Anna Berg', true),
 				bob: gateway.addUser('bob', 'Bob Ek'),
@@ -338,7 +429,7 @@ class Stages {
 			gateway.setMember(alfa, 'bob', 'reader');
 			gateway.setMember(alfa, 'dan', 'reader');
 			gateway.setMember(beta, 'dan', 'administrator');
-			await gateway.start('anna');
+			await gateway.start('anna', signInService);
 			for (const [username, token] of Object.entries(links))
 				await gateway.choosePassword(username, token, `${username}-har-ett-långt-lösenord`);
 			this.#stage = { gateway, alfa, beta, ciasLink };
@@ -353,7 +444,12 @@ class Stages {
 	}
 }
 
-export const test = base.extend<{ stage: Stage }, { stages: Stages }>({
+export const test = base.extend<{ stage: Stage; signInService: boolean }, { stages: Stages }>({
+	/** Whether the gateway of the file has an address of its own and a
+	 *  sign-in service beside it (gateway.service): test.use() says so for
+	 *  a whole file. */
+	signInService: [false, { option: true }],
+
 	stages: [
 		// eslint-disable-next-line no-empty-pattern -- Playwright reads the pattern for what to give
 		async ({}, use) => {
@@ -364,8 +460,8 @@ export const test = base.extend<{ stage: Stage }, { stages: Stages }>({
 		{ scope: 'worker' }
 	],
 
-	stage: async ({ stages }, use, testInfo) => {
-		await use(await stages.for(testInfo.file));
+	stage: async ({ stages, signInService }, use, testInfo) => {
+		await use(await stages.for(testInfo.file, signInService));
 	},
 
 	/* The pages are the gateway's, not a book host's. */

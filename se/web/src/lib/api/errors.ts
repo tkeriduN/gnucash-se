@@ -17,14 +17,19 @@ export type Failure = {
 };
 
 /* The engine's own refusals carry its reason, in the company's language,
- * and no finer code; the reason is shown after the heading. */
+ * and no finer code; the reason is shown after the heading. So is what
+ * the gateway says of a sign-in service that it would not take. */
 const withDetail = new Set([
 	'lock.refused',
 	'correction.refused',
 	'fiscal-year.refused',
 	'voucher.refused',
 	'vat.posting-refused',
-	'vat.check-failed'
+	'vat.check-failed',
+	// What the gateway found wrong with a sign-in service, or with reaching
+	// it: for the administrator who is setting it up, in the server's words.
+	'sign-in-service.invalid',
+	'sign-in-service.unreachable'
 ]);
 
 /* What a mail server said when it would not take a message: the gateway

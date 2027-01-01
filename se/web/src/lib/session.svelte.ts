@@ -11,7 +11,10 @@ import { api, ApiError, setCsrfToken, unwrap, whenSessionEnds, type Schemas } fr
  * administrator handed them; the same GET /session says who is logged in.
  * A user with a second factor gives a code from their authenticator app
  * as well, and one who has none where the organisation asks for one is
- * let in only to turn one on.
+ * let in only to turn one on. Where the organisation has sign-in services,
+ * the browser can go to one of them and come back signed in: a whole
+ * navigation to /sign-in/{id}, outside this program, that ends here again
+ * with a session or with the reason in the address.
  * Design: docs/design/09-web-client.md, section 3.2,
  * docs/design/11-gateway.md, section 10, and docs/design/22-sign-in.md.
  */
@@ -24,6 +27,23 @@ export type SessionState =
 	| 'choose-password' // The address was a link to choose a password with.
 	| 'link-invalid' // That link was used, replaced or too old.
 	| 'unreachable'; // No answer from the server.
+
+/** A sign-in service that is on: what its address here and its button say. */
+export type SignInService = { id: string; name: string };
+
+/** Why a sign-in through a service did not let the browser in, as the
+ *  server says it in the address it sends the browser back to. The details
+ *  are in the server's log and nowhere that the browser can read. */
+export const signInErrors = [
+	'unavailable',
+	'denied',
+	'expired',
+	'invalid',
+	'no-user',
+	'disabled',
+	'busy'
+] as const;
+export type SignInError = (typeof signInErrors)[number];
 
 /** How a browser signs in on this server: with a name and a password
  *  (the gateway), or let in by "gcse open" (a book host on its own). */
@@ -38,6 +58,10 @@ class Session {
 	/** How one signs in here; a book host on its own until the server has
 	 *  said otherwise. */
 	way = $state<SignInWay>('code');
+	/** The sign-in services that a browser can go through. */
+	services = $state<SignInService[]>([]);
+	/** A sign-in through a service just ended without a session, and why. */
+	signInError = $state<SignInError | ''>('');
 	/** A password was just chosen here: what is left is to sign in with it. */
 	passwordChosen = $state(false);
 	/** The organisation asks for a second factor and the user has none:
@@ -67,9 +91,12 @@ class Session {
 		this.state = 'starting';
 		const code = takeFromAddress(/^#code=([0-9a-f]{16,128})$/);
 		const link = takeFromAddress(/^#set-password=([0-9a-f]{64})$/);
+		const failed = takeFromAddress(new RegExp(`^#sign-in-error=(${signInErrors.join('|')})$`));
+		if (failed) this.signInError = failed as SignInError;
 		try {
 			const server = await unwrap(api.GET('/server'));
 			this.way = server.sign_in.includes('password') ? 'password' : 'code';
+			this.services = server.sign_in_services ?? [];
 		} catch (error) {
 			if (error instanceof ApiError && error.status === 0) {
 				this.state = 'unreachable';
@@ -163,6 +190,7 @@ class Session {
 		this.#permissions = new Set(session.permissions);
 		setCsrfToken(session.csrf_token ?? '');
 		this.enrolmentRequired = session.enrolment_required ?? false;
+		this.signInError = '';
 		this.state = 'ready';
 	}
 

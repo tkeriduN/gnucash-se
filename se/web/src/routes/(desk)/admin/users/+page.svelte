@@ -5,8 +5,9 @@ SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 The users, for an administrator of the organisation: add one (they choose
 their own password with a link, which can go to them by mail), change their
 name and address, disable and let in again, make a new link for one who
-has forgotten their password, and take away the second factor of one who
-has lost their phone and their recovery codes.
+has forgotten their password, take away the second factor of one who
+has lost their phone and their recovery codes, and take away the link
+between a user and a sign-in service.
 -->
 <script lang="ts">
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
@@ -44,9 +45,23 @@ has lost their phone and their recovery codes.
 	}
 	/** Whether the server has a mail account to send links with. */
 	let serverMail = $state(false);
+	/** What the sign-in services are called, by their ids. */
+	let serviceNames = $state<Record<string, string>>({});
+	const anyLinked = $derived((users ?? []).some((user) => user.sign_in_services.length > 0));
+
+	function serviceName(id: string): string {
+		return serviceNames[id] ?? id;
+	}
 
 	onMount(() => {
 		void load();
+		void unwrap(api.GET('/sign-in-services'))
+			.then((read) => {
+				serviceNames = Object.fromEntries(read.items.map((one) => [one.id, one.name]));
+			})
+			.catch(() => {
+				// The ids are shown where the names are not known.
+			});
 		void unwrap(api.GET('/mail-account'))
 			.then(() => (serverMail = true))
 			.catch((error: unknown) => {
@@ -194,6 +209,32 @@ has lost their phone and their recovery codes.
 		}
 		await load();
 	}
+
+	/* --- The link to a sign-in service ------------------------------------- */
+
+	/** The link that is about to be taken away, while that is asked. */
+	let unlinking = $state<{ user: User; service: string } | null>(null);
+	let unlinkBusy = $state(false);
+
+	async function unlink() {
+		if (!unlinking || unlinkBusy) return;
+		const { user, service } = unlinking;
+		unlinkBusy = true;
+		try {
+			await unwrap(
+				api.DELETE('/users/{username}/identities/{service}', {
+					params: { path: { username: user.username, service } }
+				})
+			);
+			toast.success(t.signInServices.unlinked(user.username, serviceName(service)));
+		} catch (error) {
+			toast.error(describeFailure(error).message);
+		} finally {
+			unlinkBusy = false;
+			unlinking = null;
+		}
+		await load();
+	}
 </script>
 
 <svelte:head><title>{d.usersTitle} – {t.app.name}</title></svelte:head>
@@ -223,6 +264,9 @@ has lost their phone and their recovery codes.
 						<th scope="col" class="px-3 py-2 font-medium">{d.emailColumn}</th>
 						<th scope="col" class="px-3 py-2 font-medium">{d.state}</th>
 						<th scope="col" class="px-3 py-2 font-medium">{t.twoFactor.column}</th>
+						{#if anyLinked}
+							<th scope="col" class="px-3 py-2 font-medium">{t.signInServices.column}</th>
+						{/if}
 						<th scope="col" class="px-3 py-2 font-medium">{d.lastLogin}</th>
 						<th scope="col" class="w-12 px-3 py-2"><span class="sr-only">{d.actions}</span></th>
 					</tr>
@@ -240,6 +284,11 @@ has lost their phone and their recovery codes.
 							<td class="px-3 py-2 break-all">{user.email ?? ''}</td>
 							<td class="px-3 py-2">{d.states[user.state]}</td>
 							<td class="px-3 py-2">{user.two_factor ? t.twoFactor.on : t.twoFactor.off}</td>
+							{#if anyLinked}
+								<td class="px-3 py-2">
+									{user.sign_in_services.map(serviceName).join(', ')}
+								</td>
+							{/if}
 							<td class="px-3 py-2 font-mono text-xs whitespace-nowrap">
 								{user.last_login_at ? localMoment(user.last_login_at) : d.never}
 							</td>
@@ -282,6 +331,11 @@ has lost their phone and their recovery codes.
 												{t.twoFactor.reset}
 											</DropdownMenu.Item>
 										{/if}
+										{#each user.sign_in_services as service (service)}
+											<DropdownMenu.Item onSelect={() => (unlinking = { user, service })}>
+												{t.signInServices.unlink(serviceName(service))}
+											</DropdownMenu.Item>
+										{/each}
 										<DropdownMenu.Separator />
 										<DropdownMenu.Item
 											onSelect={() => change(user, { disabled: user.state !== 'disabled' })}
@@ -316,6 +370,33 @@ has lost their phone and their recovery codes.
 			</Button>
 			<Button type="button" variant="destructive" disabled={resetBusy} onclick={resetFactor}>
 				{t.twoFactor.resetConfirm}
+			</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>
+
+<Dialog.Root
+	open={unlinking !== null}
+	onOpenChange={(open: boolean) => {
+		if (!open) unlinking = null;
+	}}
+>
+	<Dialog.Content class="sm:max-w-md">
+		<Dialog.Header>
+			<Dialog.Title>
+				{t.signInServices.unlinkTitle(
+					unlinking?.user.username ?? '',
+					serviceName(unlinking?.service ?? '')
+				)}
+			</Dialog.Title>
+			<Dialog.Description>{t.signInServices.unlinkBody}</Dialog.Description>
+		</Dialog.Header>
+		<Dialog.Footer>
+			<Button type="button" variant="outline" onclick={() => (unlinking = null)}>
+				{t.common.cancel}
+			</Button>
+			<Button type="button" variant="destructive" disabled={unlinkBusy} onclick={unlink}>
+				{t.signInServices.unlinkConfirm}
 			</Button>
 		</Dialog.Footer>
 	</Dialog.Content>

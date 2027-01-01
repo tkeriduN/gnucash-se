@@ -287,6 +287,11 @@ they are signed in with, and their keys to the API.
 								{#if one.current}
 									<Badge variant="secondary" class="ml-2">{d.thisBrowser}</Badge>
 								{/if}
+								{#if one.via === 'oidc'}
+									<span class="block text-xs font-normal text-muted-foreground">
+										{t.signInServices.viaService}
+									</span>
+								{/if}
 							</th>
 							<td class="px-3 py-2 font-mono text-xs whitespace-nowrap">
 								{localMoment(one.created_at)}

@@ -4,13 +4,15 @@ SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 How the organisation's users sign in, for an administrator of the
 organisation: whether everyone who signs in with a password needs a second
-factor. Design: docs/design/22-sign-in.md, section 2.
+factor, and the sign-in services that they can sign in through.
+Design: docs/design/22-sign-in.md, sections 2 and 3.
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
+	import SignInServices from '#lib/components/app/sign-in-services.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
@@ -107,5 +109,6 @@ factor. Design: docs/design/22-sign-in.md, section 2.
 				<Button type="submit" disabled={busy || !changed}>{t.common.save}</Button>
 			</div>
 		</form>
+		<SignInServices />
 	{/if}
 </div>

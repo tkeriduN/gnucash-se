@@ -180,6 +180,20 @@ export const en: Messages = {
 		codeInvalid:
 			'The one-time code in the address has been used already or is too old. Ask for a new one with the command below.',
 		retry: 'Try again',
+		orThrough: 'Or sign in with the account you have with the organisation.',
+		signInThrough: (service: string) => `Sign in with ${service}`,
+		signInErrors: {
+			unavailable:
+				'The sign-in service could not be reached or did not answer as expected. Try again in a while.',
+			denied: 'The sign-in was broken off at the sign-in service.',
+			expired: 'The sign-in took too long or was begun in another browser. Try again.',
+			invalid:
+				'What the sign-in service answered was not accepted. Try again, and tell an administrator if it happens again.',
+			'no-user':
+				'The sign-in service knows you, but you have no user here. Ask an administrator to add you.',
+			disabled: 'Your user is disabled. Contact an administrator.',
+			busy: 'Many are signing in right now. Try again shortly.'
+		},
 		roles: {
 			administrator: 'Administrator',
 			accountant: 'Accountant',
@@ -2198,7 +2212,14 @@ export const en: Messages = {
 			'two-factor.reset': 'Reset two-step verification',
 			'two-factor.recovery-codes': 'Made new recovery codes',
 			'two-factor.recovery-used': 'Signed in with a recovery code',
-			'sign-in.settings-changed': 'Changed the sign-in settings'
+			'sign-in.settings-changed': 'Changed the sign-in settings',
+			'sign-in-service.added': 'Added a sign-in service',
+			'sign-in-service.changed': 'Changed a sign-in service',
+			'sign-in-service.removed': 'Removed a sign-in service',
+			'sign-in.linked': 'Was linked to a sign-in service',
+			'sign-in.unlinked': 'Removed a link to a sign-in service',
+			'sign-in.user-created': 'Became a user through a sign-in service',
+			'sign-in.failed': 'Failed sign-in through a sign-in service'
 		}
 	},
 	twoFactor: {
@@ -2265,6 +2286,70 @@ export const en: Messages = {
 			'For one who has lost both the phone and the recovery codes. The user then signs in with the password alone, and is signed out everywhere. Make sure that it really is the user who asks.',
 		resetConfirm: 'Reset',
 		resetDone: (username: string) => `Two-step verification for ${username} is reset.`
+	},
+	signInServices: {
+		title: 'Sign-in services',
+		help: 'With a sign-in service (OpenID Connect), the users sign in with the account they already have with the organisation. The sign-in page gets a button for each service that is on. The password here works as before.',
+		none: 'No sign-in service has been added.',
+		add: 'Add service',
+		addTitle: 'Add a sign-in service',
+		editTitle: (name: string) => `Change ${name}`,
+		name: 'Name',
+		nameHelp: 'What the button on the sign-in page says.',
+		id: 'Short name',
+		idHelp:
+			'2–32 characters: a–z, 0–9 and hyphens. It is in the address below and cannot be changed later.',
+		issuer: 'Issuer',
+		issuerHelp:
+			'The address of the service, exactly as the service names itself. Begins with https://.',
+		issuerChangeHelp:
+			'With another issuer, the users’ links to the service are taken away, those who signed in through it are signed out, and the client secret has to be given again.',
+		clientId: 'Client ID',
+		clientSecret: 'Client secret',
+		clientSecretHelp: 'Kept sealed on the server and never shown again.',
+		clientSecretKeep: 'Leave empty to keep the one that is saved.',
+		callback: 'Address to register with the service',
+		callbackHelp: 'Enter the address at the service as an allowed redirect URI.',
+		callbackNeedsId: 'The address is shown once the short name is filled in.',
+		trustEmail: 'Link users by verified e-mail address',
+		trustEmailHelp:
+			'The first time someone signs in through the service, they are linked to the user here who has the same e-mail address, if the service says the address is verified. Turn it on only for a service that the organisation itself controls: whoever controls the service decides who becomes whom.',
+		createUsers: 'Create users at their first sign-in',
+		createUsersHelp:
+			'One whom the service knows and who has no user here gets one, without roles in any company. Otherwise the user has to be added here first.',
+		enabled: 'On',
+		enabledHelp:
+			'A service that is turned off leaves the sign-in page, and those who signed in through it are signed out.',
+		on: 'On',
+		off: 'Off',
+		state: 'State',
+		linked: 'Linked users',
+		trustsEmail: 'Links by e-mail address',
+		createsUsers: 'Creates users',
+		edit: 'Change …',
+		remove: 'Remove …',
+		actionsFor: (name: string) => `Actions for ${name}`,
+		added: (name: string) => `${name} has been added.`,
+		saved: (name: string) => `${name} has been saved.`,
+		removeTitle: (name: string) => `Remove ${name}?`,
+		removeBody: (users: number) =>
+			users === 0
+				? 'The button leaves the sign-in page.'
+				: users === 1
+					? 'The button leaves the sign-in page. One user is linked to the service: the link is taken away, and if the user signed in through the service they are signed out. The user remains and signs in with a password from then on.'
+					: `The button leaves the sign-in page. ${users} users are linked to the service: the links are taken away, and those who signed in through the service are signed out. The users remain and sign in with a password from then on.`,
+		removeConfirm: 'Remove',
+		removed: (name: string) => `${name} has been removed.`,
+		column: 'Sign-in service',
+		unlink: (service: string) => `Remove the link to ${service} …`,
+		unlinkTitle: (username: string, service: string) =>
+			`Remove the link between ${username} and ${service}?`,
+		unlinkBody:
+			'The user is signed out where they signed in through the service. Their next sign-in through the service links them again only if the settings of the service allow it.',
+		unlinkConfirm: 'Remove the link',
+		unlinked: (username: string, service: string) =>
+			`${username} is no longer linked to ${service}.`,
+		viaService: 'Through a sign-in service'
 	},
 	parties: {
 		customer: {
@@ -3182,6 +3267,15 @@ export const en: Messages = {
 		'two-factor.enrolment-required':
 			'Turn two-step verification on first. The organisation asks for it.',
 		'link.invalid': 'The link is no longer good. Ask an administrator for a new one.',
+		'sign-in-service.not-found': 'There is no such sign-in service.',
+		'sign-in-service.exists': 'There is a sign-in service with that short name already.',
+		'sign-in-service.limit': 'No more sign-in services can be added.',
+		'sign-in-service.invalid': 'What was entered about the sign-in service was not accepted.',
+		'sign-in-service.secret-required':
+			'With another issuer the client secret has to be given again.',
+		'sign-in-service.unreachable':
+			'The server could not read the description of the service at the address of the issuer. Check the address.',
+		'identity.not-found': 'The user is not linked to that sign-in service.',
 		'password.unacceptable': 'A password is at least 12 characters.',
 		'password.incorrect': 'That is not your current password.',
 		'session.not-found': 'The session is no longer there.',

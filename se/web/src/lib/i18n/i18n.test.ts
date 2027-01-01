@@ -69,6 +69,7 @@ function serverCodes(): string[] {
 		'../gateway/front.cpp',
 		'../gateway/admin.cpp',
 		'../gateway/two-factor.cpp',
+		'../gateway/sign-in.cpp',
 		'../gateway/companies.cpp',
 		'../gateway/store.cpp',
 		'../gateway/mail.cpp',
@@ -120,6 +121,8 @@ function serverCodes(): string[] {
 		'link',
 		'password',
 		'two-factor',
+		'sign-in-service',
+		'identity',
 		'user',
 		'key',
 		'member',
@@ -221,6 +224,9 @@ function serverCodes(): string[] {
 		'two-factor.reset',
 		'two-factor.recovery-codes',
 		'two-factor.recovery-used',
+		'sign-in-service.added',
+		'sign-in-service.changed',
+		'sign-in-service.removed',
 		// In the log of the book host, when the PDF of an invoice has to wait.
 		'invoice.logo-unreadable',
 		'document.file-unwritable'

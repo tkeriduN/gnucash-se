@@ -434,6 +434,85 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sign-in-services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The sign-in services of the organisation
+         * @description For an administrator of the organisation. A sign-in service is an OpenID Connect provider that the organisation's users can sign in through: the sign-in page has a button for each one that is on, which opens `/sign-in/{id}` (outside the API). The service says who the person is; what they may do is decided here. The client secret is never given.
+         */
+        get: operations["listSignInServices"];
+        put?: never;
+        /**
+         * Add a sign-in service
+         * @description For an administrator of the organisation, in a browser session. The service's own description is read at `{issuer}/.well-known/openid-configuration` before it is added: `422 sign-in-service.unreachable` if it cannot be, with why. At the service, the address to register for this client is `{public address}/sign-in/{id}/callback`. `409 sign-in-service.exists` for an id that is taken, `409 sign-in-service.limit` when there are ten.
+         */
+        post: operations["addSignInService"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sign-in-services/{service}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of a sign-in service. */
+                service: components["parameters"]["sign_in_service"];
+            };
+            cookie?: never;
+        };
+        /**
+         * One sign-in service
+         * @description For an administrator of the organisation.
+         */
+        get: operations["getSignInService"];
+        put?: never;
+        post?: never;
+        /**
+         * Take a sign-in service away
+         * @description For an administrator of the organisation, in a browser session. The links of its users go with it, and whoever is signed in through it is signed out. The users stay, and sign in with a password if they have one.
+         */
+        delete: operations["removeSignInService"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a sign-in service
+         * @description For an administrator of the organisation, in a browser session. What is given is changed. Another issuer is read first, as when a service is added, and takes the client secret again (`422 sign-in-service.secret-required`): the secret is never sent to another server than the one it was entered for. A service that is turned off has no button and signs nobody in; the users who are linked to it stay linked.
+         */
+        patch: operations["changeSignInService"];
+        trace?: never;
+    };
+    "/users/{username}/identities/{service}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                username: components["parameters"]["username"];
+                /** @description The id of a sign-in service. */
+                service: components["parameters"]["sign_in_service"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Take a user's link to a sign-in service away
+         * @description For an administrator of the organisation, in a browser session. The user is no longer the one that the service names, and whatever was signed in as them through it is signed out. `404 identity.not-found` if they are not linked to it.
+         */
+        delete: operations["unlinkUserIdentity"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/audit-log": {
         parameters: {
             query?: never;
@@ -3107,6 +3186,50 @@ export interface components {
             /** @description Every user who signs in with a password needs a second factor. */
             two_factor_required: boolean;
         };
+        SignInService: {
+            /** @description In the service's addresses here; never changed. */
+            id: string;
+            /** @description What its button says. */
+            name: string;
+            /** @description The service's address. */
+            issuer: string;
+            client_id: string;
+            /** @description An e-mail address that the service says is verified finds the one user here who has it, the first time they sign in through the service. Only for a service whose addresses are the organisation's own: whoever runs the service decides what it says. */
+            trust_email: boolean;
+            /** @description One that the service knows and this server does not becomes a user here at their first sign-in, without roles. */
+            create_users: boolean;
+            enabled: boolean;
+            /** @description How many users are linked to it. */
+            users: number;
+            created_at: components["schemas"]["Time"];
+        };
+        SignInServiceList: {
+            items: components["schemas"]["SignInService"][];
+        };
+        NewSignInService: {
+            /** @description 2 to 32 of `a`–`z`, `0`–`9` and `-`, beginning and ending with a letter or a digit. */
+            id: string;
+            name: string;
+            /** @description An `https` address without a query, exactly as the service names itself. */
+            issuer: string;
+            client_id: string;
+            client_secret: string;
+            /** @default false */
+            trust_email?: boolean;
+            /** @default false */
+            create_users?: boolean;
+            /** @default true */
+            enabled?: boolean;
+        };
+        SignInServiceChange: {
+            name?: string;
+            issuer?: string;
+            client_id?: string;
+            client_secret?: string;
+            trust_email?: boolean;
+            create_users?: boolean;
+            enabled?: boolean;
+        };
         PasswordChoice: {
             token: string;
             /** @description At least 12 characters and at most 1024 bytes. */
@@ -3120,6 +3243,11 @@ export interface components {
         BrowserSession: {
             /** @description Names the session; it is not what the cookie holds. */
             id: string;
+            /**
+             * @description How the user showed who they are, with the password or through a sign-in service.
+             * @enum {string}
+             */
+            via: "password" | "oidc";
             created_at: components["schemas"]["Time"];
             /** @description To the minute. */
             last_seen_at: components["schemas"]["Time"];
@@ -3184,6 +3312,8 @@ export interface components {
             administrator: boolean;
             /** @description Signs in with a second factor. */
             two_factor: boolean;
+            /** @description The sign-in services that the user is linked to, by their ids. */
+            sign_in_services: string[];
             created_at: components["schemas"]["Time"];
             last_login_at?: components["schemas"]["Time"];
             /** @description Where a link to choose a password can be sent. */
@@ -3390,8 +3520,14 @@ export interface components {
             max_document_size: number;
             /** @description Whether the reports can be had as PDF (`format=pdf`). */
             pdf: boolean;
-            /** @description How a browser signs in here: with a one-time code (a book host that serves the web client on its own), or with a user name and a password (the gateway). Empty where a browser cannot sign in. */
-            sign_in: ("code" | "password")[];
+            /** @description How a browser signs in here: with a one-time code (a book host that serves the web client on its own), with a user name and a password (the gateway), or through a sign-in service (`oidc`: the gateway, when there is a service that is on). Empty where a browser cannot sign in. */
+            sign_in: ("code" | "password" | "oidc")[];
+            /** @description The sign-in services that are on. A browser signs in through one by opening `/sign-in/{id}` (outside the API): it is sent to the service and comes back signed in, or to `/#sign-in-error=CODE` with one of `unavailable`, `denied`, `expired`, `invalid`, `no-user`, `disabled` and `busy`. */
+            sign_in_services?: {
+                id: string;
+                /** @description What the button says. */
+                name: string;
+            }[];
         };
         CompanyList: {
             items: components["schemas"]["CompanyAccess"][];
@@ -6727,6 +6863,8 @@ export interface components {
         ifMatch: string;
         ifNoneMatch: string;
         username: string;
+        /** @description The id of a sign-in service. */
+        sign_in_service: string;
         /** @description A key of the client's choosing, new for each thing it creates. */
         idempotencyKey: string;
         customer: components["schemas"]["Id"];
@@ -7421,6 +7559,161 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SignInSettings"];
                 };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listSignInServices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The services, by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInServiceList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    addSignInService: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSignInService"];
+            };
+        };
+        responses: {
+            /** @description The service as it was added. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInService"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getSignInService: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of a sign-in service. */
+                service: components["parameters"]["sign_in_service"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The service. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInService"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    removeSignInService: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path: {
+                /** @description The id of a sign-in service. */
+                service: components["parameters"]["sign_in_service"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The service is gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    changeSignInService: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path: {
+                /** @description The id of a sign-in service. */
+                service: components["parameters"]["sign_in_service"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInServiceChange"];
+            };
+        };
+        responses: {
+            /** @description The service as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInService"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    unlinkUserIdentity: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path: {
+                username: components["parameters"]["username"];
+                /** @description The id of a sign-in service. */
+                service: components["parameters"]["sign_in_service"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link is gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Problem"];
         };

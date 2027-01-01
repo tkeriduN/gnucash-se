@@ -4,7 +4,8 @@ SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 What a browser that is not logged in is shown. Behind the gateway: a form
 for the user's name and password, and for one who has a second factor a
-second step for the code. On a book host that runs on its own
+second step for the code, and a way to each sign-in service that the
+organisation has. On a book host that runs on its own
 there is no password to type: whoever runs the program lets the browser
 in with "gcse open", and this says so.
 -->
@@ -148,6 +149,11 @@ in with "gcse open", and this says so.
 							<Alert.Description>{t.session.passwordChosen}</Alert.Description>
 						</Alert.Root>
 					{/if}
+					{#if session.signInError && !failure}
+						<Alert.Root variant="destructive" role="alert" id="sign-in-service-failure">
+							<Alert.Description>{t.session.signInErrors[session.signInError]}</Alert.Description>
+						</Alert.Root>
+					{/if}
 					<div class="flex flex-col gap-1.5">
 						<Label for="username">{t.session.username}</Label>
 						<Input
@@ -185,6 +191,30 @@ in with "gcse open", and this says so.
 					<p class="text-sm text-muted-foreground">{t.session.forgotten}</p>
 				</Card.Footer>
 			</form>
+			{#if session.services.length > 0}
+				<!-- A whole navigation, out of this program: the server sends the
+				     browser on to the service, and the service sends it back. -->
+				<!-- The card has no padding of its own below a footer, and this comes after one. -->
+				<Card.Content class="mt-4 flex flex-col gap-3 border-t pt-4 pb-4">
+					<p id="sign-in-services" class="text-sm text-muted-foreground">
+						{t.session.orThrough}
+					</p>
+					<ul class="flex flex-col gap-2" aria-labelledby="sign-in-services">
+						{#each session.services as service (service.id)}
+							<li>
+								<Button
+									href={`/sign-in/${service.id}`}
+									rel="external"
+									variant="outline"
+									class="w-full"
+								>
+									{t.session.signInThrough(service.name)}
+								</Button>
+							</li>
+						{/each}
+					</ul>
+				</Card.Content>
+			{/if}
 		{:else}
 			<Card.Content class="flex flex-col gap-3 text-sm">
 				{#if session.state !== 'unreachable'}

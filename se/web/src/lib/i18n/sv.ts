@@ -180,6 +180,20 @@ export const sv = {
 		codeInvalid:
 			'Adressens engångskod är redan använd eller för gammal. Begär en ny med kommandot nedan.',
 		retry: 'Försök igen',
+		orThrough: 'Eller logga in med kontot du har hos organisationen.',
+		signInThrough: (service: string) => `Logga in med ${service}`,
+		signInErrors: {
+			unavailable:
+				'Inloggningstjänsten gick inte att nå eller svarade inte som väntat. Försök igen om en stund.',
+			denied: 'Inloggningen avbröts hos inloggningstjänsten.',
+			expired: 'Inloggningen tog för lång tid eller påbörjades i en annan webbläsare. Försök igen.',
+			invalid:
+				'Inloggningstjänstens svar godtogs inte. Försök igen, och säg till en administratör om det händer igen.',
+			'no-user':
+				'Inloggningstjänsten känner dig, men du har ingen användare här. Be en administratör lägga till dig.',
+			disabled: 'Din användare är avstängd. Kontakta en administratör.',
+			busy: 'Många loggar in just nu. Försök igen strax.'
+		},
 		roles: {
 			administrator: 'Administratör',
 			accountant: 'Redovisare',
@@ -2175,7 +2189,14 @@ export const sv = {
 			'two-factor.reset': 'Återställde tvåstegsverifiering',
 			'two-factor.recovery-codes': 'Gjorde nya reservkoder',
 			'two-factor.recovery-used': 'Loggade in med reservkod',
-			'sign-in.settings-changed': 'Ändrade inloggningsinställningar'
+			'sign-in.settings-changed': 'Ändrade inloggningsinställningar',
+			'sign-in-service.added': 'Lade till inloggningstjänst',
+			'sign-in-service.changed': 'Ändrade inloggningstjänst',
+			'sign-in-service.removed': 'Tog bort inloggningstjänst',
+			'sign-in.linked': 'Kopplades till inloggningstjänst',
+			'sign-in.unlinked': 'Tog bort koppling till inloggningstjänst',
+			'sign-in.user-created': 'Fick användare genom inloggningstjänst',
+			'sign-in.failed': 'Misslyckad inloggning genom inloggningstjänst'
 		} as Record<string, string>
 	},
 	twoFactor: {
@@ -2242,6 +2263,71 @@ export const sv = {
 			'För den som har blivit av med både telefonen och reservkoderna. Användaren loggar sedan in med bara lösenordet och loggas ut överallt. Försäkra dig om att det verkligen är användaren som ber om det.',
 		resetConfirm: 'Återställ',
 		resetDone: (username: string) => `Tvåstegsverifieringen för ${username} är återställd.`
+	},
+	signInServices: {
+		title: 'Inloggningstjänster',
+		help: 'Med en inloggningstjänst (OpenID Connect) loggar användarna in med kontot de redan har hos organisationen. Inloggningssidan får en knapp för varje tjänst som är på. Lösenordet här fungerar som förut.',
+		none: 'Ingen inloggningstjänst är upplagd.',
+		add: 'Lägg till tjänst',
+		addTitle: 'Lägg till inloggningstjänst',
+		editTitle: (name: string) => `Ändra ${name}`,
+		name: 'Namn',
+		nameHelp: 'Står på knappen på inloggningssidan.',
+		id: 'Kortnamn',
+		idHelp:
+			'2–32 tecken: a–z, 0–9 och bindestreck. Står i adressen nedan och kan inte ändras sedan.',
+		issuer: 'Utfärdare',
+		issuerHelp:
+			'Tjänstens adress, precis som tjänsten själv anger den (issuer). Börjar med https://.',
+		issuerChangeHelp:
+			'Byter du utfärdare tas användarnas kopplingar till tjänsten bort, de som har loggat in genom den loggas ut, och klienthemligheten måste anges igen.',
+		clientId: 'Klient-id',
+		clientSecret: 'Klienthemlighet',
+		clientSecretHelp: 'Sparas förseglad på servern och visas aldrig igen.',
+		clientSecretKeep: 'Lämna tomt för att behålla den som är sparad.',
+		callback: 'Adress att registrera hos tjänsten',
+		callbackHelp:
+			'Lägg in adressen hos tjänsten som tillåten adress att skicka tillbaka till (redirect URI).',
+		callbackNeedsId: 'Adressen visas när kortnamnet är ifyllt.',
+		trustEmail: 'Koppla användare på bekräftad e-postadress',
+		trustEmailHelp:
+			'Första gången någon loggar in genom tjänsten kopplas de till den användare här som har samma e-postadress, om tjänsten säger att adressen är bekräftad. Slå bara på det för en tjänst som organisationen själv styr över: den som styr tjänsten avgör vem som blir vem.',
+		createUsers: 'Skapa användare vid första inloggningen',
+		createUsersHelp:
+			'Den som tjänsten känner men som saknar användare här får en, utan roller i något företag. Annars måste användaren läggas upp här först.',
+		enabled: 'På',
+		enabledHelp:
+			'En tjänst som stängs av försvinner från inloggningssidan, och de som har loggat in genom den loggas ut.',
+		on: 'På',
+		off: 'Av',
+		state: 'Läge',
+		linked: 'Kopplade användare',
+		trustsEmail: 'Kopplar på e-postadress',
+		createsUsers: 'Skapar användare',
+		edit: 'Ändra …',
+		remove: 'Ta bort …',
+		actionsFor: (name: string) => `Åtgärder för ${name}`,
+		added: (name: string) => `${name} är tillagd.`,
+		saved: (name: string) => `${name} är sparad.`,
+		removeTitle: (name: string) => `Ta bort ${name}?`,
+		removeBody: (users: number) =>
+			users === 0
+				? 'Knappen försvinner från inloggningssidan.'
+				: users === 1
+					? 'Knappen försvinner från inloggningssidan. En användare är kopplad till tjänsten: kopplingen tas bort, och har användaren loggat in genom tjänsten loggas den ut. Användaren finns kvar och loggar sedan in med lösenord.'
+					: `Knappen försvinner från inloggningssidan. ${users} användare är kopplade till tjänsten: kopplingarna tas bort, och de som har loggat in genom tjänsten loggas ut. Användarna finns kvar och loggar sedan in med lösenord.`,
+		removeConfirm: 'Ta bort',
+		removed: (name: string) => `${name} är borttagen.`,
+		column: 'Inloggningstjänst',
+		unlink: (service: string) => `Ta bort kopplingen till ${service} …`,
+		unlinkTitle: (username: string, service: string) =>
+			`Ta bort kopplingen mellan ${username} och ${service}?`,
+		unlinkBody:
+			'Användaren loggas ut där den har loggat in genom tjänsten. Nästa inloggning genom tjänsten kopplas på nytt bara om tjänstens inställningar tillåter det.',
+		unlinkConfirm: 'Ta bort kopplingen',
+		unlinked: (username: string, service: string) =>
+			`${username} är inte längre kopplad till ${service}.`,
+		viaService: 'Genom inloggningstjänst'
 	},
 	parties: {
 		customer: {
@@ -3156,6 +3242,14 @@ export const sv = {
 		'two-factor.required': 'Organisationen kräver tvåstegsverifiering. Den går inte att stänga av.',
 		'two-factor.enrolment-required': 'Slå på tvåstegsverifiering först. Organisationen kräver det.',
 		'link.invalid': 'Länken gäller inte längre. Be en administratör om en ny.',
+		'sign-in-service.not-found': 'Inloggningstjänsten finns inte.',
+		'sign-in-service.exists': 'Det finns redan en inloggningstjänst med det kortnamnet.',
+		'sign-in-service.limit': 'Det går inte att lägga till fler inloggningstjänster.',
+		'sign-in-service.invalid': 'Uppgifterna om inloggningstjänsten godtogs inte.',
+		'sign-in-service.secret-required': 'Med en annan utfärdare måste klienthemligheten anges igen.',
+		'sign-in-service.unreachable':
+			'Servern kunde inte läsa tjänstens beskrivning på utfärdarens adress. Kontrollera adressen.',
+		'identity.not-found': 'Användaren är inte kopplad till den inloggningstjänsten.',
 		'password.unacceptable': 'Lösenordet ska ha minst 12 tecken.',
 		'password.incorrect': 'Det nuvarande lösenordet stämmer inte.',
 		'session.not-found': 'Sessionen finns inte längre.',
