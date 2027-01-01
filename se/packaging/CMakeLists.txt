@@ -14,8 +14,13 @@
 #   libexec/gnucash-se/typst      Typst, in a package
 #   share/gnucash/se              charts, layouts, templates (se/data)
 
-install (TARGETS gcse gcse-server gcse-gateway gcse-desktop
-  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+# The gateway, and the program that starts it on one's own computer, are left
+# out where a library that they need is missing (se/gateway/CMakeLists.txt).
+foreach (program gcse gcse-server gcse-gateway gcse-desktop)
+  if (TARGET ${program})
+    install (TARGETS ${program} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  endif()
+endforeach()
 
 install (FILES ${CMAKE_SOURCE_DIR}/se/api/openapi.yaml
   DESTINATION ${CMAKE_INSTALL_DATADIR}/gnucash-se/api)
@@ -52,6 +57,12 @@ endif()
 # Everything is below the prefix (/opt/gnucash-se), where nothing of the
 # distribution's own GnuCash is; outside it are only the entry of the menu,
 # its icon, two links in /usr/bin and the unit of the service.
+
+if (NOT TARGET gcse-gateway OR NOT TARGET gcse-desktop)
+  message (FATAL_ERROR
+    "A package holds the gateway: configure with -DGCSE_REQUIRE_GATEWAY=ON, "
+    "which says what is missing.")
+endif()
 
 if (NOT CMAKE_INSTALL_PREFIX STREQUAL "/opt/gnucash-se")
   message (FATAL_ERROR
