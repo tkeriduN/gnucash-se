@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <set>
@@ -138,6 +139,8 @@ load_config (const std::string& path)
     TrustedProxy proxy;
     bool has_proxy = false;
     std::string secret_file;
+    bool said_on_demand = false, said_idle_stop = false, has_local = false;
+    bool said_server_binary = false;
     std::string section;
     std::string line;
     int number = 0;
@@ -153,8 +156,10 @@ load_config (const std::string& path)
                 has_postgres = true;
             else if (line == "[trusted-proxy]")
                 has_proxy = true;
+            else if (line == "[local]")
+                has_local = true;
             else if (line != "[book-hosts]" && line != "[documents]" && line != "[pdf]" &&
-                     line != "[mail]" && line != "[sign-in]" &&
+                     line != "[mail]" && line != "[sign-in]" && line != "[local]" &&
                      line != "[trusted-proxy]")
                 return std::unexpected (wrong (path, number, "there is no section " + line));
             section = line.substr (1, line.size () - 2);
@@ -175,11 +180,39 @@ load_config (const std::string& path)
         else if (full == "public-url")
             config.public_url = value;
         else if (full == "server-binary")
+        {
             config.server_binary = value;
+            said_server_binary = true;
+        }
         else if (full == "web-root")
             config.web_root = value;
         else if (full == "openapi-file")
             config.openapi_file = value;
+        else if (full == "profile")
+        {
+            if (value != "server" && value != "local")
+                return std::unexpected (wrong (path, number, name + " is server or local"));
+            config.local = value == "local";
+        }
+        else if (full == "local.quit-after-ms")
+        {
+            if (value.size () > 8 ||
+                value.find_first_not_of ("0123456789") != std::string::npos)
+                return std::unexpected (wrong (
+                    path, number, name + " is a number; 0 is never"));
+            config.local_mode.quit_after = std::stoi (value);
+        }
+        else if (full == "local.user")
+            config.local_mode.user = value;
+        else if (full == "local.backup-dir")
+        {
+            if (value.front () != '/')
+                return std::unexpected (wrong (path, number, name + " is a whole path"));
+            config.local_mode.backup_dir = value;
+            while (config.local_mode.backup_dir.size () > 1 &&
+                   config.local_mode.backup_dir.back () == '/')
+                config.local_mode.backup_dir.pop_back ();
+        }
         else if (full == "allow-insecure-public-url")
         {
             auto answer {yes_or_no (value)};
@@ -207,6 +240,7 @@ load_config (const std::string& path)
             if (!answer)
                 return std::unexpected (wrong (path, number, name + " is yes or no"));
             config.book_hosts.on_demand = *answer;
+            said_on_demand = true;
         }
         else if (full == "book-hosts.most-running")
         {
@@ -234,7 +268,10 @@ load_config (const std::string& path)
             else if (full == "book-hosts.stop-timeout-ms")
                 config.book_hosts.stop_timeout = amount;
             else if (full == "book-hosts.idle-stop-ms")
+            {
                 config.book_hosts.idle_stop = amount;
+                said_idle_stop = true;
+            }
             else
                 config.book_hosts.first_backoff = amount;
         }
@@ -472,6 +509,33 @@ load_config (const std::string& path)
         return std::unexpected (wrong (path, 0, "data-dir is needed, as a whole path"));
     while (config.data_dir.size () > 1 && config.data_dir.back () == '/')
         config.data_dir.pop_back ();
+    if (config.local)
+    {
+        /* On a person's own machine: nothing but this machine is listened
+         * to, the books are files, and nobody stands in front. */
+        const std::string here {"127.0.0.1:"};
+        if (config.listen.rfind (here, 0) != 0)
+            return std::unexpected (wrong (
+                path, 0, "profile = local listens to this machine only: listen = "
+                         "127.0.0.1:PORT"));
+        if (has_postgres || has_proxy)
+            return std::unexpected (wrong (
+                path, 0, "profile = local has no [postgres] and no [trusted-proxy]"));
+        if (config.public_url.empty ())
+            config.public_url = "http://" + config.listen;
+        else if (config.public_url.rfind ("http://" + here, 0) != 0)
+            return std::unexpected (wrong (
+                path, 0, "profile = local is opened at http://127.0.0.1:PORT, and "
+                         "public-url is not needed"));
+        /* Only what is open is kept running, unless something else is
+         * said: thirty companies cost nothing until they are opened. */
+        if (!said_on_demand)
+            config.book_hosts.on_demand = true;
+        if (!said_idle_stop)
+            config.book_hosts.idle_stop = 120000;
+    }
+    else if (has_local)
+        return std::unexpected (wrong (path, 0, "[local] is for profile = local"));
     if (config.public_url.empty ())
         return std::unexpected (wrong (path, 0, "public-url is needed: the address that users open"));
     if (!valid_public_url (config.public_url, config.allow_insecure_public_url))
@@ -486,6 +550,20 @@ load_config (const std::string& path)
         if (postgres.host.empty () || postgres.user.empty ())
             return std::unexpected (wrong (path, 0, "[postgres] needs host and user"));
         config.postgres = postgres;
+    }
+    /* What came with this program is where this program is: the book
+     * host beside it, and the web client below share/ next to bin/. The
+     * settings say otherwise if they say anything. */
+    std::error_code unknown;
+    auto self {std::filesystem::read_symlink ("/proc/self/exe", unknown)};
+    if (!unknown)
+    {
+        auto beside {self.parent_path () / "gcse-server"};
+        if (!said_server_binary && ::access (beside.c_str (), X_OK) == 0)
+            config.server_binary = beside.string ();
+        auto web {self.parent_path ().parent_path () / "share" / "gnucash-se" / "web"};
+        if (config.web_root.empty () && std::filesystem::exists (web / "index.html", unknown))
+            config.web_root = web.string ();
     }
     return config;
 }

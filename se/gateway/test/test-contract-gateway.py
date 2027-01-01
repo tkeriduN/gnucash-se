@@ -427,6 +427,66 @@ def own(host, client, gateway, other_company, sink=None, service=None):
     call("PATCH", "/api/v1/users/anna", {"disabled": True}, expect=409)
 
 
+def local(binary, book_host, contract):
+    """The gateway on a person's own machine: what only that profile
+    answers. The program that started it asks for a code, a browser is let
+    in with it, and a company goes out to a file and comes back."""
+    gateway = Gateway(binary)
+    try:
+        del gateway.settings["public-url"]
+        gateway.settings.update({"profile": "local", "server-binary": book_host})
+        gateway.book_hosts = {"first-backoff-ms": 100}
+        gateway.local = {"quit-after-ms": 0}
+        gateway.write_config()
+        gateway.json("init")
+        company = gateway.json("company", "add", "--name", "Lokalbolaget AB", "--administrator", "local",
+                               "--language", test_language())
+        key = gateway.json("key", "add", "local")["token"]
+        port = int(gateway.start()["url"].rsplit(":", 1)[1])
+        with open(os.path.join(gateway.data, "run", "local.json")) as file:
+            program = {"Authorization": "Bearer " + json.load(file)["secret"]}
+        host = Through(gateway, port, company["id"], key)
+        client = server_contract.Client(host, contract)
+        get, post, call = client.get, client.post, client.call
+
+        about = get("/api/v1/server", login=False).json
+        assert (about["profile"], about["sign_in"]) == ("local", ["code"]), about
+        # A code is for the program that has the secret, and good once.
+        post("/api/v1/local/codes", expect=401, login=False)
+        code = post("/api/v1/local/codes", headers=program, login=False).json["code"]
+        origin = {"Origin": host.url}
+        opened = post("/api/v1/session", {"code": code}, headers=origin, login=False)
+        assert opened.json["via"] == "local", opened
+        post("/api/v1/session", {"code": code}, headers=origin, expect=401, login=False)
+        browser = {**origin, "Cookie": opened.headers["set-cookie"].split(";")[0],
+                   "X-GCSE-CSRF": opened.json["csrf_token"]}
+
+        # What is the machine's own is for its user in a browser.
+        get("/api/v1/local", expect=403)
+        assert get("/api/v1/local", headers=browser, login=False).json["data_dir"] == gateway.data
+        assert get("/api/v1/local/backups", headers=browser, login=False).json["items"] == []
+        backups = "/api/v1/local/backups"
+        post(backups, {"company": company["id"], "to": "/tmp"}, headers=browser, expect=400, login=False)
+        post(backups, {"company": "0" * 32}, headers=browser, expect=404, login=False)
+        made = post(backups, {"company": company["id"]}, headers=browser, login=False).json
+        assert [one["file"] for one in get(backups, headers=browser, login=False).json["items"]] == [made["file"]]
+        # Not over the company that is here; when it has been taken away, it comes back.
+        post(backups + "/restore", {"file": "../" + made["file"]}, headers=browser, expect=400, login=False)
+        post(backups + "/restore", {"file": made["file"]}, headers=browser, expect=409, login=False)
+        call("POST", f"/api/v1/companies/{company['id']}/removal", {"name": "Lokalbolaget AB"}, headers=browser,
+             expect=204, login=False)
+        back = post(backups + "/restore", {"file": made["file"]}, headers=browser, login=False).json
+        assert back["company"]["id"] == company["id"], back
+        with open(os.path.join(gateway.data, "kopia-som-inte-är-en.gcse-backup"), "wb") as file:
+            file.write(b"inte ett arkiv")
+        os.rename(file.name, os.path.join(gateway.data, "backups", "trasig.gcse-backup"))
+        post(backups + "/restore", {"file": "trasig.gcse-backup"}, headers=browser, expect=422, login=False)
+        call("POST", "/api/v1/local/quit", headers=browser, expect=202, login=False)
+        assert gateway.process.wait(timeout=120) == 0
+    finally:
+        gateway.close()
+
+
 def main():
     if len(sys.argv) != 4:
         print(__doc__, file=sys.stderr)
@@ -497,6 +557,7 @@ def main():
                 log = list(gateway.log)
             gateway.close()
 
+    local(binary, book_host, contract)
     problems += contract.problems
     every = {operation["operationId"] for _, _, _, operation, _ in contract.operations}
     if not sink:

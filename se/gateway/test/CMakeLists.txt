@@ -42,6 +42,15 @@ if (Python3_Interpreter_FOUND)
       ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
       TIMEOUT 600)
 
+    # On a person's own machine: the local profile, a company as one file,
+    # and the program that starts it all.
+    add_test (NAME test-gcse-gateway-local
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-local.py
+              $<TARGET_FILE:gcse-gateway> $<TARGET_FILE:gcse-server> $<TARGET_FILE:gcse-desktop>)
+    set_tests_properties (test-gcse-gateway-local PROPERTIES
+      ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
+      TIMEOUT 900)
+
     # The gateway as callers meet it: who they are, which companies they
     # reach, and their requests passed on to the company's book host.
     add_test (NAME test-gcse-gateway-proxy

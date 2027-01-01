@@ -3,6 +3,8 @@
 
 #include "companies.hpp"
 
+#include "backup.hpp"
+
 #include "process.hpp"
 #include "secrets.hpp"
 
@@ -35,8 +37,26 @@ namespace gcse::gateway
 namespace
 {
 
-const char* book_file {"book.gnucash"};
 const char* documents_directory {"documents"};
+
+/* What the file of a company's books is called. On a person's own
+ * machine it says what it is to whoever looks in the directory. */
+std::string
+book_file_of (const Config& config)
+{
+    return config.local ? "book.sqlite" : "book.gnucash";
+}
+
+/* The name of a new company's directory: random, and on a person's own
+ * machine with what the company is called before it, so that it can be
+ * seen which directory is which company's. The random part is last: the
+ * company's socket is named by it (Supervisor::socket_path). */
+std::string
+new_slug (const Config& config, const std::string& name)
+{
+    auto random {random_hex (6)};
+    return config.local ? plain_file_name (name, 40) + "-" + random : random;
+}
 
 /* How long gcse-server may take to make a company with a full chart of
  * accounts, or to open one to say what it is. */
@@ -545,6 +565,12 @@ check_where (const std::string& language, const std::string& timezone)
 } // namespace
 
 std::string
+company_directory (const Config& config, const CompanyRecord& company)
+{
+    return company_directory (config, company.slug);
+}
+
+std::string
 storage_uri (const Config& config, const CompanyRecord& company)
 {
     if (company.storage_kind == "postgres" && config.postgres)
@@ -572,12 +598,12 @@ create_company (const Config& config, Store& store, const NewCompany& wanted,
             Failure {"user.not-found", "There is no such user.", "administrator"});
 
     CompanyRecord company;
-    company.slug = random_hex (6);
+    company.slug = new_slug (config, wanted.name);
     company.language = wanted.language;
     company.timezone = wanted.timezone;
     company.storage_kind = config.postgres ? "postgres" : "sqlite";
     company.storage_name =
-        config.postgres ? "gcse_" + company.slug : std::string {book_file};
+        config.postgres ? "gcse_" + company.slug : book_file_of (config);
     if (auto made {private_directory (company_directory (config, company.slug))};
         !made)
         return std::unexpected (made.error ());
@@ -638,6 +664,7 @@ adopt_company (const Config& config, Store& store, const ExistingCompany& existi
     company.language = existing.language;
     company.timezone = existing.timezone;
     auto directory {company_directory (config, company.slug)};
+    const auto book_file {book_file_of (config)};
     if (!existing.database.empty ())
     {
         if (!config.postgres)
@@ -711,6 +738,23 @@ adopt_company (const Config& config, Store& store, const ExistingCompany& existi
         forget ();
         return std::unexpected (Failure {
             "company.exists", "The company is in the register already.", ""});
+    }
+    if (config.local)
+    {
+        /* Now it is known what the company is called, and its directory
+         * is named after it. */
+        auto named {plain_file_name (found->name, 40) + "-" + company.slug};
+        auto target {company_directory (config, named)};
+        if (::rename (directory.c_str (), target.c_str ()) != 0)
+        {
+            forget ();
+            return std::unexpected (Failure {
+                "data-dir.failed",
+                target + " cannot be made: " + std::strerror (errno), ""});
+        }
+        company.slug = found->slug = named;
+        directory = target;
+        files = directory + "/" + documents_directory;
     }
     auto added {store.add_company (*found, "", existing.administrator, actor)};
     if (!added)

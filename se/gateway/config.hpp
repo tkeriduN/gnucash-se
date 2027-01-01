@@ -115,6 +115,33 @@ struct Config
      *  design 22, section 4. Nothing, unless the section is there. */
     TrustedProxy trusted_proxy;
 
+    /** Run on a person's own machine (profile = local, [local]); design
+     *  23, section 3. One user, who is never asked who they are: the
+     *  program that starts the gateway hands the browser a code. Only
+     *  this machine is listened to. */
+    bool local = false;
+    struct Local
+    {
+        /** The gateway ends when no window has been open for this long,
+         *  in milliseconds; 0 for never. */
+        int quit_after = 300000;
+        /** The one user. */
+        std::string user = "local";
+        /** Where backups are written and looked for; DATA/backups if
+         *  nothing is said. */
+        std::string backup_dir;
+    };
+    Local local_mode;
+    /** Where the program that starts the gateway finds it ("run/local.json"
+     *  below the data directory): the address, and a secret that changes
+     *  with every start. */
+    std::string local_file () const { return data_dir + "/run/local.json"; }
+    std::string backup_directory () const
+    {
+        return local_mode.backup_dir.empty () ? data_dir + "/backups"
+                                              : local_mode.backup_dir;
+    }
+
     /** The key that the passwords of the mail accounts are sealed with. */
     std::string mail_key_file () const { return data_dir + "/mail.key"; }
 

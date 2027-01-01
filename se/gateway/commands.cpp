@@ -3,6 +3,8 @@
 
 #include "commands.hpp"
 
+#include "backup.hpp"
+
 #include "admin.hpp"
 
 #include "companies.hpp"
@@ -23,6 +25,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <iostream>
 #include <optional>
 #include <vector>
@@ -172,26 +175,47 @@ int
 command_init (int argc, char** argv)
 {
     po::options_description options;
-    options.add_options () ("organisation", po::value<std::string> (), "");
+    options.add_options () ("organisation", po::value<std::string> (), "")
+        ("display-name", po::value<std::string> (), "");
     std::string problem;
     auto given {parse (argc, argv, options, {}, problem)};
     if (!given)
         return wrong_use (problem);
-    if (!given->count ("organisation"))
-        return wrong_use ("The organisation needs a name: --organisation NAME.");
     auto config {settings (*given)};
     if (!config)
         return failed (config.error ());
+    if (!config->local && given->count ("display-name"))
+        return wrong_use ("--display-name is for profile = local, where the one user "
+                          "is made with the server.");
+    /* On a person's own machine there is nothing to name: one
+     * organisation, and one user who is never asked who they are. */
+    if (!config->local && !given->count ("organisation"))
+        return wrong_use ("The organisation needs a name: --organisation NAME.");
 
     for (const auto& directory :
          {config->data_dir, config->data_dir + "/companies", config->data_dir + "/run"})
         if (auto made {private_directory (directory, true)}; !made)
             return failed (made.error ());
     auto store {Store::create (config->control_database (),
-                               (*given)["organisation"].as<std::string> ())};
+                               given->count ("organisation")
+                                   ? (*given)["organisation"].as<std::string> ()
+                                   : std::string {"GnuCash SE"})};
     if (!store)
         return failed (store.error ());
     (*store)->audit (operator_of_the_server (), "gateway.initialised");
+    if (config->local)
+    {
+        /* Without a password, and without a link to choose one with:
+         * nobody signs in as this user but through the code that the
+         * gateway hands to the program that started it. */
+        auto user {(*store)->create_user (
+            config->local_mode.user,
+            given->count ("display-name") ? (*given)["display-name"].as<std::string> ()
+                                          : std::string {},
+            true, operator_of_the_server (), "")};
+        if (!user)
+            return failed (user.error ());
+    }
     if (given->count ("json"))
         std::cout << json::serialize (json::object {
                          {"organisation", (*store)->organisation ()},
@@ -200,7 +224,8 @@ command_init (int argc, char** argv)
                   << std::endl;
     else
         std::cout << "The gateway is set up in " << config->data_dir << ".\n"
-                  << "Next: gcse-gateway user add NAME --admin\n";
+                  << (config->local ? "Start it with gcse-desktop.\n"
+                                    : "Next: gcse-gateway user add NAME --admin\n");
     return exit_ok;
 }
 
@@ -344,20 +369,30 @@ command_company (int argc, char** argv)
         ("database", po::value<std::string> (), "")
         ("documents", po::value<std::string> (), "")
         ("company", po::value<std::string> (), "")
+        ("to", po::value<std::string> (), "")
         ("confirm", po::value<std::string> (), "");
     std::string problem;
     auto given {parse (argc, argv, options, {"action", "company"}, problem)};
     if (!given)
         return wrong_use (problem);
     if (!given->count ("action"))
-        return wrong_use ("company add, company adopt, company list or company remove.");
+        return wrong_use ("company add, company adopt, company list, company remove, "
+                          "company backup or company restore.");
     auto action {(*given)["action"].as<std::string> ()};
-    if (action != "add" && action != "adopt" && action != "list" && action != "remove")
+    if (action != "add" && action != "adopt" && action != "list" && action != "remove" &&
+        action != "backup" && action != "restore")
         return wrong_use ("There is no company " + action + ".");
-    if ((action == "remove") != (given->count ("company") != 0))
-        return wrong_use (action == "remove"
-                              ? "company remove takes the id of the company."
-                              : "company " + action + " takes no company.");
+    /* What comes after the action: the id of a company, or the file of a
+     * backup. */
+    bool takes_one {action == "remove" || action == "backup" || action == "restore"};
+    if (takes_one != (given->count ("company") != 0))
+        return wrong_use (action == "restore"
+                              ? "company restore takes the file of a backup."
+                              : takes_one
+                                    ? "company " + action + " takes the id of the company."
+                                    : "company " + action + " takes no company.");
+    if (action != "backup" && given->count ("to"))
+        return wrong_use ("--to is for company backup.");
     if ((action == "remove") != (given->count ("confirm") != 0))
         return wrong_use ("company remove, and nothing else, is confirmed with the "
                           "company's name: --confirm NAME.");
@@ -428,9 +463,54 @@ command_company (int argc, char** argv)
         return exit_ok;
     }
 
+    if (action == "backup")
+    {
+        /* Where the settings say, if nothing else is said; that directory
+         * is the gateway's own and is made if it is not there. */
+        auto directory {text_option (*given, "to")};
+        if (directory.empty ())
+        {
+            directory = config->backup_directory ();
+            if (::mkdir (directory.c_str (), 0700) != 0 && errno != EEXIST)
+                return failed ({"backup.directory",
+                                directory + " cannot be made: " + std::strerror (errno),
+                                ""});
+        }
+        auto backup {back_up_company (*config, store, text_option (*given, "company"),
+                                      directory, std::time (nullptr))};
+        if (!backup)
+            return failed (backup.error ());
+        store.audit (operator_of_the_server (), "company.backed-up", "company",
+                     backup->manifest.id, backup->manifest.id);
+        if (as_json)
+            std::cout << json::serialize (json::object {
+                             {"id", backup->manifest.id},
+                             {"name", backup->manifest.name},
+                             {"file", backup->path},
+                             {"size", backup->size},
+                             {"documents", backup->manifest.files.size () - 1}})
+                      << std::endl;
+        else
+            std::cout << "The company " << backup->manifest.name << " is in "
+                      << backup->path << ", with "
+                      << backup->manifest.files.size () - 1
+                      << " files of supporting documents.\n";
+        return exit_ok;
+    }
+
     Result<CompanyRecord> made {std::unexpected (Failure {})};
     std::optional<AdoptedCompany> adopted;
-    if (action == "add")
+    if (action == "restore")
+    {
+        auto taken {restore_company (*config, store, text_option (*given, "company"),
+                                     text_option (*given, "administrator"),
+                                     operator_of_the_server ())};
+        if (!taken)
+            return failed (taken.error ());
+        adopted = *taken;
+        made = taken->company;
+    }
+    else if (action == "add")
     {
         NewCompany wanted;
         wanted.name = text_option (*given, "name");
@@ -470,7 +550,9 @@ command_company (int argc, char** argv)
         std::cout << json::serialize (out) << std::endl;
     }
     else
-        std::cout << (action == "add" ? "Made the company " : "Took in the company ")
+        std::cout << (action == "add" ? "Made the company "
+                      : action == "restore" ? "Read in the company "
+                                            : "Took in the company ")
                   << made->name << " (" << made->id << ").\n"
                   << "A gateway that is running starts its book host the next "
                      "time it is started.\n";

@@ -52,7 +52,7 @@ using Clock = std::function<int64_t ()>;
 struct Actor
 {
     std::string name;
-    /** "browser", "key", "cli", "link", "oidc", "proxy" or "device";
+    /** "browser", "key", "cli", "link", "oidc", "proxy", "device" or "local";
      *  empty for the gateway itself. */
     std::string login;
     std::string request_id;
@@ -208,8 +208,9 @@ struct Session
     int64_t expires_at = 0;
     std::string user_agent;
     /** How its user showed who they are: "password", "oidc" for a sign-in
-     *  service, "proxy" for a reverse proxy, or "device" for a program
-     *  that they let in with a code. */
+     *  service, "proxy" for a reverse proxy, "device" for a program
+     *  that they let in with a code, or "local" on a person's own
+     *  machine. */
     std::string via = "password";
 };
 
@@ -587,6 +588,14 @@ public:
                                        const std::string& email, bool create,
                                        const std::string& user_agent,
                                        const Actor& actor);
+    /** Begin a session for the one user of a person's own machine
+     *  (profile = local), who has no password and is asked for none:
+     *  that the browser is theirs was shown by the code that the gateway
+     *  handed to the program that opened it. Refused if there is no such
+     *  user or it is shut out. */
+    Result<SignedIn> sign_in_locally (const std::string& username,
+                                      const std::string& user_agent,
+                                      const Actor& actor);
     /** Who the cookie lets in, if it is a session that is good and its
      *  user can log in. That it was used is noted, at most once a
      *  minute. The session of a program (via "device") is none of a

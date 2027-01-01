@@ -13,6 +13,7 @@
 #include "companies.hpp"
 #include "config.hpp"
 #include "front.hpp"
+#include "secrets.hpp"
 #include "store-thread.hpp"
 #include "store.hpp"
 #include "supervisor.hpp"
@@ -33,6 +34,7 @@
 
 #include <csignal>
 #include <cstdlib>
+#include <functional>
 #include <iostream>
 
 namespace asio = boost::asio;
@@ -161,9 +163,51 @@ command_serve (int argc, char** argv)
      * read (front.cpp). */
     listener.leave_body (gcse::http::is_upload);
     auto address {listener.listen (*where)};
+    if (!address && config->local)
+    {
+        /* On a person's own machine the port is the one of last time if
+         * it is free, so that the browser knows the place again; if
+         * something else has it, any port will do. */
+        where->port = 0;
+        address = listener.listen (*where);
+    }
     if (!address)
         return stopped_by ({"listen.failed", address.error (), ""}, exit_listen);
     front_settings.listen_authority = *address;
+    std::string local_file;
+    if (config->local)
+    {
+        if (!store.user (config->local_mode.user))
+            return stopped_by ({"local.user-missing",
+                                "There is no user " + config->local_mode.user +
+                                    ". Has \"gcse-gateway init\" been run with "
+                                    "profile = local?",
+                                ""});
+        /* It is opened at the address that it listens on, whichever that
+         * turned out to be. */
+        front_settings.config.public_url = "http://" + *address;
+        /* For the program that starts the gateway and opens a browser:
+         * where the gateway is, and a secret of this run that it shows
+         * to be given a code. Only this user reads the file. */
+        front_settings.local_secret = random_hex (32);
+        local_file = config->local_file ();
+        auto text {json::serialize (json::object {
+                       {"url", "http://" + *address},
+                       {"pid", static_cast<int64_t> (::getpid ())},
+                       {"secret", front_settings.local_secret}}) + "\n"};
+        auto partial {local_file + ".new"};
+        ::unlink (partial.c_str ());
+        auto file {::open (partial.c_str (),
+                           O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600)};
+        bool written {file >= 0 &&
+                      ::write (file, text.data (), text.size ()) ==
+                          static_cast<ssize_t> (text.size ())};
+        if (file >= 0)
+            ::close (file);
+        if (!written || ::rename (partial.c_str (), local_file.c_str ()) != 0)
+            return stopped_by ({"data-dir.failed",
+                                local_file + " cannot be written.", ""});
+    }
     front_settings.csrf_key = store.secret ("csrf");
     /* The control database has a thread of its own: the network thread
      * never waits for the disk. */
@@ -213,6 +257,14 @@ command_serve (int argc, char** argv)
                            { database.set_load_time (id, milliseconds); });
     };
     Supervisor supervisor {net, settings, events};
+    /* Set when the gateway is told to stop: by a signal, or on a person's
+     * own machine by the page or by nobody having a window open. */
+    std::function<void ()> stop;
+    front_settings.quit = [&stop]
+    {
+        if (stop)
+            stop ();
+    };
     Front front {net, std::move (front_settings), store_thread, supervisor};
     listener.start ([&front] (std::shared_ptr<gcse::http::Exchange> exchange)
                     { front.handle (std::move (exchange)); });
@@ -235,17 +287,28 @@ command_serve (int argc, char** argv)
     }
 
     asio::signal_set signals {net, SIGINT, SIGTERM};
+    bool stopping {false};
+    stop = [&]
+    {
+        if (stopping)
+            return;
+        stopping = true;
+        if (!quiet)
+            log_event ({{"event", "stopping"}});
+        /* Where the gateway was is not where the next one will be. */
+        if (!local_file.empty ())
+            ::unlink (local_file.c_str ());
+        /* Nothing new is taken; what is under way gets to finish; then
+         * the book hosts are stopped, and last the gateway itself. */
+        signals.cancel ();
+        front.stop ();
+        listener.stop ([&] { supervisor.stop ([&] { work.reset (); }); });
+    };
     signals.async_wait (
         [&] (boost::system::error_code failure, int)
         {
-            if (failure)
-                return;
-            if (!quiet)
-                log_event ({{"event", "stopping"}});
-            /* Nothing new is taken; what is under way gets to finish; then
-             * the book hosts are stopped, and last the gateway itself. */
-            front.stop ();
-            listener.stop ([&] { supervisor.stop ([&] { work.reset (); }); });
+            if (!failure)
+                stop ();
         });
 
     /* For the program that started this one: the gateway runs. */

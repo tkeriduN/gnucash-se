@@ -46,6 +46,7 @@ find_package (Threads REQUIRED)
 # tested by calling it.
 add_library (gcse-gateway-core STATIC
   admin.cpp
+  backup.cpp
   commands.cpp
   companies.cpp
   config.cpp
@@ -65,6 +66,7 @@ add_library (gcse-gateway-core STATIC
   two-factor.cpp
   upstream.cpp
   admin.hpp
+  backup.hpp
   commands.hpp
   companies.hpp
   config.hpp
@@ -106,5 +108,15 @@ target_compile_definitions (gcse-gateway PRIVATE
 )
 target_link_libraries (gcse-gateway PRIVATE gcse-gateway-core)
 add_dependencies (check gcse-gateway)
+
+# gcse-desktop: what a person starts on their own machine. It has none of
+# the gateway in it: it starts the gateway and opens a browser.
+add_executable (gcse-desktop desktop.cpp)
+target_compile_definitions (gcse-desktop PRIVATE
+  GCSE_VERSION="${PROJECT_VERSION}"
+  BOOST_JSON_NO_LIB
+)
+target_link_libraries (gcse-desktop PRIVATE gcse-json)
+add_dependencies (check gcse-desktop)
 
 add_subdirectory (test)

@@ -837,8 +837,13 @@ Listener::listen (const Listen& where)
     impl.tcp_acceptor.set_option (asio::socket_base::reuse_address (true), failure);
     impl.tcp_acceptor.bind (endpoint, failure);
     if (failure)
+    {
+        /* Closed again, so that another port can be tried. */
+        beast::error_code ignored;
+        impl.tcp_acceptor.close (ignored);
         return std::unexpected ("127.0.0.1:" + std::to_string (where.port) + ": " +
                                 failure.message ());
+    }
     impl.tcp_acceptor.listen (asio::socket_base::max_listen_connections, failure);
     if (failure)
         return std::unexpected (failure.message ());

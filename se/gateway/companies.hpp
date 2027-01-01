@@ -71,6 +71,11 @@ struct AdoptedCompany
     int64_t changed = 0;
 };
 
+/** The directory of the gateway's that holds what is the company's: its
+ *  books if they are a file, the files of its supporting documents, its
+ *  lock. */
+std::string company_directory (const Config& config, const CompanyRecord& company);
+
 /** Where the company's books are, as the book host is told it: with the
  *  password, if the books are in PostgreSQL. Never logged, never stored,
  *  never on a command line. */

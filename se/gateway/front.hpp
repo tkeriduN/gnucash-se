@@ -21,6 +21,7 @@
 #include <transport.hpp>
 
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -51,6 +52,11 @@ struct FrontSettings
      *  each was opened with is still good. */
     std::chrono::milliseconds sweep {5000};
     UpstreamLimits upstream;
+    /** On a person's own machine (profile = local): what the program that
+     *  started the gateway shows to be given a one-time code for a
+     *  browser, and what ends the gateway. Design 23, section 3. */
+    std::string local_secret;
+    std::function<void ()> quit;
 };
 
 class Front

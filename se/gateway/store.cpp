@@ -1510,7 +1510,10 @@ Store::Impl::begin_session (const std::string& organisation,
     made.session.created_at = moment;
     made.session.last_seen_at = moment;
     made.session.expires_at = moment +
-        (via == "device" ? Store::device_idle : Store::session_idle);
+        /* On a person's own machine nobody can sign in again from the
+         * page: a window that was left open stays good as long as a
+         * program's does. */
+        (via == "device" || via == "local" ? Store::device_idle : Store::session_idle);
     made.session.user_agent = user_agent.substr (0, 200);
     made.session.via = via;
     Statement {db,
@@ -1572,7 +1575,7 @@ Store::Impl::holder_of (const std::string& organisation, const std::string& toke
     if (moment - holder.session.last_seen_at >= 60)
     {
         holder.session.last_seen_at = moment;
-        holder.session.expires_at = device
+        holder.session.expires_at = device || holder.session.via == "local"
             ? std::min (moment + Store::device_idle,
                         holder.session.created_at + Store::device_longest)
             : std::min (moment + Store::session_idle,
@@ -2634,6 +2637,31 @@ Store::sign_in_by_proxy (const std::string& username, const std::string& display
             .text (username).run ();
     auto made {m_impl->begin_session (m_organisation, username, user_agent, by, true,
                                       "proxy", "")};
+    if (!made)
+        return std::unexpected (made.error ());
+    transaction.commit ();
+    return SignedIn {std::move (*made), *m_impl->user (m_organisation, username)};
+}
+
+Result<SignedIn>
+Store::sign_in_locally (const std::string& username, const std::string& user_agent,
+                        const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    Actor by {actor};
+    by.name = username;
+    auto user {m_impl->user (m_organisation, username)};
+    if (!user || user->state == "disabled")
+        return std::unexpected (refused (
+            "auth.credentials-invalid",
+            "The user of this machine is not in the register. Has \"gcse-gateway "
+            "init\" been run with profile = local?"));
+    /* The user was made without a password and never chose one. */
+    if (user->state == "invited")
+        Statement {m_impl->db, "UPDATE users SET state = 'active' WHERE username = ?1"}
+            .text (username).run ();
+    auto made {m_impl->begin_session (m_organisation, username, user_agent, by, true,
+                                      "local", "")};
     if (!made)
         return std::unexpected (made.error ());
     transaction.commit ();

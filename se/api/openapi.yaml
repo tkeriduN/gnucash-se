@@ -62,6 +62,7 @@ tags:
   - name: account
   - name: administration
   - name: mail
+  - name: local
 
 paths:
   /health:
@@ -4740,6 +4741,134 @@ paths:
         "204": { description: The others are told. }
         default: { $ref: "#/components/responses/Problem" }
 
+  /local:
+    get:
+      tags: [local]
+      operationId: getLocal
+      summary: Where the program keeps its data on this machine
+      x-gcse-served-by: [gateway]
+      x-gcse-profile: local
+      description: >
+        Only where the gateway runs on a person's own machine (`profile =
+        local`; `GET /server` says so); elsewhere there is nothing at the
+        addresses below `/local`. For the user of the machine, in a browser.
+      responses:
+        "200":
+          description: The directories, and when the program ends by itself.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Local" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /local/codes:
+    post:
+      tags: [local]
+      operationId: createLocalCode
+      summary: A code that lets a browser in on this machine
+      x-gcse-served-by: [gateway]
+      x-gcse-profile: local
+      description: >
+        For the program that started the gateway (`gcse-desktop`), not for
+        a page: it sends the secret that the gateway wrote in a file that
+        only its user reads (`run/local.json` in the data directory) as
+        `Authorization: Bearer`, and opens a browser at `/#code=CODE`. The
+        page hands the code in with `POST /session`. A code is good once,
+        for a minute. A request that names an origin or carries a cookie is
+        refused: no page has the secret.
+      security: []
+      responses:
+        "201":
+          description: The code.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LocalCode" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /local/quit:
+    post:
+      tags: [local]
+      operationId: quitLocal
+      summary: End the program on this machine
+      x-gcse-served-by: [gateway]
+      x-gcse-profile: local
+      description: >
+        The companies' books are put away in good order, and the program
+        ends. It also ends by itself when no window has been open for a
+        while (`quit_after_ms` of `GET /local`).
+      responses:
+        "202": { description: It is ending. }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /local/backups:
+    get:
+      tags: [local]
+      operationId: listBackups
+      summary: The backups in the directory of backups
+      x-gcse-served-by: [gateway]
+      x-gcse-profile: local
+      description: >
+        What each file says of itself. That a file is listed does not say
+        that it is whole: that is seen when it is read in.
+      responses:
+        "200":
+          description: The backups, by the names of their files.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackupList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [local]
+      operationId: createBackup
+      summary: Write a company to one file
+      x-gcse-served-by: [gateway]
+      x-gcse-profile: local
+      description: >
+        The company's books and the files of its supporting documents, as
+        they are right now, in one new file in the directory of backups:
+        an uncompressed tar archive with a manifest that lists every file
+        with its size and SHA-256. The company can be open while it is
+        done. Nothing is written over: a second backup of the same day gets
+        a number in its name.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewBackup" }
+      responses:
+        "201":
+          description: The file that was written.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Backup" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /local/backups/restore:
+    post:
+      tags: [local]
+      operationId: restoreBackup
+      summary: Make a company out of a backup
+      x-gcse-served-by: [gateway]
+      x-gcse-profile: local
+      description: >
+        The file is checked against its manifest while it is read: one that
+        is not exactly what it says is refused (`422 backup.invalid`), and
+        nothing of it is kept. A company that is here already is not
+        replaced (`409 company.exists`): take it away first, if the backup
+        is what is to be kept. The user of the machine becomes the
+        company's administrator.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RestoreBackup" }
+      responses:
+        "201":
+          description: The company, and how its supporting documents came along.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RestoredCompany" }
+        default: { $ref: "#/components/responses/Problem" }
+
 components:
   securitySchemes:
     bearer:
@@ -5339,11 +5468,12 @@ components:
         id: { type: string, description: Names the session; it is not what the cookie holds. }
         via:
           type: string
-          enum: [password, oidc, proxy, device]
+          enum: [password, oidc, proxy, device, local]
           description: >
             How the user showed who they are: with the password, through a
             sign-in service, or to a reverse proxy that signs users in.
-            `device` is a program that the user let in with a code.
+            `device` is a program that the user let in with a code, `local`
+            a browser on the person's own machine.
         created_at: { $ref: "#/components/schemas/Time" }
         last_seen_at: { $ref: "#/components/schemas/Time", description: To the minute. }
         expires_at: { $ref: "#/components/schemas/Time" }
@@ -5723,11 +5853,13 @@ components:
             none: until one is on, the session reaches only
             `/account/two-factor`, this description of itself and its end.
         via:
-          enum: [password, oidc, proxy]
+          enum: [password, oidc, proxy, local]
           description: >
             Only with a browser session behind the gateway: how the user
             showed who they are, with the password, through a sign-in
-            service, or to a reverse proxy that signs users in.
+            service, or to a reverse proxy that signs users in. `local`: on
+            the person's own machine, with the code that the program that
+            started the gateway opened the browser with.
         sign_out_url:
           type: string
           description: >
@@ -5743,6 +5875,13 @@ components:
       additionalProperties: false
       properties:
         name: { type: string }
+        profile:
+          enum: [server, local]
+          description: >
+            Only from the gateway. `local`: it runs on a person's own
+            machine, for one user who is never asked who they are; the
+            program that started it opens the browser with a one-time code,
+            and what is below `/local` is there.
         version: { type: string }
         license: { type: string }
         source: { type: string, description: Where the source code of this very program is offered. }
@@ -5783,6 +5922,90 @@ components:
         items:
           type: array
           items: { $ref: "#/components/schemas/CompanyAccess" }
+
+    Local:
+      type: object
+      description: The gateway on a person's own machine.
+      required: [data_dir, companies_dir, trash_dir, backup_dir, quit_after_ms]
+      additionalProperties: false
+      properties:
+        data_dir: { type: string, description: The directory that everything is below. }
+        companies_dir: { type: string, description: "A directory for each company, named after it." }
+        trash_dir: { type: string, description: Where companies that were taken away are. }
+        backup_dir: { type: string, description: Where backups are written and looked for. }
+        quit_after_ms:
+          type: integer
+          minimum: 0
+          description: >
+            The program ends when no window has been open for this long; 0
+            for never.
+
+    LocalCode:
+      type: object
+      required: [code, expires_in]
+      additionalProperties: false
+      properties:
+        code: { type: string, pattern: "^[0-9a-f]{32}$" }
+        expires_in: { type: integer, description: Seconds. }
+
+    Backup:
+      type: object
+      description: A backup of a company, as its file says.
+      required: [file, size, company, name, made_at, documents]
+      additionalProperties: false
+      properties:
+        file: { type: string, description: The name of the file in the directory of backups. }
+        size: { type: integer, minimum: 0, description: In bytes. }
+        company: { $ref: "#/components/schemas/Id" }
+        name: { type: string }
+        organisation_number: { type: string }
+        made_at: { $ref: "#/components/schemas/Time" }
+        documents: { type: integer, minimum: 0, description: The files of supporting documents in it. }
+
+    BackupList:
+      type: object
+      required: [directory, items]
+      additionalProperties: false
+      properties:
+        directory: { type: string }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Backup" }
+
+    NewBackup:
+      type: object
+      required: [company]
+      additionalProperties: false
+      properties:
+        company: { $ref: "#/components/schemas/Id" }
+
+    RestoreBackup:
+      type: object
+      required: [file]
+      additionalProperties: false
+      properties:
+        file:
+          type: string
+          maxLength: 255
+          description: As `GET /local/backups` names it.
+
+    RestoredCompany:
+      type: object
+      required: [company, documents]
+      additionalProperties: false
+      properties:
+        company: { $ref: "#/components/schemas/CompanyAccess" }
+        documents:
+          type: object
+          description: >
+            The files of supporting documents that the books know of, how
+            many of them are not there, and how many are not what they were.
+          required: [files, missing, changed]
+          additionalProperties: false
+          properties:
+            files: { type: integer, minimum: 0 }
+            missing: { type: integer, minimum: 0 }
+            changed: { type: integer, minimum: 0 }
 
     CompanyAccess:
       type: object

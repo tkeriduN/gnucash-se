@@ -156,7 +156,10 @@ struct Supervisor::Impl : std::enable_shared_from_this<Supervisor::Impl>
 
     std::string socket_path (const std::string& slug) const
     {
-        return settings.run_dir + "/" + slug + ".sock";
+        /* By the random end of the name: the path of a socket is short,
+         * and the name of a directory may say what the company is called. */
+        auto last {slug.size () > 12 ? slug.substr (slug.size () - 12) : slug};
+        return settings.run_dir + "/" + last + ".sock";
     }
 
     void change (Host& host, HostState state, const std::string& reason = "")

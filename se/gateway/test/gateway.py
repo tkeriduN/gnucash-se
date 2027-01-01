@@ -111,6 +111,7 @@ class Gateway:
         self.mail = {}
         self.sign_in = {}
         self.trusted_proxy = {}
+        self.local = {}
         self.process = None
         self.log = []          # What the gateway wrote to standard error, a line of JSON each.
         self.since = 0         # Where in the log the gateway that runs now began.
@@ -137,6 +138,9 @@ class Gateway:
         if self.trusted_proxy:
             lines.append("[trusted-proxy]")
             lines += [f"{name} = {value}" for name, value in self.trusted_proxy.items()]
+        if self.local:
+            lines.append("[local]")
+            lines += [f"{name} = {value}" for name, value in self.local.items()]
         if os.path.exists(self.config):
             os.remove(self.config)
         with open(os.open(self.config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
@@ -281,7 +285,8 @@ class Gateway:
         return os.path.join(self.data, "companies", company["directory"])
 
     def socket_of(self, company):
-        return os.path.join(self.data, "run", company["directory"] + ".sock")
+        # By the random end of the directory's name.
+        return os.path.join(self.data, "run", company["directory"][-12:] + ".sock")
 
     def close(self):
         if self.process is not None:

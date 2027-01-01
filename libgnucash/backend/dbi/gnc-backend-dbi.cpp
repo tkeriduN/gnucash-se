@@ -398,6 +398,11 @@ GncDbiBackend<DbType::DBI_SQLITE>::session_begin(QofSession* session,
         return;
     }
 
+    // GnuCash SE: wait for a reader instead of failing at once. A backup
+    // that is taken while the book is open holds a read lock for a moment
+    // at a time, and without this a save at that moment is an error.
+    dbi_conn_set_option_numeric (conn, "sqlite3_timeout", 20000);
+
     auto result = dbi_conn_connect (conn);
 
     if (result < 0)

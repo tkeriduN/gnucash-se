@@ -7,6 +7,8 @@
 
 #include "front.hpp"
 
+#include "backup.hpp"
+
 #include "admin.hpp"
 #include "companies.hpp"
 #include "logins.hpp"
@@ -21,14 +23,20 @@
 #include <log.hpp>
 #include <roles.hpp>
 
+#include <boost/asio/post.hpp>
 #include <boost/asio/steady_timer.hpp>
 #include <boost/json.hpp>
 
+#include <sys/stat.h>
+
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
+#include <cstring>
 #include <ctime>
 #include <cstdio>
 #include <deque>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -422,6 +430,16 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
     std::set<std::string> mailing_keys;    ///< Their Idempotency-Keys, by account.
     asio::steady_timer sweep_timer {net};
     bool sweeping = false;
+    /* On a person's own machine: the codes that let a browser in, by
+     * their checksums, with when each stops being good; when something
+     * was last asked of the gateway; and the clock that ends it when
+     * nobody has a window open. */
+    static constexpr size_t most_local_codes = 16;
+    static constexpr std::chrono::seconds local_code_for {60};
+    std::map<std::string, Steady::time_point> local_codes;
+    Steady::time_point last_asked {Steady::now ()};
+    asio::steady_timer quit_timer {net};
+    bool quitting = false;
 
     /* One request, from when it is read until it is answered. */
     struct Turn
@@ -538,6 +556,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         turn->note.request_id = random_hex (8);
         const auto& request {turn->exchange->request ()};
         turn->head = request.method == "HEAD";
+        last_asked = Steady::now ();
         whose_connection (turn);
         take_up (turn);
     }
@@ -778,13 +797,27 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         if (rest == "/session" && !reads && request.method != "DELETE")
             return refuse (turn, 405, "method.not-allowed",
                            "A session is begun, read and ended.");
-        if (rest == "/password-link")
+        if (rest == "/password-link" && !settings.config.local)
         {
             if (request.method != "POST")
                 return refuse (turn, 405, "method.not-allowed",
                                "A link is used, and nothing else.");
             return choose_password (turn);
         }
+
+        /* The program that started the gateway on a person's own machine
+         * asks for a code to open a browser with. */
+        if (rest == "/local/codes")
+        {
+            if (!settings.config.local)
+                return refuse (turn, 404, "not-found", "There is nothing at this address.");
+            if (request.method != "POST")
+                return refuse (turn, 405, "method.not-allowed",
+                               "A code is asked for with POST.");
+            return local_code (turn);
+        }
+        if (settings.config.local && rest == "/password-link")
+            return refuse (turn, 404, "not-found", "There is nothing at this address.");
 
         /* A program that asks to be let in with a code, and asks how
          * that has gone: nobody yet, either. */
@@ -973,8 +1006,18 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             return;
         const auto& request {turn->exchange->request ()};
         /* A one-time code is how a book host that is run on its own signs
-         * a browser in. */
-        if (read_texts (request.body, {{"code", 128}}))
+         * a browser in, and how the gateway does on a person's own
+         * machine. */
+        auto one_time {read_texts (request.body, {{"code", 128}})};
+        if (settings.config.local)
+        {
+            if (!one_time)
+                return refuse (turn, 404, "session.unavailable",
+                               "Here a browser is let in by the program that "
+                               "started the server, with a one-time code.");
+            return sign_in_locally (turn, (*one_time)["code"]);
+        }
+        if (one_time)
             return refuse (turn, 404, "session.unavailable",
                            "Here a browser signs in with a user name and a "
                            "password, not with a one-time code.");
@@ -1194,6 +1237,331 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             });
     }
 
+    /* --- On a person's own machine (design 23, section 3) -------------- */
+
+    /* A code for the program that started the gateway: it shows the
+     * secret that the gateway wrote where only its user reads
+     * (run/local.json), and opens a browser with what it is given. No page
+     * in a browser has the secret, and a request that says it comes from
+     * a page is not taken. */
+    void local_code (const TurnPtr& turn)
+    {
+        const auto& request {turn->exchange->request ()};
+        const std::string scheme {"Bearer "};
+        auto authorization {request.header ("authorization")};
+        if (request.header ("origin") || request.header ("cookie") || !authorization ||
+            authorization->rfind (scheme, 0) != 0 || settings.local_secret.empty () ||
+            !same_secret (authorization->substr (scheme.size ()), settings.local_secret))
+            return refuse (turn, 401, "auth.required",
+                           "A code is for the program that started the server.");
+        auto now {Steady::now ()};
+        std::erase_if (local_codes, [now] (const auto& code) { return code.second <= now; });
+        if (local_codes.size () >= most_local_codes)
+            return refuse (turn, 429, "auth.throttled",
+                           "Too many codes are waiting to be used.", 5);
+        auto code {random_hex (16)};
+        local_codes[token_hash (code)] = now + local_code_for;
+        answer (turn, json_response (
+                          201, json::object {{"code", code},
+                                             {"expires_in", local_code_for.count ()}}));
+    }
+
+    /* The browser that the program opened hands the code in, once, and is
+     * the user of this machine from then on. */
+    void sign_in_locally (const TurnPtr& turn, const std::string& code)
+    {
+        const auto& request {turn->exchange->request ()};
+        auto found {local_codes.find (token_hash (code))};
+        bool good {found != local_codes.end () && found->second > Steady::now ()};
+        if (found != local_codes.end ())
+            local_codes.erase (found);
+        if (!good)
+            return refuse (turn, 401, "session.code-invalid",
+                           "The code has been used or is too old. Open the program "
+                           "again.");
+        auto user_agent {request.header ("user-agent")};
+        std::string agent {user_agent ? *user_agent : std::string {}};
+        store.ask (
+            [name = settings.config.local_mode.user, agent,
+             by = actor (turn, settings.config.local_mode.user, "local")] (Store& database)
+            { return database.sign_in_locally (name, agent, by); },
+            [self = shared_from_this (), turn] (std::optional<Result<SignedIn>> in)
+            {
+                if (!in)
+                    return self->refuse (turn, 503, "server.unavailable",
+                                         "The server cannot answer right now.");
+                if (!*in)
+                    return self->refuse (turn, in->error (), 401);
+                turn->note.user = (*in)->user.username;
+                const auto& made {(*in)->made};
+                Caller caller {(*in)->user, std::nullopt, made.session, made.token,
+                               false};
+                auto response {json_response (201, self->session_json (caller))};
+                response.headers.emplace_back ("Set-Cookie",
+                                               self->session_cookie (made.token));
+                self->answer (turn, std::move (response));
+            });
+    }
+
+    static json::object backup_json (const std::string& file, uint64_t size,
+                                     const BackupManifest& manifest)
+    {
+        return json::object {{"file", file},
+                             {"size", size},
+                             {"company", manifest.id},
+                             {"name", manifest.name},
+                             {"organisation_number", manifest.organisation_number},
+                             {"made_at", gcse::http::rfc3339 (manifest.made_at)},
+                             {"documents", manifest.files.empty ()
+                                               ? 0 : manifest.files.size () - 1}};
+    }
+
+    /* What is the machine's own to ask: where things are, the backups,
+     * and the end of the program. For its user, in a browser. */
+    void local_request (const TurnPtr& turn, const Caller& caller, const std::string& rest)
+    {
+        const auto& request {turn->exchange->request ()};
+        const auto& config {settings.config};
+        if (!config.local)
+            return refuse (turn, 404, "not-found", "There is nothing at this address.");
+        if (!administrator (caller) || !caller.session)
+            return refuse (turn, 403, "auth.forbidden",
+                           "This is for the user of the machine, in a browser.");
+        bool reads {request.method == "GET" || request.method == "HEAD"};
+        auto posted {[&] () -> bool
+                     {
+                         if (request.method == "POST")
+                             return true;
+                         refuse (turn, 405, "method.not-allowed",
+                                 "There is nothing to read at this address.");
+                         return false;
+                     }};
+        if (rest == "/local")
+        {
+            if (!reads)
+                return refuse (turn, 405, "method.not-allowed",
+                               "The address is only read.");
+            return answer (turn, json_response (
+                                     200, json::object {
+                                              {"data_dir", config.data_dir},
+                                              {"companies_dir", config.data_dir + "/companies"},
+                                              {"trash_dir", config.data_dir + "/trash"},
+                                              {"backup_dir", config.backup_directory ()},
+                                              {"quit_after_ms", config.local_mode.quit_after}}));
+        }
+        if (rest == "/local/quit")
+        {
+            if (!posted ())
+                return;
+            Response response;
+            response.status = 202;
+            answer (turn, std::move (response));
+            return quit ();
+        }
+        if (rest == "/local/backups" && reads)
+        {
+            /* Read off the disk: not on the network thread. */
+            /* (In a struct: a JSON array that is handed on by itself may
+             * come out as an array within an array.) */
+            struct Listed
+            {
+                json::array items;
+            };
+            bool asked {makers.ask (
+                [directory = config.backup_directory ()] ()
+                {
+                    json::array items;
+                    std::vector<std::pair<std::string, uint64_t>> files;
+                    std::error_code fault;
+                    for (std::filesystem::directory_iterator each {directory, fault}, end;
+                         !fault && each != end && files.size () < 500; each.increment (fault))
+                    {
+                        std::error_code unknown;
+                        auto name {each->path ().filename ().string ()};
+                        if (names_a_backup (name) && each->is_regular_file (unknown))
+                            files.emplace_back (name, each->file_size (unknown));
+                    }
+                    std::sort (files.begin (), files.end ());
+                    for (const auto& [name, size] : files)
+                        if (auto manifest {peek_backup (directory + "/" + name)})
+                            items.push_back (backup_json (name, size, *manifest));
+                    return Listed {std::move (items)};
+                },
+                [self = shared_from_this (), turn, directory = config.backup_directory ()]
+                (Listed listed)
+                {
+                    json::object all {{"directory", directory}};
+                    all["items"] = std::move (listed.items);
+                    self->answer (turn, json_response (200, std::move (all)));
+                })};
+            if (!asked)
+                refuse (turn, 503, "server.busy", "Try again in a moment.", 2);
+            return;
+        }
+        if (rest != "/local/backups" && rest != "/local/backups/restore")
+            return refuse (turn, 404, "not-found", "There is nothing at this address.");
+        if (!posted ())
+            return;
+        if (!is_json (request.header ("content-type")))
+            return refuse (turn, 415, "request.media-type",
+                           "Content-Type: application/json is needed.");
+        auto by {actor (turn, caller.user.username, "browser")};
+        if (rest == "/local/backups")
+        {
+            auto texts {read_texts (request.body, {{"company", 32}})};
+            if (!texts || !is_company_id ((*texts)["company"]))
+                return refuse (turn, 400, "request.invalid",
+                               "The company to back up is named by its id, and "
+                               "nothing else is said.");
+            bool asked {makers.ask (
+                [config, by, company = (*texts)["company"]] () -> Result<BackupMade>
+                {
+                    try
+                    {
+                        auto directory {config.backup_directory ()};
+                        if (::mkdir (directory.c_str (), 0700) != 0 && errno != EEXIST)
+                            return std::unexpected (Failure {
+                                "backup.directory",
+                                directory + " cannot be made: " + std::strerror (errno),
+                                ""});
+                        auto database {Store::open (config.control_database ())};
+                        if (!database)
+                            return std::unexpected (database.error ());
+                        auto made {back_up_company (config, **database, company, directory,
+                                                    std::time (nullptr))};
+                        if (made)
+                            (*database)->audit (by, "company.backed-up", "company",
+                                                company, company);
+                        return made;
+                    }
+                    catch (const std::exception& error)
+                    {
+                        return std::unexpected (Failure {"store.failed", error.what (), ""});
+                    }
+                },
+                [self = shared_from_this (), turn] (Result<BackupMade> made)
+                {
+                    if (!made)
+                        return self->backup_refused (turn, made.error ());
+                    auto name {made->path.substr (made->path.rfind ('/') + 1)};
+                    self->answer (turn, json_response (
+                                            201, backup_json (name, made->size,
+                                                              made->manifest)));
+                })};
+            if (!asked)
+                refuse (turn, 503, "server.busy",
+                        "Something else is being made. Try again in a moment.", 2);
+            return;
+        }
+        auto texts {read_texts (request.body, {{"file", 255}})};
+        if (!texts || !names_a_backup ((*texts)["file"]))
+            return refuse (turn, 400, "request.invalid",
+                           "The backup to read in is named as the list of backups "
+                           "names it, and nothing else is said.");
+        bool asked {makers.ask (
+            [config, by, file = (*texts)["file"],
+             user = caller.user.username] () -> Result<AdoptedCompany>
+            {
+                try
+                {
+                    auto database {Store::open (config.control_database ())};
+                    if (!database)
+                        return std::unexpected (database.error ());
+                    return restore_company (config, **database,
+                                            config.backup_directory () + "/" + file,
+                                            user, by);
+                }
+                catch (const std::exception& error)
+                {
+                    return std::unexpected (Failure {"store.failed", error.what (), ""});
+                }
+            },
+            [self = shared_from_this (), turn] (Result<AdoptedCompany> taken)
+            {
+                if (!taken)
+                    return self->backup_refused (turn, taken.error ());
+                const auto& made {taken->company};
+                if (!self->stopping && !self->supervisor.status (made.id))
+                    self->supervisor.add ({made.id, made.slug, made.language,
+                                           made.timezone,
+                                           storage_uri (self->settings.config, made),
+                                           made.clean_stop});
+                json::object item;
+                item["company"] =
+                    access_json (made, "administrator", self->state_of (made.id));
+                item["documents"] = json::object {{"files", taken->files},
+                                                  {"missing", taken->missing},
+                                                  {"changed", taken->changed}};
+                auto response {json_response (201, std::move (item))};
+                response.headers.emplace_back ("Location",
+                                               api_root + "/companies/" + made.id);
+                self->answer (turn, std::move (response));
+            })};
+        if (!asked)
+            refuse (turn, 503, "server.busy",
+                    "Something else is being made. Try again in a moment.", 2);
+    }
+
+    /* Why a backup was not made or not read in: what was asked wrong is
+     * said as it is, the rest is the server's and in its log. */
+    void backup_refused (const TurnPtr& turn, const Failure& failure)
+    {
+        const auto& code {failure.code};
+        if (code == "company.not-found" || code == "backup.missing")
+            return refuse (turn, failure, 404);
+        if (code == "company.exists")
+            return refuse (turn, failure, 409);
+        if (code.rfind ("backup.", 0) == 0 && code != "backup.failed")
+            return refuse (turn, failure, 422);
+        gcse::http::log_event ({{"event", "error"},
+                                {"code", code},
+                                {"detail", failure.detail},
+                                {"request_id", turn->note.request_id}});
+        refuse (turn, 503, "server.unavailable", "It could not be done right now.");
+    }
+
+    /* End the gateway, as a signal to stop would. */
+    void quit ()
+    {
+        if (quitting || !settings.quit)
+            return;
+        quitting = true;
+        quit_timer.cancel ();
+        asio::post (net, settings.quit);
+    }
+
+    /* On a person's own machine the gateway ends when nobody has had a
+     * window open for a while: no stream is open, nothing is being
+     * answered, and nothing has been asked for that long. A page that is
+     * open asks now and then. */
+    void watch_for_quit ()
+    {
+        const auto& local {settings.config.local_mode};
+        if (!settings.config.local || local.quit_after <= 0 || quitting || stopping)
+            return;
+        std::chrono::milliseconds after {local.quit_after};
+        auto look {std::clamp (after / 4, std::chrono::milliseconds {50},
+                               std::chrono::milliseconds {15000})};
+        quit_timer.expires_after (look);
+        quit_timer.async_wait (
+            [self = shared_from_this (), after] (boost::system::error_code cancelled)
+            {
+                if (cancelled)
+                    return;
+                bool answering {std::any_of (self->in_flight.begin (),
+                                             self->in_flight.end (),
+                                             [] (const auto& one) { return one.second > 0; })};
+                if (self->streams.empty () && !answering && self->makers.asked () == 0 &&
+                    Steady::now () - self->last_asked >= after)
+                {
+                    gcse::http::log_event ({{"event", "quitting"},
+                                            {"reason", "nobody has a window open"}});
+                    return self->quit ();
+                }
+                self->watch_for_quit ();
+            });
+    }
+
     /* --- Through a sign-in service (design 22, section 3) -------------- */
 
     /* The server's own description, with how one signs in: the services
@@ -1205,9 +1573,11 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             [self = shared_from_this (),
              turn] (std::optional<std::vector<SignInService>> found)
             {
-                json::array ways {"password"};
+                bool local {self->settings.config.local};
+                json::array ways;
+                ways.push_back (local ? "code" : "password");
                 json::array buttons;
-                if (found)
+                if (found && !local)
                     for (const auto& service : *found)
                         if (service.enabled)
                             buttons.push_back (json::object {{"id", service.id},
@@ -1220,6 +1590,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                     turn, json_response (
                               200, json::object {
                                        {"name", "GnuCash SE"},
+                                       {"profile", local ? "local" : "server"},
                                        {"version", self->settings.version},
                                        {"license", "AGPL-3.0-or-later"},
                                        {"source", self->settings.source_url},
@@ -3104,6 +3475,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             return change_password (turn, caller);
         if (rest.rfind ("/device-codes/", 0) == 0)
             return settle_device (turn, caller, rest);
+        if (rest == "/local" || rest.rfind ("/local/", 0) == 0)
+            return local_request (turn, caller, rest);
         if (rest == "/companies" && request.method == "POST")
             return make_company (turn, caller);
         /* For one who need not have a role in the company, and never the
@@ -3626,6 +3999,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
     void stop ()
     {
         stopping = true;
+        quit_timer.cancel ();
         sweep_timer.cancel ();
         end_streams ([] (const Open&) { return true; });
     }
@@ -3651,6 +4025,7 @@ Front::Front (asio::io_context& net, FrontSettings settings, StoreThread& store,
                           }};
             return counted (self->in_flight) || counted (self->streaming);
         });
+    m_impl->watch_for_quit ();
 }
 
 Front::~Front () = default;
