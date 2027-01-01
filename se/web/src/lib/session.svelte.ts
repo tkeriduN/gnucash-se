@@ -16,7 +16,9 @@ import { api, ApiError, setCsrfToken, unwrap, whenSessionEnds, type Schemas } fr
  * navigation to /sign-in/{id}, outside this program, that ends here again
  * with a session or with the reason in the address. Where a reverse proxy
  * in front of the server signs users in, the same GET /session begins the
- * session, and signing out is done at the proxy.
+ * session, and signing out is done at the proxy. On a person's own machine
+ * (the gateway with profile = local) nobody signs in: the program that was
+ * started opens the browser with a one-time code, as "gcse open" does.
  * Design: docs/design/09-web-client.md, section 3.2,
  * docs/design/11-gateway.md, section 10, and docs/design/22-sign-in.md.
  */
@@ -62,6 +64,9 @@ class Session {
 	/** How one signs in here; a book host on its own until the server has
 	 *  said otherwise. */
 	way = $state<SignInWay>('code');
+	/** The server is the program on the user's own machine: one user, who
+	 *  is asked for nothing, and a window for each company. */
+	local = $state(false);
 	/** The sign-in services that a browser can go through. */
 	services = $state<SignInService[]>([]);
 	/** A sign-in through a service just ended without a session, and why. */
@@ -95,6 +100,9 @@ class Session {
 	 *  began ends at the proxy: ended here alone, it would only be begun
 	 *  again. */
 	get canSignOut(): boolean {
+		// On one's own machine there is nobody else to leave the browser to,
+		// and only the program lets a browser in again.
+		if (this.local) return false;
 		return !this.#viaProxy || this.#signOutUrl !== '';
 	}
 
@@ -117,6 +125,7 @@ class Session {
 		try {
 			const server = await unwrap(api.GET('/server'));
 			this.way = server.sign_in.includes('password') ? 'password' : 'code';
+			this.local = server.profile === 'local';
 			this.services = server.sign_in_services ?? [];
 			this.#proxy = server.sign_in.includes('proxy');
 		} catch (error) {

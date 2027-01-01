@@ -4,7 +4,8 @@ SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 The start: on to the company. A book host has one, and so has many a
 user behind the gateway: they are taken straight to it. One who has
-several chooses here.
+several chooses here. On a person's own machine this is the list of the
+companies on it, each of which is opened in a window of its own.
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
@@ -12,6 +13,7 @@ several chooses here.
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { ApiError, type Schemas } from '#lib/api/client.js';
+	import LocalStart from '#lib/components/app/local-start.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
@@ -22,6 +24,9 @@ several chooses here.
 	let failure = $state('');
 
 	onMount(async () => {
+		// On one's own machine the list has a page of its own, and nobody
+		// is taken into a company without having asked for it.
+		if (session.local) return;
 		try {
 			const found = await company.list();
 			// The only company there is needs no choosing, unless the user
@@ -35,9 +40,13 @@ several chooses here.
 	});
 </script>
 
-<svelte:head><title>{t.session.chooseCompany} – {t.app.name}</title></svelte:head>
+<svelte:head>
+	<title>{session.local ? t.app.name : `${t.session.chooseCompany} – ${t.app.name}`}</title>
+</svelte:head>
 
-{#if companies}
+{#if session.local}
+	<LocalStart />
+{:else if companies}
 	<div class="mx-auto flex max-w-xl flex-col gap-4">
 		<div class="flex flex-col gap-1">
 			<h1 class="text-2xl font-semibold tracking-tight">{t.session.chooseCompany}</h1>

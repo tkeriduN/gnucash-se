@@ -3171,6 +3171,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/local": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where the program keeps its data on this machine
+         * @description Only where the gateway runs on a person's own machine (`profile = local`; `GET /server` says so); elsewhere there is nothing at the addresses below `/local`. For the user of the machine, in a browser.
+         */
+        get: operations["getLocal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local/codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A code that lets a browser in on this machine
+         * @description For the program that started the gateway (`gcse-desktop`), not for a page: it sends the secret that the gateway wrote in a file that only its user reads (`run/local.json` in the data directory) as `Authorization: Bearer`, and opens a browser at `/#code=CODE`. The page hands the code in with `POST /session`. A code is good once, for a minute. A request that names an origin or carries a cookie is refused: no page has the secret.
+         */
+        post: operations["createLocalCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local/quit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End the program on this machine
+         * @description The companies' books are put away in good order, and the program ends. It also ends by itself when no window has been open for a while (`quit_after_ms` of `GET /local`).
+         */
+        post: operations["quitLocal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The backups in the directory of backups
+         * @description What each file says of itself. That a file is listed does not say that it is whole: that is seen when it is read in.
+         */
+        get: operations["listBackups"];
+        put?: never;
+        /**
+         * Write a company to one file
+         * @description The company's books and the files of its supporting documents, as they are right now, in one new file in the directory of backups: an uncompressed tar archive with a manifest that lists every file with its size and SHA-256. The company can be open while it is done. Nothing is written over: a second backup of the same day gets a number in its name.
+         */
+        post: operations["createBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local/backups/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a company out of a backup
+         * @description The file is checked against its manifest while it is read: one that is not exactly what it says is refused (`422 backup.invalid`), and nothing of it is kept. A company that is here already is not replaced (`409 company.exists`): take it away first, if the backup is what is to be kept. The user of the machine becomes the company's administrator.
+         */
+        post: operations["restoreBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3375,10 +3479,10 @@ export interface components {
             /** @description Names the session; it is not what the cookie holds. */
             id: string;
             /**
-             * @description How the user showed who they are: with the password, through a sign-in service, or to a reverse proxy that signs users in. `device` is a program that the user let in with a code.
+             * @description How the user showed who they are: with the password, through a sign-in service, or to a reverse proxy that signs users in. `device` is a program that the user let in with a code, `local` a browser on the person's own machine.
              * @enum {string}
              */
-            via: "password" | "oidc" | "proxy" | "device";
+            via: "password" | "oidc" | "proxy" | "device" | "local";
             created_at: components["schemas"]["Time"];
             /** @description To the minute. */
             last_seen_at: components["schemas"]["Time"];
@@ -3641,15 +3745,20 @@ export interface components {
             /** @description The organisation asks for a second factor and the caller has none: until one is on, the session reaches only `/account/two-factor`, this description of itself and its end. */
             enrolment_required?: boolean;
             /**
-             * @description Only with a browser session behind the gateway: how the user showed who they are, with the password, through a sign-in service, or to a reverse proxy that signs users in.
+             * @description Only with a browser session behind the gateway: how the user showed who they are, with the password, through a sign-in service, or to a reverse proxy that signs users in. `local`: on the person's own machine, with the code that the program that started the gateway opened the browser with.
              * @enum {unknown}
              */
-            via?: "password" | "oidc" | "proxy";
+            via?: "password" | "oidc" | "proxy" | "local";
             /** @description Only with a session that a reverse proxy began, and only if the server names one: where to send the browser to sign out at the proxy, once the session here is ended. Without it there is nothing to sign out of here: the proxy would begin the session again. */
             sign_out_url?: string;
         };
         ServerInfo: {
             name: string;
+            /**
+             * @description Only from the gateway. `local`: it runs on a person's own machine, for one user who is never asked who they are; the program that started it opens the browser with a one-time code, and what is below `/local` is there.
+             * @enum {unknown}
+             */
+            profile?: "server" | "local";
             version: string;
             license: string;
             /** @description Where the source code of this very program is offered. */
@@ -3669,6 +3778,57 @@ export interface components {
         };
         CompanyList: {
             items: components["schemas"]["CompanyAccess"][];
+        };
+        /** @description The gateway on a person's own machine. */
+        Local: {
+            /** @description The directory that everything is below. */
+            data_dir: string;
+            /** @description A directory for each company, named after it. */
+            companies_dir: string;
+            /** @description Where companies that were taken away are. */
+            trash_dir: string;
+            /** @description Where backups are written and looked for. */
+            backup_dir: string;
+            /** @description The program ends when no window has been open for this long; 0 for never. */
+            quit_after_ms: number;
+        };
+        LocalCode: {
+            code: string;
+            /** @description Seconds. */
+            expires_in: number;
+        };
+        /** @description A backup of a company, as its file says. */
+        Backup: {
+            /** @description The name of the file in the directory of backups. */
+            file: string;
+            /** @description In bytes. */
+            size: number;
+            company: components["schemas"]["Id"];
+            name: string;
+            organisation_number?: string;
+            made_at: components["schemas"]["Time"];
+            /** @description The files of supporting documents in it. */
+            documents: number;
+        };
+        BackupList: {
+            directory: string;
+            items: components["schemas"]["Backup"][];
+        };
+        NewBackup: {
+            company: components["schemas"]["Id"];
+        };
+        RestoreBackup: {
+            /** @description As `GET /local/backups` names it. */
+            file: string;
+        };
+        RestoredCompany: {
+            company: components["schemas"]["CompanyAccess"];
+            /** @description The files of supporting documents that the books know of, how many of them are not there, and how many are not what they were. */
+            documents: {
+                files: number;
+                missing: number;
+                changed: number;
+            };
         };
         /** @description A company as the caller reaches it. */
         CompanyAccess: {
@@ -12886,6 +13046,138 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getLocal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The directories, and when the program ends by itself. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Local"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createLocalCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The code. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalCode"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    quitLocal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is ending. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listBackups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The backups, by the names of their files. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewBackup"];
+            };
+        };
+        responses: {
+            /** @description The file that was written. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Backup"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    restoreBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreBackup"];
+            };
+        };
+        responses: {
+            /** @description The company, and how its supporting documents came along. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoredCompany"];
+                };
             };
             default: components["responses"]["Problem"];
         };

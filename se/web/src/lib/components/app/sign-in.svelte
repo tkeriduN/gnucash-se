@@ -7,7 +7,8 @@ for the user's name and password, and for one who has a second factor a
 second step for the code, and a way to each sign-in service that the
 organisation has. On a book host that runs on its own
 there is no password to type: whoever runs the program lets the browser
-in with "gcse open", and this says so.
+in with "gcse open", and this says so. On a person's own machine the
+program that they start opens the browser, and this says to start it.
 -->
 <script lang="ts">
 	import { tick } from 'svelte';
@@ -35,22 +36,26 @@ in with "gcse open", and this says so.
 			? i18n.t.twoFactor.signInTitle
 			: session.state === 'unreachable'
 				? t.errors.network
-				: session.state === 'code-invalid'
-					? t.session.codeInvalidTitle
-					: session.state === 'ended' && !withPassword
-						? t.session.endedTitle
-						: t.session.needsLoginTitle
+				: session.local
+					? t.local.entryTitle
+					: session.state === 'code-invalid'
+						? t.session.codeInvalidTitle
+						: session.state === 'ended' && !withPassword
+							? t.session.endedTitle
+							: t.session.needsLoginTitle
 	);
 	const explanation = $derived(
 		codeStep || session.state === 'unreachable'
 			? ''
-			: session.state === 'code-invalid'
-				? t.session.codeInvalid
-				: session.state === 'ended'
-					? t.session.ended
-					: withPassword
-						? ''
-						: t.session.needsLogin
+			: session.local
+				? t.local.entry
+				: session.state === 'code-invalid'
+					? t.session.codeInvalid
+					: session.state === 'ended'
+						? t.session.ended
+						: withPassword
+							? ''
+							: t.session.needsLogin
 	);
 
 	let username = $state('');
@@ -217,7 +222,7 @@ in with "gcse open", and this says so.
 			{/if}
 		{:else}
 			<Card.Content class="flex flex-col gap-3 text-sm">
-				{#if session.state !== 'unreachable'}
+				{#if session.state !== 'unreachable' && !session.local}
 					<p>{t.session.howTo}</p>
 					<pre class="rounded-md bg-muted px-3 py-2 font-mono text-sm"><code>gcse open</code></pre>
 					<p class="text-muted-foreground">{t.session.howToPrint}</p>

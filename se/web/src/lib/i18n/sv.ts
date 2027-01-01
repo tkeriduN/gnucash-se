@@ -2211,6 +2211,7 @@ export const sv = {
 			'member.removed': 'Tog bort roll i företag',
 			'company.created': 'Skapade företag',
 			'company.removed': 'Tog bort företag',
+			'company.backed-up': 'Säkerhetskopierade företag',
 			'mail.account-set': 'Ställde in e-postkonto',
 			'mail.account-removed': 'Tog bort e-postkonto',
 			'two-factor.enabled': 'Slog på tvåstegsverifiering',
@@ -2227,6 +2228,73 @@ export const sv = {
 			'sign-in.user-created': 'Fick användare genom inloggningstjänst',
 			'sign-in.failed': 'Misslyckad inloggning genom inloggningstjänst'
 		} as Record<string, string>
+	},
+	local: {
+		title: 'Företag',
+		intro:
+			'Varje företag öppnas i ett eget fönster eller en egen flik. Den här sidan är vägen till de andra företagen.',
+		none: 'Här finns inga företag ännu. Lägg upp ett nytt, flytta hit ett från ett annat program med en SIE-fil, eller läs in en säkerhetskopia.',
+		list: 'Företagen på den här datorn',
+		open: 'Öppna',
+		openCompany: (name: string) => `Öppna ${name} i ett eget fönster`,
+		opensApart: 'öppnas i ett eget fönster',
+		add: 'Nytt företag',
+		addBody:
+			'Företaget sparas på den här datorn. Kontoplanen läses in från mallen du väljer, eller följer med bokföringen från ett annat program.',
+		startWith: 'Börja med',
+		fromSie: 'Bokföring från ett annat program (SIE-fil)',
+		fromSieHelp:
+			'Företaget läggs upp tomt. SIE-filen väljer du i nästa steg, i företagets fönster.',
+		made: (name: string) => `${name} är upplagt.`,
+		madeOpen: 'Öppna företaget',
+		madeSie: 'Öppna företaget och läs in SIE-filen',
+		more: (name: string) => `Mer för ${name}`,
+		backUp: 'Säkerhetskopiera',
+		backingUp: 'Säkerhetskopierar …',
+		backedUp: (file: string) => `Säkerhetskopian ${file} är sparad.`,
+		backups: 'Säkerhetskopior',
+		backupsHelp:
+			'En säkerhetskopia är en enda fil med företagets bokföring och alla underlag. Kopiera filerna från mappen nedan till en annan disk eller en annan dator. En fil som ska läsas in läggs i samma mapp.',
+		backupDirectory: 'Mappen för säkerhetskopior',
+		noBackups: 'Det finns inga säkerhetskopior i mappen.',
+		backupFile: 'Fil',
+		backupCompany: 'Företag',
+		backupMade: 'Sparad',
+		backupSize: 'Storlek',
+		backupDocuments: 'Underlag',
+		refresh: 'Läs mappen igen',
+		restore: 'Läs in',
+		restoreOf: (file: string) => `Läs in ${file}`,
+		restoring: 'Läser in …',
+		restored: (name: string) => `${name} är inläst från säkerhetskopian.`,
+		restoredIncomplete: (missing: number, changed: number) =>
+			`Alla underlag kom inte med som de var: ${missing} saknas och ${changed} har ändrats. Kontrollera företagets underlag.`,
+		restoreExists:
+			'Företaget finns redan på den här datorn. Ta bort det först om det är säkerhetskopian som ska gälla.',
+		remove: 'Ta bort …',
+		removeBody:
+			'Företaget försvinner från listan. Bokföringen och underlagen raderas inte: de flyttas till mappen för borttagna företag. Ta gärna en säkerhetskopia först. Riktig bokföring ska enligt lag finnas kvar i sju år efter räkenskapsåret.',
+		where: 'Var filerna ligger',
+		whereHelp: 'Allt som programmet sparar ligger på den här datorn, i de här mapparna.',
+		whereCompanies: 'Företagen, en mapp för varje',
+		whereBackups: 'Säkerhetskopior',
+		whereTrash: 'Borttagna företag',
+		copy: 'Kopiera sökvägen',
+		copied: 'Sökvägen är kopierad.',
+		quit: 'Avsluta GnuCash SE',
+		quitBody:
+			'Programmet avslutas, och fönstren med företag slutar fungera. Det som är sparat finns kvar.',
+		quitHelp: (minutes: number) =>
+			`Programmet avslutas också av sig självt ${minutes} minuter efter att det sista fönstret har stängts.`,
+		quitConfirm: 'Avsluta',
+		endedTitle: 'GnuCash SE har avslutats',
+		ended: 'Du kan stänga fönstret. Starta programmet från programmenyn när du vill fortsätta.',
+		goneTitle: 'Programmet svarar inte',
+		gone: 'GnuCash SE har troligen avslutats. Starta programmet från programmenyn igen.',
+		entryTitle: 'Öppna GnuCash SE igen',
+		entry:
+			'Det här fönstret är inte längre inne i programmet. Starta GnuCash SE från programmenyn, så öppnas ett nytt fönster.',
+		allCompanies: 'Alla företag'
 	},
 	twoFactor: {
 		title: 'Tvåstegsverifiering',
@@ -3316,6 +3384,15 @@ export const sv = {
 		'session.code-invalid': 'Koden gäller inte längre.',
 		'session.csrf': 'Sidan behöver läsas in igen innan det går att ändra något.',
 		'session.unavailable': 'Den här servern tar inte emot inloggningar från webbläsare.',
+		'backup.invalid':
+			'Filen är inte en hel säkerhetskopia: den är skadad, avkortad eller ändrad. Ingenting lästes in.',
+		'backup.missing': 'Säkerhetskopian finns inte i mappen längre.',
+		'backup.newer':
+			'Säkerhetskopian är gjord med en nyare version av GnuCash SE. Uppdatera programmet och försök igen.',
+		'backup.not-a-file':
+			'Företagets bokföring ligger i en databasserver och kan inte säkerhetskopieras till en fil härifrån.',
+		'backup.directory': 'Mappen för säkerhetskopior går inte att skriva i.',
+		'backup.failed': 'Säkerhetskopian kunde inte göras.',
 		'not-found': 'Det finns ingenting på den adressen.',
 		'method.not-allowed': 'Det går inte att göra så med den här adressen.',
 		conflict: 'Någon annan har ändrat detta sedan du läste det. Det senaste visas nu.',

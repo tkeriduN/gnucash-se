@@ -71,6 +71,7 @@ function serverCodes(): string[] {
 		'../gateway/two-factor.cpp',
 		'../gateway/sign-in.cpp',
 		'../gateway/companies.cpp',
+		'../gateway/backup.cpp',
 		'../gateway/store.cpp',
 		'../gateway/mail.cpp',
 		'../gateway/mailing.cpp'
@@ -128,6 +129,7 @@ function serverCodes(): string[] {
 		'key',
 		'member',
 		'mail',
+		'backup',
 		'address',
 		'article',
 		'customer',
@@ -214,6 +216,7 @@ function serverCodes(): string[] {
 		'link.created',
 		'company.created',
 		'company.removed',
+		'company.backed-up',
 		'member.set',
 		'member.removed',
 		'key.created',

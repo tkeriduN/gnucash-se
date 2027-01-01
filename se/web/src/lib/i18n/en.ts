@@ -2235,6 +2235,7 @@ export const en: Messages = {
 			'member.removed': 'Took a role in a company away',
 			'company.created': 'Made a company',
 			'company.removed': 'Removed a company',
+			'company.backed-up': 'Backed up a company',
 			'mail.account-set': 'Set a mail account',
 			'mail.account-removed': 'Took a mail account away',
 			'two-factor.enabled': 'Turned two-step verification on',
@@ -2251,6 +2252,74 @@ export const en: Messages = {
 			'sign-in.user-created': 'Became a user through a sign-in service',
 			'sign-in.failed': 'Failed sign-in through a sign-in service'
 		}
+	},
+	local: {
+		title: 'Companies',
+		intro:
+			'Every company opens in a window or tab of its own. This page is the way to the other companies.',
+		none: 'There are no companies here yet. Set up a new one, move one here from another program with a SIE file, or read in a backup.',
+		list: 'The companies on this computer',
+		open: 'Open',
+		openCompany: (name: string) => `Open ${name} in a window of its own`,
+		opensApart: 'opens in a window of its own',
+		add: 'New company',
+		addBody:
+			'The company is kept on this computer. The chart of accounts is read from the template you choose, or comes with the books from another program.',
+		startWith: 'Begin with',
+		fromSie: 'Books from another program (SIE file)',
+		fromSieHelp:
+			"The company is set up empty. You choose the SIE file in the next step, in the company's window.",
+		made: (name: string) => `${name} is set up.`,
+		madeOpen: 'Open the company',
+		madeSie: 'Open the company and read in the SIE file',
+		more: (name: string) => `More for ${name}`,
+		backUp: 'Back up',
+		backingUp: 'Backing up …',
+		backedUp: (file: string) => `The backup ${file} is saved.`,
+		backups: 'Backups',
+		backupsHelp:
+			"A backup is a single file with the company's books and all its supporting documents. Copy the files from the folder below to another disk or another computer. A file that is to be read in is put in the same folder.",
+		backupDirectory: 'The folder for backups',
+		noBackups: 'There are no backups in the folder.',
+		backupFile: 'File',
+		backupCompany: 'Company',
+		backupMade: 'Saved',
+		backupSize: 'Size',
+		backupDocuments: 'Documents',
+		refresh: 'Read the folder again',
+		restore: 'Read in',
+		restoreOf: (file: string) => `Read in ${file}`,
+		restoring: 'Reading in …',
+		restored: (name: string) => `${name} is read in from the backup.`,
+		restoredIncomplete: (missing: number, changed: number) =>
+			`Not all supporting documents came along as they were: ${missing} are missing and ${changed} have changed. Check the company's documents.`,
+		restoreExists:
+			'The company is already on this computer. Remove it first if the backup is what is to be kept.',
+		remove: 'Remove …',
+		removeBody:
+			'The company disappears from the list. The books and the supporting documents are not deleted: they are moved to the folder for removed companies. Consider taking a backup first. Real books must by law be kept for seven years after the fiscal year.',
+		where: 'Where the files are',
+		whereHelp: 'Everything that the program saves is on this computer, in these folders.',
+		whereCompanies: 'The companies, a folder for each',
+		whereBackups: 'Backups',
+		whereTrash: 'Removed companies',
+		copy: 'Copy the path',
+		copied: 'The path is copied.',
+		quit: 'Quit GnuCash SE',
+		quitBody:
+			'The program ends, and the windows with companies stop working. What is saved is kept.',
+		quitHelp: (minutes: number) =>
+			`The program also ends by itself ${minutes} minutes after the last window has been closed.`,
+		quitConfirm: 'Quit',
+		endedTitle: 'GnuCash SE has ended',
+		ended:
+			'You can close the window. Start the program from the application menu when you want to go on.',
+		goneTitle: 'The program does not answer',
+		gone: 'GnuCash SE has probably ended. Start the program from the application menu again.',
+		entryTitle: 'Open GnuCash SE again',
+		entry:
+			'This window is no longer let in to the program. Start GnuCash SE from the application menu, and a new window opens.',
+		allCompanies: 'All companies'
 	},
 	twoFactor: {
 		title: 'Two-step verification',
@@ -3343,6 +3412,15 @@ export const en: Messages = {
 		'session.code-invalid': 'The code is no longer valid.',
 		'session.csrf': 'The page has to be loaded again before anything can be changed.',
 		'session.unavailable': 'This server does not take sign-ins from browsers.',
+		'backup.invalid':
+			'The file is not a whole backup: it is damaged, cut short or changed. Nothing was read in.',
+		'backup.missing': 'The backup is no longer in the folder.',
+		'backup.newer':
+			'The backup was made with a newer version of GnuCash SE. Update the program and try again.',
+		'backup.not-a-file':
+			"The company's books are in a database server and cannot be backed up to a file from here.",
+		'backup.directory': 'The folder for backups cannot be written to.',
+		'backup.failed': 'The backup could not be made.',
 		'not-found': 'There is nothing at that address.',
 		'method.not-allowed': 'That cannot be done with this address.',
 		conflict: 'Someone else has changed this since you read it. The latest is shown now.',

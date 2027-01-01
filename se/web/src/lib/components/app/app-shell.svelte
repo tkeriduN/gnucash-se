@@ -8,6 +8,7 @@ header with search, and who is logged in.
 <script lang="ts">
 	import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
+	import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
 	import LogOutIcon from '@lucide/svelte/icons/log-out';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import UserIcon from '@lucide/svelte/icons/user';
@@ -20,6 +21,7 @@ header with search, and who is logged in.
 	import * as Sidebar from '#lib/components/ui/sidebar/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { startWindow } from '#lib/local/windows.js';
 	import { session } from '#lib/session.svelte.js';
 	import CommandPalette from './command-palette.svelte';
 	import { deskPages } from './desk-nav.js';
@@ -31,9 +33,12 @@ header with search, and who is logged in.
 	let { companyId, children }: { companyId: string; children: Snippet } = $props();
 
 	const t = $derived(i18n.t);
+	/* On a person's own machine there is one user: nobody to give a role. */
 	const destinations = $derived(
 		allDestinations(companyId).filter(
-			(destination) => !destination.permission || company.can(destination.permission)
+			(destination) =>
+				(!destination.permission || company.can(destination.permission)) &&
+				!(session.local && destination.id === 'members')
 		)
 	);
 	/* The view that is shown: the longest address that the page's begins with. */
@@ -86,9 +91,11 @@ header with search, and who is logged in.
 <Sidebar.Provider bind:open={sidebarOpen}>
 	<Sidebar.Root collapsible="icon">
 		<Sidebar.Header>
-			{#if company.reachable.length > 1}
+			{#if company.reachable.length > 1 && !session.local}
 				<!-- Behind the gateway a user may have several companies: from
-				     one to another, or to the list of them all. -->
+				     one to another, or to the list of them all. On a person's own
+				     machine a company has its window, and the way to another is
+				     the list of them in its own. -->
 				<DropdownMenu.Root>
 					<DropdownMenu.Trigger>
 						{#snippet child({ props })}
@@ -237,48 +244,61 @@ header with search, and who is logged in.
 			<div class="ml-auto flex items-center gap-1">
 				<LiveStatus {companyId} />
 				<PreferencesMenu />
-				<DropdownMenu.Root>
-					<DropdownMenu.Trigger>
-						{#snippet child({ props })}
-							<Button {...props} variant="ghost" size="sm" class="gap-2">
-								<UserIcon aria-hidden="true" />
-								<span class="max-sm:sr-only">{session.user}</span>
-							</Button>
-						{/snippet}
-					</DropdownMenu.Trigger>
-					<DropdownMenu.Content align="end" class="w-56">
-						<DropdownMenu.Group>
-							<DropdownMenu.Label>
-								<span class="block text-xs font-normal text-muted-foreground">
-									{t.session.signedInAs}
-								</span>
-								{session.user}{company.access?.role
-									? ` · ${t.session.roles[company.access.role]}`
-									: ''}
-							</DropdownMenu.Label>
-						</DropdownMenu.Group>
-						{#if desk.length > 0}
-							<DropdownMenu.Separator />
+				{#if session.local}
+					<Button
+						variant="ghost"
+						size="sm"
+						class="gap-2"
+						href={resolve('/(desk)')}
+						target={startWindow}
+					>
+						<LayoutGridIcon aria-hidden="true" />
+						<span class="max-sm:sr-only">{t.local.allCompanies}</span>
+					</Button>
+				{:else}
+					<DropdownMenu.Root>
+						<DropdownMenu.Trigger>
+							{#snippet child({ props })}
+								<Button {...props} variant="ghost" size="sm" class="gap-2">
+									<UserIcon aria-hidden="true" />
+									<span class="max-sm:sr-only">{session.user}</span>
+								</Button>
+							{/snippet}
+						</DropdownMenu.Trigger>
+						<DropdownMenu.Content align="end" class="w-56">
 							<DropdownMenu.Group>
-								{#each desk as one (one.id)}
-									<DropdownMenu.Item>
-										{#snippet child({ props })}
-											<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved in desk-nav.ts -->
-											<a {...props} href={one.href}>{one.label(t)}</a>
-										{/snippet}
-									</DropdownMenu.Item>
-								{/each}
+								<DropdownMenu.Label>
+									<span class="block text-xs font-normal text-muted-foreground">
+										{t.session.signedInAs}
+									</span>
+									{session.user}{company.access?.role
+										? ` · ${t.session.roles[company.access.role]}`
+										: ''}
+								</DropdownMenu.Label>
 							</DropdownMenu.Group>
-						{/if}
-						{#if session.canSignOut}
-							<DropdownMenu.Separator />
-							<DropdownMenu.Item onSelect={() => session.signOut()}>
-								<LogOutIcon aria-hidden="true" />
-								{t.session.signOut}
-							</DropdownMenu.Item>
-						{/if}
-					</DropdownMenu.Content>
-				</DropdownMenu.Root>
+							{#if desk.length > 0}
+								<DropdownMenu.Separator />
+								<DropdownMenu.Group>
+									{#each desk as one (one.id)}
+										<DropdownMenu.Item>
+											{#snippet child({ props })}
+												<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved in desk-nav.ts -->
+												<a {...props} href={one.href}>{one.label(t)}</a>
+											{/snippet}
+										</DropdownMenu.Item>
+									{/each}
+								</DropdownMenu.Group>
+							{/if}
+							{#if session.canSignOut}
+								<DropdownMenu.Separator />
+								<DropdownMenu.Item onSelect={() => session.signOut()}>
+									<LogOutIcon aria-hidden="true" />
+									{t.session.signOut}
+								</DropdownMenu.Item>
+							{/if}
+						</DropdownMenu.Content>
+					</DropdownMenu.Root>
+				{/if}
 			</div>
 		</header>
 		<main id="main" tabindex="-1" class="flex-1 p-4 outline-none md:p-6">
