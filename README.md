@@ -40,7 +40,7 @@ interfaces still change, and it is not ready to keep a company's real books.
 
 | Built | Next, in this order |
 |---|---|
-| Fixed locks, voucher numbering, corrections, processing history and fiscal years in the engine | Single sign-on, installers |
+| Fixed locks, voucher numbering, corrections, processing history and fiscal years in the engine | Windows, macOS and Flatpak |
 | A book host per company with API v1 (229 operations) and the command-line client `gcse` | Annual reports (iXBRL) |
 | The web client: registration, voucher list and search, general ledger, trial balance, journal, balance and result reports, posting, corrections, history, fiscal years, settings | |
 | The gateway: sign-in, sessions, API keys, roles per company, several companies, administration in the web client | |
@@ -54,6 +54,11 @@ interfaces still change, and it is not ready to keep a company's real books.
 | Bank statements: read in from the internet bank's file (CSV, Excel, ISO 20022) or from pasted rows after a check of what would be read in, held against the vouchers and invoices that they are, with suggestions from how lines like them were entered before, and a reconciliation of the bank's balance and the books'. Nothing is entered without being accepted. Not tried with a file from each of the four banks whose layouts are known | |
 | The income tax return, as far as the books go: the balance sheet and the income statement of INK2R (limited companies) and of NE (sole traders) for a fiscal year, worked out from a reporting code per account, with the accounts behind each field, checks of what is in the way, a PDF, and the files (SRU) for Skatteverket. The rest of the return is not made here. No file has been uploaded at Skatteverket yet, and it is not known whether a limited company can send INK2R by itself | |
 | A newer edition of the chart of accounts: a company with an older BAS chart, as one that moved here with a SIE file often has, is updated to BAS 2026 from the first day of a fiscal year. What would change is shown first, group by group; names, and what takes the place of an account that is gone, are chosen by somebody, and nothing is guessed. Earlier years keep the names and the report layout that they had. BAS 2027 is added as data when it is published | |
+| Real time: what is shown follows what others do without the page being loaded again; one sees who else has the company open and who has the same voucher or invoice open to change it; and a collision is said when it happens, with one's own version beside the other's | |
+| Sign-in: a second factor (one-time codes with recovery codes), sign-in services with OpenID Connect, trusted headers from a sign-in proxy, and `gcse login` against a server on the network with a code that is approved in the web client. Tried against a sign-in service and a proxy of the tests' own, not against real ones | |
+| On one's own computer: a program in the menu that opens the browser without a sign-in, a start page with the companies on the computer, a window for each company, and a company as one backup file. A `deb` package for Ubuntu 26.04, which is built and tried in CI and published nowhere. Linux only so far | |
+| Several organisations on one server that do not meet, a server's owner who sees no books, quotas, registration (closed, after approval or open), PostgreSQL for the control database, backup and restore of the whole server while it runs, and a container image that is built where it is used | |
+| The system documentation that the law asks for, written by the program for each company from what is in its books, with the company's own notes, as a PDF, and with the versions it has had kept as they were | |
 
 The plan in full is in [`docs/roadmap.md`](docs/roadmap.md).
 
@@ -166,6 +171,18 @@ did it. A check goes through the voucher numbers and the history itself and says
 
 ![The processing history of the company](docs/images/history.png)
 
+**The system documentation.** What the law asks a company to have about its system of bookkeeping is written
+by the program from what is in the books: the chart of accounts, how the accounts are summed, how an entry is
+followed, the rules by which the program makes entries by itself, and the archive plan. The company adds what
+only it knows, and the versions that the documentation has had are kept as they were.
+
+![The system documentation: its state, a button to keep a version, and the contents](docs/images/system-documentation.png)
+
+**At the same time.** What others do is seen as they do it, and a page that shows one voucher says who else
+has it open, before two people change the same thing.
+
+![A voucher, with a note that another user has it open too](docs/images/presence.png)
+
 **Users.** An administrator adds users, hands each a link to choose a password with, and disables those who
 are to have no access. A user is never removed, since the user name is the signature in the books.
 
@@ -191,20 +208,23 @@ browser / gcse ── HTTPS (reverse proxy) ── gcse-gateway ── one gcse-
   corrections, history and fiscal years.
 - **The web client** is static files (SvelteKit) served by the gateway.
 
-A single book host can also be run on its own on one machine, for one user, without the gateway.
+On one's own computer the same two programs are started from the menu (`gcse-desktop`): the gateway listens
+on the local machine only, there is no sign-in, and each company opens in a window of its own. A single book
+host can also be run by itself without the gateway, which is what development and the tests do.
 
 ## Getting started
 
 - Building and testing: [`docs/build-environment.md`](docs/build-environment.md).
 - Trying a book host from the command line, and what is in `se/`: [`se/README.md`](se/README.md).
-- Running the gateway on a server, backups and upgrades: [`docs/operations.md`](docs/operations.md).
+- Running the gateway on a server, on one's own computer or in a container, sign-in services, backups and
+  upgrades: [`docs/operations.md`](docs/operations.md).
 - The designs, one per part of the program: [`docs/design/`](docs/design/).
 
 ## What is in this repository
 
 | Path | Contents |
 |---|---|
-| `se/` | The gateway, the book host, the command layer, the API description, the command-line client and the web client |
+| `se/` | The gateway, the book host, the command layer, the API description, the command-line client, the web client, the package and the container image |
 | `libgnucash/se/` | The module in the engine for locks, numbering, corrections, history and fiscal years |
 | `docs/` | The roadmap, the designs, the build environment and operations |
 | `util/se/` | Scripts for the build environment, measurements and the preview |

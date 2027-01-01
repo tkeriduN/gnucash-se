@@ -378,6 +378,33 @@ test('the pictures of the README', async ({ browser }) => {
 		await table();
 		await picture(page, 'history');
 
+		// The system documentation, as the program writes it from the books.
+		await page.goto(`${at}/system-documentation`);
+		await expect(page.locator('#section-system')).toBeVisible();
+		await expect(page.locator('[data-documentation-state]')).toBeVisible();
+		await picture(page, 'system-documentation');
+
+		// Two at the same voucher: Eric has it open in a browser of his own.
+		const some = await gateway.api<{ items: { id: string }[] }>(
+			'GET',
+			`/companies/${company.id}/vouchers?limit=1`
+		);
+		const same = `${at}/vouchers/${some.items[0].id}`;
+		const hisBrowser = await browser.newContext({ baseURL: gateway.url, locale: 'en-GB' });
+		await hisBrowser.addInitScript(() => localStorage.setItem('gcse-language', 'en'));
+		const his = await hisBrowser.newPage();
+		await his.goto('/');
+		await his.getByLabel('User name').fill('eric');
+		await his.getByLabel('Password', { exact: true }).fill(password);
+		await his.getByRole('button', { name: 'Sign in' }).click();
+		await expect(his.getByRole('heading', { level: 1, name: 'Choose a company' })).toBeVisible();
+		await his.goto(same);
+		await expect(his.getByRole('heading', { level: 1 })).toBeVisible();
+		await page.goto(same);
+		await expect(page.locator('[data-presence]')).toContainText('Eric Holm');
+		await picture(page, 'presence');
+		await hisBrowser.close();
+
 		// The inbox: a receipt to the left, the voucher it becomes to the right.
 		await page.setViewportSize({ width: 1600, height: 1000 });
 		await page.goto(`${at}/documents`);

@@ -89,8 +89,8 @@ outside SE are detected and reported as errors; see
 | [`swedish-requirements.md`](swedish-requirements.md) | legal requirements and technical interfaces (BFL, BFNAR, BAS, SIE, VAT, tax return, annual report) |
 | [`deviations-from-upstream.md`](deviations-from-upstream.md) | everything the fork changes in upstream's files |
 | [`build-environment.md`](build-environment.md) | building and testing the fork |
-| [`operations.md`](operations.md) | running the gateway on a server: set-up, backup, upgrading, troubleshooting |
-| [`design/`](design/) | designs, one per feature: 01 locks and numbering, 02 correction voucher, 03 processing history, 04 fiscal years, 05 server architecture and measurement, 06 the engine for a server, 07 the command layer, 08 the book host, API v1 and `gcse`, 09 the web client, 10 reports and closing of the books, 11 the gateway and the measurement for checkpoint K1, 12 supporting documents, 13 VAT, 14 SIE import, 15 PDF and mail, 16 invoices, 17 bank import, 18 tax forms (SRU), 19 editions of the chart of accounts |
+| [`operations.md`](operations.md) | running the gateway: set-up on a server, sign-in services, local mode, the package, several organisations, backup, the container, upgrading, troubleshooting |
+| [`design/`](design/) | designs, one per feature: 01 locks and numbering, 02 correction voucher, 03 processing history, 04 fiscal years, 05 server architecture and measurement, 06 the engine for a server, 07 the command layer, 08 the book host, API v1 and `gcse`, 09 the web client, 10 reports and closing of the books, 11 the gateway and the measurement for checkpoint K1, 12 supporting documents, 13 VAT, 14 SIE import, 15 PDF and mail, 16 invoices, 17 bank import, 18 tax forms (SRU), 19 editions of the chart of accounts, 20 SIE export, 21 real time, 22 sign-in, 23 local mode and packages, 24 organisations and operation, 25 system documentation |
 | [`../se/README.md`](../se/README.md) | the directory for server, API and web client, and its licence |
 
 The BAS chart of accounts is used (decision 2026-12-06, see `roadmap.md`): the account templates for BAS 2026
