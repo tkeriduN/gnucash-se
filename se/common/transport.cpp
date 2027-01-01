@@ -48,7 +48,7 @@ namespace gcse::http
 {
 
 std::optional<Listen>
-parse_listen (const std::string& text)
+parse_listen (const std::string& text, bool network)
 {
     Listen where;
     const std::string unix_prefix {"unix:"};
@@ -61,9 +61,12 @@ parse_listen (const std::string& text)
             return std::nullopt;
         return where;
     }
-    for (const std::string host : {"127.0.0.1:", "localhost:"})
+    for (const std::string host : {"127.0.0.1:", "localhost:", "0.0.0.0:"})
         if (text.rfind (host, 0) == 0)
         {
+            where.every_address = host == "0.0.0.0:";
+            if (where.every_address && !network)
+                return std::nullopt;
             auto port {text.substr (host.size ())};
             if (port.empty () || port.size () > 5 ||
                 port.find_first_not_of ("0123456789") != std::string::npos)
@@ -891,7 +894,12 @@ Listener::listen (const Listen& where)
         return where.path;
     }
 
-    tcp::endpoint endpoint {asio::ip::address_v4::loopback (), where.port};
+    /* Requests are addressed to the machine's own address either way: what
+     * comes from elsewhere comes through something that says which server
+     * it is for. */
+    tcp::endpoint endpoint {where.every_address ? asio::ip::address_v4::any ()
+                                                : asio::ip::address_v4::loopback (),
+                            where.port};
     impl.tcp_acceptor.open (endpoint.protocol (), failure);
     if (failure)
         return std::unexpected (failure.message ());

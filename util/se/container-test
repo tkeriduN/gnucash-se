@@ -32,8 +32,10 @@ cleanup() {
 trap cleanup EXIT
 
 run() {  # NAME: a gateway that answers on 127.0.0.1:8743 inside itself
+    # It listens where the image says when nothing else is said: on the
+    # network of the container.
     $tool run -d --name "$1" --cpus 2 \
-        -e GCSE_PUBLIC_URL=http://127.0.0.1:8743 -e GCSE_LISTEN=127.0.0.1:8743 \
+        -e GCSE_PUBLIC_URL=http://127.0.0.1:8743 \
         -e GCSE_ORGANISATION_NAME="Provbyrån" \
         -v "$backups:/backups" "$image" >/dev/null
 }

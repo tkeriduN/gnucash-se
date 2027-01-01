@@ -584,7 +584,10 @@ address of a user who is already here changes nothing.
 - The secret, the user header and the cookie are never in the gateway's logs.
 
 **The gateway still listens on this machine only.** A proxy on another machine reaches it through something on
-this one that forwards (a tunnel, or a small proxy here); ranges in `addresses` are for that.
+this one that forwards (a tunnel, or a small proxy here); ranges in `addresses` are for that. The exception is
+a gateway in a container (section 23), which listens on the network of the container with
+`listen-on-network = yes`. There the header that names the user always needs the secret, wherever the proxy
+calls from: whatever else is on that network could say that it is the proxy.
 
 **Not tried here:** Authelia, Authentik or oauth2-proxy themselves, and the two examples above as they stand.
 The tests call the gateway from one address that is the proxy's and one that is not, with and without the
@@ -1142,7 +1145,8 @@ environment, and is the file to change from then on:
 | Variable | What it says |
 |---|---|
 | `GCSE_PUBLIC_URL` | The address that users open. Needed |
-| `GCSE_LISTEN` | Where the gateway listens: `0.0.0.0:8743`, on the network of the container |
+| `GCSE_LISTEN` | Where the gateway listens: `0.0.0.0:8743`, on the network of the container. The settings then say `listen-on-network = yes`, without which the gateway takes `127.0.0.1:PORT` only |
+| `GCSE_PROXY_ADDRESSES` | Where the proxy in front calls from, as addresses or ranges. It is then believed about where a request first came from (`X-Forwarded-For`, section 13) |
 | `GCSE_ORGANISATION_NAME` | What the first organisation is called |
 | `GCSE_POSTGRES_HOST`, `GCSE_POSTGRES_PORT`, `GCSE_POSTGRES_USER` | With a host, companies are kept in databases on that server. The role (`gcse`) needs `CREATEDB` and `CREATEROLE` |
 | `GCSE_POSTGRES_PASSWORD_FILE` | The file that holds the role's password (a secret of the container), or `GCSE_POSTGRES_PASSWORD` with the password itself |
@@ -1158,7 +1162,11 @@ podman exec -it gcse gcse-container user add anna --admin
 ```
 
 - **The gateway speaks HTTP.** Put a proxy with TLS in front, and publish the port to that proxy only: the
-  example binds it to 127.0.0.1.
+  example binds it to 127.0.0.1. Inside the container it listens on every address (`listen-on-network =
+  yes`): what is on the network of the container reaches it, so nothing else belongs there.
+- **Say where the proxy calls from** (`GCSE_PROXY_ADDRESSES`, or `[trusted-proxy]` in the settings). Without
+  it every request comes from the proxy's address as far as the gateway can tell, and the tries of one
+  caller count as everybody's: ten wrong passwords from anywhere shut every sign-in out for a while.
 - **Nobody is made an administrator by the container**, since that gives a link that is a secret, and what
   a container says ends up in logs. `gcse-container` followed by anything is that command of `gcse-gateway`
   with the settings of the container.
@@ -1180,8 +1188,11 @@ podman exec -it gcse gcse-container user add anna --admin
 **With PostgreSQL and Caddy.** `se/container/compose.yaml` is an example of the three together: the
 database server with a role for the gateway (`postgres/10-gcse-role.sh` makes it the first time), the
 gateway with the companies and its own database there, and Caddy in front with a certificate. Copy
-`example.env` to `.env`, write the password of the database into the file that it names, set the address in
-`Caddyfile`, and `podman compose up -d` (or `docker compose`).
+`example.env` to `.env` and say there which name users open, write two passwords into the files
+`postgres-password` (the superuser of the database server) and `gcse-password` (the gateway's role, which
+is no superuser and is the only one of the two that the gateway holds), and `podman compose up -d` (or
+`docker compose`). The network of the three has addresses that are said (`GCSE_NETWORK`), so that the
+gateway knows where Caddy calls from.
 
 ## 24. The system documentation of a company
 

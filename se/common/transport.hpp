@@ -38,11 +38,15 @@ struct Listen
     bool unix_socket = false;
     std::string path;     ///< The socket file.
     uint16_t port = 0;    ///< On 127.0.0.1; 0 lets the system choose.
+    /** On every address of the machine and not only its own (IPv4): for a
+     *  program in a container, whose network is what reaches it. */
+    bool every_address = false;
 };
 
 /** "unix:PATH" or "127.0.0.1:PORT"; nothing for anything else, among
- *  them every address that is not the loopback. */
-std::optional<Listen> parse_listen (const std::string& text);
+ *  them every address that is not the loopback. With @a network,
+ *  "0.0.0.0:PORT" is taken too: every address of the machine. */
+std::optional<Listen> parse_listen (const std::string& text, bool network = false);
 
 struct TransportLimits
 {

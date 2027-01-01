@@ -10,7 +10,11 @@
 #   util/se/container                           build the image (nothing is
 #                                               published: it is built here)
 #   cp example.env .env                         and say which name users open
-#   openssl rand -hex 24 > postgres-password    (chmod 600)
+#   openssl rand -hex 24 > postgres-password    the superuser of the database
+#   openssl rand -hex 24 > gcse-password        the gateway's role there
+#   chmod 700 . && chmod 644 *-password         (the containers read the two
+#                                               as users of their own: keep
+#                                               the directory to yourself)
 #   docker compose up -d        or: podman compose up -d
 #   docker compose exec gateway gcse-container user add anna --admin
 #
@@ -30,10 +34,13 @@ services:
       # The superuser of the database server is not the role that the
       # gateway uses: postgres/10-gcse-role.sh makes that one, with the right
       # to make databases and roles and nothing more.
+      # The two have a password each: the gateway never holds the one
+      # that everything on the database server can be done with.
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password
-      GCSE_ROLE_PASSWORD_FILE: /run/secrets/postgres-password
+      GCSE_ROLE_PASSWORD_FILE: /run/secrets/gcse-password
     secrets:
       - postgres-password
+      - gcse-password
     volumes:
       - postgres:/var/lib/postgresql
       - ./postgres/10-gcse-role.sh:/docker-entrypoint-initdb.d/10-gcse-role.sh:ro
@@ -54,16 +61,22 @@ services:
       GCSE_ORGANISATION_NAME: ${GCSE_ORGANISATION_NAME:-GnuCash SE}
       GCSE_POSTGRES_HOST: postgres
       GCSE_POSTGRES_USER: gcse
-      GCSE_POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password
+      GCSE_POSTGRES_PASSWORD_FILE: /run/secrets/gcse-password
       GCSE_CONTROL_DATABASE: gcse_control
+      # Caddy is on this network and is believed about where a request
+      # first came from. Without it every request comes from Caddy, and ten
+      # wrong passwords from anywhere would shut everybody out for a while.
+      GCSE_PROXY_ADDRESSES: ${GCSE_NETWORK:-10.89.43.0/24}
     secrets:
-      - postgres-password
+      - gcse-password
     volumes:
       - data:/var/lib/gnucash-se
       - settings:/etc/gnucash-se
     # The book hosts save what they hold before they stop.
     stop_grace_period: 90s
-    # Nothing is published: only Caddy, on the same network, reaches it.
+    # Nothing is published: only Caddy, on the same network, reaches it. The
+    # gateway listens on that network (listen-on-network in its settings),
+    # speaks HTTP and is not for anything else to reach.
     expose:
       - "8743"
 
@@ -82,9 +95,19 @@ services:
       - caddy-data:/data
       - caddy-config:/config
 
+# The network has addresses that are said, so that the gateway can be told
+# where Caddy calls from. Another range: GCSE_NETWORK in .env.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${GCSE_NETWORK:-10.89.43.0/24}
+
 secrets:
   postgres-password:
     file: ./postgres-password
+  gcse-password:
+    file: ./gcse-password
 
 volumes:
   data:

@@ -29,6 +29,11 @@ struct Config
     /** Where it listens: "127.0.0.1:PORT". A reverse proxy with TLS in
      *  front is what the network reaches. */
     std::string listen = "127.0.0.1:8743";
+    /** "0.0.0.0:PORT" is taken for listen: every address of the machine.
+     *  For a gateway in a container, where the network of the container is
+     *  what reaches it and the port is published to the proxy only. The
+     *  gateway speaks HTTP and nothing else. */
+    bool listen_on_network = false;
     /** The address that users open, without a path: "https://bok.example.se".
      *  Links are built from it, and requests have to be addressed to it. */
     std::string public_url;

@@ -649,6 +649,28 @@ class Stopping(unittest.TestCase):
         code, out, error = gateway.run("serve")
         self.assertEqual((code, out), (2, ""))
         self.assertIn("listen.invalid", error)
+        self.assertIn("listen-on-network", error)
+        # Unless it is said that a network is what reaches it, as in a
+        # container: then it is there on every address of the machine.
+        gateway.settings.update({"listen": "0.0.0.0:0", "listen-on-network": "yes"})
+        gateway.write_config()
+        port = int(gateway.start()["url"].rsplit(":", 1)[1])
+        here = ["127.0.0.1"]
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                probe.connect(("192.0.2.1", 9))
+                if not probe.getsockname()[0].startswith("127."):
+                    here.append(probe.getsockname()[0])
+        except OSError:
+            pass
+        for address in here:
+            one = http.client.HTTPConnection(address, port, timeout=20)
+            self.addCleanup(one.close)
+            # The name of the server is still the one that it was given.
+            one.request("GET", "/api/v1/server", headers={"Host": f"127.0.0.1:{port}"})
+            self.assertEqual(one.getresponse().status, 200, address)
+            one.close()
+        self.assertEqual(gateway.stop(), 0)
 
 
 if __name__ == "__main__":

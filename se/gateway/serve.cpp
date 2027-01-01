@@ -154,11 +154,12 @@ command_serve (int argc, char** argv)
 
     asio::io_context net {1};
     auto work {asio::make_work_guard (net)};
-    auto where {gcse::http::parse_listen (config->listen)};
+    auto where {gcse::http::parse_listen (config->listen, config->listen_on_network)};
     if (!where || where->unix_socket)
         return stopped_by ({"listen.invalid",
                             "listen is 127.0.0.1:PORT: what the network reaches "
-                            "is a proxy with TLS in front.",
+                            "is a proxy with TLS in front. In a container it is "
+                            "0.0.0.0:PORT with listen-on-network = yes.",
                             ""},
                            exit_usage);
     gcse::http::TransportLimits limits;

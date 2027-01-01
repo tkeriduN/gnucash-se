@@ -496,7 +496,15 @@ around each book host; neither is built.
 - **Nobody is made an administrator by the container.** That gives a link that is a secret, and what a
   container says ends up in logs.
 - `se/container/compose.yaml` is an example with PostgreSQL 18 and Caddy: the companies and the control
-  database on the server, a role for the gateway that is no superuser, HTTPS in front.
+  database on the server, a role for the gateway that is no superuser and has a password of its own, HTTPS
+  in front.
+- **The gateway listens on the network of the container**, which is the one place where it listens on
+  anything but the machine itself: `listen = 0.0.0.0:8743` is taken only with `listen-on-network = yes`,
+  which the container writes and nothing else does. It is refused with `profile = local`, and with it a
+  proxy that names the user always shows a secret. The proxy's addresses are given to the container
+  (`GCSE_PROXY_ADDRESSES`), since the limit on tries per address would otherwise see one caller: the proxy.
+  (The first draft of the container wrote `0.0.0.0` into settings that the gateway refused, and the test
+  of the container set the address itself and so never saw it. Found in the security review.)
 - **It is not published anywhere.**
 
 ### 5.4 As built (`feat/backup-and-container`)

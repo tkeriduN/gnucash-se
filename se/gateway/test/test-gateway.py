@@ -209,6 +209,16 @@ class TheSettings(Commands):
         for addresses in ("127.0.0.1", "::1", "127.0.0.0/8", "10.0.0.0/8, 127.0.0.2", "0.0.0.0/1", "::/1"):
             refused("secret-header and secret-file are needed", addresses=addresses, user_header="Remote-User")
         refused("come together", addresses="127.0.0.1", user_header="Remote-User", secret_header="X-Proxy-Secret")
+        # And so it does wherever the proxy is when the gateway listens on
+        # a network: whatever else is there could say that it is the proxy.
+        gateway.settings.update({"listen": "0.0.0.0:0", "listen-on-network": "yes"})
+        refused("with listen-on-network", addresses="192.0.2.10", user_header="Remote-User")
+        self.assertEqual(outcome(addresses="192.0.2.0/24", client_address_header="X-Forwarded-For")[0], 0)
+        self.assertEqual(outcome(**whole)[0], 0)
+        gateway.settings["listen-on-network"] = "maybe"
+        refused("listen-on-network is yes or no", addresses="192.0.2.10", client_address_header="X-Real-IP")
+        del gateway.settings["listen-on-network"]
+        gateway.settings["listen"] = "127.0.0.1:0"
         refused("come together", addresses="127.0.0.1", client_address_header="X-Real-IP", secret_file=secret)
         # What belongs to signing in needs the header that names the user.
         for extra in ({"name_header": "Remote-Name"}, {"email_header": "Remote-Email"}, {"create_users": "yes"},

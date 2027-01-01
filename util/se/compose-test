@@ -57,8 +57,9 @@ GCSE_HTTPS_PORT=$https
 SETTINGS
 # (Not a secret: it is made here and gone with the test.)
 (umask 077; od -An -N24 -tx1 /dev/urandom | tr -d ' \n' > postgres-password)
-# The file is read by two containers that run as different users.
-chmod 644 postgres-password
+(umask 077; od -An -N24 -tx1 /dev/urandom | tr -d ' \n' > gcse-password)
+# The files are read by containers that run as other users than this one.
+chmod 644 postgres-password gcse-password
 compose config >/dev/null || fail "the example is not a compose file that this compose reads"
 
 step "PostgreSQL, the gateway and Caddy"

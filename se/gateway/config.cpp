@@ -183,6 +183,13 @@ load_config (const std::string& path)
             config.data_dir = value;
         else if (full == "listen")
             config.listen = value;
+        else if (full == "listen-on-network")
+        {
+            auto answer {yes_or_no (value)};
+            if (!answer)
+                return std::unexpected (wrong (path, number, name + " is yes or no"));
+            config.listen_on_network = *answer;
+        }
         else if (full == "public-url")
             config.public_url = value;
         else if (full == "server-binary")
@@ -574,6 +581,17 @@ load_config (const std::string& path)
                     within (range, *parse_address ("127.0.0.1")) ||
                     within (range, *parse_address ("::1"));
             })};
+        /* And with a gateway that the network of a container reaches,
+         * whatever else is on that network can say that it calls from
+         * wherever the proxy is not looked for: the secret is needed there
+         * too. */
+        if (config.listen_on_network && !proxy.user_header.empty () &&
+            secret_file.empty ())
+            return std::unexpected (wrong (
+                path, 0,
+                section_name + ": with listen-on-network, the proxy shows that it is "
+                               "the proxy with a secret: secret-header and secret-file "
+                               "are needed with user-header"));
         if (this_machine && !proxy.user_header.empty () && secret_file.empty ())
             return std::unexpected (wrong (
                 path, 0,

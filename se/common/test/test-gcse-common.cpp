@@ -311,6 +311,15 @@ TEST (Listening, is_on_this_machine_only)
           "127.0.0.1", "127.0.0.1:", "127.0.0.1:65536", "127.0.0.1:8o", "unix:",
           "127.0.0.1:123456", ""})
         EXPECT_FALSE (parse_listen (refused)) << refused;
+    /* Every address of the machine only when that is asked for, as it is
+     * for a gateway in a container. */
+    auto network {parse_listen ("0.0.0.0:8743", true)};
+    ASSERT_TRUE (network);
+    EXPECT_TRUE (network->every_address);
+    EXPECT_EQ (network->port, 8743);
+    EXPECT_FALSE (parse_listen ("127.0.0.1:8743", true)->every_address);
+    for (const char* refused : {"192.168.1.1:80", "[::]:80", "example.org:80", "0.0.0.0"})
+        EXPECT_FALSE (parse_listen (refused, true)) << refused;
     /* A path has to fit in the address of a socket. */
     EXPECT_TRUE (parse_listen ("unix:" + std::string (100, 'a')));
     EXPECT_FALSE (parse_listen ("unix:" + std::string (101, 'a')));

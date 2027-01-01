@@ -18,6 +18,11 @@
 #   GCSE_LISTEN                   where the gateway listens (0.0.0.0:8743: the
 #                                 network of the container, which a proxy in
 #                                 front reaches and nobody else should)
+#   GCSE_PROXY_ADDRESSES          where that proxy calls from, as addresses
+#                                 or ranges (10.89.43.0/24): it is then
+#                                 believed about where a request first came
+#                                 from (X-Forwarded-For), so that the tries
+#                                 of one caller are not counted as everybody's
 #   GCSE_ORGANISATION_NAME        what the first organisation is called
 #   GCSE_POSTGRES_HOST            with it, companies are kept in databases on
 #   GCSE_POSTGRES_PORT            that server (5432)
@@ -67,6 +72,9 @@ write_settings() {
         printf 'data-dir = /var/lib/gnucash-se\n'
         printf 'public-url = %s\n' "$GCSE_PUBLIC_URL"
         printf 'listen = %s\n' "$listen"
+        case "$listen" in
+        0.0.0.0:*) printf 'listen-on-network = yes\n' ;;
+        esac
         if [ -n "${GCSE_POSTGRES_HOST:-}" ]; then
             password=${GCSE_POSTGRES_PASSWORD:-}
             if [ -n "${GCSE_POSTGRES_PASSWORD_FILE:-}" ]; then
@@ -93,6 +101,12 @@ write_settings() {
         fi
         if [ "${GCSE_ON_DEMAND:-no}" = yes ]; then
             printf '\n[book-hosts]\non-demand = yes\n'
+        fi
+        if [ -n "${GCSE_PROXY_ADDRESSES:-}" ]; then
+            one_line GCSE_PROXY_ADDRESSES "$GCSE_PROXY_ADDRESSES"
+            printf '\n[trusted-proxy]\n'
+            printf 'addresses = %s\n' "$GCSE_PROXY_ADDRESSES"
+            printf 'client-address-header = X-Forwarded-For\n'
         fi
     } > "$new"
     chmod 600 "$new"
