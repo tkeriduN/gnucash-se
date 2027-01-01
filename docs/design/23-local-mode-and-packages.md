@@ -347,7 +347,8 @@ has files with the same names:
 | `/opt/gnucash-se/share` | The web client, the description of the API, the charts of accounts and the other data, the templates and fonts of the PDFs, the translations |
 | `/opt/gnucash-se/libexec` | Typst |
 | `/usr/share/applications`, `/usr/share/icons` | The menu entry |
-| `/usr/bin/gcse`, `/usr/bin/gcse-desktop` | Links |
+| `/usr/bin/gcse`, `/usr/bin/gcse-desktop`, `/usr/bin/gcse-gateway` | Links |
+| `/usr/lib/sysusers.d/gnucash-se.conf` | The user `gcse` that the service runs as |
 | `/usr/lib/systemd/system/gcse-gateway.service` | For running it as a server. Not enabled |
 
 ### 4.2 How it is built and tried
@@ -358,8 +359,55 @@ has files with the same names:
 - Tried by installing it in a clean container of the same distribution: the dependencies resolve, the
   programs start, a company is made, a voucher is entered and a PDF comes out.
 - **Nothing is published**: no release, no tag, no package outside CI.
-- Flatpak for other distributions is tried; if it takes more than the round holds it moves to the round for
-  Windows and macOS, and that is said.
+- Flatpak for other distributions was to be tried; it moves to the round for Windows and macOS (section
+  4.3).
+
+### 4.3 As built (`feat/install-and-packages`)
+
+**The programs find their files from where they are.** `gcse::installed (below)` (`se/common/process.*`)
+gives the path of a file under the prefix that the running program is in (`…/bin/gcse-server` →
+`…/share/…`), and nothing in a build tree. With it the gateway finds the web client and the description of
+the API, and the book host finds Typst (`libexec/gnucash-se/typst`) and the description, without a setting.
+A setting still goes first. The debt from step 4 (`--openapi` pointed into the source tree) is paid.
+
+**The rules are in `se/packaging/CMakeLists.txt`**, and are there only with `-DGCSE_PACKAGE=ON`: an
+ordinary build installs what it did before. The package is described in `se/cmake/SeDefaults.cmake`
+(CPack, generator DEB).
+
+| Choice | Why |
+|---|---|
+| Prefix `/opt/gnucash-se`, and `CMAKE_INSTALL_SYSCONFDIR=/opt/gnucash-se/etc` | With a prefix under `/opt`, CMake puts the settings in `/etc/opt/…`, outside the prefix, and the engine then gives up finding its files from where it is (binreloc is turned off). With the settings inside the prefix it stays on |
+| What it depends on is worked out by `dpkg-shlibdeps` | The package names the libraries of the distribution that the programs are linked with, in the versions they were built against. `libdbd-sqlite3` is named by hand: it is loaded while the program runs, and no tool sees it |
+| Recommended: `xdg-utils`, `language-pack-sv`. Suggested: `libdbd-pgsql`, `postgresql`, `caddy` or `nginx` | For those who use them: opening the browser, Swedish, a server with PostgreSQL behind a proxy |
+| Typst comes with the package, with its licence and notices | It is one program without dependencies, in the version that `util/se/get-typst` pins and checks; the distribution has none |
+| The service is installed and not enabled; the user `gcse` is made by `systemd-sysusers` | A desktop that installs the package runs no server. `docs/operations.md`, section 17, says how it is turned on |
+| Nothing is started, stopped or removed by the scripts of the package beyond the service | Taking the package away leaves every company where it is: under the user's home, or in `/var/lib/gnucash-se` |
+| The package is not signed and has no repository | Nothing is published in this step |
+
+**Built and tried:** `util/se/package` builds it in the build container (`.build/package`), and
+`util/se/package-test` installs it in a container of plain Ubuntu 26.04 and runs
+`se/packaging/test/in-clean-system.sh`: the dependencies resolve from the distribution; the files are where
+the table says and nowhere else, none of them writable by others than root; the four programs and Typst
+start; the menu entry and the unit are valid (`desktop-file-validate`, `systemd-analyze verify`); then, as
+an ordinary user, `gcse-desktop` starts the program, the code lets a browser in, a company is made with
+the BAS chart, a fiscal year is set up, a voucher is entered, the trial balance comes out as a PDF, the
+company is backed up to a file, the program is ended and nothing listens any more; and when the package
+is removed the program is gone and what was entered is still there. The job `package` of `se-ci.yml` does
+the same on every push, and keeps no file.
+
+The package is 46 MB and takes 132 MB installed (with what it depends on, 257 MB on a system that had
+none of it).
+
+| Found on the way | What was done |
+|---|---|
+| CPack needs the program `file` to work out the dependencies | It is in the build image and in the job's list of packages |
+| Where the build directory has default access lists (ACLs), the files of the package got the modes of the lists (`rw-rwxr--`), and systemd said that the unit was marked as a program | `util/se/package` takes the lists off the directory that CPack lays the files out in; the test fails on a file that others than root can write, or that is marked as a program and is none |
+
+**Flatpak is not built.** It moves to the round for Windows and macOS. A Flatpak holds everything that
+the runtime does not: Guile, Boost in the version that is built against, libdbi and its drivers,
+libsodium and the engine itself would be built from source in a manifest of their own, and
+`flatpak-builder` is neither in the build image nor on the server. That is more than this round holds,
+as the plan said it might be.
 
 ## 5. Checked
 

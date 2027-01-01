@@ -213,6 +213,25 @@ FUTURE_BUILD=release GCSE_K1_BOOK=$PWD/.build/release/k1/book-full.gnucash \
 `.build/release/k1/` as JSON; `se/tools/gcse-load.py` can also be run on its own against a gateway that is
 running.
 
+### The package for Ubuntu
+
+The `.deb` ([design 23](design/23-local-mode-and-packages.md), section 4) is built in the same container,
+in a build directory of its own (`.build/package`, optimised, with `/opt/gnucash-se` as its prefix), from
+the web client that is built on the host:
+
+```sh
+(cd se/web && npm ci && npm run build)
+util/se/package          # fetches Typst on the host, configures, builds, runs cpack -G DEB
+util/se/package-test     # installs the file in a clean ubuntu:26.04 container and uses it
+```
+
+`package` is a whole build of the engine (about a quarter of an hour with four compilers), so it follows
+the rule of one build at a time. `package-test` needs the network in its container, for `apt`: it installs
+the package with what it depends on, looks at where the files are, validates the menu entry and the unit of
+the service, and then runs `se/packaging/test/installed.py` as an ordinary user, from `gcse-desktop` to a
+PDF. The same two steps are the job "GnuCash SE package for Ubuntu" of `se-ci.yml`, which keeps the file
+with its run for a week. Nothing is published, and nothing is signed.
+
 ### The whole of GnuCash with GTK (only at a sync)
 
 On a sync branch (`chore/sync-upstream-…`) the whole of GnuCash is built and tested as well, as a check that

@@ -738,3 +738,50 @@ from what it is a copy of.
 
 **What is not there** in this profile: passwords, users and members, sign-in services, the second factor.
 API keys and `gcse login` work, for the one user.
+
+## 17. The package for Ubuntu
+
+`gnucash-se_VERSION_amd64.deb` is built for Ubuntu 26.04 by `util/se/package` and by the workflow of the
+repository, which keeps the file with its run for a week. **No package is published anywhere, and none is
+signed**: it is for trying, and for one's own machines. What it holds and why is in
+[design 23](design/23-local-mode-and-packages.md), section 4.
+
+```sh
+sudo apt install ./gnucash-se_VERSION_amd64.deb
+```
+
+| Where | What |
+|---|---|
+| `/opt/gnucash-se` | Everything: the programs, the engine, the web client, the charts of accounts, Typst with its licence |
+| `/usr/bin/gcse`, `gcse-desktop`, `gcse-gateway` | Links to the programs |
+| The menu | *GnuCash SE*, which starts `gcse-desktop` (section 16) |
+| `/usr/lib/systemd/system/gcse-gateway.service` | The service, for a server. **Not enabled, and it does nothing without a file of settings** |
+| `/usr/lib/sysusers.d/gnucash-se.conf` | The user `gcse` that the service runs as |
+
+Nothing of the distribution's own GnuCash is touched, and the two can be installed side by side. Removing
+the package takes the program away and leaves every book, setting and backup where it is.
+
+**On one's own computer** there is nothing more to do: start *GnuCash SE* from the menu.
+
+**As a server**, with the paths that the packaged unit names:
+
+```sh
+install -d -o gcse -g gcse -m 700 /etc/gnucash-se /var/lib/gnucash-se
+install -o gcse -g gcse -m 600 /opt/gnucash-se/share/doc/gnucash-se/examples/gateway.conf \
+    /etc/gnucash-se/gateway.conf
+# In the file: data-dir = /var/lib/gnucash-se, public-url = the address that users open.
+# server-binary and web-root are left out: they are found beside the program.
+runuser -u gcse -- gcse-gateway init --config /etc/gnucash-se/gateway.conf --organisation "Byrån AB"
+runuser -u gcse -- gcse-gateway user add anna --display-name "Anna Andersson" --admin \
+    --config /etc/gnucash-se/gateway.conf
+systemctl enable --now gcse-gateway
+```
+
+The rest is as in section 2: the link that `user add` prints, and a proxy with TLS in front.
+
+The package depends on what the programs are linked with and on the driver for SQLite books
+(`libdbd-sqlite3`). It recommends `xdg-utils` (to open the browser) and `language-pack-sv` (companies whose
+language is Swedish need the Swedish locale), and suggests `libdbd-pgsql` for books in PostgreSQL.
+
+The package for Ubuntu is the only one. Other distributions, Windows and macOS are not built yet.
+
