@@ -506,6 +506,9 @@ class ZRequired(unittest.TestCase):
                                    ("POST", "/account/api-keys", {"name": "Ett skript"}),
                                    ("PUT", "/account/password",
                                     {"current_password": PASSWORDS["eve"], "new_password": PASSWORDS["eve"] + "!"}),
+                                   # It lets no program in either: that would be a way around.
+                                   ("GET", "/device-codes/BCDF-GHJK", None),
+                                   ("POST", "/device-codes/BCDF-GHJK/approval", {"approved": True}),
                                    ("GET", "/users", None)):
             refused = browser.call(method, path, body)
             self.assertEqual((refused.status, refused.code), (403, "two-factor.enrolment-required"), (path, refused))

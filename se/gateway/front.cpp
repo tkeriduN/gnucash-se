@@ -63,6 +63,12 @@ struct Caller
     /** The organisation asks for a second factor and the user has none:
      *  the session reaches nothing but where one is turned on. */
     bool limited = false;
+    /** Set if the token of a program that the user let in with a code
+     *  did (design 22, section 5). Such a caller is as one with a key
+     *  that reaches everything its owner does: what is for a browser
+     *  alone is not for it. */
+    std::optional<Session> device;
+    std::string token;               ///< The value of that token.
 };
 
 /* Whether a session is one that has to turn a second factor on before
@@ -175,8 +181,9 @@ server_permissions (const Caller& caller)
         for (const std::string_view name :
              {"users.manage", "companies.create", "companies.remove", "audit.read",
               "mail.manage"})
-            /* A key does not take a company away. */
-            if (!caller.key || name != "companies.remove")
+            /* A key does not take a company away, and neither does a
+             * program that was let in with a code. */
+            if ((!caller.key && !caller.device) || name != "companies.remove")
                 permissions.emplace_back (name);
     return permissions;
 }
@@ -379,6 +386,9 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
      * from the passwords, so that a right password never opens the way
      * to more guesses at a code. Only a right code forgets them. */
     Throttle codes;
+    /* Short codes of programs that ask to be let in, typed wrong, by the
+     * user who typed them. A right one forgets nothing. */
+    Throttle device_tries;
     /* Tries that failed, by the address they came from, where that is
      * known: across all names. */
     Addresses addresses;
@@ -493,7 +503,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
     {
         json::object session {{"user", caller.user.username},
                               {"display_name", caller.user.display_name},
-                              {"login", caller.session ? "browser" : "token"},
+                              {"login", caller.session ? "browser"
+                                        : caller.device ? "device" : "token"},
                               {"permissions", server_permissions (caller)}};
         if (caller.session)
         {
@@ -775,6 +786,17 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             return choose_password (turn);
         }
 
+        /* A program that asks to be let in with a code, and asks how
+         * that has gone: nobody yet, either. */
+        if (rest == "/device-codes" || rest == "/device-codes/token")
+        {
+            if (request.method != "POST")
+                return refuse (turn, 405, "method.not-allowed",
+                               "A request to be let in is made, and asked about, "
+                               "with POST.");
+            return rest == "/device-codes" ? begin_device (turn) : ask_device (turn);
+        }
+
         /* Who is it? One way of saying so in each request. */
         std::string token;
         auto authorization {request.header ("authorization")};
@@ -824,6 +846,17 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                                            holder->session, *cookie};
                     known.caller->limited = limited_session (
                         database, holder->user, holder->session);
+                }
+                else if (token.rfind (Store::device_prefix, 0) == 0)
+                {
+                    /* The token of a program that was let in with a code:
+                     * a session, but none that a cookie opens. */
+                    auto holder {database.device_holder (token)};
+                    if (!holder)
+                        return known;
+                    known.caller = Caller {holder->user, std::nullopt, std::nullopt, ""};
+                    known.caller->device = holder->session;
+                    known.caller->token = token;
                 }
                 else
                 {
@@ -1467,8 +1500,9 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         asker.user = caller.user;
         asker.browser = caller.session.has_value ();
         asker.session = caller.session ? caller.session->handle : std::string {};
-        asker.whole_key = caller.key && caller.key->company.empty () &&
-            caller.key->role_cap.empty ();
+        asker.device = caller.device.has_value ();
+        asker.whole_key = asker.device ||
+            (caller.key && caller.key->company.empty () && caller.key->role_cap.empty ());
         asker.role = reach ? effective_role (*reach, caller.key) : std::string {};
         asker.request_id = turn->note.request_id;
         asker.ip = turn->client;
@@ -1823,6 +1857,198 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
 
     /* --- A new password for one who is signed in ----------------------- */
 
+    /* --- Programs that are let in with a code (design 22, section 5) ---- */
+
+    /* A program asks to be let in. Anyone can: what it gets opens nothing
+     * until a user who is signed in has said yes to it. */
+    void begin_device (const TurnPtr& turn)
+    {
+        const auto& request {turn->exchange->request ()};
+        if (!is_json (request.header ("content-type")))
+            return refuse (turn, 415, "request.media-type",
+                           "Content-Type: application/json is needed.");
+        auto texts {read_texts (request.body, {{"name", 64}})};
+        if (!texts)
+            return refuse (turn, 400, "request.invalid",
+                           "What the program calls itself is needed, in at most "
+                           "64 characters, and nothing else.");
+        store.ask (
+            [name = (*texts)["name"],
+             by = actor (turn, "", "device")] (Store& database)
+            { return database.begin_device_request (name, by); },
+            [self = shared_from_this (),
+             turn] (std::optional<Result<NewDeviceRequest>> made)
+            {
+                if (!made)
+                    return self->refuse (turn, 503, "server.unavailable",
+                                         "The server cannot answer right now.");
+                if (!*made && made->error ().code == "device.too-many")
+                    return self->refuse (turn, 429, "device.too-many",
+                                         made->error ().detail, 60);
+                if (!*made)
+                    return self->refuse (turn, made->error (), 400);
+                const auto& request {(*made)->request};
+                self->answer (
+                    turn,
+                    json_response (
+                        201,
+                        json::object {
+                            {"device_code", (*made)->device_code},
+                            {"user_code", request.user_code},
+                            {"verification_uri",
+                             self->settings.config.public_url + "/device"},
+                            {"expires_in", Store::device_request_life},
+                            {"interval", Store::device_poll_interval}}));
+            });
+    }
+
+    /* The program asks how its request has gone, with the code that only
+     * it has. The token is in the answer once. */
+    void ask_device (const TurnPtr& turn)
+    {
+        const auto& request {turn->exchange->request ()};
+        if (!is_json (request.header ("content-type")))
+            return refuse (turn, 415, "request.media-type",
+                           "Content-Type: application/json is needed.");
+        auto texts {read_texts (request.body, {{"device_code", 64}})};
+        if (!texts)
+            return refuse (turn, 400, "request.invalid",
+                           "The code of the program is needed, and nothing else.");
+        store.ask (
+            [code = (*texts)["device_code"],
+             by = actor (turn, "", "device")] (Store& database)
+            { return database.ask_device_request (code, by); },
+            [self = shared_from_this (), turn] (std::optional<DeviceAnswer> found)
+            {
+                if (!found)
+                    return self->refuse (turn, 503, "server.unavailable",
+                                         "The server cannot answer right now.");
+                if (found->state == "slow-down")
+                    return self->refuse (
+                        turn, 429, "device.slow-down",
+                        "The program asks too often.",
+                        static_cast<int> (Store::device_poll_interval));
+                if (found->state == "denied")
+                    return self->refuse (turn, 403, "device.denied",
+                                         "The program was not let in.");
+                if (found->state == "pending")
+                    return self->answer (
+                        turn, json_response (
+                                  200, json::object {
+                                           {"status", "pending"},
+                                           {"interval", Store::device_poll_interval}}));
+                if (found->state != "approved" || !found->made)
+                    return self->refuse (turn, 404, "device.unknown",
+                                         "The code is none that waits: it is too "
+                                         "old, or has been used.");
+                const auto& made {*found->made};
+                turn->note.user = made.session.username;
+                self->answer (
+                    turn, json_response (
+                              200, json::object {
+                                       {"status", "approved"},
+                                       {"token", made.token},
+                                       {"user", made.session.username},
+                                       {"display_name", found->display_name},
+                                       {"expires_at",
+                                        gcse::http::rfc3339 (made.session.expires_at)}}));
+            });
+    }
+
+    /* The user looks at what asks to be let in with the short code that
+     * the program showed them, and says yes or no. Only at a browser: a
+     * key or a program lets no other program in. */
+    void settle_device (const TurnPtr& turn, const Caller& caller,
+                        const std::string& rest)
+    {
+        const auto& request {turn->exchange->request ()};
+        if (!caller.session)
+            return refuse (turn, 403, "auth.forbidden",
+                           "A program is let in by one who is signed in with a "
+                           "browser.");
+        auto code {rest.substr (std::string {"/device-codes/"}.size ())};
+        const std::string approval {"/approval"};
+        bool settles {code.size () > approval.size () && code.ends_with (approval)};
+        if (settles)
+            code.erase (code.size () - approval.size ());
+        if (code.empty () || code.size () > 32 || code.find ('/') != std::string::npos)
+            return refuse (turn, 404, "not-found", "There is nothing at this address.");
+        bool reads {request.method == "GET" || request.method == "HEAD"};
+        if (settles ? request.method != "POST" : !reads)
+            return refuse (turn, 405, "method.not-allowed",
+                           "A request to be let in is read, and settled with POST.");
+        std::optional<bool> approved;
+        if (settles)
+        {
+            if (!is_json (request.header ("content-type")))
+                return refuse (turn, 415, "request.media-type",
+                               "Content-Type: application/json is needed.");
+            boost::system::error_code unreadable;
+            auto parsed {json::parse (request.body, unreadable)};
+            const json::value* said {nullptr};
+            if (!unreadable && parsed.is_object () && parsed.as_object ().size () == 1)
+                said = parsed.as_object ().if_contains ("approved");
+            if (!said || !said->is_bool ())
+                return refuse (turn, 400, "request.invalid",
+                               "Whether the program is let in is needed, as "
+                               "\"approved\", and nothing else.");
+            approved = said->as_bool ();
+        }
+        /* A code is guessed at no more often than a password. */
+        const auto name {caller.user.username};
+        int64_t wait {0};
+        if (!device_tries.admit (name, wait))
+            return refuse (turn, 429, "auth.throttled",
+                           "Too many codes have been wrong. Wait a while.",
+                           static_cast<int> (wait));
+        store.ask (
+            [code, name, approved,
+             by = actor (turn, name, "browser")] (Store& database)
+                -> Result<DeviceRequest>
+            {
+                if (approved)
+                    return database.settle_device_request (code, name, *approved, by);
+                if (auto found {database.device_request (code)})
+                    return *found;
+                return std::unexpected (Failure {
+                    "device.unknown",
+                    "No program is waiting with this code. A code is good for ten "
+                    "minutes.",
+                    ""});
+            },
+            [self = shared_from_this (), turn, name,
+             settles] (std::optional<Result<DeviceRequest>> found)
+            {
+                if (!found)
+                {
+                    self->device_tries.dropped (name);
+                    return self->refuse (turn, 503, "server.unavailable",
+                                         "The server cannot answer right now.");
+                }
+                if (!*found)
+                {
+                    self->device_tries.failed (name);
+                    return self->refuse (turn, found->error (), 404);
+                }
+                self->device_tries.dropped (name);
+                if (settles)
+                {
+                    Response response;
+                    response.status = 204;
+                    return self->answer (turn, std::move (response));
+                }
+                const auto& asks {**found};
+                json::object out {
+                    {"user_code", asks.user_code},
+                    {"name", asks.name},
+                    {"created_at", gcse::http::rfc3339 (asks.created_at)},
+                    {"expires_at", gcse::http::rfc3339 (asks.expires_at)}};
+                if (!asks.address.empty ())
+                    out["address"] = asks.address;
+                self->answer (turn, json_response (200, out));
+            });
+    }
+
     void change_password (const TurnPtr& turn, const Caller& caller)
     {
         const auto& request {turn->exchange->request ()};
@@ -2051,7 +2277,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         bool asked {makers.ask (
             [wanted, config = settings.config,
              by = actor (turn, caller.user.username,
-                         caller.session ? "browser" : "key")] () -> Result<CompanyRecord>
+                         caller.session ? "browser"
+                         : caller.device ? "device" : "key")] () -> Result<CompanyRecord>
             {
                 /* On a thread of its own: what the database cannot do
                  * right now (it is held too long, the disk is full) is an
@@ -2875,6 +3102,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             return ask_admin (turn, caller, known.company, rest);
         if (rest == "/account/password")
             return change_password (turn, caller);
+        if (rest.rfind ("/device-codes/", 0) == 0)
+            return settle_device (turn, caller, rest);
         if (rest == "/companies" && request.method == "POST")
             return make_company (turn, caller);
         /* For one who need not have a role in the company, and never the
@@ -2896,6 +3125,25 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         {
             if (reads)
                 return answer (turn, json_response (200, session_json (caller)));
+            /* A program that was let in with a code signs out: its token
+             * is worth nothing from now. */
+            if (caller.device)
+                return store.ask (
+                    [token = caller.token,
+                     by = actor (turn, caller.user.username, "device")] (Store& database)
+                    { return database.end_device_session (token, by); },
+                    [self = shared_from_this (), turn,
+                     handle = caller.device->handle] (std::optional<bool> ended)
+                    {
+                        if (!ended)
+                            return self->refuse (turn, 503, "server.unavailable",
+                                                 "The server cannot answer right now.");
+                        self->end_streams ([&] (const Open& open)
+                                           { return open.listening.session == handle; });
+                        Response response;
+                        response.status = 204;
+                        self->answer (turn, std::move (response));
+                    });
             /* Nothing happens to a caller that came with a key. */
             if (!caller.session)
             {
@@ -3101,7 +3349,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         upstream.body = turn->exchange->take_body ();
         bool changes {request.method != "GET" && request.method != "HEAD"};
         Listening listening {caller.user.username,
-                             caller.session ? caller.session->handle : std::string {},
+                             caller.session ? caller.session->handle
+                             : caller.device ? caller.device->handle : std::string {},
                              caller.key ? caller.key->id : std::string {}, id};
 
         /* Reading in a company's books is one request, and the book host does

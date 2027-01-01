@@ -84,6 +84,16 @@ if (Python3_Interpreter_FOUND)
       ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
       TIMEOUT 900)
 
+    # A program that is let in with a code that its user types at a browser,
+    # and gcse as such a program: login and logout, also over TLS. The part
+    # about TLS is skipped where openssl is missing.
+    add_test (NAME test-gcse-gateway-device
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-device.py
+              $<TARGET_FILE:gcse-gateway> $<TARGET_FILE:gcse-server> $<TARGET_FILE:gcse>)
+    set_tests_properties (test-gcse-gateway-device PROPERTIES
+      ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
+      TIMEOUT 900)
+
     # What the gateway answers out of its own database: the caller's own
     # account, the users, the members of a company, new companies, the log.
     add_test (NAME test-gcse-gateway-admin

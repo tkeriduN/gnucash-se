@@ -11,6 +11,9 @@
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/local/stream_protocol.hpp>
+#ifdef GCSE_WITH_TLS
+#include <boost/asio/ssl.hpp>
+#endif
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
 #include <boost/json.hpp>
@@ -19,11 +22,13 @@
 #include <fcntl.h>
 #include <spawn.h>
 #include <sys/random.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -34,6 +39,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace asio = boost::asio;
@@ -63,6 +69,8 @@ const char* usage_text {
     "  gcse [--server ADDRESS] [--connection-file FILE] [--company ID] [--json]\n"
     "       NOUN VERB ...\n"
     "\n"
+    "  login ADDRESS [--name NAME] [--ca-file FILE]\n"
+    "  logout [ADDRESS]\n"
     "  server info\n"
     "  open [--print]\n"
     "  company show\n"
@@ -361,12 +369,24 @@ const char* usage_text {
     "takes one away, or takes it back with a correcting voucher if it is\n"
     "posted.\n"
     "\n"
-    "The server is found through --server (http://127.0.0.1:PORT or\n"
-    "unix:PATH) or --connection-file, then the environment variables\n"
+    "The server is found through --server (https://HOST, http://127.0.0.1:PORT\n"
+    "or unix:PATH) or --connection-file, then the environment variables\n"
     "GCSE_SERVER and GCSE_CONNECTION_FILE, then\n"
-    "$XDG_RUNTIME_DIR/gcse/connection.json. The token is read from the\n"
-    "connection file or from GCSE_TOKEN. On a Unix socket of a book host that\n"
-    "trusts its callers, --user and --role say who is calling.\n"
+    "$XDG_RUNTIME_DIR/gcse/connection.json, then the server that \"gcse login\"\n"
+    "last signed in to. The token is read from the connection file or from\n"
+    "GCSE_TOKEN, else it is the one that \"gcse login\" got for the server. On a\n"
+    "Unix socket of a book host that trusts its callers, --user and --role say\n"
+    "who is calling.\n"
+    "\n"
+    "\"gcse login https://HOST\" signs in to a server on the network: it shows a\n"
+    "short code and an address, and waits. Open the address in a browser where\n"
+    "you are signed in, type the code, and say yes. What gcse gets is kept in\n"
+    "$XDG_CONFIG_HOME/gnucash-se/gcse-sessions.json (~/.config if that is not\n"
+    "set), readable by you alone; it ends after thirty days without use, and\n"
+    "under My account in the web client. \"gcse logout\" ends it on the server\n"
+    "and forgets it here. Over the network only https is taken, and the\n"
+    "server's certificate is checked against the system's authorities, or\n"
+    "against --ca-file (GCSE_CA_FILE).\n"
     "\n"
     "\"gcse open\" opens the web client in a browser, logged in: it asks the\n"
     "server for a one-time code and opens the address with it. With --print,\n"
@@ -397,12 +417,27 @@ wrong_use (const std::string& what)
 struct Target
 {
     bool unix_socket = false;
+    bool tls = false;
     std::string path;  /* The socket. */
     std::string host;
     std::string port;
     std::string token;
     std::string user;  /* For a Unix socket that trusts its callers. */
     std::string role;
+    /* The authorities that the server's certificate is checked against,
+     * if not the system's. */
+    std::string ca_file;
+
+    /* The address as it is written, in one form: what a session that is
+     * kept is kept under. */
+    std::string address () const
+    {
+        if (unix_socket)
+            return "unix:" + path;
+        if (tls)
+            return "https://" + host + (port == "443" ? "" : ":" + port);
+        return "http://" + host + ":" + port;
+    }
 };
 
 struct Reply
@@ -420,14 +455,16 @@ struct Reply
     }
 };
 
-/* "http://127.0.0.1:PORT" or "unix:PATH". The token goes over the
- * connection as it is, so only this machine is taken. */
+/* "https://HOST[:PORT]", "http://127.0.0.1:PORT" or "unix:PATH". Without
+ * TLS the token goes over the connection as it is, so only this machine is
+ * taken then. */
 Target
 parse_server (const std::string& address)
 {
     Target target;
     const std::string unix_prefix {"unix:"};
     const std::string http_prefix {"http://"};
+    const std::string https_prefix {"https://"};
     if (address.rfind (unix_prefix, 0) == 0)
     {
         target.unix_socket = true;
@@ -436,24 +473,163 @@ parse_server (const std::string& address)
             wrong_use ("The address of the server names no socket.");
         return target;
     }
-    if (address.rfind (http_prefix, 0) != 0)
-        wrong_use ("The address of the server is http://127.0.0.1:PORT or "
-                   "unix:PATH.");
-    auto rest {address.substr (http_prefix.size ())};
+    target.tls = address.rfind (https_prefix, 0) == 0;
+    if (!target.tls && address.rfind (http_prefix, 0) != 0)
+        wrong_use ("The address of the server is https://HOST, "
+                   "http://127.0.0.1:PORT or unix:PATH.");
+    auto rest {address.substr (target.tls ? https_prefix.size () : http_prefix.size ())};
     if (!rest.empty () && rest.back () == '/')
         rest.pop_back ();
     auto colon {rest.rfind (':')};
     target.host = rest.substr (0, colon);
-    target.port = colon == std::string::npos ? "80" : rest.substr (colon + 1);
-    if (target.host != "127.0.0.1" && target.host != "localhost")
+    target.port = colon == std::string::npos ? (target.tls ? "443" : "80")
+                                             : rest.substr (colon + 1);
+    std::transform (target.host.begin (), target.host.end (), target.host.begin (),
+                    [] (unsigned char c) { return std::tolower (c); });
+    /* A name or an address of digits and dots, and nothing that would
+     * be a path, a user or anything else of an address. */
+    if (target.host.empty () ||
+        target.host.find_first_not_of ("abcdefghijklmnopqrstuvwxyz0123456789.-") !=
+            std::string::npos)
+        wrong_use ("The address of the server names no host that can be read.");
+    if (!target.tls && target.host != "127.0.0.1" && target.host != "localhost")
         throw Failure {exit_usage,
-                       "Only a server on this machine is taken: the token would "
-                       "cross the network unprotected."};
-    if (target.port.empty () ||
+                       "Without https only a server on this machine is taken: the "
+                       "token would cross the network unprotected."};
+    if (target.port.empty () || target.port.size () > 5 ||
         target.port.find_first_not_of ("0123456789") != std::string::npos)
         wrong_use ("The address of the server has no port.");
+#ifndef GCSE_WITH_TLS
+    if (target.tls)
+        throw Failure {exit_usage,
+                       "This gcse was built without TLS and reaches only a server "
+                       "on this machine."};
+#endif
     return target;
 }
+
+/* --- The sessions that "gcse login" got -------------------------------- */
+
+/* What is kept of them: a file that its owner alone reads, with the token
+ * for each server by the server's address, and which server was signed in
+ * to last. */
+class Kept
+{
+public:
+    static std::string file ()
+    {
+        std::string base;
+        if (auto given {std::getenv ("XDG_CONFIG_HOME")}; given && *given == '/')
+            base = given;
+        else if (auto home {std::getenv ("HOME")}; home && *home == '/')
+            base = std::string {home} + "/.config";
+        return base.empty () ? "" : base + "/gnucash-se/gcse-sessions.json";
+    }
+
+    /* Read what is kept; nothing if there is no file, or it is one that
+     * others than its owner can read or write: what is in it could then
+     * be anyone's, and is not used. */
+    Kept ()
+    {
+        auto path {file ()};
+        if (path.empty ())
+            return;
+        int descriptor {::open (path.c_str (), O_RDONLY | O_CLOEXEC | O_NOFOLLOW)};
+        if (descriptor < 0)
+            return;
+        struct stat about {};
+        std::string content;
+        bool good {::fstat (descriptor, &about) == 0 && S_ISREG (about.st_mode) &&
+                   about.st_uid == ::geteuid () && (about.st_mode & 077) == 0 &&
+                   about.st_size <= 1024 * 1024};
+        if (good)
+        {
+            char buffer[4096];
+            for (ssize_t got; (got = ::read (descriptor, buffer, sizeof buffer)) > 0;)
+                content.append (buffer, static_cast<size_t> (got));
+        }
+        else
+            std::cerr << "gcse: " << path << " is not a file that you alone can read "
+                         "and write; it is not used.\n";
+        ::close (descriptor);
+        std::error_code failure;
+        auto parsed = json::parse (content, failure);
+        if (!failure && parsed.is_object ())
+            m_content = parsed.as_object ();
+    }
+
+    /* The address of the server that was signed in to last; "" if none. */
+    std::string last () const
+    {
+        auto found {m_content.if_contains ("default")};
+        return found && found->is_string () ? std::string {found->as_string ()} : "";
+    }
+
+    /* What is kept for the server at this address; null if nothing. */
+    const json::value* of (const std::string& address) const
+    {
+        auto servers {m_content.if_contains ("servers")};
+        if (!servers || !servers->is_object ())
+            return nullptr;
+        auto found {servers->as_object ().if_contains (address)};
+        return found && found->is_object () ? found : nullptr;
+    }
+
+    void keep (const std::string& address, json::object session)
+    {
+        if (!m_content["servers"].is_object ())
+            m_content["servers"] = json::object {};
+        m_content["servers"].as_object ()[address] = std::move (session);
+        m_content["default"] = address;
+        write ();
+    }
+
+    void forget (const std::string& address)
+    {
+        if (auto servers {m_content.if_contains ("servers")};
+            servers && servers->is_object ())
+            servers->as_object ().erase (address);
+        if (last () == address)
+            m_content.erase ("default");
+        write ();
+    }
+
+private:
+    /* Written beside the file and moved into its place, so that there is
+     * never half a file, and never one that others can read: the mode is
+     * set on the file itself, whatever the directory would give it. */
+    void write () const
+    {
+        auto path {file ()};
+        if (path.empty ())
+            throw Failure {exit_refused,
+                           "Neither XDG_CONFIG_HOME nor HOME says where the "
+                           "session could be kept."};
+        auto directory {path.substr (0, path.rfind ('/'))};
+        auto above {directory.substr (0, directory.rfind ('/'))};
+        ::mkdir (above.c_str (), 0700);
+        ::mkdir (directory.c_str (), 0700);
+        auto beside {path + "." + std::to_string (::getpid ())};
+        ::unlink (beside.c_str ());
+        int descriptor {::open (beside.c_str (),
+                                O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
+                                0600)};
+        auto content {json::serialize (m_content) + "\n"};
+        bool written {descriptor >= 0 && ::fchmod (descriptor, 0600) == 0 &&
+                      ::write (descriptor, content.data (), content.size ()) ==
+                          static_cast<ssize_t> (content.size ()) &&
+                      ::fsync (descriptor) == 0};
+        if (descriptor >= 0)
+            ::close (descriptor);
+        if (!written || ::rename (beside.c_str (), path.c_str ()) != 0)
+        {
+            ::unlink (beside.c_str ());
+            throw Failure {exit_refused, "The session could not be kept in " + path + "."};
+        }
+    }
+
+    json::object m_content;
+};
 
 std::string
 random_key ()
@@ -496,7 +672,8 @@ public:
             {
                 return m_target.unix_socket
                            ? exchange<asio::local::stream_protocol> (message, sent)
-                           : exchange<asio::ip::tcp> (message, sent);
+                           : m_target.tls ? exchange_tls (message, sent)
+                                          : exchange<asio::ip::tcp> (message, sent);
             }
             catch (const beast::system_error& error)
             {
@@ -518,7 +695,8 @@ public:
         {
             return m_target.unix_socket
                        ? listen<asio::local::stream_protocol> (path, block)
-                       : listen<asio::ip::tcp> (path, block);
+                       : m_target.tls ? listen_tls (path, block)
+                                      : listen<asio::ip::tcp> (path, block);
         }
         catch (const beast::system_error& error)
         {
@@ -528,12 +706,8 @@ public:
         }
     }
 
-    std::string where () const
-    {
-        return m_target.unix_socket
-                   ? "unix:" + m_target.path
-                   : "http://" + m_target.host + ":" + m_target.port;
-    }
+    std::string where () const { return m_target.address (); }
+    const Target& target () const { return m_target; }
 
 private:
     bhttp::request<bhttp::string_body> make (const std::string& method,
@@ -547,7 +721,9 @@ private:
         message.version (11);
         message.set (bhttp::field::host,
                      m_target.unix_socket ? "localhost"
-                                          : m_target.host + ":" + m_target.port);
+                     : m_target.tls && m_target.port == "443"
+                         ? m_target.host
+                         : m_target.host + ":" + m_target.port);
         message.set (bhttp::field::user_agent, "gcse");
         message.set (bhttp::field::connection, "close");
         if (!m_target.token.empty ())
@@ -587,9 +763,94 @@ private:
     {
         beast::basic_stream<Protocol> stream {m_context};
         connect (stream);
+        return converse (stream, message, sent);
+    }
+
+    template <typename Protocol>
+    Reply listen (const std::string& path,
+                  const std::function<bool (const std::string&)>& block)
+    {
+        beast::basic_stream<Protocol> stream {m_context};
+        connect (stream);
+        return follow (stream, path, block);
+    }
+
+#ifdef GCSE_WITH_TLS
+    using Secured = asio::ssl::stream<beast::tcp_stream>;
+
+    /* TLS 1.2 or later, with a certificate that an authority of the
+     * system's (or of --ca-file) has signed for the name that was asked
+     * for. There is no way to ask for less. */
+    asio::ssl::context authorities () const
+    {
+        asio::ssl::context tls {asio::ssl::context::tls_client};
+        tls.set_options (asio::ssl::context::default_workarounds |
+                         asio::ssl::context::no_sslv2 | asio::ssl::context::no_sslv3 |
+                         asio::ssl::context::no_tlsv1 | asio::ssl::context::no_tlsv1_1);
+        if (m_target.ca_file.empty ())
+            tls.set_default_verify_paths ();
+        else
+            tls.load_verify_file (m_target.ca_file);
+        tls.set_verify_mode (asio::ssl::verify_peer);
+        return tls;
+    }
+
+    void connect (Secured& stream)
+    {
+        /* The name is told to the server, so that it can show the
+         * certificate for it; an address of digits is no name. */
+        if (m_target.host.find_first_not_of ("0123456789.") != std::string::npos &&
+            !::SSL_ctrl (stream.native_handle (), SSL_CTRL_SET_TLSEXT_HOSTNAME,
+                         TLSEXT_NAMETYPE_host_name,
+                         const_cast<char*> (m_target.host.c_str ())))
+            throw beast::system_error {beast::error_code {
+                static_cast<int> (::ERR_get_error ()),
+                asio::error::get_ssl_category ()}};
+        stream.set_verify_callback (asio::ssl::host_name_verification {m_target.host});
+        auto& below {beast::get_lowest_layer (stream)};
+        below.expires_after (std::chrono::seconds {30});
+        asio::ip::tcp::resolver resolver {m_context};
+        below.connect (resolver.resolve (m_target.host, m_target.port));
+        stream.handshake (asio::ssl::stream_base::client);
+    }
+
+    Reply exchange_tls (const bhttp::request<bhttp::string_body>& message, bool& sent)
+    {
+        auto tls {authorities ()};
+        Secured stream {m_context, tls};
+        connect (stream);
+        return converse (stream, message, sent);
+    }
+
+    Reply listen_tls (const std::string& path,
+                      const std::function<bool (const std::string&)>& block)
+    {
+        auto tls {authorities ()};
+        Secured stream {m_context, tls};
+        connect (stream);
+        return follow (stream, path, block);
+    }
+#else
+    [[noreturn]] Reply exchange_tls (const bhttp::request<bhttp::string_body>&, bool&)
+    {
+        throw Failure {exit_usage, "This gcse was built without TLS."};
+    }
+
+    [[noreturn]] Reply listen_tls (const std::string&,
+                                   const std::function<bool (const std::string&)>&)
+    {
+        throw Failure {exit_usage, "This gcse was built without TLS."};
+    }
+#endif
+
+    /* One request and its answer on a stream that is connected. */
+    template <typename Stream>
+    Reply converse (Stream& stream, const bhttp::request<bhttp::string_body>& message,
+                    bool& sent)
+    {
         /* A check of the books or a large lock takes its time. */
         /* A company's books that are read in take minutes, if not more. */
-        stream.expires_after (std::chrono::minutes {30});
+        beast::get_lowest_layer (stream).expires_after (std::chrono::minutes {30});
         bhttp::write (stream, message);
         sent = true;
         beast::flat_buffer buffer;
@@ -599,12 +860,10 @@ private:
         return reply (parser.get ());
     }
 
-    template <typename Protocol>
-    Reply listen (const std::string& path,
+    template <typename Stream>
+    Reply follow (Stream& stream, const std::string& path,
                   const std::function<bool (const std::string&)>& block)
     {
-        beast::basic_stream<Protocol> stream {m_context};
-        connect (stream);
         auto message {make ("GET", path, "", {{"Accept", "text/event-stream"}})};
         bhttp::write (stream, message);
         beast::flat_buffer buffer;
@@ -617,7 +876,7 @@ private:
             return reply (parser.get ());
         }
         /* The stream goes on for as long as someone listens. */
-        stream.expires_never ();
+        beast::get_lowest_layer (stream).expires_never ();
         std::string pending;
         beast::error_code failure;
         while (!parser.is_done ())
@@ -987,6 +1246,8 @@ public:
             {"mail list", &Program::mail_list},
         };
         const std::map<std::string, Command> single {
+            {"login", &Program::login},
+            {"logout", &Program::logout},
             {"open", &Program::open},
             {"history", &Program::history},
             {"verify", &Program::verify},
@@ -1017,23 +1278,44 @@ private:
                           }};
         std::string server {option ("server")};
         std::string file {option ("connection-file")};
-        if (server.empty () && file.empty ())
+        /* Signing in and out name their server themselves, and come with
+         * nothing that says who it is. */
+        bool signs {!m_words.empty () &&
+                    (m_words[0] == "login" || m_words[0] == "logout")};
+        bool signs_in {signs && m_words[0] == "login"};
+        if (signs)
+        {
+            if (!server.empty () || !file.empty ())
+                wrong_use ("The server is named after \"" + m_words[0] + "\", not "
+                           "with --server or --connection-file.");
+            if (m_words.size () > 1)
+                server = m_words[1];
+            else if (signs_in)
+                wrong_use ("Which server? \"gcse login https://HOST\".");
+        }
+        else if (server.empty () && file.empty ())
         {
             server = environment ("GCSE_SERVER");
             file = environment ("GCSE_CONNECTION_FILE");
         }
-        if (server.empty () && file.empty ())
+        if (!signs && server.empty () && file.empty ())
             if (auto runtime {environment ("XDG_RUNTIME_DIR")}; !runtime.empty ())
                 if (auto usual {runtime + "/gcse/connection.json"};
                     ::access (usual.c_str (), R_OK) == 0)
                     file = usual;
-        std::string token {environment ("GCSE_TOKEN")};
+        std::string token {signs ? std::string {} : environment ("GCSE_TOKEN")};
+        /* The server that was signed in to last, when nothing else says
+         * which. */
+        if (server.empty () && file.empty ())
+            server = m_kept.last ();
         if (server.empty ())
         {
             if (file.empty ())
                 throw Failure {exit_usage,
-                               "Which server? Give --server or --connection-file "
-                               "(gcse --help shows how)."};
+                               signs ? "No server is signed in to."
+                                     : "Which server? Give --server or "
+                                       "--connection-file, or sign in with \"gcse "
+                                       "login\" (gcse --help shows how)."};
             std::ifstream in {file};
             std::stringstream content;
             content << in.rdbuf ();
@@ -1048,6 +1330,21 @@ private:
                 token = given;
         }
         auto target {parse_server (server)};
+        target.ca_file = option ("ca-file");
+        if (target.ca_file.empty ())
+            target.ca_file = environment ("GCSE_CA_FILE");
+        /* What "gcse login" got for this server, unless something else
+         * says who it is. Signing in begins with nothing. */
+        if (auto kept {m_kept.of (target.address ())}; kept && !signs_in)
+        {
+            if (token.empty ())
+            {
+                token = text (*kept, "token");
+                m_signed_in = !token.empty ();
+            }
+            if (target.ca_file.empty ())
+                target.ca_file = text (*kept, "ca_file");
+        }
         target.token = token;
         target.user = option ("user");
         if (target.user.empty ())
@@ -1107,10 +1404,17 @@ private:
                   : reply.status == 409 || reply.status == 412 ? exit_conflict
                   : reply.status >= 500                        ? exit_server
                                                                : exit_refused};
+        /* What "gcse login" got does not last for ever: how to get it
+         * again is said, also beside an answer that is passed on as it
+         * came. */
+        std::string again;
+        if (reply.status == 401 && m_signed_in)
+            again = "The session that \"gcse login\" got is over; sign in again "
+                    "with \"gcse login " + m_client.where () + "\".";
         if (m_json && !reply.body.empty ())
         {
             std::cout << reply.body << "\n";
-            throw Failure {code, ""};
+            throw Failure {code, again};
         }
         auto detail {text (reply.json, "detail")};
         auto problem {text (reply.json, "code")};
@@ -1120,6 +1424,8 @@ private:
                                              : detail};
         if (!problem.empty ())
             message += " (" + problem + (field.empty () ? "" : ", " + field) + ")";
+        if (!again.empty ())
+            message += " " + again;
         throw Failure {code, message};
     }
 
@@ -1226,6 +1532,143 @@ private:
 
     /* The web client, logged in: a one-time code from the server, in an
      * address that a browser exchanges for a session. */
+    /* What this program calls itself to the user who is asked to let it
+     * in: plain characters, and no more than the server takes. */
+    std::string own_name () const
+    {
+        auto name {option ("name")};
+        if (name.empty ())
+        {
+            char host[256] {};
+            name = ::gethostname (host, sizeof host - 1) == 0 && host[0]
+                       ? std::string {"gcse on "} + host
+                       : std::string {"gcse"};
+        }
+        for (auto& c : name)
+            if (static_cast<unsigned char> (c) < ' ' ||
+                static_cast<unsigned char> (c) > '~')
+                c = '?';
+        return name.substr (0, 64);
+    }
+
+    /* Sign in to a server with a code that the user types in a browser
+     * where they are signed in (design 22, section 5). */
+    int login ()
+    {
+        no_more (1);
+        const auto address {m_client.where ()};
+        auto codes {call ("POST", "/api/v1/device-codes",
+                          json::object {{"name", own_name ()}})};
+        auto device_code {text (codes.json, "device_code")};
+        auto user_code {text (codes.json, "user_code")};
+        auto where {text (codes.json, "verification_uri")};
+        auto number {[&codes] (const char* name, int64_t otherwise)
+                     {
+                         auto found {codes.json.is_object ()
+                                         ? codes.json.as_object ().if_contains (name)
+                                         : nullptr};
+                         return found && found->is_int64 () ? found->as_int64 ()
+                                                             : otherwise;
+                     }};
+        auto life {std::clamp<int64_t> (number ("expires_in", 600), 1, 3600)};
+        auto interval {std::clamp<int64_t> (number ("interval", 5), 1, 60)};
+        if (device_code.empty () || user_code.empty ())
+            throw Failure {exit_server, "The server gave no code to sign in with."};
+        if (m_json)
+            std::cout << json::serialize (json::object {
+                             {"user_code", user_code},
+                             {"verification_uri", where},
+                             {"expires_in", life}})
+                      << std::endl;
+        else
+            std::cout << "Open\n\n    " << shown (where)
+                      << "\n\nin a browser where you are signed in, and type the "
+                         "code\n\n    "
+                      << shown (user_code)
+                      << "\n\nWaiting for your answer there (the code is good for "
+                      << life / 60 << " minutes) ..." << std::endl;
+        using Steady = std::chrono::steady_clock;
+        auto until {Steady::now () + std::chrono::seconds {life}};
+        while (Steady::now () < until)
+        {
+            auto asked {m_client.request ("POST", "/api/v1/device-codes/token",
+                                          json::serialize (json::object {
+                                              {"device_code", device_code}}))};
+            if (asked.status == 429)
+                /* Asked too often: more slowly from now. */
+                interval = std::min<int64_t> (interval + 5, 60);
+            else if (asked.status == 403)
+                throw Failure {exit_not_allowed, "The answer was no: not signed in."};
+            else if (asked.status == 404)
+                break;
+            else if (!asked.ok ())
+                refuse (asked);
+            else if (text (asked.json, "status") == "approved")
+            {
+                auto token {text (asked.json, "token")};
+                auto user {text (asked.json, "user")};
+                if (token.empty ())
+                    throw Failure {exit_server, "The server gave no token."};
+                json::object session {{"token", token}, {"user", user}};
+                if (auto expires {text (asked.json, "expires_at")}; !expires.empty ())
+                    session["expires_at"] = expires;
+                if (!m_client.target ().ca_file.empty ())
+                    session["ca_file"] = m_client.target ().ca_file;
+                m_kept.keep (address, std::move (session));
+                if (m_json)
+                    std::cout << json::serialize (json::object {
+                                     {"status", "approved"},
+                                     {"user", user},
+                                     {"server", address}})
+                              << "\n";
+                else
+                    std::cout << "Signed in to " << address << " as " << shown (user)
+                              << ".\n";
+                return exit_ok;
+            }
+            std::this_thread::sleep_for (std::chrono::seconds {interval});
+        }
+        throw Failure {exit_refused,
+                       "Nobody answered in time: not signed in. Try again."};
+    }
+
+    /* End the session that "gcse login" got, on the server and here. What
+     * is kept here is forgotten whether or not the server could be told. */
+    int logout ()
+    {
+        no_more (1);
+        const auto address {m_client.where ()};
+        if (!m_kept.of (address))
+            throw Failure {exit_refused, "Not signed in to " + address + "."};
+        std::optional<Failure> untold;
+        try
+        {
+            auto ended {m_client.request ("DELETE", "/api/v1/session")};
+            if (!ended.ok () && ended.status != 401)
+                untold = Failure {exit_server,
+                                  "The server answered " +
+                                      std::to_string (ended.status) + "."};
+        }
+        catch (const Failure& failure)
+        {
+            untold = failure;
+        }
+        m_kept.forget (address);
+        if (untold)
+            throw Failure {untold->code,
+                           untold->message +
+                               " The session is forgotten here, but the server was "
+                               "not told: end it under My account in the web "
+                               "client."};
+        if (m_json)
+            std::cout << json::serialize (json::object {{"status", "signed-out"},
+                                                         {"server", address}})
+                      << "\n";
+        else
+            std::cout << "Signed out of " << address << ".\n";
+        return exit_ok;
+    }
+
     int open ()
     {
         no_more (0);
@@ -5866,6 +6309,9 @@ private:
     const po::variables_map& m_given;
     std::vector<std::string> m_words;
     bool m_json;
+    Kept m_kept;
+    /* The token is the one that "gcse login" got. */
+    bool m_signed_in = false;
     std::map<std::string, std::string> m_statement_numbers; ///< By id.
     Client m_client;
     std::string m_base;
@@ -5883,6 +6329,7 @@ main (int argc, char** argv)
     options.add_options ()
         ("help,h", "")("version", "")("json", "")("yes,y", "")
         ("server", value (), "")("connection-file", value (), "")
+        ("ca-file", value (), "")
         ("company", value (), "")("user", value (), "")("role", value (), "")
         ("name", value (), "")("number", value (), "")("type", value (), "")
         ("currency", value (), "")("parent", value (), "")

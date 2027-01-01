@@ -52,7 +52,9 @@ using Clock = std::function<int64_t ()>;
 struct Actor
 {
     std::string name;
-    std::string login;      ///< "browser", "key", "cli", "link"; empty for the gateway itself.
+    /** "browser", "key", "cli", "link", "oidc", "proxy" or "device";
+     *  empty for the gateway itself. */
+    std::string login;
     std::string request_id;
     std::string ip;
 };
@@ -205,8 +207,9 @@ struct Session
     int64_t last_seen_at = 0; ///< To the minute.
     int64_t expires_at = 0;
     std::string user_agent;
-    /** How its user showed who they are: "password", or "oidc" for a
-     *  sign-in service. */
+    /** How its user showed who they are: "password", "oidc" for a sign-in
+     *  service, "proxy" for a reverse proxy, or "device" for a program
+     *  that they let in with a code. */
     std::string via = "password";
 };
 
@@ -223,6 +226,38 @@ struct SessionHolder
 {
     User user;
     Session session;
+};
+
+/** A program that has asked to be let in with a code (design 22,
+ *  section 5): its user reads the short code to a browser that is signed
+ *  in, and says yes or no there. */
+struct DeviceRequest
+{
+    std::string user_code;  ///< What the user types: "BCDF-GHJK".
+    std::string name;       ///< What the program calls itself.
+    std::string address;    ///< Where it asked from, if that is known.
+    int64_t created_at = 0;
+    int64_t expires_at = 0;
+};
+
+/** A request that was just made, with the code that only the program
+ *  has: given once, here. */
+struct NewDeviceRequest
+{
+    DeviceRequest request;
+    std::string device_code;
+};
+
+/** What a program is told when it asks how its request has gone. */
+struct DeviceAnswer
+{
+    /** "pending", "slow-down" (it asks too often), "denied", "approved",
+     *  or "unknown" for a code that is none, too old or used. */
+    std::string state = "unknown";
+    /** With "approved": the session, with the token that lets the program
+     *  in; given once, here. */
+    std::optional<NewSession> made;
+    std::string display_name;
 };
 
 /** A sign-in service (OpenID Connect) that the organisation's users can
@@ -554,8 +589,53 @@ public:
                                        const Actor& actor);
     /** Who the cookie lets in, if it is a session that is good and its
      *  user can log in. That it was used is noted, at most once a
-     *  minute. */
+     *  minute. The session of a program (via "device") is none of a
+     *  cookie's: its token is no cookie. */
     std::optional<SessionHolder> session_holder (const std::string& token);
+
+    /* --- Programs that are let in with a code -------------------------- */
+
+    /** What the token of a program's session begins with. */
+    static constexpr const char* device_prefix = "gcsd_";
+    /** A request is good for so long, */
+    static constexpr int64_t device_request_life = 600;
+    /** and the program asks how it has gone no more often than this. */
+    static constexpr int64_t device_poll_interval = 5;
+    /** There are at most so many requests waiting at a time, */
+    static constexpr int most_device_requests = 200;
+    /** and so many from one address. */
+    static constexpr int device_requests_per_address = 5;
+    /** A program's session ends when nothing has been asked with it for
+     *  so long, */
+    static constexpr int64_t device_idle = 30 * 24 * 3600;
+    /** and however much it is used, after so long. */
+    static constexpr int64_t device_longest = 90 * 24 * 3600;
+
+    /** A program asks to be let in. @a name is what it calls itself, and
+     *  the address of @a actor where it asked from. Refused with
+     *  "device.too-many" when too many wait already. Nothing is logged:
+     *  anyone can ask. */
+    Result<NewDeviceRequest> begin_device_request (const std::string& name,
+                                                   const Actor& actor);
+    /** The request that waits with this code as its user types it (upper
+     *  or lower case, with or without the hyphen); nothing if there is
+     *  none, or it is too old or settled. */
+    std::optional<DeviceRequest> device_request (const std::string& user_code) const;
+    /** The user says yes or no to the request. Refused with
+     *  "device.unknown" if it does not wait any more. */
+    Result<DeviceRequest> settle_device_request (const std::string& user_code,
+                                                 const std::string& username,
+                                                 bool approved, const Actor& actor);
+    /** The program asks how its request has gone. One that was approved
+     *  becomes a session of the user who approved it, if they can still
+     *  log in, and is used up; one that was denied is used up. */
+    DeviceAnswer ask_device_request (const std::string& device_code,
+                                     const Actor& actor);
+    /** Who the token of a program's session lets in, as session_holder()
+     *  for a cookie. The session of a browser is none of a program's. */
+    std::optional<SessionHolder> device_holder (const std::string& token);
+    /** End the session of this token; false if it is none. */
+    bool end_device_session (const std::string& token, const Actor& actor);
     /** End the session of this cookie; false if it is none. */
     bool end_session (const std::string& token, const Actor& actor);
     /** End the user's session of this name. */

@@ -107,6 +107,15 @@ random_hex (size_t bytes)
 }
 
 std::string
+random_letters (size_t count, const std::string& letters)
+{
+    std::string text;
+    for (size_t i = 0; i < count; ++i)
+        text += letters[randombytes_uniform (static_cast<uint32_t> (letters.size ()))];
+    return text;
+}
+
+std::string
 token_hash (const std::string& text)
 {
     unsigned char sum[crypto_hash_sha256_BYTES];

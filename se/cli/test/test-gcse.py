@@ -1140,9 +1140,17 @@ class TheBooks(Cli):
         self.assertIn("No contact with the server", error)
         code, _, error = self.gcse("--connection-file", "/nonexistent/connection.json", "company", "show")
         self.assertEqual(code, 3)
-        for address in ("http://example.com:8080", "https://127.0.0.1:8080", "127.0.0.1:8080"):
+        for address in ("http://example.com:8080", "127.0.0.1:8080"):
             code, _, error = self.gcse("--server", address, "company", "show", environment=bare)
             self.assertEqual(code, 2, address)
+        # With https the server is looked for, and is not there; a gcse that
+        # was built without TLS says that it cannot.
+        code, _, error = self.gcse("--server", "https://127.0.0.1:1", "company", "show", environment=bare)
+        if "without TLS" in error:
+            self.assertEqual(code, 2)
+        else:
+            self.assertEqual(code, 3)
+            self.assertIn("No contact with the server", error)
 
     def test_open(self):
         # Without a web client to open, the server says so.

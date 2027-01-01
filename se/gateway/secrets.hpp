@@ -48,6 +48,10 @@ bool password_needs_rehash (const std::string& stored);
 /** @a bytes random bytes as hexadecimal digits. */
 std::string random_hex (size_t bytes);
 
+/** @a count random letters out of @a letters, each as likely as any
+ *  other. */
+std::string random_letters (size_t count, const std::string& letters);
+
 /** SHA-256 of @a text, as hexadecimal digits: how a token is stored, so
  *  that whoever reads the database cannot use what is in it. A token is
  *  256 random bits, which needs no slow hash. */

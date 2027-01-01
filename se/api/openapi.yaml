@@ -190,8 +190,12 @@ paths:
     delete:
       tags: [session]
       operationId: deleteSession
-      summary: End the browser session
-      description: Nothing happens to a caller that is logged in another way.
+      summary: End the session
+      description: >
+        A browser signs out, and so does a program that was let in with a
+        code (`gcse logout`): its token is worth nothing from then on, and
+        it sends no `X-GCSE-CSRF`. Nothing happens to a caller that came
+        with a key.
       parameters:
         - $ref: "#/components/parameters/csrf"
       responses:
@@ -371,7 +375,10 @@ paths:
       operationId: listOwnSessions
       summary: The browsers that the caller is signed in with
       x-gcse-served-by: [gateway]
-      description: Only in a browser session.
+      description: >
+        Only in a browser session. The programs that the caller has let in
+        with a code are among them, with `via` `device` and the name that
+        the program gave as `user_agent`.
       responses:
         "200":
           description: The sessions, the oldest first.
@@ -393,11 +400,131 @@ paths:
       x-gcse-served-by: [gateway]
       description: >
         Only in a browser session. Ending the session that asks is signing
-        out.
+        out; ending that of a program that was let in with a code shuts the
+        program out.
       parameters:
         - $ref: "#/components/parameters/csrf"
       responses:
         "204": { description: The session is ended. }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /device-codes:
+    post:
+      tags: [session]
+      operationId: createDeviceCode
+      summary: A program asks to be let in with a code
+      x-gcse-served-by: [gateway]
+      description: >
+        How `gcse login` signs in over the network, in the shape of the
+        device flow of RFC 8628 with the gateway as the only party. Anyone
+        can ask. The program shows its user the `user_code` and the
+        `verification_uri`; the user opens that address in a browser where
+        they are signed in, types the code, sees what asks, and says yes or
+        no. Meanwhile the program asks `POST /device-codes/token` with its
+        `device_code`, no more often than `interval` says. Nothing is opened
+        by either code until a user has said yes. A request is good for ten
+        minutes. It is `429` with `device.too-many` while too many requests
+        wait, from one address or in all.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewDeviceCode" }
+      responses:
+        "201":
+          description: The codes.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceCode" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /device-codes/token:
+    post:
+      tags: [session]
+      operationId: takeDeviceToken
+      summary: The program asks how its request has gone
+      x-gcse-served-by: [gateway]
+      description: >
+        With the `device_code` that only the program has. While the user
+        has not answered, the status is `pending`. Once they have said yes,
+        the answer carries the token of a session of theirs, once: the code
+        is used up by it. The token is sent as `Authorization: Bearer` from
+        then on, never as a cookie; it reaches what a key of the user's that
+        is for no single company or role reaches, and not what is for a
+        browser alone. Such a session ends after thirty days without use,
+        after ninety days however much it is used, when the user's password
+        changes, and when the user ends it. It is `403` with `device.denied`
+        if the user said no, `404` with `device.unknown` for a code that is
+        none, too old or used, and `429` with `device.slow-down` if the
+        program asks more often than `interval`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeviceTokenRequest" }
+      responses:
+        "200":
+          description: How it has gone.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceToken" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /device-codes/{user_code}:
+    parameters:
+      - name: user_code
+        in: path
+        required: true
+        description: >
+          The short code as the program showed it. Upper and lower case are
+          the same, and the hyphen may be left out.
+        schema: { type: string, minLength: 1, maxLength: 32 }
+    get:
+      tags: [session]
+      operationId: getDeviceRequest
+      summary: What asks to be let in with this code
+      x-gcse-served-by: [gateway]
+      description: >
+        Only in a browser session. It is `404` with `device.unknown` if no
+        request waits with the code. Codes that are wrong are counted by
+        user, as wrong passwords are, and answered `429` with
+        `auth.throttled` after too many.
+      responses:
+        "200":
+          description: The request.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceRequest" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /device-codes/{user_code}/approval:
+    parameters:
+      - name: user_code
+        in: path
+        required: true
+        schema: { type: string, minLength: 1, maxLength: 32 }
+    post:
+      tags: [session]
+      operationId: settleDeviceRequest
+      summary: Let the program in, or not
+      x-gcse-served-by: [gateway]
+      description: >
+        Only in a browser session: a key lets no program in, and neither
+        does a program that was let in this way. With yes, the program is
+        signed in as the caller the next time it asks. The answer is final
+        either way, and is written in the log with what the program called
+        itself.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeviceApproval" }
+      responses:
+        "204": { description: The answer is kept. }
         default: { $ref: "#/components/responses/Problem" }
 
   /account/api-keys:
@@ -5122,6 +5249,68 @@ components:
         create_users: { type: boolean }
         enabled: { type: boolean }
 
+    NewDeviceCode:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: "^[ -~]+$"
+          description: >
+            What the program calls itself, such as `gcse on <host>`: shown
+            to the user who is asked to let it in. Plain ASCII.
+
+    DeviceCode:
+      type: object
+      required: [device_code, user_code, verification_uri, expires_in, interval]
+      additionalProperties: false
+      properties:
+        device_code: { type: string, description: For the program alone. }
+        user_code: { type: string, description: "What the user types, such as `BCDF-GHJK`." }
+        verification_uri: { type: string, description: Where the user types it. }
+        expires_in: { type: integer, description: Seconds that the request is good for. }
+        interval: { type: integer, description: Seconds between the program's questions. }
+
+    DeviceTokenRequest:
+      type: object
+      required: [device_code]
+      additionalProperties: false
+      properties:
+        device_code: { type: string, minLength: 1, maxLength: 64 }
+
+    DeviceToken:
+      type: object
+      required: [status]
+      additionalProperties: false
+      properties:
+        status: { enum: [pending, approved] }
+        interval: { type: integer, description: "With `pending`: seconds until the next question." }
+        token: { type: string, description: "With `approved`: what the program sends as `Authorization: Bearer`. Given once." }
+        user: { type: string, description: "With `approved`: who let the program in." }
+        display_name: { type: string }
+        expires_at: { $ref: "#/components/schemas/Time", description: "With `approved`: when the session ends if it is not used." }
+
+    DeviceRequest:
+      type: object
+      required: [user_code, name, created_at, expires_at]
+      additionalProperties: false
+      properties:
+        user_code: { type: string }
+        name: { type: string, description: What the program calls itself. }
+        address: { type: string, description: "Where the program asked from, if that is known." }
+        created_at: { $ref: "#/components/schemas/Time" }
+        expires_at: { $ref: "#/components/schemas/Time" }
+
+    DeviceApproval:
+      type: object
+      required: [approved]
+      additionalProperties: false
+      properties:
+        approved: { type: boolean }
+
     PasswordChoice:
       type: object
       required: [token, password]
@@ -5150,10 +5339,11 @@ components:
         id: { type: string, description: Names the session; it is not what the cookie holds. }
         via:
           type: string
-          enum: [password, oidc, proxy]
+          enum: [password, oidc, proxy, device]
           description: >
             How the user showed who they are: with the password, through a
             sign-in service, or to a reverse proxy that signs users in.
+            `device` is a program that the user let in with a code.
         created_at: { $ref: "#/components/schemas/Time" }
         last_seen_at: { $ref: "#/components/schemas/Time", description: To the minute. }
         expires_at: { $ref: "#/components/schemas/Time" }
@@ -5481,7 +5671,12 @@ components:
         company: { $ref: "#/components/schemas/Id", description: The company that it is about. }
         detail: { type: object, description: What more there is to say; never a secret. }
         request_id: { type: string }
-        login: { enum: [browser, key, cli, link], description: How whoever did it had shown who they are. }
+        login:
+          enum: [browser, key, cli, link, oidc, proxy, device]
+          description: >
+            How whoever did it had shown who they are: `oidc` through a
+            sign-in service, `proxy` to a reverse proxy, `device` as a
+            program that a user let in with a code.
 
     AuditPage:
       type: object
@@ -5503,8 +5698,10 @@ components:
           description: The name that the caller signs what they do with.
         display_name: { type: string, description: The caller's name as people write it. }
         login:
-          enum: [gateway, token, browser]
-          description: How the caller showed who they are.
+          enum: [gateway, token, browser, device]
+          description: >
+            How the caller showed who they are; `device` is a program that
+            a user let in with a code (`gcse login`).
         permissions:
           type: array
           description: >

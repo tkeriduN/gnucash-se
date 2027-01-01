@@ -409,10 +409,34 @@ CREATE INDEX identities_user ON identities (username);
 ALTER TABLE sessions ADD COLUMN service TEXT NOT NULL DEFAULT '';
 )sql"};
 
+/* Programs that are let in with a code (design 22, section 5). Of the
+ * code that only the program has, a hash is kept; the short code is what
+ * its user types, and is kept as it is for as long as the request waits.
+ * A request that is approved names the user, and becomes a session when
+ * the program next asks: no token waits here. It is the yes of a user
+ * with the password that they had then; after another password it is
+ * worth nothing. */
+const char* schema_6 {R"sql(
+CREATE TABLE device_requests (
+  device_hash TEXT PRIMARY KEY,
+  user_code TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  address TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  last_asked_at INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL DEFAULT 'pending'
+    CHECK (state IN ('pending', 'approved', 'denied')),
+  username TEXT REFERENCES users (username),
+  auth_version INTEGER
+) STRICT;
+CREATE INDEX device_requests_address ON device_requests (address);
+)sql"};
+
 /* What takes a database from one version to the next, in order: the
  * entry at index N makes version N + 1. */
 const std::vector<const char*> migrations {schema_1, schema_2, schema_3, schema_4,
-                                           schema_5};
+                                           schema_5, schema_6};
 
 Failure
 refused (std::string code, std::string detail, std::string field = "")
@@ -641,6 +665,8 @@ struct Store::Impl
             .text (username).run ();
     }
 
+    std::optional<SessionHolder> holder_of (const std::string& organisation,
+                                            const std::string& token, bool device);
     Result<NewSession> begin_session (const std::string& organisation,
                                       const std::string& username,
                                       const std::string& user_agent,
@@ -1483,7 +1509,8 @@ Store::Impl::begin_session (const std::string& organisation,
     made.session.username = username;
     made.session.created_at = moment;
     made.session.last_seen_at = moment;
-    made.session.expires_at = moment + Store::session_idle;
+    made.session.expires_at = moment +
+        (via == "device" ? Store::device_idle : Store::session_idle);
     made.session.user_agent = user_agent.substr (0, 200);
     made.session.via = via;
     Statement {db,
@@ -1507,8 +1534,12 @@ Store::Impl::begin_session (const std::string& organisation,
     return made;
 }
 
+/* Who the token of a session lets in. A browser's session and a
+ * program's are in one table and are told apart by how they were begun:
+ * what opens the one never opens the other. */
 std::optional<SessionHolder>
-Store::session_holder (const std::string& token)
+Store::Impl::holder_of (const std::string& organisation, const std::string& token,
+                        bool device)
 {
     if (!session_token (token))
         return std::nullopt;
@@ -1516,7 +1547,7 @@ Store::session_holder (const std::string& token)
     int64_t version {0};
     {
         Statement statement {
-            m_impl->db,
+            db,
             "SELECT handle, username, created_at, last_seen_at, expires_at,"
             "       user_agent, via, auth_version"
             "  FROM sessions WHERE id_hash = ?1"};
@@ -1526,27 +1557,38 @@ Store::session_holder (const std::string& token)
         holder.session = read_session (statement);
         version = statement.column_integer (7);
     }
-    auto now {m_impl->now ()};
-    if (holder.session.expires_at <= now)
+    if ((holder.session.via == "device") != device)
+        return std::nullopt;
+    auto moment {now ()};
+    if (holder.session.expires_at <= moment)
         return std::nullopt;
     /* A session is of the password that it was begun with, and of a user
      * who can still log in. */
-    auto user {m_impl->user (m_organisation, holder.session.username)};
-    if (!user || user->state != "active" || user->auth_version != version)
+    auto holding {user (organisation, holder.session.username)};
+    if (!holding || holding->state != "active" || holding->auth_version != version)
         return std::nullopt;
-    holder.user = *user;
+    holder.user = *holding;
     /* To the minute is enough, and saves a write for every request. */
-    if (now - holder.session.last_seen_at >= 60)
+    if (moment - holder.session.last_seen_at >= 60)
     {
-        holder.session.last_seen_at = now;
-        holder.session.expires_at = std::min (
-            now + session_idle, holder.session.created_at + session_longest);
-        Statement {m_impl->db, "UPDATE sessions SET last_seen_at = ?1, expires_at = ?2"
-                               " WHERE handle = ?3"}
-            .integer (now).integer (holder.session.expires_at)
+        holder.session.last_seen_at = moment;
+        holder.session.expires_at = device
+            ? std::min (moment + Store::device_idle,
+                        holder.session.created_at + Store::device_longest)
+            : std::min (moment + Store::session_idle,
+                        holder.session.created_at + Store::session_longest);
+        Statement {db, "UPDATE sessions SET last_seen_at = ?1, expires_at = ?2"
+                       " WHERE handle = ?3"}
+            .integer (moment).integer (holder.session.expires_at)
             .text (holder.session.handle).run ();
     }
     return holder;
+}
+
+std::optional<SessionHolder>
+Store::session_holder (const std::string& token)
+{
+    return m_impl->holder_of (m_organisation, token, false);
 }
 
 bool
@@ -1555,7 +1597,8 @@ Store::end_session (const std::string& token, const Actor& actor)
     if (!session_token (token))
         return false;
     Transaction transaction {m_impl->db};
-    Statement {m_impl->db, "DELETE FROM sessions WHERE id_hash = ?1"}
+    Statement {m_impl->db,
+               "DELETE FROM sessions WHERE id_hash = ?1 AND via <> 'device'"}
         .text (token_hash (token)).run ();
     if (sqlite3_changes (m_impl->db) == 0)
         return false;
@@ -1578,6 +1621,282 @@ Store::end_session_by_handle (const std::string& username, const std::string& ha
                    "{}");
     transaction.commit ();
     return {};
+}
+
+/* --- Programs that are let in with a code ------------------------------ */
+
+namespace
+{
+
+/* Letters that are not taken for one another or for digits, and spell
+ * little: the consonants that RFC 8628 suggests. */
+const std::string device_letters {"BCDFGHJKLMNPQRSTVWXZ"};
+constexpr size_t device_code_length = 8;
+
+/* The short code as it is kept, out of what was typed: upper or lower
+ * case, with or without hyphens and spaces. Empty if that is no code. */
+std::string
+kept_user_code (const std::string& typed)
+{
+    std::string kept;
+    for (unsigned char c : typed)
+    {
+        if (c == '-' || c == ' ')
+            continue;
+        if (c >= 'a' && c <= 'z')
+            c = static_cast<unsigned char> (c - 'a' + 'A');
+        if (device_letters.find (static_cast<char> (c)) == std::string::npos ||
+            kept.size () == device_code_length)
+            return "";
+        kept += static_cast<char> (c);
+    }
+    return kept.size () == device_code_length ? kept : std::string {};
+}
+
+std::string
+shown_user_code (const std::string& kept)
+{
+    return kept.substr (0, device_code_length / 2) + "-" +
+        kept.substr (device_code_length / 2);
+}
+
+/* The token of a program's session without what it begins with; empty
+ * if it is none. */
+std::string
+device_token (const std::string& token)
+{
+    const std::string prefix {Store::device_prefix};
+    return token.rfind (prefix, 0) == 0 ? token.substr (prefix.size ())
+                                        : std::string {};
+}
+
+const char* select_device_request {
+    "SELECT user_code, name, address, created_at, expires_at FROM device_requests"};
+
+DeviceRequest
+read_device_request (const Statement& row)
+{
+    DeviceRequest request;
+    request.user_code = shown_user_code (row.column_text (0));
+    request.name = row.column_text (1);
+    request.address = row.column_text (2);
+    request.created_at = row.column_integer (3);
+    request.expires_at = row.column_integer (4);
+    return request;
+}
+
+} // namespace
+
+Result<NewDeviceRequest>
+Store::begin_device_request (const std::string& name, const Actor& actor)
+{
+    /* What the program calls itself is shown to the user who is asked to
+     * let it in: plain letters, so that it cannot be made to look like
+     * anything else. */
+    if (name.empty () || name.size () > 64 ||
+        std::any_of (name.begin (), name.end (),
+                     [] (unsigned char c) { return c < ' ' || c > '~'; }))
+        return std::unexpected (refused (
+            "device.name-invalid",
+            "The name of the program is 1 to 64 plain characters.", "name"));
+    Transaction transaction {m_impl->db};
+    auto moment {m_impl->now ()};
+    Statement {m_impl->db, "DELETE FROM device_requests WHERE expires_at <= ?1"}
+        .integer (moment).run ();
+    auto waiting {[this] (const std::string& address) -> int64_t
+                  {
+                      Statement count {
+                          m_impl->db,
+                          address.empty ()
+                              ? "SELECT COUNT (*) FROM device_requests"
+                              : "SELECT COUNT (*) FROM device_requests"
+                                " WHERE address = ?1"};
+                      if (!address.empty ())
+                          count.text (address);
+                      return count.step () ? count.column_integer (0) : 0;
+                  }};
+    if (waiting ("") >= most_device_requests ||
+        (!actor.ip.empty () && waiting (actor.ip) >= device_requests_per_address))
+        return std::unexpected (refused (
+            "device.too-many",
+            "Too many programs are waiting to be let in. Try again in a while."));
+    NewDeviceRequest made;
+    made.device_code = random_hex (32);
+    std::string code;
+    for (int attempt = 0; attempt < 8 && code.empty (); ++attempt)
+    {
+        auto candidate {random_letters (device_code_length, device_letters)};
+        Statement taken {m_impl->db,
+                         "SELECT 1 FROM device_requests WHERE user_code = ?1"};
+        taken.text (candidate);
+        if (!taken.step ())
+            code = candidate;
+    }
+    if (code.empty ())
+        return std::unexpected (refused (
+            "device.too-many",
+            "Too many programs are waiting to be let in. Try again in a while."));
+    made.request.user_code = shown_user_code (code);
+    made.request.name = name;
+    made.request.address = actor.ip;
+    made.request.created_at = moment;
+    made.request.expires_at = moment + device_request_life;
+    Statement {m_impl->db,
+               "INSERT INTO device_requests (device_hash, user_code, name, address,"
+               " created_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"}
+        .text (token_hash (made.device_code)).text (code).text (name)
+        .text (actor.ip).integer (moment).integer (made.request.expires_at).run ();
+    transaction.commit ();
+    return made;
+}
+
+std::optional<DeviceRequest>
+Store::device_request (const std::string& user_code) const
+{
+    auto code {kept_user_code (user_code)};
+    if (code.empty ())
+        return std::nullopt;
+    Statement statement {
+        m_impl->db, (std::string {select_device_request} +
+                     " WHERE user_code = ?1 AND state = 'pending'"
+                     " AND expires_at > ?2").c_str ()};
+    statement.text (code).integer (m_impl->now ());
+    if (!statement.step ())
+        return std::nullopt;
+    return read_device_request (statement);
+}
+
+Result<DeviceRequest>
+Store::settle_device_request (const std::string& user_code,
+                              const std::string& username, bool approved,
+                              const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    auto request {device_request (user_code)};
+    auto user {m_impl->user (m_organisation, username)};
+    if (!request || !user || user->state != "active")
+        return std::unexpected (refused (
+            "device.unknown",
+            "No program is waiting with this code. A code is good for ten "
+            "minutes."));
+    Statement {m_impl->db,
+               "UPDATE device_requests SET state = ?1, username = ?2,"
+               " auth_version = ?3 WHERE user_code = ?4"}
+        .text (approved ? "approved" : "denied").text (username)
+        .integer (user->auth_version).text (kept_user_code (user_code)).run ();
+    json::object detail {{"name", request->name}};
+    if (!request->address.empty ())
+        detail["address"] = request->address;
+    m_impl->audit (m_organisation, actor,
+                   approved ? "device.approved" : "device.denied", "user", username,
+                   "", json::serialize (detail));
+    transaction.commit ();
+    return *request;
+}
+
+DeviceAnswer
+Store::ask_device_request (const std::string& device_code, const Actor& actor)
+{
+    DeviceAnswer answer;
+    if (!session_token (device_code))
+        return answer;
+    Transaction transaction {m_impl->db};
+    auto hash {token_hash (device_code)};
+    auto moment {m_impl->now ()};
+    std::string state, name, username;
+    int64_t expires_at {0}, last_asked_at {0}, version {0};
+    {
+        Statement statement {
+            m_impl->db,
+            "SELECT state, name, COALESCE (username, ''), expires_at, last_asked_at,"
+            "       COALESCE (auth_version, 0)"
+            "  FROM device_requests WHERE device_hash = ?1"};
+        statement.text (hash);
+        if (!statement.step ())
+            return answer;
+        state = statement.column_text (0);
+        name = statement.column_text (1);
+        username = statement.column_text (2);
+        expires_at = statement.column_integer (3);
+        last_asked_at = statement.column_integer (4);
+        version = statement.column_integer (5);
+    }
+    auto used_up {[this, &hash]
+                  {
+                      Statement {m_impl->db,
+                                 "DELETE FROM device_requests WHERE device_hash = ?1"}
+                          .text (hash).run ();
+                  }};
+    if (expires_at <= moment)
+    {
+        used_up ();
+        transaction.commit ();
+        return answer;
+    }
+    if (state == "pending")
+    {
+        /* One that asks too often is told so, and is not answered until
+         * it has waited. */
+        if (moment - last_asked_at < device_poll_interval)
+        {
+            answer.state = "slow-down";
+            return answer;
+        }
+        Statement {m_impl->db,
+                   "UPDATE device_requests SET last_asked_at = ?1"
+                   " WHERE device_hash = ?2"}
+            .integer (moment).text (hash).run ();
+        transaction.commit ();
+        answer.state = "pending";
+        return answer;
+    }
+    /* Settled: whatever it became, the code has done what it does. */
+    used_up ();
+    answer.state = "denied";
+    if (state == "approved")
+    {
+        /* The yes was of a user with the password that they had then,
+         * and is for one who can still log in. */
+        auto user {m_impl->user (m_organisation, username)};
+        if (user && user->state == "active" && user->auth_version == version)
+        {
+            Actor by {username, "device", actor.request_id, actor.ip};
+            auto made {m_impl->begin_session (m_organisation, username, name, by,
+                                              true, "device", "")};
+            if (made)
+            {
+                made->token = device_prefix + made->token;
+                answer.state = "approved";
+                answer.made = std::move (*made);
+                answer.display_name = user->display_name;
+            }
+        }
+    }
+    transaction.commit ();
+    return answer;
+}
+
+std::optional<SessionHolder>
+Store::device_holder (const std::string& token)
+{
+    return m_impl->holder_of (m_organisation, device_token (token), true);
+}
+
+bool
+Store::end_device_session (const std::string& token, const Actor& actor)
+{
+    auto plain {device_token (token)};
+    if (!session_token (plain))
+        return false;
+    Transaction transaction {m_impl->db};
+    Statement {m_impl->db,
+               "DELETE FROM sessions WHERE id_hash = ?1 AND via = 'device'"}
+        .text (token_hash (plain)).run ();
+    if (sqlite3_changes (m_impl->db) == 0)
+        return false;
+    m_impl->audit (m_organisation, actor, "logout", "user", actor.name, "", "{}");
+    transaction.commit ();
+    return true;
 }
 
 std::vector<Session>

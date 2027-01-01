@@ -39,6 +39,9 @@ struct Asker
     /** Signed in with a browser's cookie; else with a key. */
     bool browser = false;
     std::string session; ///< The handle of that session.
+    /** Came with the token of a program that the user let in with a code
+     *  (design 22, section 5): as with a whole key. */
+    bool device = false;
     /** The key reaches everything its owner does. One that is for one
      *  company, or may do no more than a role, has nothing to do with
      *  what belongs to no company. */
@@ -60,7 +63,8 @@ struct Asker
     }
     Actor actor () const
     {
-        return {user.username, browser ? "browser" : "key", request_id, ip};
+        return {user.username, browser ? "browser" : device ? "device" : "key",
+                request_id, ip};
     }
 };
 

@@ -60,6 +60,7 @@ const Actor cli {"cli:test", "cli", "", ""};
 /* Takes a database back to before the fourth version, as far as its
  * tables go. */
 const char* without_sign_in {
+    "DROP TABLE device_requests;"
     "DROP TABLE identities;"
     "DROP TABLE sign_in_services;"
     "ALTER TABLE sessions DROP COLUMN service;"
@@ -132,7 +133,7 @@ protected:
              {"meta", "organisations", "users", "organisation_members", "companies",
               "memberships", "sessions", "api_keys", "password_links", "audit_log",
               "mail_accounts", "mail_log", "recovery_codes", "sign_in_services",
-              "identities"})
+              "identities", "device_requests"})
         {
             sqlite3_stmt* statement = nullptr;
             EXPECT_EQ (sqlite3_prepare_v2 (
@@ -1525,7 +1526,7 @@ TEST_F (StoreTest, a_database_of_the_first_version_is_brought_to_the_latest)
     sqlite3_stmt* statement = nullptr;
     sqlite3_prepare_v2 (again, "PRAGMA user_version", -1, &statement, nullptr);
     ASSERT_EQ (sqlite3_step (statement), SQLITE_ROW);
-    EXPECT_EQ (sqlite3_column_int (statement, 0), 5);
+    EXPECT_EQ (sqlite3_column_int (statement, 0), 6);
     sqlite3_finalize (statement);
     sqlite3_close (again);
     /* Nobody had a second factor, and nobody is asked for one. */
@@ -3175,4 +3176,365 @@ TEST_F (StoreTest, a_proxy_makes_users_only_if_that_is_said_and_without_roles)
     EXPECT_EQ (actions.find ("carl"), actions.rfind ("carl"));
     EXPECT_NE (actions.find ("carl"), std::string::npos);
     EXPECT_NE (actions.find ("dora"), std::string::npos);
+}
+
+/* --- Programs that are let in with a code ------------------------------- */
+
+namespace
+{
+const Actor program {"", "device", "r1", "203.0.113.7"};
+const Actor at_browser {"anna", "browser", "r2", "198.51.100.4"};
+
+std::string
+letters_of (const std::string& user_code)
+{
+    std::string letters;
+    for (char c : user_code)
+        if (c != '-')
+            letters += c;
+    return letters;
+}
+} // namespace
+
+TEST_F (StoreTest, a_program_asks_with_a_code_and_a_user_lets_it_in)
+{
+    active_user ("anna", true);
+    auto asked {m_store->begin_device_request ("gcse on kontoret", program)};
+    ASSERT_TRUE (asked) << asked.error ().code;
+    /* The code of the program opens nothing by being seen: it is long.
+     * The one for the user is short, and of letters that are not taken
+     * for one another. */
+    EXPECT_EQ (asked->device_code.size (), 64U);
+    ASSERT_EQ (asked->request.user_code.size (), 9U);
+    EXPECT_EQ (asked->request.user_code[4], '-');
+    for (char c : letters_of (asked->request.user_code))
+        EXPECT_NE (std::string {"BCDFGHJKLMNPQRSTVWXZ"}.find (c), std::string::npos) << c;
+    EXPECT_EQ (asked->request.name, "gcse on kontoret");
+    EXPECT_EQ (asked->request.address, "203.0.113.7");
+    EXPECT_EQ (asked->request.expires_at, m_now + Store::device_request_life);
+
+    /* Nothing yet. */
+    EXPECT_EQ (m_store->ask_device_request (asked->device_code, program).state, "pending");
+
+    /* The user sees what asks, however they type the code. */
+    auto code {asked->request.user_code};
+    std::string lower;
+    for (char c : letters_of (code))
+        lower += static_cast<char> (c - 'A' + 'a');
+    for (const auto& typed : {code, letters_of (code), lower, " " + code + " "})
+    {
+        auto seen {m_store->device_request (typed)};
+        ASSERT_TRUE (seen) << typed;
+        EXPECT_EQ (seen->name, "gcse on kontoret");
+        EXPECT_EQ (seen->user_code, code);
+    }
+    auto settled {m_store->settle_device_request (code, "anna", true, at_browser)};
+    ASSERT_TRUE (settled) << settled.error ().code;
+
+    /* The program is told, once, and has a session of its own kind. */
+    auto answer {m_store->ask_device_request (asked->device_code, program)};
+    ASSERT_EQ (answer.state, "approved");
+    ASSERT_TRUE (answer.made);
+    EXPECT_EQ (answer.display_name, "anna");
+    EXPECT_EQ (answer.made->session.via, "device");
+    EXPECT_EQ (answer.made->session.user_agent, "gcse on kontoret");
+    EXPECT_EQ (answer.made->session.expires_at, m_now + Store::device_idle);
+    const auto token {answer.made->token};
+    EXPECT_EQ (token.rfind (Store::device_prefix, 0), 0U);
+    EXPECT_EQ (token.size (), std::string {Store::device_prefix}.size () + 64);
+    auto holder {m_store->device_holder (token)};
+    ASSERT_TRUE (holder);
+    EXPECT_EQ (holder->user.username, "anna");
+    EXPECT_EQ (holder->session.via, "device");
+
+    /* The code has done what it does: neither of the two is one any more. */
+    EXPECT_EQ (m_store->ask_device_request (asked->device_code, program).state, "unknown");
+    EXPECT_FALSE (m_store->device_request (code));
+    auto twice {m_store->settle_device_request (code, "anna", true, at_browser)};
+    ASSERT_FALSE (twice);
+    EXPECT_EQ (twice.error ().code, "device.unknown");
+
+    /* It is among the user's sessions, and the yes is in the log with
+     * what was let in and from where. */
+    auto sessions {m_store->sessions ("anna")};
+    ASSERT_EQ (sessions.size (), 1U);
+    EXPECT_EQ (sessions[0].via, "device");
+    bool logged {false};
+    for (const auto& entry : m_store->audit_log ({"", 1000, 0}))
+        if (entry.action == "device.approved")
+        {
+            logged = true;
+            EXPECT_EQ (entry.actor, "anna");
+            EXPECT_NE (entry.detail.find ("gcse on kontoret"), std::string::npos);
+            EXPECT_NE (entry.detail.find ("203.0.113.7"), std::string::npos);
+        }
+    EXPECT_TRUE (logged);
+
+    /* Neither code, nor the token, is kept as it is. */
+    auto stored {everything_stored ()};
+    EXPECT_EQ (stored.find (asked->device_code), std::string::npos);
+    EXPECT_EQ (stored.find (token), std::string::npos);
+    EXPECT_EQ (stored.find (token.substr (std::string {Store::device_prefix}.size ())),
+               std::string::npos);
+}
+
+TEST_F (StoreTest, a_token_opens_only_what_it_was_made_for)
+{
+    active_user ("anna", true);
+    auto browser {m_store->create_session ("anna", "Firefox", cli)};
+    ASSERT_TRUE (browser);
+    auto asked {m_store->begin_device_request ("gcse", program)};
+    ASSERT_TRUE (asked);
+    ASSERT_TRUE (m_store->settle_device_request (asked->request.user_code, "anna", true,
+                                                 at_browser));
+    auto answer {m_store->ask_device_request (asked->device_code, program)};
+    ASSERT_TRUE (answer.made);
+    const std::string prefix {Store::device_prefix};
+    const auto token {answer.made->token};
+    const auto bare {token.substr (prefix.size ())};
+
+    /* A program's token is no cookie, with or without what it begins
+     * with; a cookie's value is no program's token. */
+    EXPECT_FALSE (m_store->session_holder (token));
+    EXPECT_FALSE (m_store->session_holder (bare));
+    EXPECT_FALSE (m_store->device_holder (bare));
+    EXPECT_FALSE (m_store->device_holder (browser->token));
+    EXPECT_FALSE (m_store->device_holder (prefix + browser->token));
+    EXPECT_TRUE (m_store->device_holder (token));
+    EXPECT_TRUE (m_store->session_holder (browser->token));
+
+    /* Signing out at the browser leaves the program in, and the other
+     * way around; neither ends the other with its own value. */
+    EXPECT_FALSE (m_store->end_session (bare, at_browser));
+    EXPECT_FALSE (m_store->end_device_session (prefix + browser->token, program));
+    EXPECT_TRUE (m_store->device_holder (token));
+    EXPECT_TRUE (m_store->session_holder (browser->token));
+    EXPECT_TRUE (m_store->end_device_session (token, {"anna", "device", "", ""}));
+    EXPECT_FALSE (m_store->device_holder (token));
+    EXPECT_FALSE (m_store->end_device_session (token, {"anna", "device", "", ""}));
+    EXPECT_TRUE (m_store->session_holder (browser->token));
+}
+
+TEST_F (StoreTest, a_no_is_a_no_and_a_code_that_is_none_is_nothing)
+{
+    active_user ("anna", true);
+    auto asked {m_store->begin_device_request ("gcse", program)};
+    ASSERT_TRUE (asked);
+    const auto code {asked->request.user_code};
+
+    /* What is not the code, or no code at all. */
+    for (const char* typed : {"", "BCDF", "BCDF-GHJK-L", "ABCD-EFGH", "1234-5678",
+                              "BCDF_GHJK", "BCDF-GHJ\n", "' OR 1=1 --"})
+    {
+        EXPECT_FALSE (m_store->device_request (typed)) << typed;
+        auto none {m_store->settle_device_request (typed, "anna", true, at_browser)};
+        ASSERT_FALSE (none) << typed;
+        EXPECT_EQ (none.error ().code, "device.unknown") << typed;
+    }
+    std::string other {letters_of (code)};
+    other[0] = other[0] == 'B' ? 'C' : 'B';
+    EXPECT_FALSE (m_store->device_request (other));
+    /* Nobody lets a program in as somebody who is not here. */
+    auto nobody {m_store->settle_device_request (code, "carl", true, at_browser)};
+    ASSERT_FALSE (nobody);
+    EXPECT_EQ (nobody.error ().code, "device.unknown");
+    for (const char* wrong : {"", "abc", "gcsd_"})
+        EXPECT_EQ (m_store->ask_device_request (wrong, program).state, "unknown") << wrong;
+    EXPECT_EQ (m_store->ask_device_request (std::string (64, 'a'), program).state,
+               "unknown");
+
+    /* No. */
+    ASSERT_TRUE (m_store->settle_device_request (code, "anna", false, at_browser));
+    auto answer {m_store->ask_device_request (asked->device_code, program)};
+    EXPECT_EQ (answer.state, "denied");
+    EXPECT_FALSE (answer.made);
+    EXPECT_TRUE (m_store->sessions ("anna").empty ());
+    /* And nothing after it. */
+    EXPECT_EQ (m_store->ask_device_request (asked->device_code, program).state, "unknown");
+    bool logged {false};
+    for (const auto& entry : m_store->audit_log ({"", 1000, 0}))
+        logged = logged || entry.action == "device.denied";
+    EXPECT_TRUE (logged);
+}
+
+TEST_F (StoreTest, a_code_is_good_for_ten_minutes_and_asked_about_now_and_then)
+{
+    active_user ("anna", true);
+    auto asked {m_store->begin_device_request ("gcse", program)};
+    ASSERT_TRUE (asked);
+    EXPECT_EQ (m_store->ask_device_request (asked->device_code, program).state, "pending");
+    /* Too soon: told so, and that does not count as having asked. */
+    m_now += Store::device_poll_interval - 1;
+    EXPECT_EQ (m_store->ask_device_request (asked->device_code, program).state,
+               "slow-down");
+    m_now += 1;
+    EXPECT_EQ (m_store->ask_device_request (asked->device_code, program).state, "pending");
+
+    /* Just before the end it is one still; at the end it is not, for the
+     * user or for the program. */
+    m_now = asked->request.expires_at - 1;
+    EXPECT_TRUE (m_store->device_request (asked->request.user_code));
+    m_now += 1;
+    EXPECT_FALSE (m_store->device_request (asked->request.user_code));
+    auto late {m_store->settle_device_request (asked->request.user_code, "anna", true,
+                                               at_browser)};
+    ASSERT_FALSE (late);
+    EXPECT_EQ (late.error ().code, "device.unknown");
+    EXPECT_EQ (m_store->ask_device_request (asked->device_code, program).state, "unknown");
+
+    /* A yes that was not fetched in time is no session either. */
+    auto slow {m_store->begin_device_request ("gcse", program)};
+    ASSERT_TRUE (slow);
+    ASSERT_TRUE (m_store->settle_device_request (slow->request.user_code, "anna", true,
+                                                 at_browser));
+    m_now = slow->request.expires_at;
+    auto answer {m_store->ask_device_request (slow->device_code, program)};
+    EXPECT_EQ (answer.state, "unknown");
+    EXPECT_FALSE (answer.made);
+    EXPECT_TRUE (m_store->sessions ("anna").empty ());
+}
+
+TEST_F (StoreTest, a_yes_is_of_the_user_as_they_were_then)
+{
+    active_user ("anna", true);
+    active_user ("bob");
+    /* Another password between the yes and the fetching: no session. */
+    auto asked {m_store->begin_device_request ("gcse", program)};
+    ASSERT_TRUE (asked);
+    ASSERT_TRUE (m_store->settle_device_request (asked->request.user_code, "anna", true,
+                                                 at_browser));
+    ASSERT_TRUE (m_store->set_password ("anna", *hash_password ("ett annat lösenord"),
+                                        at_browser));
+    auto answer {m_store->ask_device_request (asked->device_code, program)};
+    EXPECT_EQ (answer.state, "denied");
+    EXPECT_FALSE (answer.made);
+
+    /* A user who is shut out after the yes: no session. */
+    auto other {m_store->begin_device_request ("gcse", program)};
+    ASSERT_TRUE (other);
+    ASSERT_TRUE (m_store->settle_device_request (other->request.user_code, "bob", true,
+                                                 {"bob", "browser", "", ""}));
+    UserChange shut;
+    shut.disabled = true;
+    ASSERT_TRUE (m_store->update_user ("bob", shut, cli));
+    EXPECT_EQ (m_store->ask_device_request (other->device_code, program).state, "denied");
+    /* And one who is shut out says yes to nothing. */
+    auto third {m_store->begin_device_request ("gcse", program)};
+    ASSERT_TRUE (third);
+    auto none {m_store->settle_device_request (third->request.user_code, "bob", true,
+                                               {"bob", "browser", "", ""})};
+    ASSERT_FALSE (none);
+    EXPECT_EQ (none.error ().code, "device.unknown");
+
+    /* A session that a program has ends with the password that it was
+     * let in under, and with the user being shut out. */
+    ASSERT_TRUE (m_store->settle_device_request (third->request.user_code, "anna", true,
+                                                 at_browser));
+    auto in {m_store->ask_device_request (third->device_code, program)};
+    ASSERT_TRUE (in.made);
+    ASSERT_TRUE (m_store->device_holder (in.made->token));
+    ASSERT_TRUE (m_store->set_password ("anna", *hash_password ("ett tredje lösenord"),
+                                        at_browser));
+    EXPECT_FALSE (m_store->device_holder (in.made->token));
+}
+
+TEST_F (StoreTest, a_programs_session_lasts_as_long_as_it_is_used_and_no_longer)
+{
+    active_user ("anna", true);
+    auto asked {m_store->begin_device_request ("gcse", program)};
+    ASSERT_TRUE (asked);
+    ASSERT_TRUE (m_store->settle_device_request (asked->request.user_code, "anna", true,
+                                                 at_browser));
+    auto in {m_store->ask_device_request (asked->device_code, program)};
+    ASSERT_TRUE (in.made);
+    const auto begun {m_now};
+    /* Used every twentieth day, it goes on for ninety. */
+    for (int64_t day : {20, 40, 60, 80, 89})
+    {
+        m_now = begun + day * 86400;
+        ASSERT_TRUE (m_store->device_holder (in.made->token)) << day;
+    }
+    m_now = begun + Store::device_longest;
+    EXPECT_FALSE (m_store->device_holder (in.made->token));
+
+    /* Left alone, it ends after thirty. */
+    m_now = begun + 200 * 86400;
+    auto again {m_store->begin_device_request ("gcse", program)};
+    ASSERT_TRUE (again);
+    ASSERT_TRUE (m_store->settle_device_request (again->request.user_code, "anna", true,
+                                                 at_browser));
+    auto second {m_store->ask_device_request (again->device_code, program)};
+    ASSERT_TRUE (second.made);
+    m_now += Store::device_idle - 1;
+    EXPECT_TRUE (m_store->device_holder (second.made->token));
+    m_now += Store::device_idle;
+    EXPECT_FALSE (m_store->device_holder (second.made->token));
+}
+
+TEST_F (StoreTest, only_so_many_programs_wait_at_once)
+{
+    /* From one address. */
+    std::vector<NewDeviceRequest> waiting;
+    for (int64_t number = 0; number < Store::device_requests_per_address; ++number)
+    {
+        auto asked {m_store->begin_device_request ("gcse", program)};
+        ASSERT_TRUE (asked) << number;
+        waiting.push_back (*asked);
+    }
+    auto more {m_store->begin_device_request ("gcse", program)};
+    ASSERT_FALSE (more);
+    EXPECT_EQ (more.error ().code, "device.too-many");
+    /* Another address is not held back by that. */
+    ASSERT_TRUE (m_store->begin_device_request ("gcse", {"", "device", "", "203.0.113.8"}));
+    /* When the old ones are too old, there is room again. */
+    m_now += Store::device_request_life;
+    ASSERT_TRUE (m_store->begin_device_request ("gcse", program));
+
+    /* In all, whatever the addresses. */
+    m_now += Store::device_request_life;
+    for (int64_t number = 0; number < Store::most_device_requests; ++number)
+        ASSERT_TRUE (m_store->begin_device_request (
+            "gcse", {"", "device", "", "address-" + std::to_string (number)})) << number;
+    auto full {m_store->begin_device_request ("gcse", {"", "device", "", "one-more"})};
+    ASSERT_FALSE (full);
+    EXPECT_EQ (full.error ().code, "device.too-many");
+    /* The codes are all different. */
+    std::set<std::string> codes;
+    for (const auto& one : waiting)
+        codes.insert (one.request.user_code);
+    EXPECT_EQ (codes.size (), waiting.size ());
+}
+
+TEST_F (StoreTest, what_a_program_calls_itself_is_plain_and_short)
+{
+    for (const std::string& name :
+         {std::string {}, std::string (65, 'a'), std::string {"gcse\non kontoret"},
+          std::string {"gcse p\xc3\xa5 kontoret"}, std::string {"gcse\x7f"},
+          std::string {"gcse\x1b[2J"}})
+    {
+        auto asked {m_store->begin_device_request (name, program)};
+        ASSERT_FALSE (asked) << name;
+        EXPECT_EQ (asked.error ().code, "device.name-invalid") << name;
+    }
+    EXPECT_TRUE (m_store->begin_device_request (std::string (64, 'a'), program));
+    EXPECT_TRUE (m_store->begin_device_request ("gcse on <kontoret> & \"mer\"", program));
+}
+
+TEST_F (StoreTest, a_database_of_the_fifth_version_gets_the_table_of_programs)
+{
+    active_user ("anna", true);
+    auto session {m_store->create_session ("anna", "Firefox", cli)};
+    ASSERT_TRUE (session);
+    m_store.reset ();
+    sqlite3* db = nullptr;
+    ASSERT_EQ (sqlite3_open (m_path.c_str (), &db), SQLITE_OK);
+    ASSERT_EQ (sqlite3_exec (db, "DROP TABLE device_requests; PRAGMA user_version = 5",
+                             nullptr, nullptr, nullptr),
+               SQLITE_OK) << sqlite3_errmsg (db);
+    sqlite3_close (db);
+    reopen ();
+    EXPECT_TRUE (m_store->session_holder (session->token));
+    auto asked {m_store->begin_device_request ("gcse", program)};
+    ASSERT_TRUE (asked) << asked.error ().code;
+    EXPECT_TRUE (m_store->device_request (asked->request.user_code));
 }

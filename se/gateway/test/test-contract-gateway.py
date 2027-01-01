@@ -263,6 +263,42 @@ def two_factor(client, browser, origin, username, password):
                 login=False).json == {"two_factor_required": False}
 
 
+def programs(client, browser):
+    """A program that is let in with a code: it asks, the user who is
+    signed in at the browser looks at what asks and says yes or no, and
+    the program is told. What it gets is a session of its own kind."""
+    get, post, call = client.get, client.post, client.call
+    post("/api/v1/device-codes", {"name": "gcse p\u00e5 kontoret"}, expect=400, login=False)
+    asked = post("/api/v1/device-codes", {"name": "gcse on kontoret"}, login=False)
+    token = "/api/v1/device-codes/token"
+    code = {"device_code": asked.json["device_code"]}
+    assert post(token, code, expect=200, login=False).json["status"] == "pending"
+    post(token, code, expect=429, login=False)
+    post(token, {"device_code": "0" * 64}, expect=404, login=False)
+    request = f"/api/v1/device-codes/{asked.json['user_code']}"
+    # A key lets no program in.
+    get(request, expect=403)
+    assert get(request, headers=browser, login=False).json["name"] == "gcse on kontoret"
+    get("/api/v1/device-codes/BBBB-BBBB", headers=browser, expect=404, login=False)
+    call("POST", request + "/approval", {"approved": True}, expect=403)
+    call("POST", request + "/approval", {"approved": "yes"}, headers=browser, expect=400, login=False)
+    call("POST", request + "/approval", {"approved": True}, headers=browser, expect=204, login=False)
+    call("POST", request + "/approval", {"approved": True}, headers=browser, expect=404, login=False)
+    let_in = post(token, code, expect=200, login=False)
+    assert let_in.json["status"] == "approved"
+    program = {"Authorization": "Bearer " + let_in.json["token"]}
+    assert get("/api/v1/session", headers=program, login=False).json["login"] == "device"
+    listed = get("/api/v1/account/sessions", headers=browser, login=False).json["items"]
+    assert [one["user_agent"] for one in listed if one["via"] == "device"] == ["gcse on kontoret"]
+    call("DELETE", "/api/v1/session", headers=program, expect=204, login=False)
+    get("/api/v1/session", headers=program, expect=401, login=False)
+    # And a no.
+    other = post("/api/v1/device-codes", {"name": "gcse"}, login=False)
+    call("POST", f"/api/v1/device-codes/{other.json['user_code']}/approval", {"approved": False}, headers=browser,
+         expect=204, login=False)
+    post(token, {"device_code": other.json["device_code"]}, expect=403, login=False)
+
+
 def own(host, client, gateway, other_company, sink=None, service=None):
     """What the gateway answers itself, each operation at least once."""
     get, post, call = client.get, client.post, client.call
@@ -322,6 +358,9 @@ def own(host, client, gateway, other_company, sink=None, service=None):
     get("/api/v1/account/api-keys")
     call("DELETE", f"/api/v1/account/api-keys/{key.json['id']}", headers=browser, expect=204, login=False)
     call("DELETE", f"/api/v1/account/api-keys/{key.json['id']}", headers=browser, expect=404, login=False)
+
+    # A program that she lets in with a code.
+    programs(client, browser)
 
     # A second factor.
     two_factor(client, browser, origin, "berit", PASSWORD + "-2")
