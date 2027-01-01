@@ -254,6 +254,11 @@
       "made": "Filer gjorda",
       "number": "nummer",
       "stops": "Hindrar filerna"
+    },
+    "system-documentation": {
+      "version": "Version",
+      "kept": "sparad",
+      "as-now": "Som den är nu"
     }
   },
   "en": {
@@ -511,6 +516,11 @@
       "made": "Files made",
       "number": "number",
       "stops": "Keeps the files from being made"
+    },
+    "system-documentation": {
+      "version": "Version",
+      "kept": "kept",
+      "as-now": "As it is now"
     }
   }
 }

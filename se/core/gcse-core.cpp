@@ -13,6 +13,7 @@
 #include "books.hpp"
 #include "invoicing.hpp"
 #include "sie-import.hpp"
+#include "system-documentation-fields.hpp"
 #include "tax-form-fields.hpp"
 #include "vat.hpp"
 
@@ -691,6 +692,17 @@ read_template (const ChartSource& source)
 }
 
 } // namespace
+
+std::string
+sha256_hex (std::string_view bytes)
+{
+    auto sum {g_compute_checksum_for_data (
+        G_CHECKSUM_SHA256, reinterpret_cast<const guchar*> (bytes.data ()),
+        bytes.size ())};
+    std::string text {sum ? sum : ""};
+    g_free (sum);
+    return text;
+}
 
 std::string
 data_directory ()
@@ -8079,6 +8091,249 @@ Company::tax_form_file (int64_t number, const std::string& name) const
         return TaxFormFileContent {name, Impl::from_base64 (found->second.forms)};
     return refuse ("sru-file.not-found",
                    "The files are INFO.SRU and BLANKETTER.SRU.");
+}
+
+/* --- System documentation (design 25) --------------------------------- */
+
+namespace
+{
+
+const char* const system_documentation_kind {"system-documentation"};
+const char* const system_documentation_notes_kind {"system-documentation-notes"};
+
+SystemDocumentationVersion
+told_version (const GncSeRecord& record, const KeptSystemDocumentation& kept)
+{
+    SystemDocumentationVersion told;
+    told.number = record.number;
+    told.kept_at = {record.made};
+    told.kept_by = record.made_by;
+    told.reason = kept.reason;
+    told.fingerprint = kept.fingerprint;
+    told.rules = kept.rules;
+    told.program = kept.program;
+    told.size = static_cast<int64_t> (kept.content.size ());
+    return told;
+}
+
+/* The versions with what they hold, in the order of their numbers; one
+ * that is not as we wrote it is left out, and the check of the books says
+ * that it has been changed. */
+std::vector<std::pair<const GncSeRecord*, KeptSystemDocumentation>>
+kept_system_documentation (const QofBook* book)
+{
+    std::vector<std::pair<const GncSeRecord*, KeptSystemDocumentation>> all;
+    for (auto record :
+         gnc_se_book_get_records (book).of_kind (system_documentation_kind))
+        if (record->sealed)
+            if (auto kept {from_kept<KeptSystemDocumentation> (record->body)})
+                all.emplace_back (record, std::move (*kept));
+    std::sort (all.begin (), all.end (), [] (const auto& a, const auto& b)
+               { return a.first->number < b.first->number; });
+    return all;
+}
+
+/* The record of the company's own words, if there is one. */
+const GncSeRecord*
+notes_record (const QofBook* book)
+{
+    for (auto record :
+         gnc_se_book_get_records (book).of_kind (system_documentation_notes_kind))
+        if (!record->sealed)
+            return record;
+    return nullptr;
+}
+
+SystemDocumentationNotes
+notes_of (const QofBook* book)
+{
+    SystemDocumentationNotes notes;
+    if (auto record {notes_record (book)})
+        if (auto kept {from_kept<SystemDocumentationNotes> (record->body)})
+            notes = std::move (*kept);
+    Digest digest;
+    digest.add (notes.bookkeeping);
+    digest.add (notes.archive);
+    digest.add (notes.other_systems);
+    digest.add (notes.other);
+    notes.etag = digest.etag ();
+    return notes;
+}
+
+bool
+is_fingerprint (const std::string& text)
+{
+    return text.size () == 64 &&
+        std::all_of (text.begin (), text.end (), [] (unsigned char c)
+                     { return g_ascii_isdigit (c) || (c >= 'a' && c <= 'f'); });
+}
+
+} // namespace
+
+Result<std::vector<SystemDocumentationVersion>>
+Company::system_documentation_versions () const
+{
+    if (m->broken)
+        return Impl::reload ();
+    std::vector<SystemDocumentationVersion> told;
+    for (const auto& [record, kept] : kept_system_documentation (m->book))
+        told.push_back (told_version (*record, kept));
+    return told;
+}
+
+Result<SystemDocumentationKept>
+Company::system_documentation_version (int64_t number) const
+{
+    if (m->broken)
+        return Impl::reload ();
+    for (auto& [record, kept] : kept_system_documentation (m->book))
+        if (record->number == number)
+            return SystemDocumentationKept {told_version (*record, kept),
+                                            std::move (kept.content)};
+    return refuse ("system-documentation.not-found",
+                   "There is no such version of the system documentation.");
+}
+
+Result<SystemDocumentationVersion>
+Company::keep_system_documentation (const NewSystemDocumentation& document)
+{
+    if (m->broken)
+        return Impl::reload ();
+    if (document.content.empty () || !is_fingerprint (document.fingerprint) ||
+        document.rules.empty () || document.rules.size () > 40 ||
+        document.program.empty () || document.program.size () > 80)
+        return refuse ("request.invalid", "That is no system documentation.");
+    if (document.reason != "request" && document.reason != "posting" &&
+        document.reason != "year-closed")
+        return refuse ("request.invalid", "A version is kept on request, when "
+                                          "vouchers are posted or when a fiscal "
+                                          "year is closed.", "reason");
+    if (document.content.size () > largest_system_documentation)
+        return refuse ("system-documentation.too-large",
+                       "The system documentation is too large to be kept.");
+    auto before {kept_system_documentation (m->book)};
+    if (!before.empty () && before.back ().second.fingerprint == document.fingerprint)
+        return refuse ("system-documentation.unchanged",
+                       "The system documentation says what the last version "
+                       "that was kept says.");
+
+    KeptSystemDocumentation kept {document.fingerprint, document.rules,
+                                  document.program, document.reason,
+                                  document.content};
+    return m->run ([&] () -> Result<SystemDocumentationVersion> {
+        GncSeRecord record;
+        record.kind = system_documentation_kind;
+        record.number = gnc_se_record_next_number (m->book, system_documentation_kind);
+        record.body = to_kept (kept);
+        /* Translators: the number of a version, the name and version of the
+         * program ("GnuCash SE 5.90"), the stamp of its rules of processing
+         * (twelve characters), and a checksum. The checksum of what is kept
+         * follows. */
+        auto wording {
+            kept.reason == "posting"
+                ? _("System documentation, version %s, kept when vouchers "
+                    "were posted: %s, rules of processing %s. SHA-256 of what "
+                    "it says: %s.")
+                : kept.reason == "year-closed"
+                    ? _("System documentation, version %s, kept when a fiscal "
+                        "year was closed: %s, rules of processing %s. SHA-256 "
+                        "of what it says: %s.")
+                    : _("System documentation, version %s, kept on request: %s, "
+                        "rules of processing %s. SHA-256 of what it says: %s.")};
+        auto event {g_strdup_printf (wording,
+                                     std::to_string (record.number).c_str (),
+                                     kept.program.c_str (), kept.rules.c_str (),
+                                     kept.fingerprint.c_str ())};
+        auto id {gnc_se_record_seal (m->book, record, nullptr, event)};
+        g_free (event);
+        auto made {id.empty () ? nullptr
+                               : gnc_se_book_get_records (m->book).record (id)};
+        if (!made)
+        {
+            /* Cannot be: nothing in it is the caller's. */
+            m->broken = true;
+            return refuse ("storage.failed",
+                           "The system documentation could not be kept.");
+        }
+        return told_version (*made, kept);
+    });
+}
+
+Result<SystemDocumentationNotes>
+Company::system_documentation_notes () const
+{
+    if (m->broken)
+        return Impl::reload ();
+    return notes_of (m->book);
+}
+
+Result<SystemDocumentationNotes>
+Company::set_system_documentation_notes (const SystemDocumentationNotes& notes,
+                                         const std::string& etag)
+{
+    if (m->broken)
+        return Impl::reload ();
+    auto before {notes_of (m->book)};
+    if (before.etag != etag)
+        return refuse ("conflict", "The company's own words in the system "
+                                   "documentation have been changed by someone "
+                                   "else.");
+    std::string changed;
+    for (auto [name, member] :
+         {std::pair {"bookkeeping", &SystemDocumentationNotes::bookkeeping},
+          std::pair {"archive", &SystemDocumentationNotes::archive},
+          std::pair {"other_systems", &SystemDocumentationNotes::other_systems},
+          std::pair {"other", &SystemDocumentationNotes::other}})
+    {
+        const auto& text {notes.*member};
+        /* Text, and then its length in characters: what is not UTF-8 has
+         * none. */
+        bool is_text = g_utf8_validate (text.data (),
+                                        static_cast<gssize> (text.size ()),
+                                        nullptr) != 0;
+        if (is_text &&
+            g_utf8_strlen (text.data (), static_cast<gssize> (text.size ())) > 4000)
+            return refuse ("system-documentation.note-too-long",
+                           "A note is at most 4000 characters.", name);
+        if (!is_text ||
+            std::any_of (text.begin (), text.end (), [] (unsigned char c)
+                         { return c == 0x7f || (c < 0x20 && c != '\n'); }))
+            return refuse ("system-documentation.note-invalid",
+                           "A note is plain text: lines, and nothing else that "
+                           "is not shown.", name);
+        if (text != before.*member)
+            changed += (changed.empty () ? "" : ", ") + std::string {name};
+    }
+    if (changed.empty ())
+        return before;
+
+    SystemDocumentationNotes kept {notes};
+    kept.etag.clear ();
+    auto body {to_kept (kept)};
+    return m->run ([&] () -> Result<SystemDocumentationNotes> {
+        /* Translators: the names of the notes that were changed, as the API
+         * has them: "archive, other". */
+        auto event {g_strdup_printf (
+            _("The company's own words in the system documentation were "
+              "changed: %s."), changed.c_str ())};
+        bool done;
+        if (auto record {notes_record (m->book)})
+            done = gnc_se_record_change (m->book, record->id, "", body, event);
+        else
+        {
+            GncSeRecord made;
+            made.kind = system_documentation_notes_kind;
+            made.body = body;
+            done = !gnc_se_record_add (m->book, made, event).empty ();
+        }
+        g_free (event);
+        if (!done)
+        {
+            m->broken = true;
+            return refuse ("storage.failed", "The notes could not be kept.");
+        }
+        return notes_of (m->book);
+    });
 }
 
 /* --- VAT -------------------------------------------------------------- */

@@ -728,6 +728,94 @@ class TheTaxForms(Cli):
         self.assertEqual(self.ok("verify").count("issue"), 0)
 
 
+class TheSystemDocumentation(Cli):
+    def test_the_system_documentation_is_shown_noted_and_kept(self):
+        self.add_accounts()
+        shown = self.ok("documentation", "show")
+        # The chart of accounts is in it, and the program that keeps the books.
+        self.assertRegex(shown, r"1930 +Företagskonto")
+        self.assertIn("GnuCash SE", shown)
+        self.assertRegex(shown, r"(?m)^1\. \S")
+        self.assertRegex(shown, r"(?m)^11\. \S")
+        self.assertIn("No version has been kept.", shown)
+        self.assertIn("No version", self.ok("documentation", "versions"))
+        self.assertEqual(self.gcse("documentation", "show", "1")[0], 1)
+        whole = self.json("SystemDocumentation", "documentation", "show")
+        self.assertTrue(whole["changed"])
+        self.assertEqual(len(whole["document"]["sections"]), 11)
+
+        # The company's own words.
+        self.assertIn("Nothing is written there.", self.ok("documentation", "note", "archive"))
+        self.assertIn("written", self.ok("documentation", "note", "archive", "Kopior i kassaskåpet."))
+        self.assertIn("written", self.ok("documentation", "note", "other-systems", "--stdin",
+                                         stdin="Lönerna görs i ett annat program.\nDe bokförs varje månad.\n"))
+        self.assertEqual(self.ok("documentation", "note", "archive"), "Kopior i kassaskåpet.\n")
+        self.assertEqual(self.ok("documentation", "note", "other-systems"),
+                         "Lönerna görs i ett annat program.\nDe bokförs varje månad.\n")
+        noted = self.ok("documentation", "show")
+        self.assertIn("Kopior i kassaskåpet.", noted)
+        self.assertIn("De bokförs varje månad.", noted)
+        # Names that there are not, and words that a note cannot hold.
+        self.assertEqual(self.gcse("documentation", "note", "backups", "x")[0], 2)
+        self.assertEqual(self.gcse("documentation", "note")[0], 2)
+        self.assertEqual(self.gcse("documentation", "note", "other", "a", "b")[0], 2)
+        code, _, error = self.gcse("documentation", "note", "other", "a" * 4001)
+        self.assertEqual(code, 1)
+        self.assertIn("system-documentation.note-too-long", error)
+
+        # A version is kept, and is not kept again while nothing has changed.
+        self.assertEqual(self.ok("documentation", "keep"), "Kept as version 1.\n")
+        code, _, error = self.gcse("documentation", "keep")
+        self.assertEqual(code, 5)
+        self.assertIn("system-documentation.unchanged", error)
+        self.assertRegex(self.ok("documentation", "versions"), r"(?m)^ +1 +\S+ +\S+ +request ")
+        self.assertIn("It is what was kept as version 1, kept ", self.ok("documentation", "show"))
+
+        # The books change; the version says what it said.
+        self.ok("account", "add", "--number", "6570", "--name", "Bankkostnader", "--type", "expense")
+        now = self.ok("documentation", "show")
+        self.assertIn("Bankkostnader", now)
+        self.assertIn("It has changed since version 1, ", now)
+        first = self.ok("documentation", "show", "1")
+        self.assertNotIn("Bankkostnader", first)
+        self.assertIn("Kopior i kassaskåpet.", first)
+        self.assertRegex(first, r"This is version 1, kept \S+ by \S+ on request\.")
+        kept = self.json("SystemDocumentationKept", "documentation", "show", "1")
+        self.assertEqual((kept["number"], kept["reason"]), (1, "request"))
+        self.assertEqual(self.ok("documentation", "keep"), "Kept as version 2.\n")
+        versions = self.json("", "documentation", "versions")["items"]
+        self.assertEqual([version["number"] for version in versions], [2, 1])
+
+        # Posting keeps a version only when none has been kept; the closing
+        # of a year keeps what has changed since.
+        self.ok("year", "add", "2025-01-01", "2025-12-31")
+        self.ok("voucher", "add", "--date", "2025-03-01", "--text", "Hyra", "5010:400", "1930:-400")
+        self.ok("lock", "run", "2025-03-31", "--yes")
+        versions = self.json("", "documentation", "versions")["items"]
+        self.assertEqual([(version["number"], version["reason"]) for version in versions],
+                         [(2, "request"), (1, "request")])
+        self.ok("account", "add", "--number", "6990", "--name", "Övriga kostnader", "--type", "expense")
+        self.ok("year", "close", "2025", "--yes")
+        versions = self.json("", "documentation", "versions")["items"]
+        self.assertEqual([(version["number"], version["reason"]) for version in versions][0],
+                         (3, "year-closed"))
+
+        paper = os.path.join(self.host.directory, "documentation.pdf")
+        for arguments in (("documentation", "show"), ("documentation", "show", "1")):
+            if os.path.exists(paper):
+                os.remove(paper)
+            code, _, error = self.gcse(*arguments, "--pdf", "--output", paper)
+            if self.host.get("/api/v1/server").json["pdf"]:
+                self.assertEqual(code, 0, error)
+                with open(paper, "rb") as written:
+                    self.assertEqual(written.read(5), b"%PDF-")
+            else:
+                self.assertEqual(code, 6)
+        self.assertEqual(self.gcse("documentation", "show", "--output", paper)[0], 2)
+        self.assertEqual(self.gcse("documentation", "keep", "now")[0], 2)
+        self.assertEqual(self.ok("verify").count("issue"), 0)
+
+
 class TheBooks(Cli):
     def test_a_year_of_bookkeeping(self):
         # The server and the company.

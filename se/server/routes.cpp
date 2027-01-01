@@ -212,6 +212,7 @@ report_name (const std::string& kind, const std::string& language)
         {"payables", {"Leverantörsreskontra", "Accounts payable"}},
         {"bank-reconciliation", {"Bankavstämning", "Bank reconciliation"}},
         {"sru", {"Räkenskapsschema", "Tax form rows"}},
+        {"system-documentation", {"Systemdokumentation", "System documentation"}},
     };
     auto found {names.find (kind)};
     if (found == names.end ())

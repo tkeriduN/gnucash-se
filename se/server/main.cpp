@@ -582,6 +582,11 @@ serve (int argc, char** argv)
         documents = uri->substr (sqlite.size ()) + ".documents";
     if (!documents.empty ())
         config.documents = std::make_shared<gcse::DocumentFiles> (documents);
+    /* What the books are kept in, for the system documentation. */
+    config.storage = uri->rfind ("sqlite3://", 0) == 0 ? "sqlite"
+        : uri->rfind ("postgres://", 0) == 0 ? "postgres"
+        : uri->rfind ("xml://", 0) == 0 || uri->rfind ("file://", 0) == 0 ? "xml"
+        : "";
     config.max_document = (*given)["max-document-size"].as<size_t> ();
     if (config.max_document < 1 || config.max_document > 1024UL * 1024 * 1024)
         return wrong_use ("--max-document-size is a number of bytes, at most a "

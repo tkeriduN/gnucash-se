@@ -165,7 +165,7 @@ request differently (request smuggling). A body without `Content-Type: applicati
 |---|---|---|---|---|
 | `company.read`, `accounts.read`, `vouchers.read`, `fiscal-years.read`, `reports.read`, `events.read`, `invoices.read`, `bank.read` | x | x | x | x |
 | `vouchers.write` (enter, change and remove unposted vouchers), `invoices.write`, `bank.write` | x | x | x | |
-| `accounts.write`, `templates.write`, `posting.lock`, `posting.correct`, `fiscal-years.write`, `books.verify`, `invoices.issue`, `sru.file`, `chart.change` | x | x | | |
+| `accounts.write`, `templates.write`, `posting.lock`, `posting.correct`, `fiscal-years.write`, `books.verify`, `invoices.issue`, `sru.file`, `chart.change`, `system-documentation.write` | x | x | | |
 | `history.read` | x | x | | x |
 | `company.write` (the company's details, series) | x | | | |
 

@@ -812,6 +812,70 @@ def books(host, client):
     sie(client)
     bank(client, accounts)
     cash_method(client, accounts["1930"])
+    system_documentation(client)
+
+
+def system_documentation(client):
+    """The system documentation: the document as it is now, the company's
+    own words in it, and the versions that are kept."""
+    get, post, call = client.get, client.post, client.call
+    now = get("/system-documentation").json
+    assert [section["id"] for section in now["document"]["sections"]] == [
+        "system", "chart", "use", "parts", "vouchers", "trail", "rules", "archive", "paper", "history",
+        "other"], now["document"]["sections"]
+    assert now["document"]["company"]["name"] == get("").json["name"], now["document"]["company"]
+    assert len(now["fingerprint"]) == 64 and len(now["rules"]) == 12, now
+    # Vouchers have been posted in these books: a version was kept then.
+    versions = get("/system-documentation/versions").json["items"]
+    assert versions and versions[-1]["number"] == 1 and versions[-1]["reason"] == "posting", versions
+    assert [version["number"] for version in versions] == list(range(len(versions), 0, -1)), versions
+    assert now["kept"] == versions[0], (now["kept"], versions[0])
+
+    # The company's own words, on the version of them that was looked at.
+    words = {"bookkeeping": "Anna bokför varje vecka.", "archive": "Kopior i kassaskåpet.\nPapper i pärm 3.",
+             "other_systems": "", "other": ""}
+    call("PUT", "/system-documentation/notes", words, expect=428)
+    call("PUT", "/system-documentation/notes", words, headers={"If-Match": '"stale"'}, expect=412)
+    looked_at = {"If-Match": f'"{now["notes"]["etag"]}"'}
+    call("PUT", "/system-documentation/notes", words | {"other": "x" * 4001}, headers=looked_at, expect=422)
+    noted = call("PUT", "/system-documentation/notes", words, headers=looked_at, expect=200)
+    assert noted.json["etag"] == noted.headers["etag"].strip('"') != now["notes"]["etag"], noted.headers
+    # What is empty is left out.
+    assert {name: noted.json.get(name, "") for name in words} == words and "other" not in noted.json, noted.json
+    with_words = get("/system-documentation").json
+    assert with_words["changed"] and with_words["fingerprint"] != now["fingerprint"], with_words["fingerprint"]
+    assert with_words["notes"] == noted.json, with_words["notes"]
+
+    # What is kept is what was looked at, once.
+    post("/system-documentation/versions", {}, expect=400)
+    post("/system-documentation/versions", {"fingerprint": now["fingerprint"]}, expect=409)
+    key = {"Idempotency-Key": "documentation-0001"}
+    kept = post("/system-documentation/versions", {"fingerprint": with_words["fingerprint"]}, headers=key)
+    assert (kept.json["number"], kept.json["reason"], kept.json["fingerprint"]) == (
+        len(versions) + 1, "request", with_words["fingerprint"]), kept.json
+    assert kept.headers["location"].endswith(f"/system-documentation/versions/{kept.json['number']}"), kept.headers
+    assert post("/system-documentation/versions", {"fingerprint": with_words["fingerprint"]},
+                headers=key).json == kept.json
+    post("/system-documentation/versions", {"fingerprint": with_words["fingerprint"]}, expect=409)
+    same = get("/system-documentation").json
+    assert not same["changed"] and same["kept"] == kept.json, same["kept"]
+
+    # A version says what it said, whatever the books say now.
+    version = get(f"/system-documentation/versions/{kept.json['number']}").json
+    assert version["document"] == with_words["document"], version["document"]["title"]
+    first = get("/system-documentation/versions/1").json
+    assert first["reason"] == "posting" and "Anna bokför varje vecka." not in json.dumps(
+        first["document"], ensure_ascii=False), first["number"]
+    get("/system-documentation/versions/0", expect=404)
+    get(f"/system-documentation/versions/{kept.json['number'] + 1}", expect=404)
+    get("/system-documentation?language=en", expect=400)
+    made_pdfs = get("/api/v1/server", login=False).json["pdf"]
+    for address in ("/system-documentation", "/system-documentation/versions/1"):
+        paper = get(f"{address}?format=pdf&language=en&download=true", expect=200 if made_pdfs else 501)
+        if made_pdfs:
+            assert paper.headers["content-type"] == "application/pdf" and paper.body.startswith(b"%PDF-"), paper
+            named = paper.headers["content-disposition"]
+            assert named.startswith("attachment; filename*=UTF-8''System%20documentation%20"), named
 
 
 PNG = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x40\x00\x00\x00\x20\x08\x02\x00\x00\x00" + b"\x00" * 40)

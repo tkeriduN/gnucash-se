@@ -63,6 +63,9 @@ template <typename T> struct Page
     std::string next;
 };
 
+/** The SHA-256 of @a bytes: 64 characters of 0-9 and a-f. */
+std::string sha256_hex (std::string_view bytes);
+
 /* --- The process ------------------------------------------------------ */
 
 /** What holds for the whole process, since the engine keeps it in
@@ -1201,6 +1204,51 @@ struct TaxFormFileContent
     std::string content;     ///< In ISO 8859-1.
 };
 
+/* --- System documentation (design 25) --------------------------------- */
+
+/** A version of the system documentation that has been kept. @a reason is
+ *  "request", "posting" or "year-closed". */
+struct SystemDocumentationVersion
+{
+    int64_t number = 0;
+    Moment kept_at;
+    std::string kept_by;
+    std::string reason;
+    std::string fingerprint; ///< SHA-256 of what the document says, in hex.
+    std::string rules;       ///< The stamp of the rules of processing.
+    std::string program;     ///< "GnuCash SE 5.90".
+    int64_t size = 0;        ///< Of the document, in bytes.
+};
+
+/** A version with its document: JSON, as it was given to be kept. */
+struct SystemDocumentationKept
+{
+    SystemDocumentationVersion version;
+    std::string content;
+};
+
+/** A document to keep. The command layer does not read it: what it says
+ *  is the book host's to know (design 25 section 5). */
+struct NewSystemDocumentation
+{
+    std::string content;
+    std::string fingerprint;
+    std::string rules;
+    std::string program;
+    std::string reason = "request";
+};
+
+/** The company's own words in the system documentation; each at most 4 000
+ *  characters. */
+struct SystemDocumentationNotes
+{
+    std::string bookkeeping;   ///< Who keeps the books, and how often.
+    std::string archive;       ///< Where backups and papers are kept.
+    std::string other_systems; ///< Payroll, cash registers and the like.
+    std::string other;
+    std::string etag {};
+};
+
 /* --- SIE import (design 14) ------------------------------------------- */
 
 /** What is chosen for an import; what is empty is suggested. */
@@ -1703,6 +1751,27 @@ public:
      *  nothing is kept: the same question gives the same file as long as
      *  the books are the same, but for the day it says it was written. */
     Result<SieExport> sie_export (const SieExportQuery& query) const;
+
+    /* --- System documentation (design 25) ------------------------------ */
+
+    /** The versions that have been kept, the first one first. */
+    Result<std::vector<SystemDocumentationVersion>>
+    system_documentation_versions () const;
+    /** "system-documentation.not-found" if there is no such version. */
+    Result<SystemDocumentationKept> system_documentation_version (int64_t number) const;
+    /** Keep a version: it is sealed, and entered in the processing history
+     *  with its checksum. Refused with "system-documentation.unchanged"
+     *  when the fingerprint is that of the last version kept, and with
+     *  "system-documentation.too-large" above 4 MB. */
+    Result<SystemDocumentationVersion>
+    keep_system_documentation (const NewSystemDocumentation& document);
+    static constexpr size_t largest_system_documentation {4 * 1024 * 1024};
+
+    Result<SystemDocumentationNotes> system_documentation_notes () const;
+    /** Every note is given: one that is empty is taken away. */
+    Result<SystemDocumentationNotes>
+    set_system_documentation_notes (const SystemDocumentationNotes& notes,
+                                    const std::string& etag);
 
 private:
     struct Impl;

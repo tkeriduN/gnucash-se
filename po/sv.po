@@ -33083,3 +33083,37 @@ msgstr ""
 "Kontoplanen byttes till mallen %s (SHA-256 %s) från %s: %d konton tillagda, "
 "%d fick andra namn, %d flyttade, %d fick en annan typ, %d dolda, %d märkta "
 "som inte längre i kontoplanen och %d tillbaka i den."
+
+#. Translators: the number of a version, the name and version of the
+#. program ("GnuCash SE 5.90"), the stamp of its rules of processing
+#. (twelve characters), and a checksum. The checksum of what is kept
+#. follows.
+#, c-format
+msgid ""
+"System documentation, version %s, kept when vouchers were posted: %s, rules "
+"of processing %s. SHA-256 of what it says: %s."
+msgstr ""
+"Systemdokumentation, version %s, sparad när verifikationer bokfördes: %s, "
+"behandlingsregler %s. SHA-256 för innehållet: %s."
+
+#, c-format
+msgid ""
+"System documentation, version %s, kept when a fiscal year was closed: %s, "
+"rules of processing %s. SHA-256 of what it says: %s."
+msgstr ""
+"Systemdokumentation, version %s, sparad när ett räkenskapsår avslutades: %s, "
+"behandlingsregler %s. SHA-256 för innehållet: %s."
+
+#, c-format
+msgid ""
+"System documentation, version %s, kept on request: %s, rules of processing "
+"%s. SHA-256 of what it says: %s."
+msgstr ""
+"Systemdokumentation, version %s, sparad på begäran: %s, behandlingsregler "
+"%s. SHA-256 för innehållet: %s."
+
+#. Translators: which of the company's own texts in the system
+#. documentation were changed.
+#, c-format
+msgid "The company's own words in the system documentation were changed: %s."
+msgstr "Företagets egna uppgifter i systemdokumentationen ändrades: %s."

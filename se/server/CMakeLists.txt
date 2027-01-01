@@ -16,6 +16,7 @@ add_library (gcse-http STATIC
   pdf.cpp
   routes.cpp
   session.cpp
+  system-documentation.cpp
   tax-form-routes.cpp
   catalog.hpp
   gcse-http.hpp

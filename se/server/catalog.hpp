@@ -19,6 +19,8 @@
 #include <bank-statement.hpp>
 #include <invoice-types.hpp>
 
+#include <boost/json.hpp>
+
 #include <expected>
 #include <map>
 #include <memory>
@@ -134,6 +136,15 @@ public:
     std::vector<gcse::chart::Replacement>
     replacements (const std::string& from, const std::string& to) const;
 
+    /** The texts of the system documentation
+     *  (se/data/system-documentation/texts.json) by language, as the file
+     *  has them; nothing in it if there is no such file. Design 25. */
+    const boost::json::object& documentation () const { return m_documentation; }
+    /** The stamp of the rules of processing: the first twelve characters of
+     *  the SHA-256 of their texts, in every language. */
+    const std::string& documentation_stamp () const
+    { return m_documentation_stamp; }
+
     /** The layout for any chart of accounts. */
     static constexpr const char* default_layout = "by-type";
 
@@ -148,6 +159,8 @@ private:
     std::vector<gcse::sru::Table> m_tax_form_tables;
     std::map<std::pair<std::string, std::string>,
              std::vector<gcse::chart::Replacement>> m_replacements;
+    boost::json::object m_documentation;
+    std::string m_documentation_stamp;
 };
 
 } // namespace gcse::http

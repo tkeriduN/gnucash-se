@@ -63,6 +63,7 @@ tags:
   - name: reports
   - name: vat
   - name: tax forms
+  - name: system documentation
   - name: sie
   - name: invoices
   - name: bank
@@ -3308,6 +3309,147 @@ paths:
             Content-Security-Policy: { $ref: "#/components/headers/Content-Security-Policy" }
           content:
             text/plain: { schema: { type: string, format: binary } }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/system-documentation:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [system documentation]
+      operationId: getSystemDocumentation
+      summary: The system documentation of the company, as it is now
+      description: >
+        The description of how the company's books are kept that the program
+        writes itself (5 kap. 11 § bokföringslagen, BFNAR 2013:2 chapter 9):
+        the chart of accounts, how the accounts are used and put together,
+        the parts of the system, how vouchers are identified, the audit
+        trails, the rules of processing, the plan of the archive, how
+        information is put on paper, and the processing history. It is put
+        together when it is asked for, in the language of the company, out of
+        what the books hold and texts that come with the program; the
+        company's own words are in it as notes.
+
+
+        `changed` says whether it says something else than the last version
+        that was kept, or that none has been kept. A version is kept with
+        `createSystemDocumentationVersion`, and by the program itself when
+        vouchers are posted and none has been kept, and when a fiscal year is
+        closed and the document has changed.
+      parameters:
+        - $ref: "#/components/parameters/reportFormat"
+        - $ref: "#/components/parameters/reportLanguage"
+        - $ref: "#/components/parameters/reportDownload"
+      responses:
+        "200":
+          description: The document.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SystemDocumentation" }
+            application/pdf: { schema: { type: string, format: binary } }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/system-documentation/notes:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    put:
+      tags: [system documentation]
+      operationId: putSystemDocumentationNotes
+      summary: The company's own words in the system documentation
+      description: >
+        What only the company knows: who keeps the books, where backups and
+        papers are kept, and which other systems belong to the bookkeeping.
+        Plain text, at most 4 000 characters each; a note that is left out is
+        empty. The change is entered in the processing history.
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewSystemDocumentationNotes" }
+      responses:
+        "200":
+          description: The notes.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SystemDocumentationNotes" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/system-documentation/versions:
+    parameters:
+      - $ref: "#/components/parameters/company"
+    get:
+      tags: [system documentation]
+      operationId: listSystemDocumentationVersions
+      summary: The versions of the system documentation that have been kept
+      description: The latest first.
+      responses:
+        "200":
+          description: The versions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/SystemDocumentationVersion" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [system documentation]
+      operationId: createSystemDocumentationVersion
+      summary: Keep the system documentation as it is
+      description: >
+        Keeps the document as a version that cannot be changed or taken away,
+        and enters it in the processing history with its checksum. The
+        request names the `fingerprint` of the document that was looked at;
+        if the document says something else now, the answer is 409
+        `system-documentation.changed` and nothing is kept. Refused when the
+        last version says the same (409 `system-documentation.unchanged`).
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewSystemDocumentationVersion" }
+      responses:
+        "201":
+          description: The version that was kept.
+          headers:
+            Location: { $ref: "#/components/headers/Location" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SystemDocumentationVersion" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/system-documentation/versions/{version}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - name: version
+        in: path
+        required: true
+        description: The number of a version.
+        schema: { type: integer, minimum: 1 }
+    get:
+      tags: [system documentation]
+      operationId: getSystemDocumentationVersion
+      summary: A version of the system documentation, as it was kept
+      parameters:
+        - $ref: "#/components/parameters/reportFormat"
+        - $ref: "#/components/parameters/reportLanguage"
+        - $ref: "#/components/parameters/reportDownload"
+      responses:
+        "200":
+          description: The version, with its document.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SystemDocumentationKept" }
+            application/pdf: { schema: { type: string, format: binary } }
         default: { $ref: "#/components/responses/Problem" }
 
   /companies/{company}/invoice-settings:
@@ -8669,6 +8811,184 @@ components:
         files:
           type: array
           items: { $ref: "#/components/schemas/SruFile" }
+
+    SystemDocumentationDocument:
+      type: object
+      description: >
+        A document of sections, each of blocks. Nothing in it needs the
+        program to be read: a version that was kept is shown as it is.
+      required: [title, language, company, about, sections]
+      additionalProperties: false
+      properties:
+        title: { type: string }
+        language: { type: string }
+        own:
+          type: string
+          description: What the company's own words are called, over a note.
+        company:
+          type: object
+          required: [name, organisation_number]
+          additionalProperties: false
+          properties:
+            name: { type: string }
+            organisation_number: { type: string }
+        about:
+          type: array
+          description: >
+            The program that put the document together and the stamp of its
+            rules of processing, each with what it is called.
+          items:
+            type: object
+            required: [label, value]
+            additionalProperties: false
+            properties:
+              label: { type: string }
+              value: { type: string }
+        sections:
+          type: array
+          items: { $ref: "#/components/schemas/SystemDocumentationSection" }
+
+    SystemDocumentationSection:
+      type: object
+      required: [id, title, basis, blocks]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          description: >
+            `system`, `chart`, `use`, `parts`, `vouchers`, `trail`, `rules`,
+            `archive`, `paper`, `history` or `other`.
+        title: { type: string }
+        basis:
+          type: string
+          description: The points of the law and the general advice that the section answers.
+        blocks:
+          type: array
+          items: { $ref: "#/components/schemas/SystemDocumentationBlock" }
+
+    SystemDocumentationBlock:
+      type: object
+      description: >
+        By `type`: `text` is a paragraph and `heading` a heading, both in
+        `text`; `table` has a `title`, `columns` and `rows` of texts; `note`
+        is the company's own words, by the `name` they are written under,
+        with a `title`, the `text` and what is said when it is `empty`.
+      required: [type]
+      additionalProperties: false
+      properties:
+        type: { enum: [text, heading, table, note] }
+        text: { type: string }
+        title: { type: string }
+        columns:
+          type: array
+          items: { type: string }
+        rows:
+          type: array
+          items:
+            type: array
+            items: { type: string }
+        name: { enum: [bookkeeping, archive, other-systems, other] }
+        empty: { type: string }
+
+    SystemDocumentation:
+      type: object
+      required: [document, fingerprint, rules, program, changed, notes]
+      additionalProperties: false
+      properties:
+        document: { $ref: "#/components/schemas/SystemDocumentationDocument" }
+        fingerprint:
+          type: string
+          description: >
+            The SHA-256 of what the document says: its sections, the company
+            and the stamp of the rules. The version of the program is not in
+            it.
+        rules:
+          type: string
+          description: >
+            The stamp of the rules of processing that the program has: it is
+            another one when a rule is.
+        program: { type: string, description: The name and the version of the program. }
+        changed:
+          type: boolean
+          description: >
+            The document says something else than the last version that was
+            kept, or none has been kept.
+        kept:
+          $ref: "#/components/schemas/SystemDocumentationVersion"
+          description: The last version that was kept, if any.
+        notes: { $ref: "#/components/schemas/SystemDocumentationNotes" }
+
+    NewSystemDocumentationNotes:
+      type: object
+      additionalProperties: false
+      properties:
+        bookkeeping:
+          type: string
+          maxLength: 4000
+          description: Who keeps the books, and how often.
+        archive:
+          type: string
+          maxLength: 4000
+          description: Where backups and papers are kept.
+        other_systems:
+          type: string
+          maxLength: 4000
+          description: Other systems that belong to the bookkeeping, such as payroll and cash registers.
+        other: { type: string, maxLength: 4000 }
+
+    SystemDocumentationNotes:
+      type: object
+      required: [etag]
+      additionalProperties: false
+      properties:
+        bookkeeping: { type: string }
+        archive: { type: string }
+        other_systems: { type: string }
+        other: { type: string }
+        etag: { $ref: "#/components/schemas/ETagValue" }
+
+    NewSystemDocumentationVersion:
+      type: object
+      required: [fingerprint]
+      additionalProperties: false
+      properties:
+        fingerprint:
+          type: string
+          description: The `fingerprint` of the document as it was looked at.
+
+    SystemDocumentationVersion:
+      type: object
+      required: [number, kept_at, reason, fingerprint, rules, program, size]
+      additionalProperties: false
+      properties:
+        number: { type: integer, minimum: 1 }
+        kept_at: { $ref: "#/components/schemas/Time" }
+        kept_by: { type: string }
+        reason:
+          description: >
+            `request`: somebody asked for it. `posting`: vouchers were posted
+            and no version had been kept. `year-closed`: a fiscal year was
+            closed and the document had changed.
+          enum: [request, posting, year-closed]
+        fingerprint: { type: string }
+        rules: { type: string }
+        program: { type: string }
+        size: { type: integer, description: The bytes of the document as it is kept. }
+
+    SystemDocumentationKept:
+      type: object
+      required: [number, kept_at, reason, fingerprint, rules, program, size, document]
+      additionalProperties: false
+      properties:
+        number: { type: integer, minimum: 1 }
+        kept_at: { $ref: "#/components/schemas/Time" }
+        kept_by: { type: string }
+        reason: { enum: [request, posting, year-closed] }
+        fingerprint: { type: string }
+        rules: { type: string }
+        program: { type: string }
+        size: { type: integer }
+        document: { $ref: "#/components/schemas/SystemDocumentationDocument" }
 
     SruStatement:
       type: object

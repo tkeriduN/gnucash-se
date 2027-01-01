@@ -750,6 +750,40 @@ Catalog::load (const std::string& directory)
                                     "name of the file");
         catalog->m_layouts.push_back (std::move (*entry));
     }
+    /* The texts of the system documentation. A language is an object with
+     * its sections and its rules; the stamp is of the rules in every
+     * language, in the order of the names of the languages. */
+    if (std::ifstream in {directory + "/system-documentation/texts.json"})
+    {
+        std::stringstream content;
+        content << in.rdbuf ();
+        boost::system::error_code failed;
+        auto read = json::parse (content.str (), failed);
+        if (failed || !read.is_object ())
+            return std::unexpected (directory + "/system-documentation/texts.json: "
+                                    "not an object of texts by language");
+        std::map<std::string, std::string> rules;
+        for (const auto& [language, texts] : read.as_object ())
+        {
+            if (language == "//")
+                continue;
+            auto sections {texts.is_object ()
+                               ? texts.as_object ().if_contains ("sections")
+                               : nullptr};
+            auto said {texts.is_object () ? texts.as_object ().if_contains ("rules")
+                                          : nullptr};
+            if (!sections || !sections->is_object () || !said || !said->is_array ())
+                return std::unexpected (
+                    directory + "/system-documentation/texts.json: the language " +
+                    std::string {language} + " lacks its sections or its rules");
+            rules[std::string {language}] = json::serialize (*said);
+            catalog->m_documentation[language] = texts;
+        }
+        std::string all;
+        for (const auto& [language, text] : rules)
+            all += language + "\n" + text + "\n";
+        catalog->m_documentation_stamp = gcse::sha256_hex (all).substr (0, 12);
+    }
     return catalog;
 }
 

@@ -377,7 +377,7 @@ TEST (Http, Journal)
 TEST (Http, RouteTable)
 {
     auto routes {App::routes ()};
-    EXPECT_EQ (routes.size (), 155U);
+    EXPECT_EQ (routes.size (), 160U);
     std::set<std::string> operations;
     for (const auto& route : routes)
     {
@@ -494,11 +494,11 @@ TEST_F (HttpTest, ServerInformation)
     /* The caller's role here and what it lets them do: no more is said
      * of the company in the list. */
     EXPECT_EQ (company.at ("role").as_string (), "administrator");
-    EXPECT_EQ (company.at ("permissions").as_array ().size (), 22U);
+    EXPECT_EQ (company.at ("permissions").as_array ().size (), 23U);
     EXPECT_FALSE (company.contains ("etag"));
     EXPECT_FALSE (company.contains ("lock_date"));
     for (const auto& [role, count] : std::map<std::string, size_t> {
-             {"accountant", 21}, {"clerk", 11}, {"reader", 9}})
+             {"accountant", 22}, {"clerk", 11}, {"reader", 9}})
     {
         auto seen = call ("GET", "/api/v1/companies", "", {}, role)
                         .items ()[0].as_object ();
@@ -750,6 +750,11 @@ TEST_F (HttpTest, RoleMatrix)
         {"createSruFiling", "ar"},    {"getSruFiling", "arcl"},
         {"getSruFile", "arcl"},
         {"getChartEditionPlan", "arcl"}, {"changeChartEdition", "ar"},
+        {"getSystemDocumentation", "arcl"},
+        {"putSystemDocumentationNotes", "ar"},
+        {"listSystemDocumentationVersions", "arcl"},
+        {"createSystemDocumentationVersion", "ar"},
+        {"getSystemDocumentationVersion", "arcl"},
         {"getHealth", "arcl"},       {"getServer", "arcl"},
         {"getOpenApi", "arcl"},      {"createSession", "arcl"},
         {"createSessionCode", "arcl"}, {"getSession", "arcl"},
@@ -3567,4 +3572,252 @@ TEST_F (HttpTest, AClerkEntersNoPaymentFromTheBank)
     EXPECT_EQ (other.status (), 422) << other.response.body;
     EXPECT_EQ (other.code (), "bank-line.not-found");
     EXPECT_EQ (call ("POST", "/bank-matches", struck, {}, "reader").status (), 403);
+}
+
+/* --- The system documentation ----------------------------------------- */
+
+namespace
+{
+
+/* The ids of the sections of a document, in order. */
+std::vector<std::string>
+sections_of (const json::value& document)
+{
+    std::vector<std::string> ids;
+    for (const auto& section : document.as_object ().at ("sections").as_array ())
+        ids.emplace_back (section.as_object ().at ("id").as_string ());
+    return ids;
+}
+
+/* The block of a section that is a table with the title; nothing if there
+ * is none. */
+const json::object*
+table_of (const json::value& document, const std::string& id,
+          const std::string& title)
+{
+    for (const auto& section : document.as_object ().at ("sections").as_array ())
+    {
+        if (section.as_object ().at ("id").as_string () != id)
+            continue;
+        for (const auto& block : section.as_object ().at ("blocks").as_array ())
+        {
+            const auto& one {block.as_object ()};
+            if (one.at ("type").as_string () == "table" &&
+                one.at ("title").as_string () == title)
+                return &one;
+        }
+    }
+    return nullptr;
+}
+
+/* The row of a table whose first cell is this; nothing if there is none. */
+const json::array*
+row_of (const json::object& table, const std::string& first)
+{
+    for (const auto& row : table.at ("rows").as_array ())
+        if (row.as_array ().at (0).as_string () == first)
+            return &row.as_array ();
+    return nullptr;
+}
+
+} // namespace
+
+TEST_F (HttpTest, TheSystemDocumentationIsWrittenAndKept)
+{
+    auto now {get ("/system-documentation")};
+    ASSERT_EQ (now.status (), 200) << now.response.body;
+    const auto& first {now.body.as_object ()};
+    EXPECT_TRUE (first.at ("changed").as_bool ());
+    EXPECT_FALSE (first.contains ("kept"));
+    EXPECT_EQ (now.text ("fingerprint").size (), 64U);
+    EXPECT_EQ (now.text ("rules").size (), 12U);
+    EXPECT_EQ (now.text ("program").rfind ("GnuCash SE ", 0), 0U);
+    const auto& document {first.at ("document")};
+    EXPECT_EQ (document.as_object ().at ("title").as_string (),
+               said ("Systemdokumentation", "System documentation"));
+    EXPECT_EQ (document.as_object ().at ("company").as_object ().at ("name").as_string (),
+               "Testbolaget AB");
+    EXPECT_EQ (sections_of (document),
+               (std::vector<std::string> {"system", "chart", "use", "parts",
+                                          "vouchers", "trail", "rules", "archive",
+                                          "paper", "history", "other"}));
+    /* The accounts of the company are its chart, and the series are there. */
+    auto accounts {table_of (document, "chart", said ("Konton", "Accounts"))};
+    ASSERT_NE (accounts, nullptr);
+    EXPECT_EQ (accounts->at ("rows").as_array ().size (), 5U);
+    auto bank {row_of (*accounts, "1930")};
+    ASSERT_NE (bank, nullptr);
+    EXPECT_EQ (bank->at (1).as_string (), "Företagskonto");
+    EXPECT_EQ (bank->at (2).as_string (), "Bank");
+    auto series {table_of (document, "vouchers",
+                           said ("Verifikationsnummerserier",
+                                 "The series of voucher numbers"))};
+    ASSERT_NE (series, nullptr) << json::serialize (document).substr (0, 400);
+    EXPECT_NE (row_of (*series, "A"), nullptr);
+    /* The accounts that have a part to play are named as the company has
+     * them, and one that it lacks is said to be missing. */
+    auto roles {table_of (document, "use",
+                          said ("Konton med särskild uppgift",
+                                "Accounts with a part to play"))};
+    ASSERT_NE (roles, nullptr);
+    const auto whole {json::serialize (document)};
+    EXPECT_NE (whole.find ("8999 Årets resultat"), std::string::npos);
+    EXPECT_NE (whole.find ("2099 Årets resultat"), std::string::npos);
+    EXPECT_NE (whole.find (said ("2650 (finns inte i kontoplanen)",
+                                 "2650 (not in the chart)")),
+               std::string::npos);
+    /* Nothing is kept yet. */
+    EXPECT_TRUE (get ("/system-documentation/versions").items ().empty ());
+    EXPECT_EQ (get ("/system-documentation/versions/1").status (), 404);
+    EXPECT_EQ (get ("/system-documentation/versions/x").code (),
+               "system-documentation.not-found");
+
+    /* The company's own words: plain text, and the one that was looked at. */
+    const std::string words {R"({"bookkeeping": "Anna bokför varje vecka.",
+        "archive": "Säkerhetskopior i kassaskåpet.\nPapper i pärm 3."})"};
+    EXPECT_EQ (call ("PUT", "/system-documentation/notes", words).status (), 428);
+    EXPECT_EQ (call ("PUT", "/system-documentation/notes", words,
+                     {{"if-match", "\"none\""}}).status (), 412);
+    auto etag {first.at ("notes").as_object ().at ("etag").as_string ()};
+    Headers looked_at {{"if-match", "\"" + std::string {etag} + "\""}};
+    EXPECT_EQ (call ("PUT", "/system-documentation/notes",
+                     R"({"other": "a\u0007b"})", looked_at).code (),
+               "request.invalid");
+    EXPECT_EQ (call ("PUT", "/system-documentation/notes",
+                     json::serialize (json::object {
+                         {"other", std::string (4001, 'a')}}), looked_at).code (),
+               "system-documentation.note-too-long");
+    auto noted {call ("PUT", "/system-documentation/notes", words, looked_at)};
+    ASSERT_EQ (noted.status (), 200) << noted.response.body;
+    EXPECT_EQ (noted.text ("bookkeeping"), "Anna bokför varje vecka.");
+    EXPECT_NE (noted.etag (), std::string {etag});
+    EXPECT_EQ (noted.header ("ETag"), "\"" + noted.etag () + "\"");
+    EXPECT_EQ (noted.response.changed,
+               (std::vector<std::string> {"system-documentation", "history"}));
+    auto with_words {get ("/system-documentation")};
+    EXPECT_NE (with_words.text ("fingerprint"), now.text ("fingerprint"));
+    EXPECT_NE (json::serialize (with_words.body).find ("Anna bokför varje vecka."),
+               std::string::npos);
+
+    /* What is kept is what was looked at. */
+    auto keep {[this] (const Answer& seen)
+               {
+                   return post ("/system-documentation/versions",
+                                json::object {{"fingerprint", seen.text ("fingerprint")}});
+               }};
+    EXPECT_EQ (post ("/system-documentation/versions", json::object {}).status (), 400);
+    auto stale {keep (now)};
+    EXPECT_EQ (stale.status (), 409) << stale.response.body;
+    EXPECT_EQ (stale.code (), "system-documentation.changed");
+    auto kept {keep (with_words)};
+    ASSERT_EQ (kept.status (), 201) << kept.response.body;
+    EXPECT_EQ (kept.body.as_object ().at ("number").as_int64 (), 1);
+    EXPECT_EQ (kept.text ("reason"), "request");
+    EXPECT_EQ (kept.text ("kept_by"), "anna");
+    EXPECT_EQ (kept.text ("fingerprint"), with_words.text ("fingerprint"));
+    EXPECT_EQ (kept.header ("Location"),
+               m_base + "/system-documentation/versions/1");
+    auto again {keep (with_words)};
+    EXPECT_EQ (again.status (), 409);
+    EXPECT_EQ (again.code (), "system-documentation.unchanged");
+    auto same {get ("/system-documentation")};
+    EXPECT_FALSE (same.body.as_object ().at ("changed").as_bool ());
+    EXPECT_EQ (same.body.as_object ().at ("kept").as_object ().at ("number").as_int64 (),
+               1);
+
+    /* The books change; the version says what it said. */
+    ASSERT_EQ (post ("/accounts", json::object {{"number", "6570"},
+                                                {"name", "Bankkostnader"},
+                                                {"type", "expense"}}).status (), 201);
+    auto later {get ("/system-documentation")};
+    EXPECT_TRUE (later.body.as_object ().at ("changed").as_bool ());
+    EXPECT_NE (json::serialize (later.body).find ("Bankkostnader"), std::string::npos);
+    auto version {get ("/system-documentation/versions/1")};
+    ASSERT_EQ (version.status (), 200) << version.response.body;
+    EXPECT_EQ (version.text ("fingerprint"), with_words.text ("fingerprint"));
+    EXPECT_EQ (json::serialize (version.body.as_object ().at ("document")),
+               json::serialize (with_words.body.as_object ().at ("document")));
+    EXPECT_EQ (json::serialize (version.body).find ("Bankkostnader"),
+               std::string::npos);
+
+    /* Posting keeps none, as there is one; closing a year keeps what has
+     * changed since, and nothing when nothing has. */
+    ASSERT_EQ (post ("/fiscal-years", json::object {{"start", "2025-01-01"},
+                                                    {"end", "2025-12-31"}}).status (), 201);
+    ASSERT_EQ (post ("/fiscal-years", json::object {{"start", "2026-01-01"},
+                                                    {"end", "2026-12-31"}}).status (), 201);
+    ASSERT_EQ (post ("/vouchers", voucher ("2025-03-01", "100.00")).status (), 201);
+    auto locked {lock ("2025-03-31")};
+    ASSERT_EQ (locked.status (), 200) << locked.response.body;
+    EXPECT_EQ (get ("/system-documentation/versions").items ().size (), 1U);
+    auto closed {call ("POST", "/fiscal-years/2025/close")};
+    ASSERT_EQ (closed.status (), 200) << closed.response.body;
+    EXPECT_NE (std::find (closed.response.changed.begin (),
+                          closed.response.changed.end (), "system-documentation"),
+               closed.response.changed.end ());
+    auto versions {get ("/system-documentation/versions")};
+    ASSERT_EQ (versions.items ().size (), 2U);
+    /* The latest first. */
+    EXPECT_EQ (versions.items ()[0].as_object ().at ("number").as_int64 (), 2);
+    EXPECT_EQ (versions.items ()[0].as_object ().at ("reason").as_string (),
+               "year-closed");
+    EXPECT_EQ (versions.items ()[0].as_object ().at ("fingerprint").as_string (),
+               later.text ("fingerprint"));
+    ASSERT_EQ (post ("/vouchers", voucher ("2026-03-01", "100.00")).status (), 201);
+    auto next {call ("POST", "/fiscal-years/2026/close")};
+    ASSERT_EQ (next.status (), 200) << next.response.body;
+    EXPECT_EQ (std::find (next.response.changed.begin (), next.response.changed.end (),
+                          "system-documentation"),
+               next.response.changed.end ());
+    EXPECT_EQ (get ("/system-documentation/versions").items ().size (), 2U);
+
+    /* Every version is in the processing history, and the check of the
+     * books holds them against it. */
+    auto history {json::serialize (get ("/history?limit=200").body)};
+    EXPECT_NE (history.find (said ("Systemdokumentation, version 1, sparad på begäran",
+                                   "System documentation, version 1, kept on request")),
+               std::string::npos);
+    EXPECT_NE (history.find (said ("Systemdokumentation, version 2, sparad när ett "
+                                   "räkenskapsår avslutades",
+                                   "System documentation, version 2, kept when a "
+                                   "fiscal year was closed")),
+               std::string::npos);
+    auto checked {call ("POST", "/verify", "{}")};
+    ASSERT_EQ (checked.status (), 200) << checked.response.body;
+    EXPECT_TRUE (checked.body.as_object ().at ("issues").as_array ().empty ())
+        << checked.response.body;
+}
+
+TEST_F (HttpTest, AVersionOfTheSystemDocumentationIsKeptWhenVouchersArePosted)
+{
+    ASSERT_EQ (post ("/fiscal-years", json::object {{"start", "2026-01-01"},
+                                                    {"end", "2026-12-31"}}).status (), 201);
+    ASSERT_EQ (post ("/vouchers", voucher ("2026-01-15", "100.00")).status (), 201);
+    ASSERT_EQ (post ("/vouchers", voucher ("2026-02-15", "100.00")).status (), 201);
+    EXPECT_TRUE (get ("/system-documentation/versions").items ().empty ());
+
+    /* A posting that is refused keeps nothing. */
+    EXPECT_EQ (post ("/lock", json::object {{"date", "2026-01-31"},
+                                            {"plan_etag", "none"}}).status (), 412);
+    EXPECT_TRUE (get ("/system-documentation/versions").items ().empty ());
+
+    auto locked {lock ("2026-01-31")};
+    ASSERT_EQ (locked.status (), 200) << locked.response.body;
+    EXPECT_NE (std::find (locked.response.changed.begin (),
+                          locked.response.changed.end (), "system-documentation"),
+               locked.response.changed.end ());
+    auto versions {get ("/system-documentation/versions")};
+    ASSERT_EQ (versions.items ().size (), 1U);
+    EXPECT_EQ (versions.items ()[0].as_object ().at ("reason").as_string (), "posting");
+    EXPECT_EQ (versions.items ()[0].as_object ().at ("number").as_int64 (), 1);
+    EXPECT_FALSE (get ("/system-documentation").body.as_object ()
+                      .at ("changed").as_bool ());
+
+    /* Once. */
+    auto more {lock ("2026-02-28")};
+    ASSERT_EQ (more.status (), 200) << more.response.body;
+    EXPECT_EQ (std::find (more.response.changed.begin (), more.response.changed.end (),
+                          "system-documentation"),
+               more.response.changed.end ());
+    EXPECT_EQ (get ("/system-documentation/versions").items ().size (), 1U);
 }

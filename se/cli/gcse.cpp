@@ -153,6 +153,10 @@ const char* usage_text {
     "  sru suggest [--accept ACCOUNT ... | --accept --all]\n"
     "  sru make YEAR [--yes]\n"
     "  sru files FILING --output DIRECTORY\n"
+    "  documentation show [VERSION] [--pdf --output FILE [--language sv|en]]\n"
+    "  documentation versions\n"
+    "  documentation keep\n"
+    "  documentation note bookkeeping|archive|other-systems|other [TEXT | --stdin]\n"
     "  sie check FILE [CHOICE ...]\n"
     "  sie import FILE [CHOICE ...] [--confirmed] [--yes]\n"
     "  sie list\n"
@@ -1179,6 +1183,10 @@ public:
             {"sru suggest", &Program::sru_suggest},
             {"sru make", &Program::sru_make},
             {"sru files", &Program::sru_files},
+            {"documentation show", &Program::documentation_show},
+            {"documentation versions", &Program::documentation_versions},
+            {"documentation keep", &Program::documentation_keep},
+            {"documentation note", &Program::documentation_note},
             {"sie check", &Program::sie_check},
             {"sie import", &Program::sie_import},
             {"sie list", &Program::sie_list},
@@ -3624,6 +3632,218 @@ private:
                 throw Failure {exit_usage, where + name + " is there already."};
         write_out (info, where + "/INFO.SRU", true);
         return write_out (forms, where + "/BLANKETTER.SRU", true);
+    }
+
+    /* --- The system documentation --- */
+
+    /* When and why a version was kept, in a line. */
+    static std::string kept_as (const json::value& version)
+    {
+        auto reason {text (version, "reason")};
+        return "version " + text (version, "number") + ", kept " +
+               text (version, "kept_at") + " by " + text (version, "kept_by") +
+               (reason == "posting"
+                    ? " when vouchers were posted"
+                    : reason == "year-closed" ? " when a fiscal year was closed"
+                                              : " on request");
+    }
+
+    /* The document as text: its sections with their tables, and the
+     * company's own words where they are. */
+    void show_documentation (const json::value& document)
+    {
+        std::cout << shown (text (document, "title")) << "\n";
+        std::vector<std::pair<std::string, std::string>> about;
+        for (const auto& one : list (document, "about"))
+            about.emplace_back (text (one, "label"), text (one, "value"));
+        pairs (std::move (about));
+        size_t number {0};
+        for (const auto& section : list (document, "sections"))
+        {
+            auto title {std::to_string (++number) + ". " +
+                        shown (text (section, "title"))};
+            std::cout << "\n" << title << "\n" << std::string (width (title), '=')
+                      << "\n";
+            if (auto basis {text (section, "basis")}; !basis.empty ())
+                std::cout << "(" << shown (basis) << ")\n";
+            for (const auto& block : list (section, "blocks"))
+            {
+                auto type {text (block, "type")};
+                std::cout << "\n";
+                if (type == "text")
+                    std::cout << shown_lines (text (block, "text")) << "\n";
+                else if (type == "heading")
+                {
+                    auto heading {shown (text (block, "text"))};
+                    std::cout << heading << "\n"
+                              << std::string (width (heading), '-') << "\n";
+                }
+                else if (type == "table")
+                {
+                    if (auto name {text (block, "title")}; !name.empty ())
+                        std::cout << shown (name) << ":\n";
+                    std::vector<std::string> columns;
+                    for (const auto& column : list (block, "columns"))
+                        columns.push_back (column.is_string ()
+                                               ? std::string {column.as_string ()}
+                                               : std::string {});
+                    std::vector<std::vector<std::string>> rows;
+                    for (const auto& row : list (block, "rows"))
+                    {
+                        std::vector<std::string> cells;
+                        if (row.is_array ())
+                            for (const auto& cell : row.as_array ())
+                                cells.push_back (cell.is_string ()
+                                                     ? std::string {cell.as_string ()}
+                                                     : std::string {});
+                        cells.resize (columns.size ());
+                        rows.push_back (std::move (cells));
+                    }
+                    /* A name that ends in ">" would set its column to the
+                     * right: none of these are amounts. */
+                    for (auto& column : columns)
+                        if (!column.empty () && column.back () == '>')
+                            column += ' ';
+                    if (!columns.empty ())
+                        table (std::move (columns), std::move (rows));
+                }
+                else if (type == "note")
+                {
+                    auto words {text (block, "text")};
+                    std::cout << shown (text (block, "title")) << " ("
+                              << text (block, "name") << "):\n"
+                              << shown_lines (words.empty () ? text (block, "empty")
+                                                             : words)
+                              << "\n";
+                }
+            }
+        }
+    }
+
+    int documentation_show ()
+    {
+        auto address {base () + "/system-documentation"};
+        bool version {arguments () > 0};
+        if (version)
+            address += "/versions/" + encoded (argument (0, "which version"));
+        no_more (1);
+        if (auto written {as_pdf (address)})
+            return *written;
+        auto found {call ("GET", address)};
+        if (raw (found))
+            return exit_ok;
+        const auto* document {found.json.is_object ()
+                                  ? found.json.as_object ().if_contains ("document")
+                                  : nullptr};
+        const auto* kept {found.json.is_object ()
+                              ? found.json.as_object ().if_contains ("kept")
+                              : nullptr};
+        if (!document)
+            throw Failure {exit_server, "The server did not say what the system "
+                                        "documentation is."};
+        show_documentation (*document);
+        std::cout << "\n";
+        if (version)
+            std::cout << "This is " << kept_as (found.json) << ".\n";
+        else if (!kept)
+            std::cout << "No version has been kept. One is kept when vouchers "
+                         "are posted, or with \"gcse documentation keep\".\n";
+        else
+            std::cout << (text (found.json, "changed") == "yes"
+                              ? "It has changed since "
+                              : "It is what was kept as ")
+                      << kept_as (*kept) << ".\n";
+        return exit_ok;
+    }
+
+    int documentation_versions ()
+    {
+        no_more (0);
+        auto versions {call ("GET", base () + "/system-documentation/versions")};
+        if (raw (versions))
+            return exit_ok;
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& version : list (versions.json, "items"))
+            rows.push_back ({text (version, "number"), text (version, "kept_at"),
+                             text (version, "kept_by"), text (version, "reason"),
+                             text (version, "program"), text (version, "rules"),
+                             text (version, "fingerprint").substr (0, 12)});
+        if (rows.empty ())
+            std::cout << "No version of the system documentation has been kept.\n";
+        else
+            table ({"Version>", "Kept", "By", "Why", "Program", "Rules",
+                    "Fingerprint"}, rows);
+        return exit_ok;
+    }
+
+    int documentation_keep ()
+    {
+        no_more (0);
+        /* What is kept is what the server says the document is now. */
+        auto now {call ("GET", base () + "/system-documentation")};
+        auto kept {call ("POST", base () + "/system-documentation/versions",
+                         json::object {{"fingerprint", text (now.json, "fingerprint")}},
+                         {{"Idempotency-Key", random_key ()}})};
+        if (!raw (kept))
+            std::cout << "Kept as version " << text (kept.json, "number") << ".\n";
+        return exit_ok;
+    }
+
+    int documentation_note ()
+    {
+        static const std::map<std::string, const char*> names {
+            {"bookkeeping", "bookkeeping"},
+            {"archive", "archive"},
+            {"other-systems", "other_systems"},
+            {"other", "other"}};
+        auto name {names.find (argument (0, "which note"))};
+        if (name == names.end ())
+            wrong_use ("The notes are bookkeeping, archive, other-systems and "
+                       "other.");
+        auto now {call ("GET", base () + "/system-documentation")};
+        const auto* notes {now.json.is_object ()
+                               ? now.json.as_object ().if_contains ("notes")
+                               : nullptr};
+        if (!notes || !notes->is_object ())
+            throw Failure {exit_server, "The server did not say what the notes "
+                                        "are."};
+        if (!has ("stdin") && arguments () == 1)
+        {
+            /* Nothing to write: what is written is shown. */
+            if (m_json)
+                std::cout << json::serialize (*notes) << "\n";
+            else if (auto words {text (*notes, name->second)}; words.empty ())
+                std::cout << "Nothing is written there.\n";
+            else
+                std::cout << shown_lines (words) << "\n";
+            return exit_ok;
+        }
+        std::string words;
+        if (has ("stdin"))
+        {
+            no_more (1);
+            std::stringstream content;
+            content << std::cin.rdbuf ();
+            words = content.str ();
+            /* The line break that ends what was typed is not part of it. */
+            while (!words.empty () && (words.back () == '\n' || words.back () == '\r'))
+                words.pop_back ();
+        }
+        else
+        {
+            words = argument (1, "what the note says");
+            no_more (2);
+        }
+        json::object wanted;
+        for (const auto& [told, sent] : names)
+            wanted[sent] = told == name->first ? words : text (*notes, sent);
+        auto done {call ("PUT", base () + "/system-documentation/notes",
+                         std::move (wanted),
+                         {{"If-Match", "\"" + text (*notes, "etag") + "\""}})};
+        if (!raw (done))
+            std::cout << (words.empty () ? "The note is empty now.\n"
+                                         : "The note is written.\n");
+        return exit_ok;
     }
 
     /* --- SIE --- */

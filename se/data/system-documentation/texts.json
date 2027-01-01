@@ -1,0 +1,810 @@
+{
+  "//": [
+    "The texts of the system documentation that the program writes for a company",
+    "(docs/design/25-system-documentation.md), in Swedish and English. A text may",
+    "have places to fill in, written {name}; both languages have the same texts",
+    "with the same places (se/data/test/check-system-documentation.py).",
+    "The part \"rules\" says what the program does by itself. Its stamp, which a",
+    "kept version is marked with, is worked out from it in both languages: change",
+    "a rule here when the program changes what it does, and only then.",
+    "SPDX-License-Identifier: AGPL-3.0-or-later"
+  ],
+  "sv": {
+    "title": "Systemdokumentation",
+    "own": "Företagets egna uppgifter",
+    "yes": "Ja",
+    "no": "Nej",
+    "none": "–",
+    "types": {
+      "asset": "Tillgång",
+      "bank": "Bank",
+      "cash": "Kassa",
+      "receivable": "Kundfordran",
+      "payable": "Leverantörsskuld",
+      "liability": "Skuld",
+      "equity": "Eget kapital",
+      "income": "Intäkt",
+      "expense": "Kostnad",
+      "other": "Annat"
+    },
+    "sections": {
+      "system": {
+        "title": "Företaget och bokföringssystemet",
+        "basis": "5 kap. 11 § bokföringslagen, BFNAR 2013:2 punkt 9.1",
+        "intro": "Det här är systemdokumentationen för {company}. Den beskriver hur bokföringssystemet är uppbyggt och hur bokföringsposterna behandlas, så att en affärshändelse kan följas från verifikation till rapport och tillbaka. Programmet sammanställer den ur bokföringen och ur sina egna regler. Det som företaget självt har lagt till står under rubriken Företagets egna uppgifter.",
+        "facts": "Uppgifter om företaget och programmet",
+        "fact": "Uppgift",
+        "value": "Värde",
+        "company": "Företag",
+        "organisation-number": "Organisationsnummer",
+        "legal-form": "Företagsform",
+        "limited-company": "Aktiebolag",
+        "sole-trader": "Enskild näringsverksamhet",
+        "not-said": "Inte angiven",
+        "currency": "Redovisningsvaluta",
+        "fiscal-year": "Räkenskapsåret börjar",
+        "day-month": "den {day} i månad {month}",
+        "program": "Program",
+        "rules": "Behandlingsregler",
+        "storage": "Bokföringen lagras i",
+        "storage-sqlite": "en SQLite-databas",
+        "storage-postgres": "en PostgreSQL-databas",
+        "storage-xml": "en XML-fil",
+        "storage-other": "programmets lagring",
+        "vat-period": "Redovisningsperiod för moms",
+        "vat-month": "Månad",
+        "vat-quarter": "Kvartal",
+        "vat-year": "Räkenskapsår",
+        "vat-none": "Redovisar inte moms",
+        "vat-unset": "Inte vald",
+        "not-simple": "Bokföringssystemet är inte ett enkelt bokföringssystem i den mening som avses i punkt 9.5, eftersom programmet gör automatiska konteringar och har en datorbaserad del för fakturor. Dokumentationen innehåller därför allt som punkt 9.2 räknar upp."
+      },
+      "chart": {
+        "title": "Kontoplan",
+        "basis": "BFNAR 2013:2 punkt 9.2 a och 9.3",
+        "from-template": "Företagets kontoplan är läst ur kontoplanen {chart}. Företaget kan ha lagt till, ändrat och dolt konton efter det. Tabellen längre ned är hela kontoplanen som den ser ut när den här dokumentationen sammanställs.",
+        "no-template": "Företagets kontoplan är inte läst ur någon av programmets kontoplaner. Tabellen längre ned är hela kontoplanen som den ser ut när den här dokumentationen sammanställs.",
+        "editions-intro": "Kontoplanen har bytts till en annan årgång vid tillfällena i tabellen. Från och med dagen gäller den nya årgångens kontonamn. Rapporter för tiden före visar de namn som gällde då.",
+        "editions": "Byten av årgång",
+        "edition-from": "Från och med",
+        "edition-chart": "Kontoplan",
+        "edition-checksum": "SHA-256 för kontoplansfilen",
+        "changes": "Varje ändring i kontoplanen (nytt konto, ändrat namn, ändrad momsruta eller redovisningskod) förs in i behandlingshistoriken med datum och vem som gjorde den.",
+        "accounts": "Konton",
+        "number": "Konto",
+        "name": "Namn",
+        "type": "Kontotyp",
+        "vat-box": "Momsruta",
+        "reporting-code": "SRU-kod",
+        "remark": "Anmärkning",
+        "heading": "Rubrik",
+        "hidden": "Dolt",
+        "left": "Inte i kontoplanen från {day}",
+        "replaced": "ersatt av {account}",
+        "earlier-names": "Tidigare kontonamn",
+        "earlier-name": "Tidigare namn",
+        "until": "Gällde före"
+      },
+      "use": {
+        "title": "Hur kontona används och sammanställs",
+        "basis": "BFNAR 2013:2 punkt 9.2 b",
+        "intro": "Hur ett konto används framgår av dess namn och kontotyp. Hur kontona sammanställs i rapporter och deklarationer framgår av tabellerna i det här avsnittet.",
+        "layout": "Balansrapporten och resultatrapporten ställs upp enligt uppställningen {layout}. Tabellerna visar vilka konton som summeras under varje rubrik. Kontonummer anges med sina första siffror: 10–13 är alla konton som börjar på 10, 11, 12 eller 13.",
+        "no-layout": "Programmet har ingen uppställning för balansrapporten och resultatrapporten på den här servern.",
+        "balance": "Balansrapportens uppställning",
+        "result": "Resultatrapportens uppställning",
+        "heading": "Rubrik",
+        "what": "Konton",
+        "rest": "Konton som ingen annan rubrik pekar ut",
+        "computed-result": "Beräknas: resultat som inte har förts till eget kapital",
+        "total": "Summa av allt ovanför",
+        "types": "Kontotyp: {types}",
+        "chart-headings": "under kontoplanens egna rubriker",
+        "vat": "Momsdeklarationen räknas fram ur kontonas momsrutor. Tabellen visar vilka konton som summeras i varje ruta.",
+        "no-vat": "Inget konto har någon momsruta.",
+        "vat-boxes": "Momsdeklarationens rutor",
+        "box": "Ruta",
+        "box-title": "Avser",
+        "box-accounts": "Konton",
+        "sru": "Räkenskapsschemat i inkomstdeklarationen räknas fram ur kontonas redovisningskoder (SRU-koder), som står i kontoplanen ovan. Ett konto räknas till det fält som dess kod anger.",
+        "roles-intro": "Några konton har en särskild uppgift i programmets automatiska konteringar.",
+        "roles": "Konton med särskild uppgift",
+        "role": "Uppgift",
+        "account": "Konto",
+        "vat-settlement": "Momsredovisningskonto: hit förs periodens moms när den redovisas",
+        "vat-rounding": "Öresavrundning i momsdeklarationen",
+        "result-of-the-year": "Årets resultat (resultatkonto)",
+        "equity-for-the-result": "Eget kapital som årets resultat förs till",
+        "missing": "{number} (finns inte i kontoplanen)"
+      },
+      "parts": {
+        "title": "Samlingsplan och informationsflöden",
+        "basis": "BFNAR 2013:2 punkt 9.2 c, 9.4 och 9.11",
+        "intro": "Bokföringssystemet består av programmet GnuCash SE, som körs på en server och används genom en webbläsare, ett kommandoradsprogram eller programmets API. Alla delar i tabellen arbetar mot en och samma bokföring. Det finns inga överföringar mellan delsystem och ingen del har egna saldon: en registrering i en del blir en verifikation i bokföringen i samma stund som den görs, transaktion för transaktion, och syns omedelbart i grundboken (registreringsordning) och i huvudboken (systematisk ordning).",
+        "parts": "Bokföringssystemets delar",
+        "part": "Del",
+        "used": "Används",
+        "does": "Vad den gör i bokföringen",
+        "vouchers": "Löpande bokföring",
+        "vouchers-does": "Verifikationer registreras för hand, med snabbrad eller med konteringsmall. De är preliminära tills perioden bokförs. Då får de sina nummer och kan inte längre ändras.",
+        "invoices": "Kundfakturor och kundreskontra",
+        "invoices-does": "En faktura som ställs ut får ett fakturanummer och en verifikation. Reskontran är fakturorna och deras betalningar och har inga egna saldon.",
+        "bills": "Leverantörsfakturor och leverantörsreskontra",
+        "bills-does": "En leverantörsfaktura som registreras får en verifikation och hänvisar till sitt underlag.",
+        "payments": "In- och utbetalningar",
+        "payments-does": "En betalning som registreras mot en eller flera fakturor får en verifikation.",
+        "bank": "Kontoutdrag från bank",
+        "bank-does": "Filer med kontoutdrag läses in. Raderna stäms av mot verifikationer som redan finns eller bokförs med förslag som användaren godkänner. En rad blir aldrig en bokföringspost av sig själv.",
+        "vat": "Momsredovisning",
+        "vat-does": "Momsdeklarationen räknas fram ur bokföringen. När en period redovisas skapas omföringsverifikationen, perioden bokförs och filen till Skatteverket sparas.",
+        "tax-forms": "Räkenskapsschema till inkomstdeklarationen (SRU)",
+        "tax-forms-does": "Räknas fram ur bokföringen. Filerna sparas som de gjordes. Ingenting bokförs.",
+        "sie": "SIE-import",
+        "sie-does": "Bokföring från ett annat program läses in med serier och nummer bevarade, eller verifikationer läses in som preliminära. Filen sparas bland underlagen.",
+        "documents": "Underlag",
+        "documents-does": "Filer (fakturor, kvitton) sparas oförändrade och kopplas till sina verifikationer.",
+        "flows-in": "Uppgifter kommer in i bokföringen genom registrering för hand, genom filer med kontoutdrag från banken (CSV, Excel, camt.053), genom SIE-filer från andra program och genom underlag som laddas upp. Inget läses in utan att en användare har begärt det.",
+        "flows-out": "Uppgifter lämnar bokföringen som rapporter på skärmen och som PDF, som fil med momsdeklarationen för Skatteverkets e-tjänst, som SRU-filer, som fil med begäran om utbetalning för ROT och RUT, som SIE-filer och som fakturor och påminnelser (PDF, även med e-post). Programmet skickar inget till någon myndighet: filerna laddas upp av företaget.",
+        "own-title": "Vem som sköter bokföringen",
+        "own-empty": "Företaget har inte lagt till några uppgifter om vem som sköter bokföringen och hur ofta det görs."
+      },
+      "vouchers": {
+        "title": "Hur verifikationer identifieras",
+        "basis": "BFNAR 2013:2 punkt 9.6",
+        "intro": "En verifikation identifieras av sin serie och sitt nummer, till exempel A 12. Numret sätts när verifikationen bokförs, det vill säga när perioden den hör till låses. Verifikationerna numreras då i den ordning de registrerades, och serien är obruten: inget nummer hoppas över och inget används två gånger. En serie som löper per räkenskapsår börjar om på 1 varje räkenskapsår, och verifikationen identifieras då av räkenskapsåret, serien och numret.",
+        "preliminary": "En verifikation som inte är bokförd är preliminär och har inget nummer. Den kan ändras och tas bort. Rapporterna visar bara bokförda verifikationer om man inte ber om de preliminära också.",
+        "series": "Verifikationsnummerserier",
+        "code": "Serie",
+        "description": "Beskrivning",
+        "numbering": "Numrering",
+        "per-year": "Börjar om på 1 varje räkenskapsår",
+        "continuous": "Löpande",
+        "used-for": "Används för",
+        "by-hand": "Verifikationer som registreras för hand",
+        "for-invoices": "Kundfakturor",
+        "for-payments": "In- och utbetalningar",
+        "for-bills": "Leverantörsfakturor",
+        "period": "Serierna gäller från att de lades upp och tills vidare. När en serie lades upp framgår av behandlingshistoriken.",
+        "imported": "Verifikationer som har lästs in från ett annat program med en SIE-fil behåller den serie och det nummer som de hade där. Nummer som saknades i filen är antecknade som kända luckor i serien.",
+        "invoice-numbers": "Kundfakturor har dessutom ett fakturanummer i en egen obruten serie. Numret skrivs enligt formatet {format} och serien börjar på {first}."
+      },
+      "trail": {
+        "title": "Verifieringskedjor",
+        "basis": "BFNAR 2013:2 punkt 9.7 och 9.8",
+        "intro": "Tabellen visar vilka hänvisningar och identifieringstecken som leder från varje slag av räkenskapsinformation till verifikationen och tillbaka. I webbklienten är varje hänvisning en länk.",
+        "table": "Hänvisningar och identifieringstecken",
+        "information": "Räkenskapsinformation",
+        "references": "Hänvisningar och identifieringstecken",
+        "voucher": "Verifikation",
+        "voucher-refs": "Serie och nummer, bokföringsdatum, registreringstidpunkt, löpnummer i registreringsordning och signatur.",
+        "document": "Underlag",
+        "document-refs": "Underlaget är kopplat till sin verifikation, och verifikationen visar sina underlag. Filens SHA-256 står i behandlingshistoriken.",
+        "invoice": "Kundfaktura",
+        "invoice-refs": "Fakturanummer. Fakturan visar sin verifikation, och verifikationen visar vilken faktura den hör till.",
+        "bill": "Leverantörsfaktura",
+        "bill-refs": "Leverantörens fakturanummer och leverantören. Fakturan visar sin verifikation och sitt underlag.",
+        "payment": "Betalning",
+        "payment-refs": "Betalningen visar vilka fakturor den avser och sin verifikation. Fakturan visar sina betalningar.",
+        "bank-line": "Rad i kontoutdrag",
+        "bank-line-refs": "Utdragets nummer och radens plats i utdraget. Raden visar vilken verifikation den är avstämd mot, och verifikationen visar raden.",
+        "correction": "Rättelse",
+        "correction-refs": "Rättelseverifikationen visar vilken verifikation den rättar, och den rättade visar rättelsen.",
+        "vat-return": "Momsredovisning",
+        "vat-return-refs": "Perioden och redovisningens löpnummer. Omföringsverifikationen är märkt med perioden.",
+        "imported": "Verifikation från SIE-fil",
+        "imported-refs": "Verifikationen visar vilken inläsning den kom med, och dess serie, nummer och registreringsdatum i det andra programmet.",
+        "journal": "Grundbok (registreringsordning)",
+        "journal-refs": "Verifikationerna i den ordning de registrerades, med serie, nummer och konton.",
+        "ledger": "Huvudbok (systematisk ordning)",
+        "ledger-refs": "Per konto, med varje verifikations serie och nummer.",
+        "reports": "Balansrapport och resultatrapport",
+        "reports-refs": "Varje rubrik visar sina konton. Vilka konton som hör till vilken rubrik står i avsnittet om hur kontona sammanställs."
+      },
+      "rules": {
+        "title": "Behandlingsregler",
+        "basis": "BFNAR 2013:2 punkt 9.9 och 9.10",
+        "intro": "Det här avsnittet beskriver de konteringar som programmet gör av sig självt eller räknar fram åt användaren. Reglerna är de som gäller för programmets regelversion {rules}, som också står först i dokumentationen. Vilka konton som används i just det här företaget framgår av tabellerna. Ändras ett konto eller en inställning förs ändringen in i behandlingshistoriken.",
+        "template": "Mall",
+        "template-text": "Verifikationstext",
+        "template-series": "Serie",
+        "template-lines": "Rader",
+        "templates": "Företagets konteringsmallar",
+        "no-templates": "Företaget har inga konteringsmallar.",
+        "debit": "debet",
+        "credit": "kredit",
+        "either": "debet eller kredit efter tecken",
+        "share-rest": "resten",
+        "accounts": "Konton som faktureringen bokför på",
+        "used-for": "Används för",
+        "account": "Konto",
+        "sales": "Momsslag vid försäljning",
+        "purchases": "Momsslag vid inköp",
+        "code": "Kod",
+        "kind": "Avser",
+        "rate": "Momssats",
+        "percent": "{rate} %",
+        "reverse": "Omvänd betalningsskyldighet",
+        "no-rules": "Programmet har inga konteringsregler för fakturor för företagets kontoplan.",
+        "methods": "Bokföringsmetod för fakturor",
+        "method-from": "Från och med",
+        "method": "Metod",
+        "method-invoice": "Faktureringsmetoden",
+        "method-cash": "Kontantmetoden",
+        "method-start": "Från början",
+        "late": "Företagets inställningar för sen betalning",
+        "setting": "Inställning",
+        "value": "Värde",
+        "late-interest": "Dröjsmålsränta",
+        "late-law": "Enligt räntelagen",
+        "late-agreed": "Avtalad, {rate} % per år",
+        "late-none": "Ingen",
+        "reminder-fee": "Påminnelseavgift",
+        "reminder-fee-amount": "{amount} kr",
+        "compensation": "Förseningsersättning till företag och myndigheter",
+        "round-total": "Fakturor avrundas till hela kronor"
+      },
+      "archive": {
+        "title": "Arkivplan",
+        "basis": "BFNAR 2013:2 punkt 8.3 och 9.2 d",
+        "intro": "Tabellen visar vad som bevaras, i vilken form och var. Allt bevaras elektroniskt av programmet.",
+        "table": "Vad som bevaras",
+        "what": "Räkenskapsinformation",
+        "form": "Form",
+        "where": "Var",
+        "database": "Företagets bokföringsdatabas på servern",
+        "directory": "Företagets katalog för underlag på servern",
+        "no-directory": "Företaget har ingen katalog för underlag på den här servern",
+        "books": "Verifikationer, kontoplan, räkenskapsår och inställningar",
+        "books-form": "Poster i databasen",
+        "history": "Behandlingshistorik",
+        "history-form": "Poster i databasen, kedjade med kontrollsummor",
+        "documents": "Underlag",
+        "documents-form": "Filerna som de laddades upp, med SHA-256 i databasen",
+        "invoices": "Kundfakturor, leverantörsfakturor, betalningar och påminnelser",
+        "invoices-form": "Förseglade poster i databasen. En faktura som har skickats sparas också som PDF bland underlagen.",
+        "returns": "Momsredovisningar och SRU-filer",
+        "returns-form": "Filerna som de gjordes, i databasen",
+        "imports": "Inlästa SIE-filer och kontoutdrag",
+        "imports-form": "Filerna oförändrade bland underlagen",
+        "documentation": "Systemdokumentation",
+        "documentation-form": "Varje sparad version som förseglad post i databasen",
+        "time": "Räkenskapsinformationen ska bevaras fram till och med det sjunde året efter utgången av det kalenderår då räkenskapsåret avslutades (7 kap. 2 § bokföringslagen). Programmet tar inte bort något som är bokfört. Ett underlag som visar sig vara fel markeras som felaktigt med orsak och behålls.",
+        "carry": "Bokföringen kan tas ut ur programmet som SIE-fil (typ 4 med alla verifikationer) och som PDF-rapporter. Den som driver servern kan spara ett företag som en säkerhetskopia i en fil med databasen och underlagen, som kan läsas in på en annan installation av programmet.",
+        "own-title": "Var säkerhetskopior och handlingar förvaras",
+        "own-empty": "Företaget har inte lagt till några uppgifter om var säkerhetskopior och pappershandlingar förvaras."
+      },
+      "paper": {
+        "title": "Hur räkenskapsinformationen tas fram i läsbar form",
+        "basis": "BFNAR 2013:2 punkt 9.12",
+        "print": "All räkenskapsinformation kan läsas på skärmen i webbklienten. Som PDF för utskrift finns grundbok, huvudbok, saldobalans, balansrapport, resultatrapport, momsrapport, räkenskapsschema, kundreskontra och leverantörsreskontra, avstämning av bankkonto, fakturor, påminnelser och den här systemdokumentationen. Underlag visas och skrivs ut i den form de laddades upp. En enskild verifikation och behandlingshistoriken läses på skärmen. Grundboken innehåller alla verifikationer och kan skrivas ut för en valfri period.",
+        "access": "Åtkomst kräver inloggning. Vad en användare får göra styrs av rollen i företaget: administratör, redovisare, registrerare eller läsare. En extern granskare, till exempel en revisor eller Skatteverket, ges en egen användare med rollen läsare, som kan läsa allt i företaget men inte ändra något.",
+        "encryption": "Programmet krypterar inte räkenskapsinformationen. Om servern har krypterade diskar eller krypterade säkerhetskopior beskrivs det av företaget under Arkivplan."
+      },
+      "history": {
+        "title": "Behandlingshistorik",
+        "basis": "BFNAR 2013:2 punkt 9.15 och 9.16",
+        "where": "Behandlingshistoriken skapas av programmet på ett enda ställe, i företagets bokföringsdatabas, för alla delar av systemet. Den kan inte stängas av.",
+        "what": "Varje händelse har ett löpnummer, en tidpunkt, vem som gjorde den och en beskrivning. Historiken innehåller: att perioder har bokförts och vilka nummer som delades ut, rättelser, räkenskapsår som lagts upp och avslutats, ändringar i kontoplan, inställningar och konteringsmallar, underlag som lagts till med sina kontrollsummor, förseglade poster (fakturor, betalningar, redovisningar, versioner av systemdokumentationen), inläsningar från andra program och att bokföringen har börjat föras med en ny programversion.",
+        "entered": "Varje verifikation har dessutom sin registreringstidpunkt och vem som registrerade den.",
+        "chain": "Händelserna är kedjade: varje händelse innehåller en kontrollsumma av den föregående, och bokförda verifikationer har kontrollsummor i historiken. Funktionen Kontrollera bokföringen går igenom kedjan, nummerserierna och de förseglade posterna och visar om något har ändrats i efterhand.",
+        "read": "Historiken läses på sidan Behandlingshistorik i webbklienten och med kommandot gcse history."
+      },
+      "other": {
+        "title": "Andra system och övriga uppgifter",
+        "basis": "5 kap. 11 § andra stycket bokföringslagen, BFNAR 2013:2 punkt 9.13",
+        "intro": "Programmet har inget kassaregister och räknar inte ut löner. Om företaget har andra system som tar fram bokföringsunderlag, eller har flera separata bokföringar, beskriver företaget dem här.",
+        "systems-title": "Andra system",
+        "systems-empty": "Företaget har inte lagt till några uppgifter om andra system.",
+        "other-title": "Övrigt",
+        "other-empty": "Företaget har inte lagt till några övriga uppgifter."
+      }
+    },
+    "rules": [
+      {
+        "id": "posting",
+        "title": "Bokföring av en period och numrering",
+        "text": [
+          "När en period bokförs (låses till och med ett datum) får alla preliminära verifikationer till och med det datumet sina verifikationsnummer, i den ordning de registrerades, och en kontrollsumma i behandlingshistoriken. Därefter kan de inte ändras eller tas bort. Inga belopp eller konton ändras av bokföringen."
+        ]
+      },
+      {
+        "id": "correction",
+        "title": "Rättelse av en bokförd verifikation",
+        "text": [
+          "En bokförd verifikation ändras aldrig. Den rättas med en ny verifikation som har samma konton med omvända belopp. Rättelsen hänvisar till den rättade verifikationen och tvärtom, och vem som rättade och varför sparas. Vill man ersätta den rättade verifikationen skapas också en ny preliminär verifikation med samma rader, som kan ändras innan den bokförs."
+        ]
+      },
+      {
+        "id": "templates",
+        "title": "Konteringsmallar och snabbrad",
+        "text": [
+          "En konteringsmall fördelar ett belopp på konton enligt mallens rader: ett fast belopp, en procentsats av beloppet eller resten. Mallen används bara när användaren väljer den, och raderna visas och kan ändras innan verifikationen sparas. Snabbraden är ett sätt att skriva en verifikation på en rad. Den räknar inte fram något utöver det som mallen anger."
+        ]
+      },
+      {
+        "id": "foreign-currency",
+        "title": "Utländsk valuta",
+        "text": [
+          "En rad på ett konto i utländsk valuta har både beloppet i kontots valuta och beloppet i redovisningsvalutan. Användaren anger båda, och programmet räknar inte om med någon egen kurs. Fakturor i utländsk valuta bokförs till den kurs som anges på fakturan."
+        ]
+      },
+      {
+        "id": "customer-invoices",
+        "title": "Kundfakturor",
+        "text": [
+          "När en kundfaktura ställs ut räknar programmet fram momsen per momssats på summan av fakturans rader och skapar en verifikation med fakturadatum: kundfordran i debet, försäljning per momsslag och utgående moms i kredit. Avrundas fakturan till hela kronor bokförs avrundningen på kontot för öresavrundning. En kreditfaktura bokförs omvänt.",
+          "På en faktura med ROT- eller RUT-avdrag bokförs den del som Skatteverket ska betala på ett eget fordringskonto, och resten som kundfordran.",
+          "Vilket försäljningskonto och momskonto som används bestäms av radens momsslag enligt tabellerna. En artikel kan ha ett eget försäljningskonto."
+        ]
+      },
+      {
+        "id": "supplier-invoices",
+        "title": "Leverantörsfakturor",
+        "text": [
+          "När en leverantörsfaktura registreras skapas en verifikation: leverantörsskuld i kredit, och i debet de kostnadskonton som användaren har angett samt ingående moms. Momsen anges per rad som den står på fakturan. Anges den inte räknar programmet fram den med radens momssats. Programmet väljer inga kostnadskonton själv.",
+          "Vid omvänd betalningsskyldighet och vid inköp från utlandet står ingen moms på fakturan. Programmet räknar då fram momsen på beloppet och bokför den både som utgående moms och som ingående moms, på kontona för momsslaget."
+        ]
+      },
+      {
+        "id": "payments",
+        "title": "In- och utbetalningar",
+        "text": [
+          "När en betalning registreras mot en eller flera fakturor skapas en verifikation: betalkontot mot kundfordran eller leverantörsskuld. Skiljer sig det betalda beloppet från fakturornas bokför programmet skillnaden så här: en avgift som banken har dragit på kontot för bankavgifter, dröjsmålsränta och påminnelseavgift på sina konton, en skillnad under 1 kr på kontot för öresavrundning, och för en faktura i utländsk valuta skillnaden mot det bokförda värdet som kursvinst eller kursförlust.",
+          "Kvittas en kreditfaktura mot en faktura bokförs bara en eventuell kursskillnad. Skrivs en kundfordran av som kundförlust bokförs förlusten på kontot för kundförluster, och den utgående momsen på den förlorade delen återförs."
+        ]
+      },
+      {
+        "id": "late-payment",
+        "title": "Dröjsmålsränta, påminnelseavgift och förseningsersättning",
+        "text": [
+          "På en påminnelse räknar programmet fram dröjsmålsränta från förfallodagen, dag för dag på det som är obetalt, med ett år räknat som 365 dagar. Enligt räntelagen är räntesatsen Riksbankens referensränta för halvåret med ett tillägg av åtta procentenheter. Företaget kan i stället ha en avtalad räntesats. Förseningsersättningen enligt lagen om ersättning för inkassokostnader är 450 kr.",
+          "Räntan, avgiften och ersättningen bokförs inte när påminnelsen görs. De bokförs som intäkt när kunden betalar dem, tillsammans med betalningen."
+        ]
+      },
+      {
+        "id": "cash-method",
+        "title": "Kontantmetoden",
+        "text": [
+          "För den tid då företaget använder kontantmetoden bokförs en faktura inte när den ställs ut eller kommer in, utan när den betalas: betalningens verifikation innehåller då intäkten eller kostnaden och momsen. Fakturor som måste redovisas efter fakturadatum i momsdeklarationen bokförs ändå direkt.",
+          "Vid räkenskapsårets slut bokförs de fakturor som då är obetalda som fordringar och skulder, på begäran av användaren, innan året bokförs."
+        ]
+      },
+      {
+        "id": "bank",
+        "title": "Kontoutdrag från bank",
+        "text": [
+          "En rad i ett inläst kontoutdrag blir aldrig en bokföringspost av sig själv. Programmet föreslår vilken verifikation på bankkontot raden hör ihop med (samma belopp och närliggande datum) och vilken obetald faktura den betalar (belopp och betalningsreferens). För en rad utan motsvarighet föreslår programmet motkonto efter hur rader med samma text har bokförts tidigare. Användaren godkänner, ändrar eller avvisar varje förslag."
+        ]
+      },
+      {
+        "id": "vat",
+        "title": "Momsredovisning",
+        "text": [
+          "Momsdeklarationens rutor summeras ur kontona enligt deras momsrutor, för verifikationer med datum i perioden. Beloppen anges i hela kronor och örena stryks.",
+          "När perioden redovisas skapar programmet en verifikation på periodens sista dag som för över periodens moms från momskontona till {settlement}. Skillnaden mellan de bokförda beloppen och de redovisade hela kronorna bokförs på {vat_rounding}. Perioden bokförs sedan till och med sin sista dag, och filen till Skatteverket sparas som den gjordes."
+        ]
+      },
+      {
+        "id": "result",
+        "title": "Årets resultat",
+        "text": [
+          "Innan ett räkenskapsår avslutas kan programmet skapa verifikationen som för årets resultat från {result} till {equity}. Beloppet är summan av alla resultatkonton för året. Användaren begär verifikationen och kan välja andra konton."
+        ]
+      },
+      {
+        "id": "sie-import",
+        "title": "Inläsning från ett annat program (SIE)",
+        "text": [
+          "När ett företag flyttar hit med en SIE-fil skapas konton, räkenskapsår och verifikationer som filen anger dem. Verifikationerna bokförs med de serier och nummer de hade. Ingående balanser, och år som filen bara har saldon för, blir bokförda verifikationer i en egen serie. Går den ingående balansen inte jämnt ut läggs skillnaden på ett konto som användaren väljer. Användaren ser i förväg vad som kommer att göras, och ingenting görs som inte visades.",
+          "Läses verifikationer in från ett annat system till en bokföring som redan förs här blir de preliminära verifikationer, som behandlas som om de hade registrerats för hand."
+        ]
+      },
+      {
+        "id": "chart-edition",
+        "title": "Byte av kontoplanens årgång",
+        "text": [
+          "När kontoplanen byts till en annan årgång får kontona den nya årgångens namn från och med dagen för bytet. Konton som inte finns i den nya årgången markeras med dagen, och de av dem som saknar verifikationer döljs. Har användaren valt ett ersättningskonto för ett sådant konto flyttar programmet kontots saldo dit med en verifikation på dagen för bytet. Användaren ser i förväg vad som kommer att göras."
+        ]
+      }
+    ]
+  },
+  "en": {
+    "title": "System documentation",
+    "own": "The company's own words",
+    "yes": "Yes",
+    "no": "No",
+    "none": "–",
+    "types": {
+      "asset": "Asset",
+      "bank": "Bank",
+      "cash": "Cash",
+      "receivable": "Receivable",
+      "payable": "Payable",
+      "liability": "Liability",
+      "equity": "Equity",
+      "income": "Income",
+      "expense": "Expense",
+      "other": "Other"
+    },
+    "sections": {
+      "system": {
+        "title": "The company and its system of bookkeeping",
+        "basis": "Chapter 5 section 11 of the Swedish Accounting Act, BFNAR 2013:2 point 9.1",
+        "intro": "This is the system documentation of {company}. It describes how the system of bookkeeping is built and how entries are processed, so that a business event can be followed from the voucher to the reports and back. The program puts it together from the books and from its own rules. What the company has added itself is under the heading The company's own words.",
+        "facts": "The company and the program",
+        "fact": "What",
+        "value": "Value",
+        "company": "Company",
+        "organisation-number": "Organisation number",
+        "legal-form": "Kind of company",
+        "limited-company": "Limited company",
+        "sole-trader": "Sole trader",
+        "not-said": "Not said",
+        "currency": "Accounting currency",
+        "fiscal-year": "The fiscal year begins",
+        "day-month": "on day {day} of month {month}",
+        "program": "Program",
+        "rules": "Rules of processing",
+        "storage": "The books are stored in",
+        "storage-sqlite": "an SQLite database",
+        "storage-postgres": "a PostgreSQL database",
+        "storage-xml": "an XML file",
+        "storage-other": "the storage of the program",
+        "vat-period": "Period of the VAT return",
+        "vat-month": "Month",
+        "vat-quarter": "Quarter",
+        "vat-year": "Fiscal year",
+        "vat-none": "Does not report VAT",
+        "vat-unset": "Not chosen",
+        "not-simple": "The system is not a simple system of bookkeeping in the sense of point 9.5, since the program makes entries by itself and has a computerised part for invoices. The documentation therefore holds everything that point 9.2 lists."
+      },
+      "chart": {
+        "title": "Chart of accounts",
+        "basis": "BFNAR 2013:2 points 9.2 a and 9.3",
+        "from-template": "The company's chart of accounts was read from the chart {chart}. The company may have added, changed and hidden accounts since. The table further down is the whole chart as it is when this documentation is put together.",
+        "no-template": "The company's chart of accounts was not read from one of the program's charts. The table further down is the whole chart as it is when this documentation is put together.",
+        "editions-intro": "The chart has been changed to another edition on the occasions in the table. From the day on, the names of the new edition hold. Reports of the time before show the names that held then.",
+        "editions": "Changes of edition",
+        "edition-from": "From",
+        "edition-chart": "Chart of accounts",
+        "edition-checksum": "SHA-256 of the file of the chart",
+        "changes": "Every change of the chart (a new account, another name, another VAT box or reporting code) is entered in the processing history with its day and who made it.",
+        "accounts": "Accounts",
+        "number": "Account",
+        "name": "Name",
+        "type": "Kind",
+        "vat-box": "VAT box",
+        "reporting-code": "SRU code",
+        "remark": "Remark",
+        "heading": "Heading",
+        "hidden": "Hidden",
+        "left": "Not in the chart from {day}",
+        "replaced": "replaced by {account}",
+        "earlier-names": "Earlier names of accounts",
+        "earlier-name": "Earlier name",
+        "until": "Held before"
+      },
+      "use": {
+        "title": "How the accounts are used and put together",
+        "basis": "BFNAR 2013:2 point 9.2 b",
+        "intro": "How an account is used is shown by its name and its kind. How the accounts are put together in reports and returns is shown by the tables of this section.",
+        "layout": "The balance report and the result report are set out by the layout {layout}. The tables show which accounts are summed under each heading. Account numbers are given by their first digits: 10–13 is every account that begins with 10, 11, 12 or 13.",
+        "no-layout": "The program has no layout of the balance report and the result report on this server.",
+        "balance": "The layout of the balance report",
+        "result": "The layout of the result report",
+        "heading": "Heading",
+        "what": "Accounts",
+        "rest": "The accounts that no other heading points out",
+        "computed-result": "Worked out: the result that has not been carried to equity",
+        "total": "The sum of everything above",
+        "types": "Kind of account: {types}",
+        "chart-headings": "under the chart's own headings",
+        "vat": "The VAT return is worked out from the VAT boxes of the accounts. The table shows which accounts are summed in each box.",
+        "no-vat": "No account has a VAT box.",
+        "vat-boxes": "The boxes of the VAT return",
+        "box": "Box",
+        "box-title": "Is for",
+        "box-accounts": "Accounts",
+        "sru": "The rows of the income tax return are worked out from the reporting codes (SRU codes) of the accounts, which are in the chart above. An account is counted in the field that its code names.",
+        "roles-intro": "Some accounts have a part to play in the entries that the program makes by itself.",
+        "roles": "Accounts with a part to play",
+        "role": "Part",
+        "account": "Account",
+        "vat-settlement": "VAT settlement: the VAT of a period is moved here when it is reported",
+        "vat-rounding": "What the dropping of the öre in the VAT return leaves",
+        "result-of-the-year": "The result of the year (among the accounts of the result)",
+        "equity-for-the-result": "The equity that the result of the year is carried to",
+        "missing": "{number} (not in the chart)"
+      },
+      "parts": {
+        "title": "The plan of the system and the flows of information",
+        "basis": "BFNAR 2013:2 points 9.2 c, 9.4 and 9.11",
+        "intro": "The system of bookkeeping is the program GnuCash SE, which runs on a server and is used through a web browser, a command-line program or the program's API. All the parts in the table work on one and the same set of books. Nothing is carried over between subsystems and no part has balances of its own: what is entered in a part becomes a voucher in the books at the moment it is done, transaction by transaction, and is at once in the journal (the order of entry) and in the general ledger (the systematic order).",
+        "parts": "The parts of the system",
+        "part": "Part",
+        "used": "Used",
+        "does": "What it does in the books",
+        "vouchers": "Day-to-day bookkeeping",
+        "vouchers-does": "Vouchers are entered by hand, with the quick line or with a voucher template. They are preliminary until the period is posted. Then they get their numbers and can no longer be changed.",
+        "invoices": "Customer invoices and the customer ledger",
+        "invoices-does": "An invoice that is issued gets an invoice number and a voucher. The ledger is the invoices and their payments, and has no balances of its own.",
+        "bills": "Suppliers' invoices and the supplier ledger",
+        "bills-does": "A supplier's invoice that is entered gets a voucher and refers to its supporting document.",
+        "payments": "Payments in and out",
+        "payments-does": "A payment that is entered against one or more invoices gets a voucher.",
+        "bank": "Statements from banks",
+        "bank-does": "Files of statements are read in. Their lines are held against vouchers that are there already, or entered with suggestions that the user accepts. A line never becomes an entry by itself.",
+        "vat": "VAT returns",
+        "vat-does": "The VAT return is worked out from the books. When a period is reported the voucher of the transfer is made, the period is posted and the file for the tax agency is kept.",
+        "tax-forms": "The rows of the income tax return (SRU)",
+        "tax-forms-does": "Worked out from the books. The files are kept as they were made. Nothing is entered in the books.",
+        "sie": "SIE import",
+        "sie-does": "Books from another program are read in with their series and numbers kept, or vouchers are read in as preliminary ones. The file is kept among the supporting documents.",
+        "documents": "Supporting documents",
+        "documents-does": "Files (invoices, receipts) are kept as they are and linked to their vouchers.",
+        "flows-in": "Information comes into the books by being entered by hand, by files of statements from the bank (CSV, Excel, camt.053), by SIE files from other programs and by supporting documents that are uploaded. Nothing is read in that a user has not asked for.",
+        "flows-out": "Information leaves the books as reports on the screen and as PDF, as the file of the VAT return for the tax agency's e-service, as SRU files, as the file that claims payment for ROT and RUT, as SIE files and as invoices and reminders (PDF, also by e-mail). The program sends nothing to any authority: the company uploads the files.",
+        "own-title": "Who keeps the books",
+        "own-empty": "The company has not added anything about who keeps the books and how often."
+      },
+      "vouchers": {
+        "title": "How vouchers are identified",
+        "basis": "BFNAR 2013:2 point 9.6",
+        "intro": "A voucher is identified by its series and its number, such as A 12. The number is given when the voucher is posted, which is when the period it belongs to is locked. The vouchers are then numbered in the order they were entered, and the series is unbroken: no number is left out and none is used twice. A series that runs by fiscal year begins again at 1 every fiscal year, and the voucher is then identified by the fiscal year, the series and the number.",
+        "preliminary": "A voucher that is not posted is preliminary and has no number. It can be changed and removed. The reports show posted vouchers only, unless the preliminary ones are asked for as well.",
+        "series": "The series of voucher numbers",
+        "code": "Series",
+        "description": "Description",
+        "numbering": "Numbers",
+        "per-year": "Begin again at 1 every fiscal year",
+        "continuous": "Run on",
+        "used-for": "Used for",
+        "by-hand": "Vouchers that are entered by hand",
+        "for-invoices": "Customer invoices",
+        "for-payments": "Payments in and out",
+        "for-bills": "Suppliers' invoices",
+        "period": "The series hold from when they were set up until further notice. When a series was set up is in the processing history.",
+        "imported": "Vouchers that were read in from another program with a SIE file keep the series and the number that they had there. Numbers that the file lacked are noted as known gaps of the series.",
+        "invoice-numbers": "Customer invoices also have an invoice number in an unbroken series of its own. The number is written in the format {format} and the series begins at {first}."
+      },
+      "trail": {
+        "title": "Audit trails",
+        "basis": "BFNAR 2013:2 points 9.7 and 9.8",
+        "intro": "The table shows the references and identifiers that lead from each kind of accounting information to the voucher and back. In the web client every reference is a link.",
+        "table": "References and identifiers",
+        "information": "Accounting information",
+        "references": "References and identifiers",
+        "voucher": "Voucher",
+        "voucher-refs": "Series and number, the date it is entered on, the moment it was entered, its number in the order of entry, and the signature.",
+        "document": "Supporting document",
+        "document-refs": "The document is linked to its voucher, and the voucher shows its documents. The SHA-256 of the file is in the processing history.",
+        "invoice": "Customer invoice",
+        "invoice-refs": "The invoice number. The invoice shows its voucher, and the voucher shows which invoice it belongs to.",
+        "bill": "Supplier's invoice",
+        "bill-refs": "The supplier's invoice number and the supplier. The invoice shows its voucher and its supporting document.",
+        "payment": "Payment",
+        "payment-refs": "The payment shows the invoices that it is for and its voucher. The invoice shows its payments.",
+        "bank-line": "Line of a statement",
+        "bank-line-refs": "The number of the statement and the place of the line in it. The line shows the voucher that it is held against, and the voucher shows the line.",
+        "correction": "Correction",
+        "correction-refs": "The correcting voucher shows which voucher it corrects, and the corrected one shows the correction.",
+        "vat-return": "VAT return",
+        "vat-return-refs": "The period and the number of the return. The voucher of the transfer is marked with the period.",
+        "imported": "Voucher from a SIE file",
+        "imported-refs": "The voucher shows which import it came with, and its series, number and date of entry in the other program.",
+        "journal": "Journal (the order of entry)",
+        "journal-refs": "The vouchers in the order they were entered, with series, number and accounts.",
+        "ledger": "General ledger (the systematic order)",
+        "ledger-refs": "By account, with the series and number of each voucher.",
+        "reports": "Balance report and result report",
+        "reports-refs": "Each heading shows its accounts. Which accounts belong to which heading is in the section on how the accounts are put together."
+      },
+      "rules": {
+        "title": "Rules of processing",
+        "basis": "BFNAR 2013:2 points 9.9 and 9.10",
+        "intro": "This section describes the entries that the program makes by itself or works out for the user. The rules are those of the version {rules} of the program's rules, which is also named at the top of the documentation. Which accounts are used in this very company is shown by the tables. When an account or a setting is changed, the change is entered in the processing history.",
+        "template": "Template",
+        "template-text": "Text of the voucher",
+        "template-series": "Series",
+        "template-lines": "Lines",
+        "templates": "The company's voucher templates",
+        "no-templates": "The company has no voucher templates.",
+        "debit": "debit",
+        "credit": "credit",
+        "either": "debit or credit by its sign",
+        "share-rest": "the rest",
+        "accounts": "The accounts that the invoicing posts on",
+        "used-for": "Used for",
+        "account": "Account",
+        "sales": "Kinds of VAT on sales",
+        "purchases": "Kinds of VAT on purchases",
+        "code": "Code",
+        "kind": "Is for",
+        "rate": "Rate",
+        "percent": "{rate}%",
+        "reverse": "Reverse charge",
+        "no-rules": "The program has no rules for posting invoices for the company's chart of accounts.",
+        "methods": "How invoices are entered in the books",
+        "method-from": "From",
+        "method": "Method",
+        "method-invoice": "The invoice method",
+        "method-cash": "The cash method",
+        "method-start": "From the beginning",
+        "late": "The company's settings for late payment",
+        "setting": "Setting",
+        "value": "Value",
+        "late-interest": "Interest on late payment",
+        "late-law": "By the Interest Act",
+        "late-agreed": "Agreed, {rate}% a year",
+        "late-none": "None",
+        "reminder-fee": "Reminder fee",
+        "reminder-fee-amount": "SEK {amount}",
+        "compensation": "Compensation for late payment from businesses and public bodies",
+        "round-total": "Invoices are rounded to whole kronor"
+      },
+      "archive": {
+        "title": "Plan of the archive",
+        "basis": "BFNAR 2013:2 points 8.3 and 9.2 d",
+        "intro": "The table shows what is kept, in which form and where. All of it is kept electronically by the program.",
+        "table": "What is kept",
+        "what": "Accounting information",
+        "form": "Form",
+        "where": "Where",
+        "database": "The company's database of books on the server",
+        "directory": "The company's directory of supporting documents on the server",
+        "no-directory": "The company has no directory of supporting documents on this server",
+        "books": "Vouchers, chart of accounts, fiscal years and settings",
+        "books-form": "Records in the database",
+        "history": "Processing history",
+        "history-form": "Records in the database, chained by checksums",
+        "documents": "Supporting documents",
+        "documents-form": "The files as they were uploaded, with their SHA-256 in the database",
+        "invoices": "Customer invoices, suppliers' invoices, payments and reminders",
+        "invoices-form": "Sealed records in the database. An invoice that has been sent is also kept as a PDF among the supporting documents.",
+        "returns": "VAT returns and SRU files",
+        "returns-form": "The files as they were made, in the database",
+        "imports": "SIE files and statements that were read in",
+        "imports-form": "The files as they were, among the supporting documents",
+        "documentation": "System documentation",
+        "documentation-form": "Each version that was kept, as a sealed record in the database",
+        "time": "Accounting information is to be kept until the end of the seventh year after the calendar year in which the fiscal year ended (chapter 7 section 2 of the Swedish Accounting Act). The program removes nothing that is posted. A supporting document that turns out to be wrong is marked as wrong, with the reason, and kept.",
+        "carry": "The books can be taken out of the program as a SIE file (type 4, with every voucher) and as PDF reports. Whoever runs the server can save a company as a backup in one file with the database and the supporting documents, which another installation of the program can read in.",
+        "own-title": "Where backups and papers are kept",
+        "own-empty": "The company has not added anything about where backups and papers are kept."
+      },
+      "paper": {
+        "title": "How the accounting information is made readable",
+        "basis": "BFNAR 2013:2 point 9.12",
+        "print": "All accounting information can be read on the screen in the web client. There are PDFs to print of the journal, the general ledger, the trial balance, the balance report, the result report, the VAT report, the rows of the tax form, the customer and supplier ledgers, the reconciliation of an account at a bank, invoices, reminders and this system documentation. Supporting documents are shown and printed in the form they were uploaded in. A single voucher and the processing history are read on the screen. The journal holds every voucher and can be printed for any period.",
+        "access": "Access takes a login. What a user may do is decided by the role in the company: administrator, accountant, clerk or reader. An outside reviewer, such as an auditor or the tax agency, is given a user of their own with the role reader, who can read everything in the company and change nothing.",
+        "encryption": "The program does not encrypt the accounting information. If the server has encrypted disks or encrypted backups, the company describes that under Plan of the archive."
+      },
+      "history": {
+        "title": "Processing history",
+        "basis": "BFNAR 2013:2 points 9.15 and 9.16",
+        "where": "The processing history is made by the program in one place, the company's database of books, for every part of the system. It cannot be turned off.",
+        "what": "Each entry has a number, a moment, who did it and a description. The history holds: that periods were posted and which numbers were given, corrections, fiscal years that were set up and closed, changes of the chart of accounts, of settings and of voucher templates, supporting documents that were added with their checksums, sealed records (invoices, payments, returns, versions of the system documentation), imports from other programs, and that the books began to be kept with a new version of the program.",
+        "entered": "Each voucher also has the moment it was entered and who entered it.",
+        "chain": "The entries are chained: each entry holds a checksum of the one before it, and posted vouchers have checksums in the history. The function Check the books goes through the chain, the series of numbers and the sealed records, and shows whether anything has been changed afterwards.",
+        "read": "The history is read on the page Processing history of the web client and with the command gcse history."
+      },
+      "other": {
+        "title": "Other systems and other information",
+        "basis": "Chapter 5 section 11 second paragraph of the Swedish Accounting Act, BFNAR 2013:2 point 9.13",
+        "intro": "The program has no cash register and does not work out salaries. If the company has other systems that produce what is entered in the books, or keeps several separate sets of books, the company describes them here.",
+        "systems-title": "Other systems",
+        "systems-empty": "The company has not added anything about other systems.",
+        "other-title": "Other",
+        "other-empty": "The company has not added anything else."
+      }
+    },
+    "rules": [
+      {
+        "id": "posting",
+        "title": "Posting a period, and numbering",
+        "text": [
+          "When a period is posted (locked through a date), every preliminary voucher through that date gets its voucher number, in the order they were entered, and a checksum in the processing history. After that they cannot be changed or removed. No amount and no account is changed by the posting."
+        ]
+      },
+      {
+        "id": "correction",
+        "title": "Correcting a posted voucher",
+        "text": [
+          "A posted voucher is never changed. It is corrected by a new voucher with the same accounts and the amounts reversed. The correction refers to the corrected voucher and the other way round, and who corrected it and why is kept. To replace the corrected voucher, a new preliminary voucher with the same lines is made as well, which can be changed before it is posted."
+        ]
+      },
+      {
+        "id": "templates",
+        "title": "Voucher templates and the quick line",
+        "text": [
+          "A voucher template spreads an amount over accounts by its lines: a fixed amount, a percentage of the amount, or the rest. The template is used only when the user chooses it, and the lines are shown and can be changed before the voucher is saved. The quick line is a way to write a voucher on one line. It works out nothing beyond what the template says."
+        ]
+      },
+      {
+        "id": "foreign-currency",
+        "title": "Foreign currency",
+        "text": [
+          "A line on an account in a foreign currency has both the amount in the currency of the account and the amount in the accounting currency. The user gives both, and the program converts with no rate of its own. Invoices in a foreign currency are entered at the rate that is given on the invoice."
+        ]
+      },
+      {
+        "id": "customer-invoices",
+        "title": "Customer invoices",
+        "text": [
+          "When a customer invoice is issued, the program works out the VAT for each rate on the sum of the lines of the invoice and makes a voucher dated as the invoice: the receivable in debit, the sales of each kind of VAT and the output VAT in credit. If the invoice is rounded to whole kronor, the rounding is entered on the account for rounding. A credit note is entered the other way round.",
+          "On an invoice with a deduction for ROT or RUT, the part that the tax agency is to pay is entered on a claim account of its own, and the rest as the receivable.",
+          "Which sales account and VAT account are used is decided by the kind of VAT of the line, as in the tables. An article can have a sales account of its own."
+        ]
+      },
+      {
+        "id": "supplier-invoices",
+        "title": "Suppliers' invoices",
+        "text": [
+          "When a supplier's invoice is entered, a voucher is made: the payable in credit, and in debit the cost accounts that the user has given and the input VAT. The VAT is given for each line as the invoice has it. When it is not given, the program works it out with the rate of the line. The program chooses no cost accounts itself.",
+          "With reverse charge and with purchases from abroad there is no VAT on the invoice. The program then works out the VAT on the amount and enters it both as output VAT and as input VAT, on the accounts of the kind of VAT."
+        ]
+      },
+      {
+        "id": "payments",
+        "title": "Payments in and out",
+        "text": [
+          "When a payment is entered against one or more invoices, a voucher is made: the account that was paid to or from against the receivable or the payable. If what was paid differs from the invoices, the program enters the difference like this: a charge that the bank has taken on the account for bank charges, interest on late payment and a reminder fee on their accounts, a difference below SEK 1 on the account for rounding, and for an invoice in a foreign currency the difference from the value in the books as an exchange gain or loss.",
+          "When a credit note is set off against an invoice, only a difference in exchange is entered. When a receivable is written off as a loss, the loss is entered on the account for losses on receivables, and the output VAT on the part that was lost is taken back."
+        ]
+      },
+      {
+        "id": "late-payment",
+        "title": "Interest on late payment, reminder fee and compensation",
+        "text": [
+          "On a reminder the program works out interest from the due date, day by day on what is not paid, with a year counted as 365 days. By the Interest Act the rate is the reference rate of the Swedish central bank for the half year with eight percentage points added. The company can have an agreed rate instead. The compensation for late payment by the act on compensation for debt recovery costs is SEK 450.",
+          "The interest, the fee and the compensation are not entered when the reminder is made. They are entered as income when the customer pays them, together with the payment."
+        ]
+      },
+      {
+        "id": "cash-method",
+        "title": "The cash method",
+        "text": [
+          "For the time that the company uses the cash method, an invoice is not entered when it is issued or comes in but when it is paid: the voucher of the payment then holds the income or the cost and the VAT. Invoices that have to be reported by the date of the invoice in the VAT return are entered at once all the same.",
+          "At the end of the fiscal year the invoices that are not paid then are entered as receivables and payables, at the request of the user, before the year is posted."
+        ]
+      },
+      {
+        "id": "bank",
+        "title": "Statements from banks",
+        "text": [
+          "A line of a statement that has been read in never becomes an entry by itself. The program suggests which voucher on the account at the bank the line belongs with (the same amount and a date close by) and which unpaid invoice it pays (the amount and the payment reference). For a line with no counterpart the program suggests the other account by how lines with the same text have been entered before. The user accepts, changes or turns down each suggestion."
+        ]
+      },
+      {
+        "id": "vat",
+        "title": "VAT returns",
+        "text": [
+          "The boxes of the VAT return are summed from the accounts by their VAT boxes, for vouchers dated in the period. The amounts are given in whole kronor and the öre are dropped.",
+          "When the period is reported, the program makes a voucher on the last day of the period that moves the VAT of the period from the VAT accounts to {settlement}. The difference between the amounts in the books and the whole kronor that were reported is entered on {vat_rounding}. The period is then posted through its last day, and the file for the tax agency is kept as it was made."
+        ]
+      },
+      {
+        "id": "result",
+        "title": "The result of the year",
+        "text": [
+          "Before a fiscal year is closed, the program can make the voucher that carries the result of the year from {result} to {equity}. The amount is the sum of all the accounts of the result for the year. The user asks for the voucher and can choose other accounts."
+        ]
+      },
+      {
+        "id": "sie-import",
+        "title": "Reading in from another program (SIE)",
+        "text": [
+          "When a company moves here with a SIE file, accounts, fiscal years and vouchers are made as the file has them. The vouchers are posted with the series and numbers that they had. Opening balances, and years that the file has balances only for, become posted vouchers in a series of their own. If the opening balance does not come to nothing, the difference is put on an account that the user chooses. The user sees beforehand what will be done, and nothing is done that was not shown.",
+          "When vouchers are read in from another system into books that are already kept here, they become preliminary vouchers, which are treated as if they had been entered by hand."
+        ]
+      },
+      {
+        "id": "chart-edition",
+        "title": "Changing the chart of accounts to another edition",
+        "text": [
+          "When the chart is changed to another edition, the accounts get the names of the new edition from the day of the change. Accounts that the new edition does not have are marked with the day, and those of them that have no vouchers are hidden. If the user has chosen an account to take the place of such an account, the program moves its balance there with a voucher on the day of the change. The user sees beforehand what will be done."
+        ]
+      }
+    ]
+  }
+}

@@ -215,6 +215,9 @@ status_for (const gcse::Error& error)
         {"chart-edition.failed", 503},
         {"sru.suggestions-missing", 503},
         {"sru.no-form", 409},
+        {"system-documentation.unchanged", 409},
+        {"system-documentation.changed", 409},
+        {"system-documentation.unavailable", 503},
         {"sru.stopped", 409},
         {"sru.unchanged", 409},
         {"conflict", 412},
@@ -1343,12 +1346,15 @@ const std::array<Route, 69> routes_table {{
          auto wanted {read_lock_request (context.request.body)};
          if (!wanted)
              return refuse (wanted.error ());
-         return [wanted = *wanted] (gcse::Company& company)
+         return [wanted = *wanted, &config = context.config] (
+                    gcse::Company& company)
          {
-             auto response {
-                 answer (company.lock_through (wanted.date, wanted.plan_etag))};
+             auto locked {company.lock_through (wanted.date, wanted.plan_etag)};
+             auto response {answer (locked)};
              response.changed = {"lock", "company", "vouchers", "fiscal-years",
                                  "history"};
+             if (locked && keep_documentation_when_posted (company, config))
+                 response.changed.push_back ("system-documentation");
              return response;
          };
      }},
@@ -1394,14 +1400,18 @@ const std::array<Route, 69> routes_table {{
      Permission::FiscalYearsWrite, false, false, false,
      [] (const Context& context) -> Made
      {
-         return [key = context.params[1]] (gcse::Company& company)
+         return [key = context.params[1], &config = context.config] (
+                    gcse::Company& company)
          {
              auto start {year_start (company, key)};
              if (!start)
                  return problem (start.error ());
-             auto response {answer (company.close_fiscal_year (*start))};
+             auto closed {company.close_fiscal_year (*start)};
+             auto response {answer (closed)};
              response.changed = {"lock", "company", "vouchers", "fiscal-years",
                                  "history"};
+             if (closed && keep_documentation_of_closed_year (company, config))
+                 response.changed.push_back ("system-documentation");
              return response;
          };
      }},
@@ -1649,8 +1659,8 @@ const std::array<Route, 69> routes_table {{
              return refuse ({"document.name-missing",
                              "The document needs a name.", "name"});
          return [made, choices = *choices, confirmed = confirmed->value_or (false),
-                 file = context.file, etag,
-                 catalog = context.config.catalog] (gcse::Company& company) mutable
+                 file = context.file, etag, catalog = context.config.catalog,
+                 &config = context.config] (gcse::Company& company) mutable
          {
              auto chart {chart_for_sie (company, catalog)};
              if (!chart)
@@ -1660,9 +1670,16 @@ const std::array<Route, 69> routes_table {{
                  company.import_sie (made, choices, *chart, etag, confirmed)};
              auto response {answer (imported, 201)};
              if (imported)
+             {
                  response.changed = {"company", "accounts", "vouchers", "documents",
                                      "series", "fiscal-years", "lock", "vat",
                                      "history", "sie"};
+                 /* A move from another program has posted its vouchers. */
+                 auto info {company.info ()};
+                 if (info && !info->lock_date.empty () &&
+                     keep_documentation_when_posted (company, config))
+                     response.changed.push_back ("system-documentation");
+             }
              return response;
          };
      }, true},
@@ -1785,14 +1802,16 @@ const std::array<Route, 69> routes_table {{
          auto wanted {read_vat_return_request (context.request.body)};
          if (!wanted)
              return refuse (wanted.error ());
-         return [wanted = *wanted, key = context.params[1]] (
-                    gcse::Company& company)
+         return [wanted = *wanted, key = context.params[1],
+                 &config = context.config] (gcse::Company& company)
          {
-             auto response {answer (company.file_vat_return (
-                                        key, wanted.plan_etag,
-                                        wanted.without_transfer), 201)};
+             auto filed {company.file_vat_return (key, wanted.plan_etag,
+                                                  wanted.without_transfer)};
+             auto response {answer (filed, 201)};
              response.changed = {"vat", "lock", "company", "vouchers",
                                  "fiscal-years", "history"};
+             if (filed && keep_documentation_when_posted (company, config))
+                 response.changed.push_back ("system-documentation");
              return response;
          };
      }},
@@ -1841,6 +1860,8 @@ all_routes ()
         routes.insert (routes.end (), tax_forms.begin (), tax_forms.end ());
         auto editions {chart_edition_routes ()};
         routes.insert (routes.end (), editions.begin (), editions.end ());
+        auto documentation {system_documentation_routes ()};
+        routes.insert (routes.end (), documentation.begin (), documentation.end ());
         return routes;
     } ()};
     return all;

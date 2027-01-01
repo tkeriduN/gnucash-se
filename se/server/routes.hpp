@@ -63,6 +63,17 @@ std::span<const Route> tax_form_routes ();
 /** The routes of the change of the chart to another edition
  *  (chart-edition-routes.cpp). */
 std::span<const Route> chart_edition_routes ();
+/** The routes of the system documentation (system-documentation.cpp). */
+std::span<const Route> system_documentation_routes ();
+
+/** Vouchers have been posted: keep the system documentation as it is, if no
+ *  version of it has been kept. Whether one was kept. Design:
+ *  docs/design/25-system-documentation.md, section 4. */
+bool keep_documentation_when_posted (gcse::Company& company, const Config& config);
+/** A fiscal year has been closed: keep the system documentation, if it says
+ *  something else than the last version that was kept. */
+bool keep_documentation_of_closed_year (gcse::Company& company,
+                                        const Config& config);
 
 /** The chart of accounts that a company has now: the one of its last
  *  change to another edition, or the one it began with. Empty if it began

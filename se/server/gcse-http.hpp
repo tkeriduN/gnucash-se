@@ -208,6 +208,9 @@ struct Config
     std::shared_ptr<const gcse::pdf::Renderer> pdf;
     /** The most lines of a report that is made into a PDF. */
     size_t pdf_lines = 10'000;
+    /** What the books are kept in: "sqlite", "postgres" or "xml"; empty when
+     *  it is not said. For the system documentation, which says it. */
+    std::string storage;
 };
 
 /** What a request comes to before the engine is asked: an answer, or a

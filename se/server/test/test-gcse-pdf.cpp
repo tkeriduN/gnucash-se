@@ -916,6 +916,71 @@ TEST (Typst, sets_the_rows_of_a_tax_form_without_files_in_english)
     EXPECT_NOT_SAID (text, "Files made 2027");
 }
 
+/* A system documentation of two sections: a text, a heading, a table with
+ * a row that is shorter than the others, and the company's own words, one
+ * written and one not. */
+const std::string system_documentation {R"json({"title":"Systemdokumentation","language":"sv",
+"own":"Företagets egna uppgifter",
+"company":{"name":"Provbolaget AB","organisation_number":"556677-8899"},
+"about":[{"label":"Program","value":"GnuCash SE 5.90"},{"label":"Behandlingsregler","value":"0123456789ab"}],
+"sections":[
+{"id":"chart","title":"Kontoplan","basis":"BFNAR 2013:2 punkt 9.2 a och 9.3","blocks":[
+ {"type":"text","text":"Företagets kontoplan är läst ur kontoplanen BAS 2026."},
+ {"type":"heading","text":"Ändringar"},
+ {"type":"table","title":"Konton","columns":["Konto","Namn","Kontotyp","Momsruta","SRU-kod","Anmärkning"],
+  "rows":[["1930","Företagskonto","Bank","","7281",""],
+          ["3001","Försäljning inom Sverige, 25 % moms","Intäkt","05","7410","Hette Försäljning före 2026-01-01"],
+          ["5010","Lokalhyra"]]}]},
+{"id":"archive","title":"Arkivplan","basis":"","blocks":[
+ {"type":"table","title":"","columns":["Räkenskapsinformation","Var"],"rows":[["Underlag","Katalogen för underlag"]]},
+ {"type":"note","name":"archive","title":"Var säkerhetskopior och handlingar förvaras",
+  "text":"Kopior i kassaskåpet.\nPapper i pärm 3, #1 *inte* Typst.","empty":"Inget är skrivet."},
+ {"type":"note","name":"other","title":"Övrigt","text":"","empty":"Företaget har inte lagt till några övriga uppgifter."}]}]})json"};
+
+TEST (Typst, sets_the_system_documentation_as_it_is_now)
+{
+    NEEDS_TYPST (program);
+    Scratch scratch;
+    auto renderer {Renderer::make (settings_for (scratch, program))};
+    ASSERT_TRUE (renderer) << renderer.error ();
+    SET_AND_READ (text, *renderer, scratch,
+                  {"system-documentation", framed ("sv", system_documentation), 1797615600});
+    EXPECT_SAID (text, "Systemdokumentation", "Provbolaget AB", "Program GnuCash SE 5.90",
+                 "Behandlingsregler 0123456789ab", "Som den är nu", "Kontoplan",
+                 "BFNAR 2013:2 punkt 9.2 a och 9.3",
+                 "Företagets kontoplan är läst ur kontoplanen BAS 2026.", "Ändringar",
+                 "Konto Namn Kontotyp Momsruta SRU-",
+                 "1930 Företagskonto Bank 7281", "Hette Försäljning före 2026-01-01",
+                 "5010 Lokalhyra", "Arkivplan", "Underlag Katalogen för underlag",
+                 "Var säkerhetskopior och handlingar förvaras", "Företagets egna uppgifter",
+                 "Kopior i kassaskåpet.", "Papper i pärm 3, #1 *inte* Typst.", "Övrigt",
+                 "Företaget har inte lagt till några övriga uppgifter.");
+    /* What is said when nothing is written is not said where something is. */
+    EXPECT_NOT_SAID (text, "Inget är skrivet.", "Version 1");
+}
+
+TEST (Typst, sets_a_version_of_the_system_documentation_that_was_kept)
+{
+    NEEDS_TYPST (program);
+    Scratch scratch;
+    auto renderer {Renderer::make (settings_for (scratch, program))};
+    ASSERT_TRUE (renderer) << renderer.error ();
+    /* Kept when the company had another name; read in English, which the
+     * frame is in and the document is not. */
+    auto kept {with (system_documentation, R"("name":"Provbolaget AB")",
+                     R"("name":"Gamla Namnet AB")")};
+    kept = with (kept, R"("sections":[)",
+                 R"("kept":{"number":3,"kept_at":"2026-03-01T09:30:00Z","kept_local":"2026-03-01 10:30",
+"kept_by":"anna","reason":"posting","fingerprint":"ab","rules":"0123456789ab","program":"GnuCash SE 5.90","size":1},
+"sections":[)");
+    SET_AND_READ (text, *renderer, scratch,
+                  {"system-documentation", framed ("en", kept), 1797615600});
+    EXPECT_SAID (text, "Systemdokumentation", "Gamla Namnet AB",
+                 "Version 3, kept 2026-03-01 10:30 by anna", "Kontoplan",
+                 "1930 Företagskonto Bank 7281", "Kopior i kassaskåpet.");
+    EXPECT_NOT_SAID (text, "As it is now", "Provbolaget AB");
+}
+
 TEST (Typst, sets_a_text_in_any_script_and_with_any_character)
 {
     NEEDS_TYPST (program);

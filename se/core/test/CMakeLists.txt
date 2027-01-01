@@ -14,7 +14,7 @@ set (test_gcse_core_LIBS gcse-core gnc-engine PkgConfig::GLIB2 gtest)
 # them also changes the books with the engine, to see that it is found out.
 if (WITH_SQL)
   gnc_add_test (test-gcse-core
-    "test-gcse-core.cpp;test-gcse-tax-forms.cpp;test-gcse-chart-editions.cpp;test-gcse-chart-change.cpp;core-fixture.hpp"
+    "test-gcse-core.cpp;test-gcse-tax-forms.cpp;test-gcse-chart-editions.cpp;test-gcse-chart-change.cpp;test-gcse-system-documentation.cpp;core-fixture.hpp"
     test_gcse_core_INCLUDES test_gcse_core_LIBS)
   # The fields of the tax forms are read where they are kept.
   target_compile_definitions (test-gcse-core PRIVATE
