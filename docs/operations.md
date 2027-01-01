@@ -785,3 +785,53 @@ language is Swedish need the Swedish locale), and suggests `libdbd-pgsql` for bo
 
 The package for Ubuntu is the only one. Other distributions, Windows and macOS are not built yet.
 
+## 18. Several organisations on one server
+
+**What it is.** A server can be shared by organisations that never meet: each has its own companies, users,
+log, sign-in services and mail account, and nothing of one is reached from another. A server with one
+organisation works as it always has, and needs none of this. How it is built and why is in
+[design 24](design/24-organisations-and-operation.md).
+
+**The one who looks after the server** is a user with a flag that is set on the server itself, and nowhere
+else:
+
+```sh
+gcse-gateway user set anna --server-owner yes
+```
+
+In the web client they then have *The server* in the menu: the organisations, a new one with its first
+administrator, its name and short name, shutting it and letting it in again, and the server's log. **The role
+opens no books**: an owner reads and changes nothing in an organisation that they are not a member of. It is
+used in a browser or from `gcse login`, never with an API key.
+
+**On the server:**
+
+```sh
+gcse-gateway organisation add --name "Kundbyrån AB" --short-name kund
+gcse-gateway organisation list
+gcse-gateway organisation set kund --name "Kundbyrån i Norr AB"
+gcse-gateway organisation set kund --suspended yes
+gcse-gateway user add eva --admin --organisation kund
+gcse-gateway company add --name "Kunden AB" --organisation kund
+```
+
+The commands that are about one organisation (`user add`, `company add`, `member set`, `key add`, …) take
+`--organisation` with its short name or its id. It can be left out while the server has one.
+
+| Matter | How it is |
+|---|---|
+| User names | One name is one person on the whole server, with one password and one second factor |
+| Home | Every user belongs to the organisation that made them. That one looks after the account: its name, its address, whether it is shut out, links to choose a password |
+| Guests | An administrator asks a user of another organisation in by their exact name (*Users*, *Ask a guest in*). They answer under *My account*, and until they have said yes they reach nothing and nothing is shown of them. A guest gets roles like anybody, and either side can end it |
+| Where somebody signs in | With a password: at the server's address, as before. Through a sign-in service: at `https://SERVER/o/SHORT-NAME`, which shows the services of that organisation. Hand that address out to those who use one |
+| Which organisation one works in | A company is in its organisation, whoever opens it. For what is about an organisation as a whole, a member of several chooses in the heading of the web client; `gcse` and other programs send the header `X-GCSE-Organisation` with the short name, or use a key, which is for the organisation it was made in |
+| A second factor | Is asked of a user when any organisation that they are a member of asks for it |
+| The log | Each organisation has its own. What is about an account is in the log of its home. What the owner does is in the server's log and in the organisation's |
+
+**Shutting an organisation** (`--suspended yes`, or in the web client) refuses every request in it with 403
+`organisation.suspended` and deletes nothing. From the web client its book hosts are stopped at once, and
+started when it is let in again. **With the command on the server they run until the gateway is started
+again**; nothing reaches them meanwhile. The users are not touched: a guest goes on with their other clients.
+
+**What is not there:** an organisation cannot be taken away, only shut. Nobody registers by themselves, and
+there are no quotas yet.
