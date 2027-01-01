@@ -5,7 +5,8 @@
 
     gcse-load.py --url http://127.0.0.1:8743 --company ID --keys FILE
                  [--users 20] [--seconds 120] [--think 2.0] [--heavy]
-                 [--uploads 0] [--upload-mb 25] [--invoices] [--json FILE]
+                 [--uploads 0] [--upload-mb 25] [--invoices] [--listen]
+                 [--json FILE]
 
 Every simulated user is a process of its own, with a key of its own (one
 on each line of FILE), so that what is measured is the server and not this
@@ -17,6 +18,10 @@ supporting documents of --upload-mb megabytes meanwhile, one after another
 with the same pause between: each is sent, fetched again, and deleted.
 With --invoices half of what the users do is with invoices: the company has to
 have customers, and an account 1930 to be paid to.
+With --listen every user has the stream of events open as well, as a window
+of the web client has, and reads the list of vouchers again when somebody
+else has changed a voucher: one reading at a time, and one more if something
+changed meanwhile.
 
 What is reported for each kind of request, and for all of them: how many,
 how many were refused, and the 50th, 95th and 99th percentile of
@@ -40,6 +45,7 @@ import multiprocessing
 import random
 import re
 import sys
+import threading
 import time
 import urllib.parse
 import uuid
@@ -121,14 +127,85 @@ class Caller:
             return response.status, parsed, spent, timing
 
 
+class Listener(threading.Thread):
+    """A window's stream of events, and what the window does about them: the
+    list of vouchers is read again when somebody else changed a voucher."""
+
+    def __init__(self, arguments, key, number, measured):
+        super().__init__(daemon=True)
+        self.url = urllib.parse.urlsplit(arguments.url)
+        self.path = f"/companies/{arguments.company}"
+        self.key = key
+        self.window = f"load{number:02}-{uuid.uuid4().hex[:8]}"
+        self.caller = Caller(arguments.url, key)
+        self.measured = measured
+        self.events = 0          # changes that came, whoever made them
+        self.problem = ""
+        self.changed = threading.Event()
+        self.over = False
+        self.reader = threading.Thread(target=self.read_again, daemon=True)
+
+    def run(self):
+        self.reader.start()
+        try:
+            connection = http.client.HTTPConnection(self.url.hostname, self.url.port, timeout=600)
+            connection.request("GET", f"/api/v1{self.path}/events?client={self.window}",
+                               headers={"Authorization": "Bearer " + self.key, "Accept": "text/event-stream"})
+            response = connection.getresponse()
+            if response.status != 200:
+                self.problem = f"the stream of events was answered {response.status}"
+                return
+            event, data = "", ""
+            while not self.over:
+                line = response.readline()
+                if not line:
+                    if not self.over:
+                        self.problem = "the stream of events ended"
+                    return
+                line = line.decode().rstrip("\n")
+                if line.startswith("event:"):
+                    event = line[6:].strip()
+                elif line.startswith("data:"):
+                    data = line[5:].strip()
+                elif line == "":
+                    if event == "change":
+                        self.events += 1
+                        said = json.loads(data)
+                        # Not what this window did itself: it knows that already.
+                        if said.get("client") != self.window and any(
+                                name == "vouchers" or name.startswith("vouchers/")
+                                for name in said.get("resources", [])):
+                            self.changed.set()
+                    event, data = "", ""
+        except (OSError, http.client.HTTPException) as error:
+            if not self.over:
+                self.problem = f"the stream of events: {error}"
+
+    def read_again(self):
+        while not self.over:
+            if not self.changed.wait(0.5):
+                continue
+            self.changed.clear()
+            status, _, spent, timing = self.caller.call("GET", self.path + "/vouchers?limit=50&order=desc")
+            self.measured.append(("live: voucher list read again", status, spent, timing.get("queue"),
+                                  timing.get("engine"), timing.get("gateway")))
+
+
 def user(number, arguments, results):
     """One user at work until the time is up; the measurements go to @a results."""
     caller = Caller(arguments.url, arguments.keys[number % len(arguments.keys)])
     chance = random.Random(arguments.seed + number)
     company = f"/companies/{arguments.company}"
     measured = []
+    listener = None
+    if arguments.listen:
+        listener = Listener(arguments, arguments.keys[number % len(arguments.keys)], number, measured)
+        listener.start()
 
     def call(kind, method, path, body=None, headers=None):
+        if listener:
+            # As the web client says which window a request comes from.
+            headers = {**(headers or {}), "X-GCSE-Client": listener.window}
         status, parsed, spent, timing = caller.call(method, company + path, body, headers)
         if kind:
             measured.append((kind, status, spent, timing.get("queue"), timing.get("engine"), timing.get("gateway")))
@@ -232,7 +309,13 @@ def user(number, arguments, results):
             call(kind, "GET", f"/lock/plan?date={year}-{month:02}-28")
         if arguments.think:
             time.sleep(chance.expovariate(1 / arguments.think))
-    results.put((number, measured, ""))
+    problem = ""
+    if listener:
+        listener.over = True
+        listener.reader.join(timeout=30)
+        problem = listener.problem
+        measured.append(("live: events that came", 200, None, None, None, float(listener.events)))
+    results.put((number, list(measured), problem))
 
 
 def heavy(arguments, results):
@@ -331,6 +414,8 @@ def main():
     parser.add_argument("--invoices", action="store_true", help="half of what the users do is with invoices")
     parser.add_argument("--bank-share", type=float, default=0,
                         help="per cent of the new vouchers, and of the ledgers asked for, that are on the bank account")
+    parser.add_argument("--listen", action="store_true",
+                        help="every user has the stream of events open and reads again what changed")
     parser.add_argument("--seed", type=int, default=20261209)
     parser.add_argument("--json", help="write the result here as JSON too")
     arguments = parser.parse_args()
@@ -341,7 +426,7 @@ def main():
 
     result = {"users": arguments.users, "seconds": arguments.seconds, "think": arguments.think,
               "heavy": arguments.heavy, "uploads": arguments.uploads,
-              "invoices": arguments.invoices, "calibration": calibrate(arguments)}
+              "invoices": arguments.invoices, "listen": arguments.listen, "calibration": calibrate(arguments)}
     results = multiprocessing.Queue()
     workers = [multiprocessing.Process(target=user, args=(number, arguments, results))
                for number in range(arguments.users)]
@@ -361,10 +446,15 @@ def main():
     for worker in workers:
         worker.join()
     lasted = time.monotonic() - began
+    # How many changes each window was told of: not a request.
+    told = [row[5] for row in rows if row[0] == "live: events that came"]
+    rows = [row for row in rows if row[0] != "live: events that came"]
 
     result["lasted"] = round(lasted, 1)
     result["per_second"] = round(len(rows) / lasted, 1)
     result["problems"] = problems
+    if arguments.listen:
+        result["events"] = {"windows": len(told), "fewest": min(told, default=0), "most": max(told, default=0)}
     result["all"] = summary([row for row in rows if not row[0].startswith(("heavy", "document"))])
     result["kinds"] = {kind: summary([row for row in rows if row[0] == kind])
                        for kind in sorted({row[0] for row in rows})}
@@ -389,6 +479,9 @@ def main():
     for kind, said in result["kinds"].items():
         line(kind, said)
     line("all the users", result["all"])
+    if arguments.listen:
+        print(f"{result['events']['windows']} windows listened; each was told of between "
+              f"{result['events']['fewest']:.0f} and {result['events']['most']:.0f} changes")
     for problem in problems:
         print("problem:", problem, file=sys.stderr)
     return 1 if problems else 0

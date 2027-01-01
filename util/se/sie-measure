@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Isak Adamssvärd
-"""How long the import of a SIE file takes, through the gateway.
+"""How long the import of a SIE file takes, and the export of the same
+books afterwards, through the gateway.
 
     cd .build/release
     FUTURE_BUILD=release ../../util/se/future-env ../../util/se/pg-env \\
@@ -10,6 +11,8 @@
 For each size and storage a made-up company (util/se/example-sie) is moved
 into a new company: the time to check the file, to import it, to check the
 books afterwards and to load them again, and the memory of the book host.
+Then the year is written out again as SIE files of types 1, 2 and 4: the
+time to say what a file would hold and the time to give it, and its size.
 The program has to be built with optimisation (docs/build-environment.md).
 """
 
@@ -47,6 +50,13 @@ def measure(gateways, build, storage, year, content):
         with urllib.request.urlopen(request, timeout=3600) as answer:
             return json.load(answer), round(time.monotonic() - began, 2)
 
+    def fetch(path):
+        request = urllib.request.Request(gateway.url + "/api/v1" + path,
+                                         headers={"Authorization": "Bearer " + gateway.admin})
+        began = time.monotonic()
+        with urllib.request.urlopen(request, timeout=3600) as answer:
+            return answer.read(), round(time.monotonic() - began, 2)
+
     try:
         gateway.start()
         name = {"name": "Flyttbolaget i Norr AB", "organisation_number": "559000-4321"}
@@ -65,10 +75,18 @@ def measure(gateways, build, storage, year, content):
         found, verified = ask("POST", f"{at}/verify")
         if found["issues"]:
             raise RuntimeError(json.dumps(found["issues"][:5]))
+        exports = {}
+        for kind in ("1", "2", "4"):
+            told, telling = fetch(f"{at}/sie/export?year={year}&type={kind}")
+            file, giving = fetch(f"{at}/sie/export/file?year={year}&type={kind}")
+            exports[kind] = {"tell_s": telling, "file_s": giving, "file_mb": round(len(file) / 1e6, 2),
+                             "vouchers": json.loads(told).get("vouchers")}
+        after = gateway.peak_memory(company)
         gateway.stop()
         loaded = round(gateway.start(), 2)
         return {"storage": storage, "vouchers": done["vouchers"], "file_mb": round(len(content) / 1e6, 1),
-                "check_s": checked, "import_s": imported, "peak_mb": memory, "verify_s": verified, "load_s": loaded}
+                "check_s": checked, "import_s": imported, "peak_mb": memory, "verify_s": verified, "load_s": loaded,
+                "export": exports, "peak_after_export_mb": after}
     finally:
         gateway.close()
 
@@ -83,7 +101,9 @@ def main():
         sys.exit("sie-measure: run it in a build directory with gcse-gateway")
     gateways, example = script("k1-measure"), script("example-sie")
     for count in options.vouchers.split():
-        content = example.write(2025, int(count), 1)
+        company = argparse.Namespace(vouchers=int(count), seed=1, empty_vouchers=0, changed_rows=0,
+                                     sru_pairs=False, full_chart=False)
+        content, _ = example.write(2025, company, example.OPENING)
         for storage in options.storages.split():
             print(json.dumps(measure(gateways, build, storage, 2025, content)), flush=True)
 

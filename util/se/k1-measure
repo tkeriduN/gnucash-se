@@ -31,11 +31,25 @@ and, if it is asked for with --scenarios:
 
   S4  as S1, while --uploads others send supporting documents of 25 MB, one
       after another, fetch them again and delete them
+  S5  as S1, with every user's stream of events open as a window of the web
+      client has it, and the list of vouchers read again when somebody else
+      changed a voucher (design 21)
 
 (S2 last: it adds thousands of vouchers.) The time to load each company at
 start is measured as well, and the memory of the book hosts before and after.
 With --density that many small companies (medium) are started at once in
 SQLite, and their memory is summed: companies per GB.
+
+With --wake the gateway is run with book hosts on demand (design 23): each
+company rests, and what is measured is the time from the first request for
+it until it is answered, --wake times over, with the time that the book host
+took to read the books beside it.
+
+With --resting N:M a gateway on demand gets N companies (medium, SQLite),
+all of them resting. Measured: how long the gateway takes to start and what
+memory it has with N companies that rest, how long each of M of them takes
+to wake, what memory the M book hosts have, and the time to wake one more
+when M is the most that may run (one is put to rest to make room).
 
 The result is written as text on standard out and as JSON in --out.
 Design: docs/design/11-gateway.md section 12, docs/design/05-server-architecture.md
@@ -43,6 +57,7 @@ section 7.
 """
 
 import argparse
+import concurrent.futures
 import json
 import os
 import shutil
@@ -52,6 +67,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -104,7 +120,7 @@ def memory_of(pid):
 class Gateway:
     """A gateway in a directory of its own, with short paths (the sockets)."""
 
-    def __init__(self, build, storage):
+    def __init__(self, build, storage, book_hosts=()):
         self.build = build
         self.storage = storage
         self.directory = tempfile.mkdtemp(prefix="/tmp/k1-")
@@ -117,6 +133,8 @@ class Gateway:
             self.env["GCSE_GATEWAY_ALLOW_ROOT"] = "yes"
         lines = [f"data-dir = {self.directory}/data", f"public-url = {self.url}", f"listen = 127.0.0.1:{self.port}",
                  f"server-binary = {build}/bin/gcse-server"]
+        if book_hosts:
+            lines += ["[book-hosts]", *book_hosts]
         if storage == "postgres":
             # util/se/pg-env: the role gnc with the password gnc may make databases.
             lines += ["[postgres]", "host = 127.0.0.1", "user = gnc", "password = gnc"]
@@ -138,20 +156,56 @@ class Gateway:
     def command(self, *arguments):
         return json.loads(run(f"{self.build}/bin/gcse-gateway", *arguments, "--json", env=self.env))
 
-    def adopt(self, **where):
+    def adopt(self, members=True, **where):
         option, value = next(iter(where.items()))
         company = self.command("company", "adopt", f"--{option}", value, "--administrator", "k1admin")
-        for number in range(USERS + 1):
+        for number in range(USERS + 1 if members else 0):
             self.command("member", "set", company["id"], f"load{number:02}", "accountant")
         return company
+
+    def ask(self, path):
+        """The status of a GET as the administrator."""
+        request = urllib.request.Request(self.url + "/api/v1" + path, headers={"Authorization": "Bearer " + self.admin})
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                response.read()
+                return response.status
+        except urllib.error.HTTPError as error:
+            error.read()
+            return error.code
+
+    def state(self, company):
+        return next(one["state"] for one in self.api("/companies")["items"] if one["id"] == company["id"])
+
+    def wake(self, company, limit=900):
+        """Ask for the books of a company that rests until they are answered:
+        the seconds it took, asking every twentieth of a second (a window of the
+        web client asks once a second, as the server tells it to)."""
+        began = time.monotonic()
+        while True:
+            status = self.ask(f"/companies/{company['id']}/accounts?limit=1")
+            if status == 200:
+                return time.monotonic() - began
+            if status != 503 or time.monotonic() - began > limit:
+                raise RuntimeError(f"the company was answered {status}: {open(self.log).read()[-2000:]}")
+            time.sleep(0.05)
+
+    def rest(self, company, limit=120):
+        """Wait until the company rests again."""
+        began = time.monotonic()
+        while self.state(company) != "resting":
+            if time.monotonic() - began > limit:
+                raise RuntimeError("the company did not come to rest")
+            time.sleep(0.2)
 
     def api(self, path):
         request = urllib.request.Request(self.url + "/api/v1" + path, headers={"Authorization": "Bearer " + self.admin})
         with urllib.request.urlopen(request, timeout=30) as response:
             return json.load(response)
 
-    def start(self):
-        """Start, and wait until every company is loaded; the seconds it took."""
+    def start(self, resting=False):
+        """Start, and wait until every company is loaded (or, with @a resting,
+        until the gateway answers with all of them at rest); the seconds it took."""
         began = time.monotonic()
         with open(self.log, "a") as log:
             self.process = subprocess.Popen([f"{self.build}/bin/gcse-gateway", "serve"], env=self.env,
@@ -161,7 +215,7 @@ class Gateway:
                 raise RuntimeError(f"the gateway ended with {self.process.returncode}: {open(self.log).read()[-2000:]}")
             try:
                 companies = self.api("/companies")["items"]
-                if all(company["state"] == "ready" for company in companies):
+                if all(company["state"] == ("resting" if resting else "ready") for company in companies):
                     return time.monotonic() - began
                 if any(company["state"] == "unavailable" for company in companies):
                     raise RuntimeError(f"a company could not be opened: {open(self.log).read()[-2000:]}")
@@ -172,7 +226,8 @@ class Gateway:
             time.sleep(0.2)
 
     def load_times(self):
-        """The milliseconds it took to load each company, from the gateway's log."""
+        """The milliseconds it took to load each company, from the gateway's log
+        (the last time, for one that has been loaded several times)."""
         times = {}
         with open(self.log) as log:
             for line in log:
@@ -223,7 +278,7 @@ def generate(build, uri, size):
 def scenarios(gateway, company, seconds, out, label, wanted, uploads, bank_share=0):
     results = {}
     known = {"S1": ["--think", "2"], "S2": ["--think", "0"], "S3": ["--think", "2", "--heavy"],
-             "S4": ["--think", "2", "--uploads", str(uploads)]}
+             "S4": ["--think", "2", "--uploads", str(uploads)], "S5": ["--think", "2", "--listen"]}
     for name in wanted:
         options = known[name]
         if bank_share:
@@ -252,11 +307,14 @@ def main():
     parser.add_argument("--seconds", type=float, default=120)
     parser.add_argument("--density", default="0", help="e.g. 5,10,20: that many companies (medium, SQLite) at once")
     parser.add_argument("--out", default="k1")
-    parser.add_argument("--scenarios", default="S1 S3 S2", help="which, in this order; of S1, S2, S3 and S4")
+    parser.add_argument("--scenarios", default="S1 S3 S2", help="which, in this order; of S1 to S5")
     parser.add_argument("--uploads", type=int, default=4, help="how many send supporting documents in S4")
     parser.add_argument("--bank-share", type=float, default=0,
                         help="per cent of the users' new vouchers, and of the ledgers they ask for, that are on the "
                              "bank account of a book made with gcse-bench generate --bank-share")
+    parser.add_argument("--wake", type=int, default=0,
+                        help="that many times: wake each company from rest (on demand) and take the time")
+    parser.add_argument("--resting", default="", help="N:M: N companies on demand of which M are woken")
     parser.add_argument("--books", default="",
                         help="a directory with book-SIZE.gnucash made before (SQLite), used instead of making one: "
                              "for a book that takes long to make, as one with --bank-share")
@@ -275,7 +333,7 @@ def main():
         if storage == "postgres" and not os.environ.get("GCSE_PG_URL"):
             print("k1-measure: GCSE_PG_URL is not set; run through pg-env", file=sys.stderr)
             return 1
-        gateway = Gateway(build, storage)
+        gateway = Gateway(build, storage, ["on-demand = yes", "idle-stop-ms = 1000"] if arguments.wake else ())
         try:
             companies = {}
             for size in arguments.sizes.split():
@@ -299,6 +357,22 @@ def main():
                     shutil.copyfile(book, kept)
                     os.remove(book)
                 print(f"\n## {storage}, {size}: {said} (all of it in {time.monotonic() - began:.0f} s)", flush=True)
+            if arguments.wake:
+                # Adopted companies are read in at once; they rest a second after.
+                started = gateway.start(resting=True)
+                print(f"\nthe gateway with {len(companies)} companies at rest answered after {started:.1f} s")
+                for size, company in companies.items():
+                    waits, loads = [], []
+                    for _ in range(arguments.wake):
+                        gateway.rest(company)
+                        waits.append(round(gateway.wake(company), 2))
+                        loads.append(gateway.load_times().get(company["id"]))
+                    rss = gateway.memory(company)[0]
+                    print(f"{storage}, {size}: from the first request to the answer {waits} s; "
+                          f"the book host read the books in {loads} ms; memory {rss} MB (Rss)", flush=True)
+                    whole["runs"][f"{storage}-{size}"] = {"wake_s": waits, "load_ms": loads, "rss_mb": rss}
+                gateway.stop()
+                continue
             started = gateway.start()
             times = gateway.load_times()
             print(f"\nthe gateway with {len(companies)} companies was running after {started:.1f} s")
@@ -339,6 +413,49 @@ def main():
                 whole["density"][count] = {"started_s": round(started, 1), "rss_mb": rss, "pss_mb": pss,
                                            "gateway_mb": own, "per_gb": round(1024 * count / pss, 1)}
                 gateway.stop()
+        finally:
+            gateway.close()
+
+    if arguments.resting:
+        many, woken = (int(part) for part in arguments.resting.split(":"))
+        print(f"\n## {many} companies on demand, {woken} of them woken (medium, SQLite)\n", flush=True)
+        gateway = Gateway(build, "sqlite", ["on-demand = yes", "idle-stop-ms = 600000", f"most-running = {woken}"])
+        try:
+            # A book is one company: its identity is in it, so each of the
+            # companies has books of its own, and a copy would be refused.
+            # They are made four at a time, before anything is measured.
+            began = time.monotonic()
+            books = [os.path.join(gateway.directory, f"book-{number}.gnucash") for number in range(many)]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                list(pool.map(lambda book: generate(build, f"sqlite3://{book}", "medium"), books))
+            print(f"{many} books made in {time.monotonic() - began:.0f} s", flush=True)
+            began = time.monotonic()
+            adopted = []
+            for book in books:
+                adopted.append(gateway.adopt(members=False, file=book))
+                os.remove(book)
+            print(f"{many} companies adopted in {time.monotonic() - began:.0f} s", flush=True)
+            started = gateway.start(resting=True)
+            own = memory_of(gateway.process.pid)[0]
+            print(f"the gateway answered after {started:.1f} s with {many} companies at rest; its memory {own} MB",
+                  flush=True)
+            waits = [gateway.wake(company) for company in adopted[:woken]]
+            memory = [gateway.memory(company)[0] for company in adopted[:woken]]
+            after = memory_of(gateway.process.pid)[0]
+            ordered = sorted(waits)
+            print(f"{woken} woken one after the other: {ordered[len(ordered) // 2]:.2f} s in the middle, "
+                  f"{ordered[-1]:.2f} s at most; their book hosts {sum(memory)} MB (Rss) together; "
+                  f"the gateway {after} MB", flush=True)
+            # One more at the limit: the one unused the longest is put to rest first.
+            more = gateway.wake(adopted[woken]) if many > woken else None
+            if more is not None:
+                print(f"one more, with {woken} as the most that run: {more:.2f} s "
+                      f"(one is stopped in good order to make room)", flush=True)
+            whole["resting"] = {"companies": many, "woken": woken, "started_s": round(started, 1),
+                                "gateway_mb": own, "gateway_mb_after": after,
+                                "wake_s": [round(wait, 2) for wait in waits], "book_hosts_mb": sum(memory),
+                                "one_more_s": None if more is None else round(more, 2)}
+            gateway.stop()
         finally:
             gateway.close()
 
