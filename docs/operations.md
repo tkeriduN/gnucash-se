@@ -232,10 +232,12 @@ history.
 
 ## 7. What the proxy should do besides TLS
 
-- **Limit the number of requests per sender** to `POST /api/v1/session`. The gateway blocks a user name
-  after ten failed attempts and computes at most two passwords at a time, but it does not see the sender's
-  address behind the proxy, and every attempt with a made-up name costs one computation and one line in the
-  log.
+- **Say where a request came from,** and tell the gateway to believe it (`[trusted-proxy]` with
+  `client-address-header`, section 13). The gateway blocks a user name after ten failed attempts and computes
+  at most two passwords at a time; with the address it also blocks an address after thirty, and the logs say
+  where somebody signed in from. Without it the gateway does not see the sender's address behind the proxy,
+  and the proxy should then **limit the number of requests per sender** to `POST /api/v1/session` itself:
+  every attempt with a made-up name costs one computation and one line in the log.
 - **Let the supporting documents through.** The largest request is a file of `[documents] max-size` (25 MB).
   Caddy has no limit of its own. nginx has one of 1 MB, and answers 413 to anything larger:
 
@@ -298,6 +300,11 @@ history.
 | A sign-in service cannot be added, `sign-in-service.unreachable` | The gateway could not read `{issuer}/.well-known/openid-configuration`: the address is not exactly the service's issuer, the certificate is not trusted (`[sign-in] ca-file`), or the service is on the local network (`[sign-in] allow-private-hosts`) |
 | Everyone who signs in through a service is told that the answer was not accepted | The clock of the server is more than a minute off (keep it right with NTP), the address registered with the service is not `{public-url}/sign-in/{id}/callback`, or the client id or secret is not the service's |
 | The secret of a sign-in service cannot be read after a restore | `mail.key` is not the one that it was sealed with: enter the client secret again under *Administration → Sign-in* |
+| The gateway does not start and names `[trusted-proxy]`, `config.invalid` | The message says which setting. Most often: `user-header` with a proxy on the same machine and no `secret-header` and `secret-file`; a secret file that others can read (must be 600 and the gateway user's); a header that is named twice |
+| Behind a sign-in proxy the web client says that there is no user for the one who is signed in | `auth.proxy-no-user`: the proxy let in somebody who is no user here. Add the user under *Users* with the name that the proxy sends, or set `create-users = yes`. `auth.proxy-disabled`: the user is shut out here |
+| Behind a sign-in proxy the sign-in form is shown all the same | The request was not taken as the proxy's: it comes from an address that is not in `addresses`, the secret is missing or another, or the header with the user is not the one in `user-header` (the proxy may send it only to some paths). The gateway's log has `client` for each request, and says nothing about a request that it does not believe |
+| The log has the proxy's address, or none, for everybody | `client-address-header` is not set, the proxy does not send the header, or the proxy's own address is not in `addresses` (it is skipped only when it is) |
+| Everybody is told to wait when signing in, `429` | Thirty failed attempts from one address within a quarter of an hour. If that address is a second proxy or a load balancer in front, add it to `addresses`, so that the address before it is the one that counts |
 | The answer to a SIE import does not arrive | The import may have been made all the same: see *Imports that were made* on the page. The page, and `gcse sie import`, can be asked again without harm: a company's books are not read in twice, and for vouchers the program says that the file has been imported before. See section 7 for what a proxy has to wait for |
 
 ## 9. Moving a company here from another program
@@ -456,3 +463,112 @@ reach the gateway.
 **Not tried here:** a real sign-in service. The tests sign in through one of their own, which also gets things
 wrong the way a broken or hostile one would: tokens with the wrong signature, issuer, audience, time or nonce,
 unsigned tokens, codes used twice and codes that are somebody else's.
+
+## 13. A proxy that signs the users in (trusted headers)
+
+**What it is.** For an organisation that already has a sign-in proxy in front of its services: Authelia,
+Authentik, oauth2-proxy or the like. The proxy signs somebody in and tells the gateway who it is in a header.
+The gateway believes it **only from the proxy**, and never from anybody else. It is set in the configuration
+file, not in the web client, since it decides who is believed about everything.
+
+The same section says where a request first came from, which is worth setting also when nobody is signed in by
+the proxy: the block against guessing and the logs then go by the caller's address.
+
+```ini
+[trusted-proxy]
+# Where the proxy calls from: addresses, ranges (10.1.2.0/24) and unix.
+addresses = 127.0.0.1
+client-address-header = X-Forwarded-For
+# Leave user-header out if the proxy does not sign anybody in.
+user-header = Remote-User
+# Required with user-header when the proxy is on this machine.
+secret-header = X-Proxy-Secret
+secret-file = /etc/gcse/proxy.secret
+#name-header = Remote-Name
+#email-header = Remote-Email
+#create-users = no
+#sign-out-url = https://auth.example.se/logout
+```
+
+**The secret.** On the machine itself, `127.0.0.1` is every program that runs there: without a secret any of
+them could say who it is. So a proxy on the same machine has to send a secret with every request, and the
+gateway does not start with `user-header` and a local address without one. Make it and let only the gateway's
+user read it:
+
+```sh
+sudo sh -c 'umask 077; openssl rand -hex 32 > /etc/gcse/proxy.secret'
+sudo chown gcse: /etc/gcse/proxy.secret
+```
+
+The file is one line of 24 to 512 characters. The proxy gets the same value its own way (an environment file
+of its service, below). For a proxy on another machine the secret is optional but costs nothing. Without a
+secret, `client-address-header` alone is accepted from this machine: a local program could then say that it
+calls from somewhere else, which gets it past the block per address and puts that address in the logs.
+
+**The proxy has to do three things.**
+
+1. **Take the header away from what comes in.** Whatever the browser sent under the name of the user header must
+   never reach the gateway. The sign-in proxies say how; the examples below do it.
+2. Set the header from what the sign-in proxy answered, for **every** path, `/api/` too.
+3. Add the caller's address to `X-Forwarded-For`. Caddy and nginx (`$proxy_add_x_forwarded_for`) add it at the
+   right-hand end, which is where the gateway looks: it reads from the right, past the addresses in
+   `addresses`, and what the caller itself wrote to the left is never used.
+
+Caddy with a sign-in proxy that is asked about each request (Authelia in the example, on port 9091):
+
+```caddy
+bok.example.se {
+	request_header -Remote-User
+	request_header -Remote-Name
+	request_header -Remote-Email
+	forward_auth 127.0.0.1:9091 {
+		uri /api/authz/forward-auth
+		copy_headers Remote-User Remote-Name Remote-Email
+	}
+	reverse_proxy 127.0.0.1:8743 {
+		header_up X-Proxy-Secret {env.GCSE_PROXY_SECRET}
+		flush_interval -1
+	}
+}
+```
+
+nginx with oauth2-proxy:
+
+```nginx
+location / {
+    auth_request /oauth2/auth;
+    error_page 401 = /oauth2/sign_in;
+    auth_request_set $user  $upstream_http_x_auth_request_user;
+    auth_request_set $email $upstream_http_x_auth_request_email;
+    proxy_set_header Remote-User  $user;      # replaces whatever the browser sent
+    proxy_set_header Remote-Email $email;
+    proxy_set_header X-Proxy-Secret "…";      # from a file that only root and nginx read (include)
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header Host $host;
+    proxy_pass http://127.0.0.1:8743;
+}
+```
+
+**Who gets in.** The one whose **user name here** is what the header says, compared without regard to case.
+Choose the header that carries a name that is stable and the organisation's own. Somebody that the proxy lets
+in and that is no user here is told so; with `create-users = yes` they become a user without roles instead,
+with the name and the address from `name-header` and `email-header`. What the proxy says about the name and
+address of a user who is already here changes nothing.
+
+**What it means for the rest.**
+
+- A session that began through the proxy lasts only as long as the proxy names the same user. When somebody is
+  signed out at the proxy, or the proxy names another, the session here is over at the next request.
+- *Sign out* ends the session here and goes on to `sign-out-url`. Without one there is no *Sign out* in the web
+  client for such a session: the next page would sign in again.
+- The second factor is the proxy's matter for these sessions, as with a sign-in service (section 12).
+- Passwords and API keys work as before beside it. `gcse` and other programs use an API key; let
+  `Authorization` through the proxy for them, or give them a way past the sign-in proxy to `/api/`.
+- The secret, the user header and the cookie are never in the gateway's logs.
+
+**The gateway still listens on this machine only.** A proxy on another machine reaches it through something on
+this one that forwards (a tunnel, or a small proxy here); ranges in `addresses` are for that.
+
+**Not tried here:** Authelia, Authentik or oauth2-proxy themselves, and the two examples above as they stand.
+The tests call the gateway from one address that is the proxy's and one that is not, with and without the
+secret, and with headers that lie.

@@ -304,6 +304,95 @@ session only, so `gcse` has no commands for the services.
 - The same section says which header carries the caller's address (`X-Forwarded-For`, the last hop that the
   proxy added). It is believed only from the proxy's addresses.
 
+### 4.1 As built (`feat/proxy-sign-in`)
+
+**Where it is.** `se/gateway/proxy-trust.*` (addresses and ranges, whether a request is the proxy's, the address
+that a request first came from, what a header may say), `[trusted-proxy]` in `config.*`, the address of the
+other end in `se/common/transport.*` (`Request::peer`), `Addresses` in `logins.*` (the block per address),
+`Store::sign_in_by_proxy` in `store.cpp`, and in `front.cpp` the settling of whose connection it is before
+anything else looks at a request. No new operations and no new tables: a session says how it began
+(`via: "proxy"`), and `GET /server` has `"proxy"` in `sign_in`.
+
+**The settings.**
+
+| Setting | What |
+|---|---|
+| `addresses` | The addresses and ranges (`10.0.0.0/8`, `fd00::/8`) that the proxy calls from, and `unix` for the gateway's own socket. Required. A range that is everything (`/0`) is refused, and so is one with bits set after its prefix |
+| `user-header` | The header that names the user who is signed in |
+| `name-header`, `email-header` | The name and the address of a user that is made (`create-users`) |
+| `create-users` | `yes`: somebody that the proxy names and that is not a user here becomes one, without roles. Off unless it is said |
+| `client-address-header` | The header with the addresses that a request has come through (`X-Forwarded-For`) |
+| `secret-header`, `secret-file` | A header that the proxy sends with every request, and a file that only the gateway's user reads with what it has to say: one line of 24 to 512 characters |
+| `sign-out-url` | Where the browser goes when somebody signs out, to sign out of the proxy too |
+
+**What is believed, and when.**
+
+- A request is **the proxy's** when it comes from one of `addresses` and, if a secret is set, has it; the
+  secret is compared in constant time. Nothing else makes it so. From anybody else the headers of the section
+  are never read: they are not removed, they are simply nothing.
+- **On the same machine the secret is required.** `127.0.0.1` says nothing about which program is calling: on a
+  machine that several people or services use, any of them could say who it is. A configuration with
+  `user-header` and an address of the machine itself, or `unix`, but no secret is refused when the gateway
+  starts. From another machine the address is the proxy's alone if the network is, and the secret is the
+  administrator's choice.
+- A header is taken as it is, trimmed: valid UTF-8, no control characters, at most 64 characters for a user
+  name, 200 for a name and 254 for an address. One that is not is as if it were not there. The user name is
+  compared in lower case, as everywhere else.
+- The headers that may be named are ordinary ones: not `Authorization`, `Cookie`, `Host` and the like, and none
+  that begins with `X-GCSE-`. No header is named twice.
+
+**The session.**
+
+- It begins when the browser asks who it is (`GET /session`), which the web client does first of all: the
+  answer has the session's cookie. Any other request without a session is answered `401` as before, so
+  nothing is made by a request that changes something.
+- **It lasts only while the proxy says the same.** A session that began through the proxy is checked at every
+  request: if the request is not the proxy's, or names nobody, or names somebody else, the session is ended
+  and its streams with it. The cookie alone lets nobody in. When the proxy names another user at
+  `GET /session`, the new session is that user's.
+- An API key (`Authorization`) goes before the header, and signing in with a password works as before. An
+  organisation that wants neither closes them at the proxy.
+- A user that is not here is refused with `403 auth.proxy-no-user`, one that is shut out with
+  `403 auth.proxy-disabled`; the web client says so instead of showing a sign-in form that would lead nowhere.
+  It is a line in the server's log (`"event":"sign-in","way":"proxy"` with the code and the id of the
+  request), not an entry in the organisation's log: the page is asked for again and again.
+- A user that the proxy names for the first time while invited becomes active. What the proxy says about the
+  name and the address of a user **that is already here is not taken**: they are the organisation's to change.
+- A user that is made gets the name that the proxy used, if it is a valid user name and free; no roles, and an
+  entry in the log (`sign-in.user-created` with `"proxy": true`).
+- Signing out ends the session here and sends the browser to `sign-out-url`. Without one the web client has
+  no *Sign out* for such a session, since the next page would sign in again.
+
+**The address of the caller.**
+
+- From the proxy with `client-address-header`: the header is read **from the right**, past the addresses that
+  are the proxy's own, and the first that is not is the caller's. What stands to the left of it is whatever the
+  caller wrote and is never used. An entry that cannot be read ends it: the caller is then unknown, not
+  guessed.
+- Not from the proxy, from another machine: the other end of the connection. From this machine: unknown.
+- The address is in the server's log (`client`), in the organisation's log with what is done, and with each
+  session.
+- **The block per address:** thirty failed attempts to sign in from one address within a quarter of an hour, and
+  the next are refused with `429` until the oldest is that old, whatever name they try. An IPv6 address counts
+  as its `/64`. It is counted when an attempt fails, so a few more than thirty that arrive at once can be
+  tried. At most 20 000 addresses are kept; when that many are blocked or counted, new ones are not, and the
+  block per user name still holds.
+
+**What differs from the section as it was first written.**
+
+| Planned | Built | Why |
+|---|---|---|
+| The header "is removed before anything looks at it" | It is never read unless the request is the proxy's | Nothing downstream sees it either way: the book hosts get the headers that the gateway makes, not the caller's |
+| The addresses decide | Also a secret, required when the proxy is on the same machine | See above. The server that this is built on is such a machine |
+| "The gateway makes its own session at the first request" | At `GET /session` | A session is not begun by a request that changes something, or by a picture |
+| Nothing about what ends it | The session ends when the proxy stops naming the user | Otherwise somebody signed out at the proxy would stay in here for thirty days |
+| Nothing about new users | `create-users`, off by default | As for the sign-in services (3.4) |
+
+**Not built.** The gateway still listens on this machine only (`127.0.0.1` or a socket), so a proxy on another
+machine reaches it through something that forwards; the addresses and ranges are for that, and for the
+container of step 16. Roles from the proxy's groups are not read. The standard `Forwarded` header is not
+read, only the `X-Forwarded-For` form.
+
 ## 5. `gcse` over the network
 
 - `gcse` learns HTTPS (it speaks to a Unix socket and to 127.0.0.1 today), with the system's certificates.
