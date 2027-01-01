@@ -86,9 +86,33 @@ The supervisor gets one state, `resting`, beside the ones it has.
 
 ### 2.4 What it costs, measured
 
-Measured in the branch, with the books of design 05: the time from the first request to the first answer for
-a company that rests, at 1 000, 10 000 and 50 000 vouchers, in SQLite and PostgreSQL; and what a resting
-company costs the gateway (nothing but its row). The numbers decide what the operations guide recommends.
+The time from the first request to the first answer for a company that rests, with the books of design 05,
+and what a resting company costs the gateway (nothing but its row). The numbers decide what the operations
+guide recommends.
+
+**Measured 2027-01-01** (`util/se/k1-measure --wake 3`, optimised build, through the gateway, on the server
+that the program is built on; each company put to rest and woken three times):
+
+| Books | Storage | From the first request to the answer | Of which the book host reading the books | Memory when read in |
+|---|---|---|---|---|
+| 2,000 vouchers | SQLite | 0.7 to 0.8 s | 0.6 to 0.7 s | 49 MB |
+| 2,000 vouchers | PostgreSQL | 0.5 to 0.6 s | 0.5 to 0.6 s | 44 MB |
+| 10,000 vouchers | SQLite | 3.0 to 3.2 s | 2.8 to 2.9 s | 124 MB |
+| 10,000 vouchers | PostgreSQL | 2.0 to 2.4 s | 1.9 to 2.1 s | 115 MB |
+| 50,000 vouchers | SQLite | 13.4 to 15.5 s | 13.2 to 13.9 s | 535 MB |
+| 50,000 vouchers | PostgreSQL | 9.0 to 11.3 s | 9.0 to 9.9 s | 464 MB |
+
+- **Nearly all of the wait is the reading of the books.** Starting the process and the asking again add a
+  tenth of a second or two, and at most one second (the web client asks again after `Retry-After: 1`).
+- **A company of ordinary size is there in about the three seconds** that the web client may take to start
+  (design 05 4.1), and a small one in under a second. **A company with 50,000 vouchers takes ten to fifteen
+  seconds to wake**, with the web client saying that the books are being read. That is the price of the
+  setting, and it is why the default on a server is still that every company runs. On one's own computer it
+  is paid each time a company is opened after it has been closed for two minutes.
+- What can be done about it, none of it built: keep named companies running on a server that otherwise
+  rests (a setting for each company), or make the reading itself faster, which is the engine's.
+- Many companies at rest, and waking twenty of two hundred: [design 24](24-organisations-and-operation.md),
+  section 6.
 
 ### 2.5 As built (`feat/book-hosts-on-demand`)
 

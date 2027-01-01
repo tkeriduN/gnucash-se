@@ -673,7 +673,11 @@ most-running = 0
   when all of them are, the answer is `503 company.too-many-open` until one has been let go of.
 
 What it costs is the wait of the first one in: the time that the reading takes, which is in the log as
-`load_ms` with `"state":"ready"` and in the control database for each company.
+`load_ms` with `"state":"ready"` and in the control database for each company. Measured on the server that
+the program is built on: under a second for a company with 2,000 vouchers, two to three seconds with
+10,000, and ten to fifteen seconds with 50,000 ([design 23](design/23-local-mode-and-packages.md), section
+2.4). A server whose companies are large and worked in every day is better off as it is by default, with
+every company running.
 
 What does not change: a book host that ends while somebody uses it is started again at once; one that cannot
 be started is `unavailable` until the service has been restarted; the lock that a book host of the gateway's

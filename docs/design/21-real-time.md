@@ -214,7 +214,30 @@ What was changed "here" is what differs from what the form was opened with, whic
 
 Twenty users, each with an open stream, entering vouchers at the pace of the load test of
 [design 05](05-server-architecture.md) section 7: the queue wait stays under 100 ms at the 95th
-percentile, with the events sent to everyone. The numbers are entered here when the measurement is made.
+percentile, with the events sent to everyone.
+
+**Measured 2027-01-01** (`util/se/k1-measure --scenarios "S1 S5"`, optimised build, through the gateway, on
+the server that the program is built on; two minutes for each row). S1 is the twenty users of design 05
+with a pause of two seconds on average. S5 is the same users, each with the stream of a window open, and
+every window reads the list of vouchers again when somebody else has changed a voucher: the worst that
+the web client does, since it is as if all twenty had the list in front of them all the time.
+
+| Books | Storage | Queue wait p95, S1 | Queue wait p95, S5 | Whole answer p95, S5 | Requests a second, S1 → S5 |
+|---|---|---|---|---|---|
+| 10,000 vouchers | PostgreSQL | 0.8 ms | 31 ms | 44 ms | 9.8 → 46 |
+| 10,000 vouchers | SQLite | 5.3 ms | 34 ms | 47 ms | 9.8 → 46 |
+| 50,000 vouchers | PostgreSQL | 1.4 ms | 36 ms | 49 ms | 9.8 → 46 |
+| 50,000 vouchers | SQLite | 9.1 ms | 63 ms | 74 ms | 9.8 → 46 |
+
+- **The limit holds** in every row, with the largest books in SQLite the nearest to it. What the streams
+  cost is the reading again: about 4,650 readings of the list in two minutes, 37 a second, each of them 3 to
+  5 ms in the engine. The events themselves cost nothing that can be seen.
+- Every window was told of every change by the others (245 to 247 each), and none fell behind.
+- The memory of the book host is what it was without the streams (116 and 465 MB with PostgreSQL, 125 and
+  536 MB with SQLite).
+- A page that shows something dearer than the list of vouchers (a trial balance is 25 to 30 ms in the
+  engine at 50,000 vouchers) reads it again once for what came within 150 ms, not once
+  for each event. Twenty windows on the trial balance while twenty users enter vouchers was not measured.
 
 ## 6. Checked
 

@@ -171,5 +171,25 @@ written out again: 300 vouchers in three series, objects in two dimensions):
   used write it, and the older files of other programs that have one are found right by our reader, which
   works it out the same way (design 14).
 
+**Measured** (2027-01-01, `util/se/sie-measure`, optimised build, through the gateway, on the server that the
+program is built on; the made-up company of `util/se/example-sie` moved in and its year written out again):
+
+| Books | Storage | Saying what a file of type 4 would hold | Giving the file | The file | Types 1 and 2 |
+|---|---|---|---|---|---|
+| 5,000 vouchers | SQLite | 0.12 s | 0.11 s | 0.7 MB | 0.05 s |
+| 5,000 vouchers | PostgreSQL | 0.10 s | 0.12 s | 0.7 MB | 0.05 s |
+| 50,000 vouchers | SQLite | 1.1 s | 1.2 s | 7.0 MB | 0.5 s |
+| 50,000 vouchers | PostgreSQL | 1.0 s | 1.1 s | 7.0 MB | 0.5 to 0.6 s |
+
+- The book host's memory is the same after the export as before it (66 MB and 314 MB).
+- The file is made twice when the page is used as it is meant: once to say what it would hold, once to give
+  it. Nothing is kept in between, so what is given is what the books hold then.
+- **The engine's thread is held for as long as a file takes: a second for the largest books, which is twice
+  what a report may take** (500 ms, design 05 section 7); with 10,000 vouchers it is about a fifth of a
+  second. Others who work in the company wait that long. It was left so: an export is made a few times a
+  year.
+- The import that came before, for comparison: 5 s and 56 s in SQLite, 22 s and 203 s in PostgreSQL, as in
+  design 14.
+
 **Not done:** types 2 and 3 were not sent to the service (they differ from type 4 in which records they hold,
 which the tests of section 2 check); a file with a year to compare with was not sent.

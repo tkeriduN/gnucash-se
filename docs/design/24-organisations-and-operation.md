@@ -527,4 +527,25 @@ which has no compose.
 
 ## 6. Measured
 
-*(Two hundred companies of which twenty run: written when it has been measured.)*
+**Two hundred companies of which twenty run** (2027-01-01, `util/se/k1-measure --resting 200:20`, optimised
+build, on the server that the program is built on; book hosts on demand, each company with books of its own of
+10,000 vouchers in SQLite, the control database in SQLite):
+
+| What | Measured |
+|---|---|
+| The gateway from its start to its first answer, with 200 companies at rest | 1.0 s |
+| The gateway's memory with 200 companies at rest | 21 MB |
+| Waking a company, twenty one after the other | 2.5 s in the middle, 2.9 s at most |
+| The twenty book hosts together when they run | 2,460 MB, which is 123 MB each |
+| The gateway's memory with twenty running | 22 MB |
+| One more when twenty is the most that may run | 2.9 s: one is stopped in good order to make room |
+
+- **A company at rest costs its row and nothing else.** What a server needs is decided by how many companies
+  are worked in at the same time, not by how many it has: about 125 MB for each company of ordinary size that
+  runs, and 450 to 550 MB for one of 50,000 vouchers (design 05 section 7).
+- **Waking is as slow as the reading of the books** and no slower for there being many companies; the times
+  for other sizes of books are in [design 23](23-local-mode-and-packages.md), section 2.4.
+- Taking over the 200 books took 2.6 s each, nearly all of it the book host reading the books once to say
+  which company they are.
+- Not measured: two hundred companies in PostgreSQL, the control database in PostgreSQL, many companies
+  woken at the same moment, and more than one organisation (`most-running` is one limit for the whole server).
