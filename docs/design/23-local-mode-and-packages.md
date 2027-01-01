@@ -1,0 +1,243 @@
+# Design 23 – Local mode and packages (step 15)
+
+Written before the code of step 15, which is built in three branches: `feat/book-hosts-on-demand`,
+`feat/local-mode` and `feat/install-and-packages`. What has been built is under "As built" in each section, and
+where that differs from the plan above it, "As built" is what holds. Builds on [design 11](11-gateway.md) (the
+gateway and how it runs the book hosts, section 6), [design 22](22-sign-in.md) (sessions) and
+[design 09](09-web-client.md).
+
+## 1. What the step builds
+
+Until now the program is a server that somebody sets up: a gateway, a file of settings, users with passwords,
+and every company's books read in when the server starts. The step makes it something that a person installs
+on their own computer and starts from the menu.
+
+| What | In short |
+|---|---|
+| Book hosts on demand | A company's books are read in when somebody asks for them and put away when nobody has for a while. A setting, off by default on a server. The same mechanism is what step 16 uses for companies that rest |
+| Local mode | One program on the user's own computer: no sign-in, a start page with the companies on the computer, **a window for each company**, and the program ends by itself when the last window has been closed for a while |
+| A backup as one file | A company's books and supporting documents as one file, written where the user wants it and read in again on the same computer, another one or a server |
+| Packages | `deb` for Ubuntu 26.04, installed under `/opt/gnucash-se`, with a menu entry and a systemd unit for those who run it as a server |
+
+Decided by Isak (2026-12-30): Linux now, Windows and macOS in a round of their own; one program with several
+companies, but **it shall feel like changing company**: every company is opened in a tab or window of its
+own, and there is nothing inside a company that switches to another. About thirty companies on one computer
+is what to aim for, not hundreds. The web client is used as far as it goes, as on a server.
+
+This changes the decision of November (a book host alone for each company, started by itself): the gateway
+runs on the user's computer too. What the decision was for, that one works in one company at a time, is kept
+by the windows. `gcse-server serve` by itself stays, for development and for tests.
+
+Not in the step: Windows, macOS, a window of the program's own (Tauri), rpm, automatic updates, signing.
+
+## 2. Book hosts on demand
+
+### 2.1 What it is
+
+Today the gateway starts a book host for every company when it starts, and keeps it running
+([design 05](05-server-architecture.md) 4.1: the web client must never wait more than three seconds, and a
+company with 50 000 vouchers takes eight to read in). That is right for a server with a handful of companies
+that are worked in every day. It is wrong for thirty companies on a laptop, and for a server with two hundred
+companies of which twenty are used on a given day.
+
+With `on-demand = yes` under `[book-hosts]`:
+
+- A company whose books nobody has asked for is **resting**: no process, no memory, no lock.
+- The first request for it starts its book host. The request is answered `503 company.loading` with
+  `Retry-After: 1`, as a request to a company that is being read in always was; the web client already shows
+  that the books are being read and asks again.
+- A book host that has had **no request and no open stream** for `idle-stop-ms` (ten minutes by default) is
+  stopped in good order, and the company rests again. A window of the web client holds a stream open, so a
+  company rests only when no window shows it.
+- `most-running` is the most book hosts that run at once (0, the default, is no limit). When another is
+  asked for at the limit, the one that has been unused the longest and that nothing is using is put to rest
+  to make room. If every one is in use the request is answered `503 company.too-many-open`.
+
+The default is as before: every company is started with the gateway and kept running.
+
+### 2.2 States
+
+The supervisor gets one state, `resting`, beside the ones it has.
+
+```
+            add (on demand)                     wake
+ (nothing) ───────────────────▶ resting ───────────────────▶ waiting ─▶ starting ─▶ ready
+                                   ▲                                                   │
+                                   └──────────── stopped in good order ◀── idle ───────┘
+```
+
+- A company that is added to a gateway that runs on demand rests, except one that was just made: whoever
+  made it is about to open it.
+- A book host that crashes while somebody uses it is started again as before. One that crashes with nobody
+  there rests; what it left in the storage is broken when it is next started (the rule of design 11, 6.4,
+  is unchanged: only what our own book host left).
+- `failed` and `locked` stay as they are until somebody tries again; a company does not rest out of them.
+- In the API a resting company's `state` is `resting`: it can be opened, and opening it takes the time that
+  reading it in takes.
+
+### 2.3 What counts as use
+
+| What | Counts |
+|---|---|
+| A request that is passed on to the book host | Yes, when it comes and when it is answered |
+| An open stream of events | Yes, for as long as it is open |
+| A PDF that the gateway asks the book host for to send by e-mail | Yes |
+| Listing the companies, the administration of the gateway | No: they are answered out of the control database |
+
+### 2.4 What it costs, measured
+
+Measured in the branch, with the books of design 05: the time from the first request to the first answer for
+a company that rests, at 1 000, 10 000 and 50 000 vouchers, in SQLite and PostgreSQL; and what a resting
+company costs the gateway (nothing but its row). The numbers decide what the operations guide recommends.
+
+## 3. Local mode
+
+### 3.1 What the user sees
+
+- **GnuCash SE** in the menu. It starts the program, if it does not run already, and opens the browser on
+  the start page. There is no sign-in and no password.
+- **The start page** lists the companies on the computer: open, make a new one, move one here with a SIE
+  file, back up, read a backup in, take away. It says where the folder with the data is, and has *Quit*.
+- **A company is opened in a tab of its own**, with the company's name in the title of the tab. Opening a
+  company that is open already goes to its tab. Inside a company there is no list of other companies; the way
+  to another one is the start page, which is a tab of its own.
+- **Only what is open runs.** A company is read in when it is opened and put away a couple of minutes after
+  its last tab was closed (section 2).
+- **The program ends** when no tab has been open for five minutes, or with *Quit*.
+- What does not belong on one's own computer is not shown: users, roles and members, passwords, the second
+  factor, sign-in services.
+
+### 3.2 Where the files are
+
+| What | Where on Linux |
+|---|---|
+| The companies | `~/.local/share/gnucash-se/companies/<name>-<id>/` |
+| In the folder of a company | `book.sqlite` (the books) and `documents/` (the supporting documents) |
+| The register of the companies | `~/.local/share/gnucash-se/control.sqlite` |
+| Settings | `~/.config/gnucash-se/` |
+
+- The places follow the system's rules (`XDG_DATA_HOME`, `XDG_CONFIG_HOME`). The data can be moved as a
+  whole with a setting.
+- Every company is in a folder of its own, named after the company as it was called when it was made, so
+  that one can see what belongs to which. The folder keeps its name when the company is renamed.
+- On Windows and macOS later: `%APPDATA%\GnuCash SE\` and `~/Library/Application Support/GnuCash SE/`.
+
+### 3.3 The parts
+
+| Part | What it does |
+|---|---|
+| `gcse-desktop` | The program in the menu. Finds the data directory, makes it and its settings the first time, starts the gateway in the local profile if it does not run, asks it for a one-time code and opens the browser with it. It then ends; the gateway goes on |
+| `gcse-gateway serve --local` | The gateway in the local profile: 127.0.0.1 only, one user, no passwords, book hosts on demand, and an end of its own when nobody is there |
+| The web client | The same as on a server. `GET /server` says that the profile is local, and the client then shows the start page and leaves out what section 3.1 says |
+
+### 3.4 Getting in without a password
+
+Nobody signs in, but not everybody on the computer is let in: other users of the same machine reach
+`127.0.0.1` too, and so does any web page that the user has open, through the browser.
+
+| Step | What |
+|---|---|
+| 1 | When the gateway starts in the local profile it writes `run/local.json` in the data directory, readable by its owner alone: the port, its process id and a secret that is new at every start |
+| 2 | `gcse-desktop` reads the file and asks the gateway for a one-time code with the secret (`POST /api/v1/local/codes`). No answer means that the file was left by a gateway that is gone: it starts one |
+| 3 | It opens the browser at `http://127.0.0.1:PORT/#local=CODE`. What comes after `#` is not sent to any server and is not in any log |
+| 4 | The web client takes the code out of the address, and signs in with it (`POST /api/v1/session` with the code). The code is good once, for one minute. What the browser gets is a session cookie like any other |
+
+- The secret never leaves the file and the request of step 2. The code is in the address of a browser for a
+  moment and worth nothing after it: what is left in the browser's history opens nothing.
+- A browser that still has its session needs no code, and a page that is loaded again is still signed in.
+- Without a session and without a code the client says how the program is started, and offers nothing else.
+- **Another user of the machine** cannot read the file, so gets no code.
+- **A web page of another site** cannot read answers from `127.0.0.1` (the gateway allows no other origin),
+  cannot send the cookie with a request that changes something without the session's CSRF value, and cannot
+  reach the gateway under a name of its own: requests whose `Host` is not the gateway's own address are
+  refused (design 11, 4.2), which is what stops DNS rebinding.
+- API keys and `gcse login` (design 22, section 5) work as on a server, for the one user.
+
+### 3.5 The one user
+
+The control database of a local installation has one organisation and one user, made by `gcse-desktop` the
+first time, who is the administrator of the organisation and of every company. The user has no password and
+cannot be given one in the local profile; signing in with a password is not offered and is refused.
+The processing history signs with the user's name, which is the name of the account on the computer and can
+be changed on the start page: the law asks who made an entry, and "local" says nothing.
+
+### 3.6 One window for each company
+
+- On the start page a company is a link that opens in a tab named after the company
+  (`target="gcse-company-<id>"`): the browser opens a new tab, or goes to the one that has that name.
+- Inside a company the list that switches company is not there. *All companies* opens the start page in the
+  tab named `gcse-start`.
+- The title of a tab is the company's name, then the page.
+- The address of a company's page can still be typed or bookmarked; it opens that company. The rule is
+  about what the program offers, not about what a browser can be made to do.
+
+### 3.7 When the program ends
+
+The gateway counts what is open: every page of the web client in the local profile holds one stream
+(`GET /api/v1/local/events`), the start page too. When none has been open, and no request has come, for
+`quit-after-ms` (five minutes by default; 0 is never), the gateway stops in good order, as it does when it is
+told to: the book hosts are stopped first. *Quit* on the start page does the same at once
+(`POST /api/v1/local/quit`), after asking: other tabs then say that the program has ended and how it is
+started again.
+
+### 3.8 A backup as one file
+
+- *Back up* on the start page gives a file, `NAME-DATE.gcse-backup`, through the browser's own way of saving.
+- The file is a **tar archive**, uncompressed: `manifest.json` first, then `book.sqlite`, then the files of
+  `documents/`. The supporting documents are PDFs and pictures, which do not get smaller; and a tar archive
+  is read by tools that everybody has, which matters for something that is kept for seven years.
+- The manifest says what the file is: the version of the format, the company's id, name and organisation
+  number, when it was made, by which version of the program, and the name, size and SHA-256 of every file
+  in it.
+- The books are copied with SQLite's own backup, which gives the state of one moment while the book host
+  runs. The supporting documents are files that are never changed once written.
+- *Read a backup in* makes a company out of such a file: the manifest is checked first, every name in the
+  archive is one that the manifest lists and nothing else (no paths, no links), every file is checked against
+  its size and sum, and the books are then taken in the way `gcse-gateway company adopt` takes books in.
+  A company that is here already, also in the trash, is not replaced: the file is refused and says which
+  company it is.
+- A company whose books are in PostgreSQL is backed up with the server's own backup (step 16); this file
+  is for books in SQLite, which is what a local installation has.
+
+## 4. Packages
+
+### 4.1 What is installed
+
+Everything is under `/opt/gnucash-se`, so that the package does not meet the distribution's GnuCash, which
+has files with the same names:
+
+| Where | What |
+|---|---|
+| `/opt/gnucash-se/bin` | `gcse-desktop`, `gcse-gateway`, `gcse-server`, `gcse` |
+| `/opt/gnucash-se/lib` | The engine and its modules |
+| `/opt/gnucash-se/share` | The web client, the description of the API, the charts of accounts and the other data, the templates and fonts of the PDFs, the translations |
+| `/opt/gnucash-se/libexec` | Typst |
+| `/usr/share/applications`, `/usr/share/icons` | The menu entry |
+| `/usr/bin/gcse`, `/usr/bin/gcse-desktop` | Links |
+| `/usr/lib/systemd/system/gcse-gateway.service` | For running it as a server. Not enabled |
+
+### 4.2 How it is built and tried
+
+- `install()` rules for the programs, the web client and `openapi.yaml` (the debt from step 4: the book host
+  looked for the description in the source tree), and CPack for the `deb`.
+- Built in CI, in the image that the program is built and tested in (Ubuntu 26.04).
+- Tried by installing it in a clean container of the same distribution: the dependencies resolve, the
+  programs start, a company is made, a voucher is entered and a PDF comes out.
+- **Nothing is published**: no release, no tag, no package outside CI.
+- Flatpak for other distributions is tried; if it takes more than the round holds it moves to the round for
+  Windows and macOS, and that is said.
+
+## 5. Checked
+
+- (on demand) a company rests until it is asked for; the first request starts it and later ones are
+  answered; it rests again when nothing has used it for the time that is set, and not while a stream is
+  open; at the limit the one unused the longest gives way, and one in use never does; a crash with nobody
+  there is not a loop of restarts; the lock that a resting company's book host left is broken only when it
+  was ours
+- (local) the secret file is the owner's alone; a code is good once and for a minute; a wrong secret, a
+  wrong code and a password get nobody in; a request under another `Host` is refused; the gateway ends when
+  nothing is open and not before
+- (local, in a browser) the start page, two companies in a tab each, no switcher inside a company, *Quit*
+- (backup) out and in again gives the same books and the same documents; a file with a path, a link, a
+  file too many, a wrong sum or a manifest that lies is refused and leaves nothing behind
+- (package) installed in a clean container, as in 4.2
