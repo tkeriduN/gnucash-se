@@ -153,7 +153,62 @@ that a collision looks the same everywhere.
 
 ### As built (`feat/web-live`)
 
-Written when the branch is.
+**The module** is `src/lib/live/`: `events.ts` (what an event says, whose a change is, who is here, and
+`Readings`, which collects changes into readings; no browser in it, so that it is tested as it is),
+`live.svelte.ts` (the one stream, `follow()`, `followPaged()` and `here()` for pages) and `places.ts` (what a
+resource that a window is at is called). The frame of the company opens the stream when the company is ready
+and closes it when the company is left.
+
+- **The name of the window is made anew every time the page is loaded**, not kept in `sessionStorage`: a tab
+  that is duplicated copies the storage, and two windows with one name would take each other's changes for
+  their own. Loading the page again is then a new window, which costs nothing: presence follows the stream.
+- **A change is the window's own only when both the window and the user are its own.** The name of a window is
+  a header that anybody can send.
+- **What reads again.** Every page that shows what is in the books subscribes: the lists, the reports, the
+  overview, posting, the fiscal years, VAT, the tax form, the bank and the registers. The company itself (lock
+  date, settings) is read again by the frame, quietly: a failure there changes nothing that is shown. Wizards
+  that work on a plan with a version of its own (the SIE import, the change of chart edition, the reading of a
+  bank statement) do not subscribe; the server refuses a plan that is no longer what would be done.
+- **A list of which more than the first page is shown is not read again by itself**, since that would take the
+  reader back to the top. It says that it has changed (`list-changed.svelte`, which stays in sight while the
+  list is scrolled) and is read again when the reader asks.
+- **The state of the connection** has four values that are shown: connecting, live, connecting again, and not
+  live. When the server refuses the stream the module asks again by itself, after 5 seconds and then twice as
+  long each time up to two minutes; `EventSource` does not do that for a refusal.
+- **A stream that the module opened anew** (after a refusal) cannot say where the last one was, so everything
+  that is subscribed to is read again, as after `reset`.
+
+**Presence** is `live-status.svelte` in the frame (a mark for the connection, the initials of up to three
+others, and a menu with everybody's name, what they are at and a link there) and `presence-note.svelte` on the
+pages that show one thing: a voucher, a customer invoice, a supplier invoice, the company's settings and the
+invoice settings. One's own other window is said as that, not as somebody else.
+
+**Collisions**, as built, differ from the table above in when the differences are shown:
+
+| When | What happens |
+|---|---|
+| Somebody else saves the voucher, and nothing has been changed here | Their version is shown, with a notice of who changed it |
+| Somebody else saves it, and something has been changed here | At once, not first at the save: `voucher-collision.svelte` lists the parts that differ (date, series, text, VAT period, and the lines as one part, since half of one's lines with half of another's would not balance), what is saved now and what is here. Two choices, neither of which saves: use what is saved, or put one's own changes on top (their version, with the parts that were changed here as they are here) |
+| A save is refused with 412 | The same comparison (`onconflict` of `voucher-editor.svelte`). When only the documents of the voucher had changed, the save is sent again by itself, once |
+| The voucher is removed | The form stays with what was written, and offers to save it as a new voucher or to leave |
+| The voucher is posted | It is shown as it stands, with a notice of who posted it; what was written is lost, since a posted voucher is corrected, not changed |
+
+What was changed "here" is what differs from what the form was opened with, which the page keeps
+(`src/lib/vouchers/collision.ts`: `collision()`, `onTop()`).
+
+**The other forms** did not get the voucher's comparison, which the plan above said they would:
+
+- **The company's settings** keep what was changed here on top of what somebody else saved, field by field,
+  and say so. Without that, a form that is read again when the company is would either lose what was typed or
+  send the other's fields back as they were.
+- **A draft of an invoice, a supplier invoice that is being entered or corrected, and the invoice settings**
+  say that somebody else has saved (`changed-elsewhere.svelte`) and offer to read it again; what is written
+  stays until then, and a save meets the 412 that these forms handled already. The invoice settings are read
+  again by themselves when nothing has been changed in the form. A comparison part by part for them is not
+  built: their parts are many and depend on each other (lines, VAT, house work), and the voucher is where two
+  people most often meet.
+- Accounts, templates, customers, suppliers and articles are changed in dialogs that are open for a short
+  while; they keep their handling of 412, and the list behind them is read again.
 
 ## 5. What is measured
 
