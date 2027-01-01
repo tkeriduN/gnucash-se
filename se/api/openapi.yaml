@@ -138,6 +138,12 @@ paths:
         then on every request that changes something carries `X-GCSE-CSRF`
         with the `csrf_token` given here, and comes from the server's own
         page.
+
+        A user who has a second factor sends `code` too: the code that their
+        authenticator app shows now, or one of their recovery codes. A right
+        password without it is answered `401 auth.second-factor-required`,
+        and a wrong code `401 auth.second-factor-invalid`. Wrong codes are
+        counted as wrong passwords are, and a code is taken once.
       security: []
       requestBody:
         required: true
@@ -232,6 +238,120 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Session" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /account/two-factor:
+    get:
+      tags: [account]
+      operationId: getOwnTwoFactor
+      summary: Whether the caller signs in with a second factor
+      x-gcse-served-by: [gateway]
+      description: >
+        Only in a browser session, as everything about the second factor: a
+        key is what a program has, and neither has a factor nor changes its
+        owner's.
+      responses:
+        "200":
+          description: The caller's second factor.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TwoFactor" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [account]
+      operationId: enableOwnTwoFactor
+      summary: Turn the second factor on
+      x-gcse-served-by: [gateway]
+      description: >
+        With the code that the authenticator app shows for the secret that
+        `POST /account/two-factor/setup` gave: it proves that the app has
+        it. From then on the caller signs in with the password and a code.
+        The answer has the recovery codes, which are shown this once. The
+        caller's other browser sessions are signed out.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TwoFactorProof" }
+      responses:
+        "200":
+          description: The factor is on.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TwoFactorWithCodes" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /account/two-factor/setup:
+    post:
+      tags: [account]
+      operationId: beginOwnTwoFactor
+      summary: A new secret for the caller's authenticator app
+      x-gcse-served-by: [gateway]
+      description: >
+        Asks for the password again. The secret is not in use until it has
+        been proved with `POST /account/two-factor`, which it can be for ten
+        minutes; asking again gives another secret and voids this one.
+        Refused (`409 two-factor.already-on`) when the factor is on.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordAgain" }
+      responses:
+        "200":
+          description: The secret, as text and as a QR code.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TwoFactorSetup" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /account/two-factor/recovery-codes:
+    post:
+      tags: [account]
+      operationId: renewOwnRecoveryCodes
+      summary: A new set of recovery codes
+      x-gcse-served-by: [gateway]
+      description: >
+        Asks for the password and a code again. The codes that the caller
+        had are void; the new ones are shown this once.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordAndCode" }
+      responses:
+        "200":
+          description: The new codes.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TwoFactorWithCodes" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /account/two-factor/removal:
+    post:
+      tags: [account]
+      operationId: disableOwnTwoFactor
+      summary: Turn the second factor off
+      x-gcse-served-by: [gateway]
+      description: >
+        Asks for the password and a code again. Refused
+        (`403 two-factor.required`) when the organisation asks for a second
+        factor.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordAndCode" }
+      responses:
+        "204": { description: The factor is off. }
         default: { $ref: "#/components/responses/Problem" }
 
   /account/sessions:
@@ -442,6 +562,67 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PasswordLink" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /users/{username}/two-factor:
+    parameters:
+      - $ref: "#/components/parameters/username"
+    delete:
+      tags: [administration]
+      operationId: resetUserTwoFactor
+      summary: Turn a user's second factor off
+      x-gcse-served-by: [gateway]
+      description: >
+        For an administrator of the organisation, in a browser session, for
+        a user who has lost their phone and their recovery codes. The user
+        signs in with the password alone from now, and whatever was signed
+        in as them is signed out. `409 two-factor.not-on` if they have none.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      responses:
+        "204": { description: The factor is off. }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /sign-in-settings:
+    get:
+      tags: [administration]
+      operationId: getSignInSettings
+      summary: How the organisation's users sign in
+      x-gcse-served-by: [gateway]
+      description: For an administrator of the organisation.
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignInSettings" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [administration]
+      operationId: setSignInSettings
+      summary: Change how the organisation's users sign in
+      x-gcse-served-by: [gateway]
+      description: >
+        For an administrator of the organisation, in a browser session. With
+        `two_factor_required`, a user who signs in with a password and has
+        no second factor gets a session that reaches nothing but
+        `/account/two-factor`, `GET /session` and signing out
+        (`403 two-factor.enrolment-required` for the rest) until they have
+        turned one on; `enrolment_required` of the session says so. It holds
+        for the sessions that are there already. API keys are not asked.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SignInSettings" }
+      responses:
+        "200":
+          description: The settings as they are now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignInSettings" }
         default: { $ref: "#/components/responses/Problem" }
 
   /audit-log:
@@ -4650,6 +4831,84 @@ components:
       properties:
         username: { type: string, minLength: 1, maxLength: 64 }
         password: { type: string, minLength: 1, maxLength: 1024 }
+        code:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: >
+            For a user with a second factor: the six digits that their
+            authenticator app shows now, or one of their recovery codes.
+
+    TwoFactor:
+      type: object
+      required: [enabled, required]
+      additionalProperties: false
+      properties:
+        enabled: { type: boolean }
+        required: { type: boolean, description: The organisation asks for a second factor. }
+        since: { $ref: "#/components/schemas/Time" }
+        recovery_codes_left: { type: integer, minimum: 0 }
+
+    TwoFactorWithCodes:
+      type: object
+      required: [enabled, required, recovery_codes]
+      additionalProperties: false
+      properties:
+        enabled: { type: boolean }
+        required: { type: boolean }
+        since: { $ref: "#/components/schemas/Time" }
+        recovery_codes_left: { type: integer, minimum: 0 }
+        recovery_codes:
+          type: array
+          description: >
+            Each signs in once in place of a code from the app. Shown here
+            and never again: what is stored cannot be turned back into them.
+          items: { type: string }
+
+    TwoFactorSetup:
+      type: object
+      required: [secret, address, qr_svg, expires_at]
+      additionalProperties: false
+      properties:
+        secret: { type: string, description: "The secret as base32, to type into an app that cannot read the QR code." }
+        address: { type: string, description: "The `otpauth://totp/…` address that the QR code holds." }
+        qr_svg: { type: string, description: The QR code as an SVG picture. }
+        expires_at: { $ref: "#/components/schemas/Time" }
+
+    TwoFactorProof:
+      type: object
+      required: [code]
+      additionalProperties: false
+      properties:
+        code: { type: string, minLength: 1, maxLength: 64 }
+
+    PasswordAgain:
+      type: object
+      required: [password]
+      additionalProperties: false
+      properties:
+        password: { type: string, minLength: 1, maxLength: 1024 }
+
+    PasswordAndCode:
+      type: object
+      required: [password, code]
+      additionalProperties: false
+      properties:
+        password: { type: string, minLength: 1, maxLength: 1024 }
+        code:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: A code from the app, or a recovery code.
+
+    SignInSettings:
+      type: object
+      required: [two_factor_required]
+      additionalProperties: false
+      properties:
+        two_factor_required:
+          type: boolean
+          description: Every user who signs in with a password needs a second factor.
 
     PasswordChoice:
       type: object
@@ -4745,7 +5004,7 @@ components:
 
     User:
       type: object
-      required: [username, display_name, state, administrator, created_at]
+      required: [username, display_name, state, administrator, two_factor, created_at]
       additionalProperties: false
       properties:
         username: { type: string, description: The name that the user signs in with and signs what they do with. }
@@ -4754,6 +5013,7 @@ components:
           enum: [invited, active, disabled]
           description: "`invited`: has not chosen a password yet."
         administrator: { type: boolean, description: Of the organisation. }
+        two_factor: { type: boolean, description: Signs in with a second factor. }
         created_at: { $ref: "#/components/schemas/Time" }
         last_login_at: { $ref: "#/components/schemas/Time" }
         email: { type: string, description: Where a link to choose a password can be sent. }
@@ -5037,6 +5297,12 @@ components:
           description: >
             Only with a browser session: the value to send in `X-GCSE-CSRF`
             with every request that changes something.
+        enrolment_required:
+          type: boolean
+          description: >
+            The organisation asks for a second factor and the caller has
+            none: until one is on, the session reaches only
+            `/account/two-factor`, this description of itself and its end.
 
     ServerInfo:
       type: object

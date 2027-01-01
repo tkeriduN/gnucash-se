@@ -43,6 +43,7 @@ status_of (const std::string& code)
         {"key.not-found", 404},
         {"key.limit", 409},
         {"session.not-found", 404},
+        {"two-factor.not-on", 409},
         {"user.email-missing", 409},
         {"mail.no-account", 409},
         {"mail.password-required", 422},
@@ -470,6 +471,23 @@ users (Asked& asked, const std::vector<std::string>& parts)
     const auto& username {parts[1]};
     if (!valid_username (username))
         return asked.refuse (404, "user.not-found", "There is no such user.");
+    if (parts.size () == 3 && parts[2] == "two-factor")
+    {
+        /* For a user who has lost their phone: the factor is off, and
+         * whatever was signed in as them is not any more. Not for a key:
+         * whoever came by an administrator's would otherwise take the
+         * second factor off any account. */
+        if (method != "DELETE")
+            return asked.not_allowed ();
+        if (!asker.browser)
+            return asked.forbidden ();
+        auto ended {store.disable_second_factor (username, true, asker.actor ())};
+        if (!ended)
+            return asked.refuse (ended.error ());
+        asked.outcome.ended_sessions = std::move (*ended);
+        asked.outcome.own_session_ended = username == asker.user.username;
+        return asked.done ();
+    }
     if (parts.size () == 3)
     {
         if (parts[2] != "password-link")
@@ -541,6 +559,33 @@ users (Asked& asked, const std::vector<std::string>& parts)
     if (change.disabled && *change.disabled)
         asked.outcome.shut_out.push_back (username);
     return asked.give (200, user_json (*changed));
+}
+
+/* --- How the organisation's users sign in -------------------------------- */
+
+Outcome
+sign_in_settings (Asked& asked)
+{
+    const auto& asker {asked.asker};
+    const auto& method {asked.request.method};
+    auto& store {asked.store};
+    if (!asker.administrator ())
+        return asked.forbidden ();
+    if (method != "GET" && method != "HEAD")
+    {
+        if (method != "PUT")
+            return asked.not_allowed ();
+        /* How people sign in is changed by a person who is signed in. */
+        if (!asker.browser)
+            return asked.forbidden ();
+        auto body {asked.body ({"two_factor_required"})};
+        std::optional<bool> required;
+        if (!body || !bool_member (*body, "two_factor_required", required) || !required)
+            return asked.unreadable ();
+        store.set_two_factor_required (*required, asker.actor ());
+    }
+    return asked.give (200, json::object {{"two_factor_required",
+                                           store.two_factor_required ()}});
 }
 
 /* --- The members of a company ------------------------------------------- */
@@ -798,6 +843,7 @@ user_json (const User& user)
                       {"display_name", user.display_name},
                       {"state", user.state},
                       {"administrator", user.administrator},
+                      {"two_factor", user.two_factor},
                       {"created_at", rfc3339 (user.created_at)}};
     if (user.last_login_at)
         out["last_login_at"] = rfc3339 (user.last_login_at);
@@ -848,7 +894,8 @@ admin_address (const std::string& rest)
             (parts[1] == "sessions" || parts[1] == "api-keys");
     if (parts[0] == "users")
         return parts.size () <= 3;
-    if (parts[0] == "audit-log" || parts[0] == "mail-account" || parts[0] == "mail")
+    if (parts[0] == "audit-log" || parts[0] == "mail-account" || parts[0] == "mail" ||
+        parts[0] == "sign-in-settings")
         return parts.size () == 1;
     if (parts[0] == "companies" && parts.size () == 3 &&
         (parts[2] == "mail-account" || parts[2] == "mail"))
@@ -875,6 +922,8 @@ admin_request (Store& store, const Config& config, const Asker& asker,
         return users (asked, parts);
     if (parts[0] == "audit-log")
         return audit_log (asked);
+    if (parts[0] == "sign-in-settings")
+        return sign_in_settings (asked);
     /* The server's account sends invitations: a key does not change
      * where they go, since whoever reads them can choose passwords. */
     if (parts[0] == "mail-account")

@@ -20,9 +20,12 @@ pkg_check_modules (GCSE_SODIUM IMPORTED_TARGET libsodium)
 pkg_check_modules (GCSE_SQLITE IMPORTED_TARGET sqlite3)
 pkg_check_modules (GCSE_PQ IMPORTED_TARGET libpq)
 pkg_check_modules (GCSE_CURL IMPORTED_TARGET libcurl)
+# OpenSSL's libcrypto: HMAC-SHA-1 for the one-time codes of the second
+# factor, which libsodium does not have (docs/design/22-sign-in.md).
+pkg_check_modules (GCSE_CRYPTO IMPORTED_TARGET libcrypto)
 
 set (gcse_gateway_missing "")
-foreach (library SODIUM SQLITE PQ CURL)
+foreach (library SODIUM SQLITE PQ CURL CRYPTO)
   if (NOT GCSE_${library}_FOUND)
     list (APPEND gcse_gateway_missing ${library})
   endif()
@@ -53,6 +56,8 @@ add_library (gcse-gateway-core STATIC
   serve.cpp
   store.cpp
   supervisor.cpp
+  totp.cpp
+  two-factor.cpp
   upstream.cpp
   admin.hpp
   commands.hpp
@@ -66,6 +71,8 @@ add_library (gcse-gateway-core STATIC
   store-thread.hpp
   store.hpp
   supervisor.hpp
+  totp.hpp
+  two-factor.hpp
   upstream.hpp
 )
 set_target_properties (gcse-gateway-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -81,6 +88,7 @@ target_compile_definitions (gcse-gateway-core PRIVATE
 target_link_libraries (gcse-gateway-core PUBLIC
   gcse-common gcse-json
   PkgConfig::GCSE_SODIUM PkgConfig::GCSE_SQLITE PkgConfig::GCSE_PQ PkgConfig::GCSE_CURL
+  PkgConfig::GCSE_CRYPTO
   ${Boost_PROGRAM_OPTIONS_LIBRARY} Threads::Threads)
 
 add_executable (gcse-gateway main.cpp)

@@ -138,8 +138,9 @@ the removal, and are let in again by hand. Restart the gateway for the company t
 
 What is to be saved is **the data directory**, which has the supporting documents in it, and, with PostgreSQL,
 **the companies' databases**. The settings file contains the password of the database and is saved separately.
-The data directory also has `mail.key`, which the passwords of the mail accounts are sealed with: a control
-database without its key has accounts whose passwords have to be set again (section 11).
+The data directory also has `mail.key`, which the passwords of the mail accounts and the secrets of the
+users' two-step verification are sealed with: a control database without its key has accounts whose passwords
+have to be set again (section 11) and users whose second factor has to be reset (section 8).
 
 Books and supporting documents are accounting records. They are to be kept through the seventh year after the
 end of the calendar year in which the fiscal year ended, and the backup is to be kept apart from what it is a
@@ -289,6 +290,10 @@ history.
 | `mail.password-unreadable` | `mail.key` is not the one that the password was sealed with (a restore without it): set the password of the account again |
 | A user cannot get in | Disabled, or too many failed attempts (wait, at most a quarter of an hour). New link: Users in the web client or `gcse-gateway user link NAME` |
 | No administrator can get in | `gcse-gateway user link NAME` on the server gives a new link; `user set NAME --administrator yes` gives the role |
+| A user has lost the phone with the authenticator app | A recovery code signs in, once each. Without those: *Users → Reset two-step verification* in the web client, or `gcse-gateway user reset-two-factor NAME` on the server. A link to choose a password does not turn the second factor off |
+| No administrator gets past the code | `gcse-gateway user reset-two-factor NAME` on the server |
+| Right codes are refused for everyone | The codes follow the clock: the server's is more than half a minute off. Keep it right with NTP |
+| Codes cannot be checked after a restore, `server.unavailable` | `mail.key` is not the one that the secrets of the second factor were sealed with: `gcse-gateway user reset-two-factor NAME` for each, and they turn it on again |
 | The answer to a SIE import does not arrive | The import may have been made all the same: see *Imports that were made* on the page. The page, and `gcse sie import`, can be asked again without harm: a company's books are not read in twice, and for vouchers the program says that the file has been imported before. See section 7 for what a proxy has to wait for |
 
 ## 9. Moving a company here from another program

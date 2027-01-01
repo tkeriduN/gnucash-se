@@ -19,13 +19,18 @@ GCSE_REQUIRE_CONTRACT is set.
 """
 
 import atexit
+import base64
+import hashlib
+import hmac
 import http.client
 import importlib.util
 import json
 import os
 import shutil
+import struct
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SERVER_TESTS = os.path.join(HERE, "..", "..", "server", "test")
@@ -139,6 +144,58 @@ def mail(host, client, sink, browser):
     get(company + "/mail-account", expect=404)
 
 
+def totp(secret, ahead=0):
+    """The code that an authenticator app shows for the secret now, or
+    for a step ahead, which the gateway takes too."""
+    key = base64.b32decode(secret + "=" * (-len(secret) % 8))
+    digest = hmac.new(key, struct.pack(">Q", int(time.time()) // 30 + ahead), hashlib.sha1).digest()
+    offset = digest[-1] & 15
+    number = struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7FFFFFFF
+    return f"{number % 1000000:06d}"
+
+
+def two_factor(client, browser, origin, username, password):
+    """A second factor on the account of the browser's user, who is an
+    administrator: on, new recovery codes, off, and taken away by an
+    administrator; and the organisation's rule about it. The browser is
+    signed in when it is over, as it was."""
+    get, post, call = client.get, client.post, client.call
+    factor = "/api/v1/account/two-factor"
+    assert get(factor, headers=browser, login=False).json == {"enabled": False, "required": False}
+    post(factor + "/setup", {"password": "inte-det-rätta-lösenordet"}, headers=browser, expect=400, login=False)
+    setup = post(factor + "/setup", {"password": password}, headers=browser, expect=200, login=False)
+    on = post(factor, {"code": totp(setup.json["secret"])}, headers=browser, expect=200, login=False)
+    codes = on.json["recovery_codes"]
+    post(factor + "/setup", {"password": password}, headers=browser, expect=409, login=False)
+    assert get(factor, headers=browser, login=False).json["recovery_codes_left"] == len(codes) == 10
+    # A recovery code is a code where the password is asked for again.
+    renewed = post(factor + "/recovery-codes", {"password": password, "code": codes[0]}, headers=browser, expect=200,
+                   login=False)
+    call("POST", factor + "/removal", {"password": password, "code": renewed.json["recovery_codes"][0]},
+         headers=browser, expect=204, login=False)
+    call("POST", factor + "/removal", {"password": password, "code": "123456"}, headers=browser, expect=409,
+         login=False)
+
+    # On again, and taken away as for one who has lost their phone: by an
+    # administrator in a browser, never with a key. Whoever was signed in
+    # as the user is not any more.
+    setup = post(factor + "/setup", {"password": password}, headers=browser, expect=200, login=False)
+    post(factor, {"code": totp(setup.json["secret"], ahead=1)}, headers=browser, expect=200, login=False)
+    assert get(f"/api/v1/users/{username}").json["two_factor"] is True
+    call("DELETE", f"/api/v1/users/{username}/two-factor", expect=403)
+    call("DELETE", f"/api/v1/users/{username}/two-factor", headers=browser, expect=204, login=False)
+    get("/api/v1/session", headers=browser, expect=401, login=False)
+    opened = post("/api/v1/session", {"username": username, "password": password}, headers=origin, login=False)
+    browser.update({"Cookie": opened.headers["set-cookie"].split(";")[0], "X-GCSE-CSRF": opened.json["csrf_token"]})
+
+    # Whether everybody needs one is the organisation's to say, in a browser.
+    assert get("/api/v1/sign-in-settings").json == {"two_factor_required": False}
+    call("PUT", "/api/v1/sign-in-settings", {"two_factor_required": True}, expect=403)
+    call("PUT", "/api/v1/sign-in-settings", {"two_factor_required": "yes"}, headers=browser, expect=400, login=False)
+    assert call("PUT", "/api/v1/sign-in-settings", {"two_factor_required": False}, headers=browser, expect=200,
+                login=False).json == {"two_factor_required": False}
+
+
 def own(host, client, gateway, other_company, sink=None):
     """What the gateway answers itself, each operation at least once."""
     get, post, call = client.get, client.post, client.call
@@ -198,6 +255,9 @@ def own(host, client, gateway, other_company, sink=None):
     get("/api/v1/account/api-keys")
     call("DELETE", f"/api/v1/account/api-keys/{key.json['id']}", headers=browser, expect=204, login=False)
     call("DELETE", f"/api/v1/account/api-keys/{key.json['id']}", headers=browser, expect=404, login=False)
+
+    # A second factor.
+    two_factor(client, browser, origin, "berit", PASSWORD + "-2")
 
     # The members of a company.
     members = f"/api/v1/companies/{host.company}/members"

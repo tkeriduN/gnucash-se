@@ -13,6 +13,7 @@
 #include "mail.hpp"
 #include "mailing.hpp"
 #include "secrets.hpp"
+#include "two-factor.hpp"
 
 #include <http-message.hpp>
 #include <log.hpp>
@@ -26,6 +27,7 @@
 #include <ctime>
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <set>
 #include <sstream>
@@ -55,7 +57,21 @@ struct Caller
     std::optional<ApiKey> key;       ///< Set if a key let them in.
     std::optional<Session> session;  ///< Set if a browser's cookie did.
     std::string cookie;              ///< The value of that cookie.
+    /** The organisation asks for a second factor and the user has none:
+     *  the session reaches nothing but where one is turned on. */
+    bool limited = false;
 };
+
+/* Whether a session is one that has to turn a second factor on before
+ * it reaches anything else (design 22, section 2.4). One that was begun
+ * some other way than with a password is not asked: the second factor is
+ * then for whoever let the user in to ask for. */
+bool
+limited_session (const Store& database, const User& user, const Session& session)
+{
+    return session.via == "password" && !user.two_factor &&
+        database.two_factor_required ();
+}
 
 /* What the control database is asked about a request, in one go. */
 struct Known
@@ -277,6 +293,7 @@ struct LetIn
 {
     NewSession made;
     User user;
+    bool limited = false;
 };
 
 /* How the password of a login was judged, off the network thread. */
@@ -346,6 +363,10 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
     std::map<std::string, size_t> listening; ///< Streams, by session.
     std::map<std::shared_ptr<UpstreamStream>, Open> streams;
     Throttle throttle;
+    /* Codes of the second factor that were wrong, by user: counted apart
+     * from the passwords, so that a right password never opens the way
+     * to more guesses at a code. Only a right code forgets them. */
+    Throttle codes;
     Hashers hashers {net};
     /* Where companies are made: one at a time, a few may wait. */
     Hashers makers {net, 1, 4};
@@ -434,6 +455,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                               {"permissions", server_permissions (caller)}};
         if (caller.session)
             session["csrf_token"] = csrf_of (caller.cookie);
+        if (caller.limited)
+            session["enrolment_required"] = true;
         return session;
     }
 
@@ -622,6 +645,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                     }
                     known.caller = Caller {holder->user, std::nullopt,
                                            holder->session, *cookie};
+                    known.caller->limited = limited_session (
+                        database, holder->user, holder->session);
                 }
                 else
                 {
@@ -731,14 +756,23 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             return refuse (turn, 404, "session.unavailable",
                            "Here a browser signs in with a user name and a "
                            "password, not with a one-time code.");
+        /* With a code from the user's app, or one of their recovery
+         * codes, when they have a second factor. */
         auto texts {read_texts (request.body, {{"username", 64},
-                                               {"password", longest_password}})};
+                                               {"password", longest_password},
+                                               {"code", 64}})};
+        if (!texts)
+            texts = read_texts (request.body, {{"username", 64},
+                                               {"password", longest_password}});
         if (!texts)
             return refuse (turn, 400, "request.invalid",
-                           "A user name and a password are needed, and nothing "
-                           "else.");
+                           "A user name and a password are needed, with a code "
+                           "for a user who has a second factor, and nothing else.");
         auto name {lower ((*texts)["username"])};
         auto password {std::make_shared<std::string> (std::move ((*texts)["password"]))};
+        std::optional<std::string> code;
+        if (texts->contains ("code"))
+            code = (*texts)["code"];
 
         /* Before anything is looked up or computed: a name that has been
          * guessed at too often waits, whether or not it is a user's. */
@@ -752,8 +786,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         std::string agent {user_agent ? *user_agent : std::string {}};
         store.ask (
             [name] (Store& database) { return database.credentials (name); },
-            [self = shared_from_this (), turn, name, password,
-             agent] (std::optional<Store::Credentials> found)
+            [self = shared_from_this (), turn, name, password, agent,
+             code] (std::optional<Store::Credentials> found)
             {
                 if (!found)
                 {
@@ -762,12 +796,13 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                     return self->refuse (turn, 503, "server.unavailable",
                                          "The server cannot answer right now.");
                 }
-                self->judge (turn, name, password, agent, *found);
+                self->judge (turn, name, password, agent, code, *found);
             });
     }
 
     void judge (const TurnPtr& turn, const std::string& name,
                 const std::shared_ptr<std::string>& password, const std::string& agent,
+                const std::optional<std::string>& code,
                 const Store::Credentials& found)
     {
         /* The password is computed whoever it is said to be: a name that
@@ -789,12 +824,13 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                 forget (*password);
                 return judged;
             },
-            [self = shared_from_this (), turn, name, agent,
+            [self = shared_from_this (), turn, name, agent, code,
              exists = found.exists] (Judged judged)
             {
                 if (!judged.right)
                     return self->turned_away (turn, name, exists);
-                self->let_in (turn, name, agent, std::move (judged.stored_anew));
+                self->let_in (turn, name, agent, code,
+                              std::move (judged.stored_anew));
             })};
         if (!asked)
         {
@@ -807,57 +843,126 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         }
     }
 
-    void turned_away (const TurnPtr& turn, const std::string& name, bool exists)
+    /* With @a code it was the code of the second factor that was wrong:
+     * the password was right, and is not held against the name. */
+    void turned_away (const TurnPtr& turn, const std::string& name, bool exists,
+                      bool code = false)
     {
-        auto shut_out_for {throttle.failed (name)};
+        auto shut_out_for {code ? codes.failed (name) : throttle.failed (name)};
+        if (code)
+            throttle.dropped (name);
         /* Answered when it is in the log, and whether or not it got
          * there. */
         store.ask (
-            [name, exists, shut_out_for,
+            [name, exists, shut_out_for, code,
              by = actor (turn, "", "browser")] (Store& database)
             {
-                database.login_failed (exists ? name : "", shut_out_for, by);
+                database.login_failed (exists ? name : "", shut_out_for, by, code);
                 return true;
             },
-            [self = shared_from_this (), turn] (std::optional<bool>)
+            [self = shared_from_this (), turn, code] (std::optional<bool>)
             {
+                if (code)
+                    return self->refuse (turn, 401, "auth.second-factor-invalid",
+                                         "The code is not one that is good now.");
                 self->refuse (turn, 401, "auth.credentials-invalid",
                               "The user name or the password is not right.");
             });
     }
 
+    /* The password was right. A user with a second factor is let in with
+     * a code, and told that one is needed when there is none. */
     void let_in (const TurnPtr& turn, const std::string& name, const std::string& agent,
+                 const std::optional<std::string>& code,
                  std::optional<std::string> stored_anew)
     {
+        /* A code is guessed at no more often than a password is. Whether
+         * the user has a factor is not known yet; a code that comes for
+         * one who has none is not looked at and costs nothing. */
+        bool counted {false};
+        if (code)
+        {
+            int64_t wait {0};
+            if (!codes.admit (name, wait))
+            {
+                throttle.dropped (name);
+                return refuse (turn, 429, "auth.throttled",
+                               "Too many tries to log in have failed. Wait a while.",
+                               static_cast<int> (wait));
+            }
+            counted = true;
+        }
         store.ask (
-            [name, agent, stored_anew = std::move (stored_anew),
+            [name, agent, code, stored_anew = std::move (stored_anew),
+             config = settings.config,
              by = actor (turn, name, "browser")] (Store& database) -> Result<LetIn>
             {
                 if (stored_anew)
                     database.rehash_password (name, *stored_anew);
-                auto made {database.create_session (name, agent, by)};
-                if (!made)
-                    return std::unexpected (made.error ());
                 auto user {database.user (name)};
                 if (!user)
                     return std::unexpected (Failure {"auth.credentials-invalid", "", ""});
-                return LetIn {std::move (*made), std::move (*user)};
+                if (user->two_factor)
+                {
+                    if (!code)
+                        return std::unexpected (
+                            Failure {"auth.second-factor-required", "", ""});
+                    auto judged {judge_code (database, config, name, *code, by)};
+                    if (judged.unavailable)
+                        return std::unexpected (Failure {"server.unavailable", "", ""});
+                    if (!judged.right)
+                        return std::unexpected (
+                            Failure {"auth.second-factor-invalid", "", ""});
+                }
+                auto made {database.create_session (name, agent, by)};
+                if (!made)
+                    return std::unexpected (made.error ());
+                bool limited {limited_session (database, *user, made->session)};
+                return LetIn {std::move (*made), std::move (*user), limited};
             },
-            [self = shared_from_this (), turn, name] (std::optional<Result<LetIn>> in)
+            [self = shared_from_this (), turn, name,
+             counted] (std::optional<Result<LetIn>> in)
             {
-                if (!in)
+                if (!in || (!*in && in->error ().code == "server.unavailable"))
                 {
                     self->throttle.dropped (name);
+                    if (counted)
+                        self->codes.dropped (name);
                     return self->refuse (turn, 503, "server.unavailable",
                                          "The server cannot answer right now.");
                 }
+                if (!*in && in->error ().code == "auth.second-factor-required")
+                {
+                    /* Nothing is held against the name, and nothing is
+                     * forgotten: the password alone lets nobody in. */
+                    self->throttle.dropped (name);
+                    return self->refuse (turn, 401, "auth.second-factor-required",
+                                         "A code from the user's authenticator app "
+                                         "is needed too.");
+                }
+                if (!*in && in->error ().code == "auth.second-factor-invalid")
+                    return self->turned_away (turn, name, true, true);
                 /* Shut out between the two questions. */
                 if (!*in)
+                {
+                    if (counted)
+                        self->codes.dropped (name);
                     return self->turned_away (turn, name, true);
+                }
                 self->throttle.succeeded (name);
+                /* A code that was not looked at, since the user has no
+                 * factor, says nothing of the codes that were wrong. */
+                if (counted)
+                {
+                    if ((*in)->user.two_factor)
+                        self->codes.succeeded (name);
+                    else
+                        self->codes.dropped (name);
+                }
                 turn->note.user = name;
                 const auto& made {(*in)->made};
-                Caller caller {(*in)->user, std::nullopt, made.session, made.token};
+                Caller caller {(*in)->user, std::nullopt, made.session, made.token,
+                               (*in)->limited};
                 auto response {json_response (201, self->session_json (caller))};
                 response.headers.emplace_back ("Set-Cookie",
                                                self->session_cookie (made.token));
@@ -915,6 +1020,284 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                     return self->send_invitation (turn, std::move (*outcome->invite));
                 self->answer (turn, std::move (outcome->response));
             });
+    }
+
+    /* --- The second factor of one who is signed in --------------------- */
+
+    /* Ask for the password again: what changes how a user signs in is
+     * done by one who knows the password, not by whoever sits down at a
+     * browser that was left open. @a then is called if it is right, and
+     * settles the try with the lock (succeeded or dropped): a right
+     * password alone forgets nothing where a code is still to be judged. */
+    void with_password (const TurnPtr& turn, const std::string& name,
+                        const std::shared_ptr<std::string>& password,
+                        std::function<void ()> then)
+    {
+        int64_t wait {0};
+        if (!throttle.admit (name, wait))
+        {
+            forget (*password);
+            return refuse (turn, 429, "auth.throttled",
+                           "Too many tries have failed. Wait a while.",
+                           static_cast<int> (wait));
+        }
+        store.ask (
+            [name] (Store& database) { return database.credentials (name); },
+            [self = shared_from_this (), turn, name, password,
+             then = std::move (then)] (std::optional<Store::Credentials> found)
+            {
+                bool asked {found && found->hash &&
+                            self->hashers.ask (
+                                [stored = *found->hash, password]
+                                {
+                                    bool right {verify_password (stored, *password)};
+                                    forget (*password);
+                                    return right;
+                                },
+                                [self, turn, name, then] (bool right)
+                                {
+                                    if (right)
+                                        return then ();
+                                    self->throttle.failed (name);
+                                    self->answer (
+                                        turn, problem (400, "password.incorrect",
+                                                       "That is not the password.",
+                                                       "password",
+                                                       turn->note.request_id));
+                                })};
+                if (!asked)
+                {
+                    self->throttle.dropped (name);
+                    forget (*password);
+                    self->refuse (turn, 503, found && found->hash ? "auth.busy"
+                                                                  : "server.unavailable",
+                                  "The server cannot do this right now. Try again in "
+                                  "a moment.",
+                                  1);
+                }
+            });
+    }
+
+    /* What a change of the second factor came to, from the thread of the
+     * control database. */
+    struct FactorChange
+    {
+        Result<json::object> answer;
+        /** A code was judged, and it was wrong. */
+        bool code_wrong = false;
+        /** A code was judged, and it was right. */
+        bool code_right = false;
+        std::vector<std::string> ended_sessions;
+    };
+
+    void two_factor (const TurnPtr& turn, const Caller& caller, const std::string& rest)
+    {
+        const auto& request {turn->exchange->request ()};
+        /* A key is what a program has: it neither has a second factor
+         * nor changes its owner's. */
+        if (!caller.session)
+            return refuse (turn, 403, "auth.forbidden",
+                           "The second factor is for one who is signed in with a "
+                           "browser.");
+        auto what {rest.substr (std::string {"/account/two-factor"}.size ())};
+        if (what != "" && what != "/setup" && what != "/recovery-codes" &&
+            what != "/removal")
+            return refuse (turn, 404, "not-found", "There is nothing at this address.");
+        const auto& name {caller.user.username};
+        bool reads {request.method == "GET" || request.method == "HEAD"};
+        if (what.empty () && reads)
+            return store.ask (
+                [name] (Store& database) { return two_factor_json (database, name); },
+                [self = shared_from_this (), turn] (std::optional<json::object> found)
+                {
+                    if (!found)
+                        return self->refuse (turn, 503, "server.unavailable",
+                                             "The server cannot answer right now.");
+                    self->answer (turn, json_response (200, *found));
+                });
+        if (request.method != "POST")
+            return refuse (turn, 405, "method.not-allowed",
+                           "The address does not take this method.");
+        if (!is_json (request.header ("content-type")))
+            return refuse (turn, 415, "request.media-type",
+                           "Content-Type: application/json is needed.");
+        auto by {actor (turn, name, "browser")};
+
+        /* Prove that the app has the secret that was shown. */
+        if (what.empty ())
+        {
+            auto texts {read_texts (request.body, {{"code", 64}})};
+            if (!texts)
+                return refuse (turn, 400, "request.invalid",
+                               "The code that the app shows is needed, and nothing "
+                               "else.");
+            return store.ask (
+                [user = caller.user, code = (*texts)["code"], by,
+                 session = caller.session->handle,
+                 config = settings.config] (Store& database)
+                { return prove_two_factor (database, config, user, code, session, by); },
+                [self = shared_from_this (),
+                 turn] (std::optional<Result<TurnedOn>> on)
+                {
+                    if (!on)
+                        return self->refuse (turn, 503, "server.unavailable",
+                                             "The server cannot answer right now.");
+                    if (!*on)
+                        return self->refuse (turn, on->error (),
+                                             factor_status (on->error ().code));
+                    for (const auto& session : (*on)->ended_sessions)
+                        self->end_streams ([&] (const Open& open)
+                                           { return open.listening.session == session; });
+                    self->answer (turn, json_response (200, (*on)->answer));
+                });
+        }
+
+        /* The rest asks for the password again. */
+        bool with_code {what != "/setup"};
+        auto texts {with_code
+                        ? read_texts (request.body, {{"password", longest_password},
+                                                     {"code", 64}})
+                        : read_texts (request.body, {{"password", longest_password}})};
+        if (!texts)
+            return refuse (turn, 400, "request.invalid",
+                           with_code ? "The password and a code are needed, and "
+                                       "nothing else."
+                                     : "The password is needed, and nothing else.");
+        auto password {std::make_shared<std::string> (std::move ((*texts)["password"]))};
+        auto code {with_code ? (*texts)["code"] : std::string {}};
+        with_password (
+            turn, name, password,
+            [self = shared_from_this (), turn, what, code, by, user = caller.user]
+            {
+                const auto& name {user.username};
+                /* The code is guessed at no more often here than where it
+                 * is signed in with. */
+                bool counted {false};
+                if (what != "/setup")
+                {
+                    int64_t wait {0};
+                    if (!self->codes.admit (name, wait))
+                    {
+                        self->throttle.dropped (name);
+                        return self->refuse (turn, 429, "auth.throttled",
+                                             "Too many tries have failed. Wait a "
+                                             "while.",
+                                             static_cast<int> (wait));
+                    }
+                    counted = true;
+                }
+                self->store.ask (
+                    [what, code, by, user,
+                     config = self->settings.config] (Store& database)
+                    { return change_factor (database, config, user, what, code, by); },
+                    [self, turn, name, counted] (std::optional<FactorChange> change)
+                    {
+                        /* The password was right, which says nothing of
+                         * the codes; and where a code was still to be
+                         * judged, nothing is forgotten of the passwords
+                         * either unless it was right. */
+                        if (change && change->code_right)
+                        {
+                            self->throttle.succeeded (name);
+                            self->codes.succeeded (name);
+                        }
+                        else
+                        {
+                            self->throttle.dropped (name);
+                            if (change && change->code_wrong)
+                                self->codes.failed (name);
+                            else if (counted)
+                                self->codes.dropped (name);
+                        }
+                        if (!change)
+                            return self->refuse (turn, 503, "server.unavailable",
+                                                 "The server cannot answer right now.");
+                        if (!change->answer)
+                            return self->refuse (
+                                turn, change->answer.error (),
+                                factor_status (change->answer.error ().code));
+                        if (change->answer->empty ())
+                        {
+                            Response response;
+                            response.status = 204;
+                            return self->answer (turn, std::move (response));
+                        }
+                        self->answer (turn, json_response (200, *change->answer));
+                    });
+            });
+    }
+
+    static int factor_status (const std::string& code)
+    {
+        if (code == "two-factor.code-incorrect")
+            return 400;
+        if (code == "two-factor.required")
+            return 403;
+        if (code == "server.unavailable")
+            return 503;
+        if (code == "user.not-found")
+            return 404;
+        /* Already on, not on, or nothing to prove (any more). */
+        return 409;
+    }
+
+    /* A change that the password was asked for: a new secret to prove, a
+     * new set of recovery codes, or the factor turned off. On the thread
+     * of the control database. */
+    static FactorChange change_factor (Store& database, const Config& config,
+                                       const User& user, const std::string& what,
+                                       const std::string& code, const Actor& by)
+    {
+        FactorChange change {json::object {}};
+        const auto& name {user.username};
+        if (what == "/setup")
+        {
+            change.answer = begin_two_factor (database, config, user);
+            return change;
+        }
+        auto factor {database.second_factor (name)};
+        if (!factor || !factor->on)
+        {
+            change.answer = std::unexpected (Failure {
+                "two-factor.not-on", "The second factor is not on.", ""});
+            return change;
+        }
+        /* Said before the code is looked at: a recovery code is not used
+         * up for what cannot be done. */
+        if (what == "/removal" && database.two_factor_required ())
+        {
+            change.answer = std::unexpected (Failure {
+                "two-factor.required",
+                "The organisation asks for a second factor: it cannot be turned "
+                "off.",
+                ""});
+            return change;
+        }
+        auto judged {judge_code (database, config, name, code, by)};
+        if (judged.unavailable)
+        {
+            change.answer = std::unexpected (Failure {
+                "server.unavailable", "The server cannot answer right now.", ""});
+            return change;
+        }
+        if (!judged.right)
+        {
+            change.code_wrong = true;
+            change.answer = std::unexpected (Failure {
+                "two-factor.code-incorrect", "The code is not one that is good now.",
+                "code"});
+            return change;
+        }
+        change.code_right = true;
+        if (what == "/removal")
+        {
+            auto off {database.disable_second_factor (name, false, by)};
+            if (!off)
+                change.answer = std::unexpected (off.error ());
+            return change; /* An empty answer: nothing to say. */
+        }
+        change.answer = renew_recovery_codes (database, config, name, by);
+        return change;
     }
 
     /* --- A new password for one who is signed in ----------------------- */
@@ -1031,7 +1414,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                 auto user {database.user (name)};
                 if (!user)
                     return std::unexpected (Failure {"user.not-found", "", ""});
-                return LetIn {std::move (*made), std::move (*user)};
+                bool limited {limited_session (database, *user, made->session)};
+                return LetIn {std::move (*made), std::move (*user), limited};
             },
             [self = shared_from_this (), turn, name] (std::optional<Result<LetIn>> in)
             {
@@ -1041,7 +1425,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                 self->end_streams ([&] (const Open& open)
                                    { return open.listening.username == name; });
                 const auto& made {(*in)->made};
-                Caller caller {(*in)->user, std::nullopt, made.session, made.token};
+                Caller caller {(*in)->user, std::nullopt, made.session, made.token,
+                               (*in)->limited};
                 auto response {json_response (200, self->session_json (caller))};
                 response.headers.emplace_back ("Set-Cookie",
                                                self->session_cookie (made.token));
@@ -1934,6 +2319,17 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
     {
         const auto& request {turn->exchange->request ()};
         const auto& caller {*known.caller};
+
+        /* A session that has to turn a second factor on reaches that, its
+         * own description and its end, and nothing else. */
+        bool own_factor {rest == "/account/two-factor" ||
+                         rest.rfind ("/account/two-factor/", 0) == 0};
+        if (caller.limited && rest != "/session" && !own_factor)
+            return refuse (turn, 403, "two-factor.enrolment-required",
+                           "The organisation asks for a second factor. Turn one on "
+                           "to go on.");
+        if (own_factor)
+            return two_factor (turn, caller, rest);
 
         /* Mail is the gateway's: it sends, with the accounts that it keeps.
          * What it only reads out of its database is among the rest. */

@@ -336,9 +336,34 @@ ALTER TABLE companies ADD COLUMN removed_at INTEGER;
 ALTER TABLE companies ADD COLUMN removed_by TEXT NOT NULL DEFAULT '';
 )sql"};
 
+/* Sign-in (design 22). The second factor: a user's secret, sealed, with
+ * the step of the last code that was accepted; a secret that was shown
+ * and is not yet proved; recovery codes, hashed with the server's key.
+ * An organisation may require the factor. A session says how its user
+ * showed who they are. */
+const char* schema_4 {R"sql(
+ALTER TABLE users ADD COLUMN totp_secret TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN totp_since INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN totp_pending TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN totp_pending_until INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE recovery_codes (
+  username TEXT NOT NULL REFERENCES users (username),
+  code_hash TEXT NOT NULL,
+  used_at INTEGER,
+  PRIMARY KEY (username, code_hash)
+) STRICT;
+
+ALTER TABLE organisations ADD COLUMN two_factor_required INTEGER NOT NULL DEFAULT 0
+  CHECK (two_factor_required IN (0, 1));
+
+ALTER TABLE sessions ADD COLUMN via TEXT NOT NULL DEFAULT 'password';
+)sql"};
+
 /* What takes a database from one version to the next, in order: the
  * entry at index N makes version N + 1. */
-const std::vector<const char*> migrations {schema_1, schema_2, schema_3};
+const std::vector<const char*> migrations {schema_1, schema_2, schema_3, schema_4};
 
 Failure
 refused (std::string code, std::string detail, std::string field = "")
@@ -358,6 +383,7 @@ read_user (const Statement& row)
     user.last_login_at = row.column_integer (5);
     user.administrator = row.column_integer (6) != 0;
     user.email = row.column_text (7);
+    user.two_factor = row.column_integer (8) != 0;
     return user;
 }
 
@@ -430,7 +456,8 @@ split_token (const std::string& token, std::string& id, std::string& secret)
 /* A user with whether they are an administrator of the organisation. */
 const char* select_user {
     "SELECT u.username, u.display_name, u.state, u.auth_version, u.created_at,"
-    "       COALESCE (u.last_login_at, 0), COALESCE (m.administrator, 0), u.email"
+    "       COALESCE (u.last_login_at, 0), COALESCE (m.administrator, 0), u.email,"
+    "       u.totp_secret <> ''"
     "  FROM users u"
     "  LEFT JOIN organisation_members m"
     "         ON m.username = u.username AND m.organisation_id = ?1"};
@@ -651,6 +678,12 @@ std::string
 Store::secret (const std::string& name) const
 {
     return m_impl->meta ("secret." + name);
+}
+
+int64_t
+Store::now () const
+{
+    return m_impl->now ();
 }
 
 /* --- Users ------------------------------------------------------------ */
@@ -1304,11 +1337,12 @@ read_session (const Statement& row)
     session.last_seen_at = row.column_integer (3);
     session.expires_at = row.column_integer (4);
     session.user_agent = row.column_text (5);
+    session.via = row.column_text (6);
     return session;
 }
 
 const char* select_session {
-    "SELECT handle, username, created_at, last_seen_at, expires_at, user_agent"
+    "SELECT handle, username, created_at, last_seen_at, expires_at, user_agent, via"
     "  FROM sessions"};
 
 /* A cookie of ours is 64 hexadecimal digits; nothing else is looked up. */
@@ -1341,7 +1375,7 @@ Store::credentials (const std::string& username) const
 
 Result<NewSession>
 Store::create_session (const std::string& username, const std::string& user_agent,
-                       const Actor& actor, bool logged_in)
+                       const Actor& actor, bool logged_in, const std::string& via)
 {
     Transaction transaction {m_impl->db};
     auto user {m_impl->user (m_organisation, username)};
@@ -1368,14 +1402,15 @@ Store::create_session (const std::string& username, const std::string& user_agen
     made.session.last_seen_at = now;
     made.session.expires_at = now + session_idle;
     made.session.user_agent = user_agent.substr (0, 200);
+    made.session.via = via;
     Statement {m_impl->db,
                "INSERT INTO sessions (id_hash, handle, username, auth_version,"
-               " created_at, last_seen_at, expires_at, user_agent, ip)"
-               " VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8)"}
+               " created_at, last_seen_at, expires_at, user_agent, ip, via)"
+               " VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8, ?9)"}
         .text (token_hash (made.token)).text (made.session.handle).text (username)
         .integer (user->auth_version).integer (now)
         .integer (made.session.expires_at).text (made.session.user_agent)
-        .text (actor.ip).run ();
+        .text (actor.ip).text (via).run ();
     if (logged_in)
     {
         Statement {m_impl->db,
@@ -1399,13 +1434,13 @@ Store::session_holder (const std::string& token)
         Statement statement {
             m_impl->db,
             "SELECT handle, username, created_at, last_seen_at, expires_at,"
-            "       user_agent, auth_version"
+            "       user_agent, via, auth_version"
             "  FROM sessions WHERE id_hash = ?1"};
         statement.text (token_hash (token));
         if (!statement.step ())
             return std::nullopt;
         holder.session = read_session (statement);
-        version = statement.column_integer (6);
+        version = statement.column_integer (7);
     }
     auto now {m_impl->now ()};
     if (holder.session.expires_at <= now)
@@ -1485,12 +1520,17 @@ Store::still_listens (const Listening& listener) const
     if (!listener.session.empty ())
     {
         Statement statement {m_impl->db,
-                             "SELECT 1 FROM sessions WHERE handle = ?1"
+                             "SELECT via FROM sessions WHERE handle = ?1"
                              " AND username = ?2 AND auth_version = ?3"
                              " AND expires_at > ?4"};
         statement.text (listener.session).text (listener.username)
             .integer (user->auth_version).integer (now);
         if (user->state != "active" || !statement.step ())
+            return false;
+        /* A session that has to turn a second factor on first listens to
+         * nothing until it has. */
+        if (statement.column_text (0) == "password" && !user->two_factor &&
+            two_factor_required ())
             return false;
     }
     else
@@ -1510,15 +1550,227 @@ Store::still_listens (const Listening& listener) const
 
 void
 Store::login_failed (const std::string& username, int64_t shut_out_for,
-                     const Actor& actor)
+                     const Actor& actor, bool second_factor)
 {
     json::object detail;
     if (shut_out_for > 0)
         detail["shut_out_for"] = shut_out_for;
+    if (second_factor)
+        detail["second_factor"] = true;
     Actor by {actor};
     by.name = username;
     m_impl->audit (m_organisation, by, "login.failed", username.empty () ? "" : "user",
                    username, "", json::serialize (detail));
+}
+
+/* --- The second factor ------------------------------------------------- */
+
+std::optional<SecondFactor>
+Store::second_factor (const std::string& username) const
+{
+    SecondFactor factor;
+    {
+        Statement statement {
+            m_impl->db, "SELECT totp_secret, totp_since, totp_last_step, totp_pending,"
+                        "       totp_pending_until"
+                        "  FROM users WHERE username = ?1"};
+        statement.text (username);
+        if (!statement.step ())
+            return std::nullopt;
+        factor.sealed_secret = statement.column_text (0);
+        factor.on = !factor.sealed_secret.empty ();
+        factor.since = statement.column_integer (1);
+        factor.last_step = statement.column_integer (2);
+        factor.sealed_pending = statement.column_text (3);
+        factor.pending_until = statement.column_integer (4);
+    }
+    Statement left {m_impl->db, "SELECT COUNT (*) FROM recovery_codes"
+                                " WHERE username = ?1 AND used_at IS NULL"};
+    left.text (username);
+    factor.recovery_left = left.step () ? left.column_integer (0) : 0;
+    return factor;
+}
+
+Result<void>
+Store::begin_second_factor (const std::string& username,
+                            const std::string& sealed_secret)
+{
+    Transaction transaction {m_impl->db};
+    auto factor {second_factor (username)};
+    if (!factor)
+        return std::unexpected (refused ("user.not-found", "There is no such user."));
+    if (factor->on)
+        return std::unexpected (refused (
+            "two-factor.already-on", "The second factor is on already."));
+    Statement {m_impl->db, "UPDATE users SET totp_pending = ?1, totp_pending_until = ?2"
+                           " WHERE username = ?3"}
+        .text (sealed_secret).integer (m_impl->now () + pending_lifetime)
+        .text (username).run ();
+    transaction.commit ();
+    return {};
+}
+
+namespace
+{
+
+void
+store_recovery_codes (sqlite3* db, const std::string& username,
+                      const std::vector<std::string>& code_hashes)
+{
+    Statement {db, "DELETE FROM recovery_codes WHERE username = ?1"}
+        .text (username).run ();
+    for (const auto& hash : code_hashes)
+        Statement {db, "INSERT INTO recovery_codes (username, code_hash)"
+                       " VALUES (?1, ?2)"}
+            .text (username).text (hash).run ();
+}
+
+/* End the user's sessions, but for one, and say which they were. */
+std::vector<std::string>
+end_sessions (sqlite3* db, const std::string& username, const std::string& keep)
+{
+    std::vector<std::string> ended;
+    {
+        Statement statement {db, "SELECT handle FROM sessions"
+                                 " WHERE username = ?1 AND handle <> ?2"};
+        statement.text (username).text (keep);
+        while (statement.step ())
+            ended.push_back (statement.column_text (0));
+    }
+    Statement {db, "DELETE FROM sessions WHERE username = ?1 AND handle <> ?2"}
+        .text (username).text (keep).run ();
+    return ended;
+}
+
+} // namespace
+
+Result<std::vector<std::string>>
+Store::enable_second_factor (const std::string& username, int64_t step,
+                             const std::vector<std::string>& code_hashes,
+                             const std::string& keep_session, const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    auto factor {second_factor (username)};
+    if (!factor)
+        return std::unexpected (refused ("user.not-found", "There is no such user."));
+    if (factor->on)
+        return std::unexpected (refused (
+            "two-factor.already-on", "The second factor is on already."));
+    if (factor->sealed_pending.empty () || factor->pending_until <= m_impl->now ())
+        return std::unexpected (refused (
+            "two-factor.setup-expired",
+            "There is no secret to prove (any more). Begin again."));
+    Statement {m_impl->db,
+               "UPDATE users SET totp_secret = totp_pending, totp_since = ?1,"
+               " totp_last_step = ?2, totp_pending = '', totp_pending_until = 0"
+               " WHERE username = ?3"}
+        .integer (m_impl->now ()).integer (step).text (username).run ();
+    store_recovery_codes (m_impl->db, username, code_hashes);
+    /* What was signed in before the factor was asked for is signed in no
+     * more, but for the browser that turned it on. */
+    auto ended {end_sessions (m_impl->db, username, keep_session)};
+    m_impl->audit (m_organisation, actor, "two-factor.enabled", "user", username, "",
+                   "{}");
+    transaction.commit ();
+    return ended;
+}
+
+bool
+Store::accept_totp_step (const std::string& username, int64_t step)
+{
+    Statement {m_impl->db, "UPDATE users SET totp_last_step = ?1"
+                           " WHERE username = ?2 AND totp_secret <> ''"
+                           "   AND totp_last_step < ?1"}
+        .integer (step).text (username).run ();
+    return sqlite3_changes (m_impl->db) == 1;
+}
+
+std::optional<int64_t>
+Store::use_recovery_code (const std::string& username, const std::string& code_hash,
+                          const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    Statement {m_impl->db, "UPDATE recovery_codes SET used_at = ?1"
+                           " WHERE username = ?2 AND code_hash = ?3"
+                           "   AND used_at IS NULL"}
+        .integer (m_impl->now ()).text (username).text (code_hash).run ();
+    if (sqlite3_changes (m_impl->db) != 1)
+        return std::nullopt;
+    auto left {second_factor (username)->recovery_left};
+    Actor by {actor};
+    by.name = username;
+    m_impl->audit (m_organisation, by, "two-factor.recovery-used", "user", username,
+                   "", json::serialize (json::object {{"left", left}}));
+    transaction.commit ();
+    return left;
+}
+
+Result<void>
+Store::replace_recovery_codes (const std::string& username,
+                               const std::vector<std::string>& code_hashes,
+                               const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    auto factor {second_factor (username)};
+    if (!factor || !factor->on)
+        return std::unexpected (refused (
+            "two-factor.not-on", "The second factor is not on."));
+    store_recovery_codes (m_impl->db, username, code_hashes);
+    m_impl->audit (m_organisation, actor, "two-factor.recovery-codes", "user",
+                   username, "", "{}");
+    transaction.commit ();
+    return {};
+}
+
+Result<std::vector<std::string>>
+Store::disable_second_factor (const std::string& username, bool reset,
+                              const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    auto factor {second_factor (username)};
+    if (!factor)
+        return std::unexpected (refused ("user.not-found", "There is no such user."));
+    if (!factor->on)
+        return std::unexpected (refused (
+            "two-factor.not-on", "The second factor is not on."));
+    Statement {m_impl->db,
+               "UPDATE users SET totp_secret = '', totp_since = 0, totp_last_step = 0,"
+               " totp_pending = '', totp_pending_until = 0 WHERE username = ?1"}
+        .text (username).run ();
+    store_recovery_codes (m_impl->db, username, {});
+    std::vector<std::string> ended;
+    if (reset)
+        ended = end_sessions (m_impl->db, username, "");
+    m_impl->audit (m_organisation, actor,
+                   reset ? "two-factor.reset" : "two-factor.disabled", "user", username,
+                   "", "{}");
+    transaction.commit ();
+    return ended;
+}
+
+bool
+Store::two_factor_required () const
+{
+    Statement statement {m_impl->db, "SELECT two_factor_required FROM organisations"
+                                     " WHERE id = ?1"};
+    statement.text (m_organisation);
+    return statement.step () && statement.column_integer (0) != 0;
+}
+
+void
+Store::set_two_factor_required (bool required, const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    if (two_factor_required () != required)
+    {
+        Statement {m_impl->db, "UPDATE organisations SET two_factor_required = ?1"
+                               " WHERE id = ?2"}
+            .integer (required ? 1 : 0).text (m_organisation).run ();
+        m_impl->audit (m_organisation, actor, "sign-in.settings-changed", "", "", "",
+                       json::serialize (
+                           json::object {{"two_factor_required", required}}));
+    }
+    transaction.commit ();
 }
 
 /* --- Mail ------------------------------------------------------------- */

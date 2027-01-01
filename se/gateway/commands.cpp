@@ -221,7 +221,8 @@ command_user (int argc, char** argv)
     if (!given)
         return wrong_use (problem);
     if (!given->count ("action"))
-        return wrong_use ("user add, user link, user set or user list.");
+        return wrong_use ("user add, user link, user set, user reset-two-factor or "
+                          "user list.");
     auto action {(*given)["action"].as<std::string> ()};
     bool as_json {given->count ("json") != 0};
     auto config {settings (*given)};
@@ -282,6 +283,20 @@ command_user (int argc, char** argv)
             return failed (link.error ());
         return say_link (*config, *store.user (username), *link, as_json,
                          "A new link for");
+    }
+    if (action == "reset-two-factor")
+    {
+        /* For the administrator who is locked out: the factor is off and
+         * every session of the user's has ended. The password stays. */
+        auto ended {store.disable_second_factor (username, true, by)};
+        if (!ended)
+            return failed (ended.error ());
+        if (as_json)
+            std::cout << json::serialize (user_json (*store.user (username)))
+                      << std::endl;
+        else
+            std::cout << username << " signs in without a second factor now.\n";
+        return exit_ok;
     }
     if (action == "set")
     {

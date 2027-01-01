@@ -13,6 +13,7 @@
 #include <mail.hpp>
 #include <secrets.hpp>
 #include <store.hpp>
+#include <totp.hpp>
 
 #include <boost/json.hpp>
 
@@ -23,11 +24,13 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cctype>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <functional>
+#include <set>
 #include <sstream>
 
 using namespace gcse::gateway;
@@ -44,6 +47,18 @@ const auto* const environment {
     ::testing::AddGlobalTestEnvironment (new Environment)};
 
 const Actor cli {"cli:test", "cli", "", ""};
+
+/* Takes a database back to before the fourth version, as far as its
+ * tables go. */
+const char* without_sign_in {
+    "ALTER TABLE users DROP COLUMN totp_secret;"
+    "ALTER TABLE users DROP COLUMN totp_since;"
+    "ALTER TABLE users DROP COLUMN totp_last_step;"
+    "ALTER TABLE users DROP COLUMN totp_pending;"
+    "ALTER TABLE users DROP COLUMN totp_pending_until;"
+    "DROP TABLE recovery_codes;"
+    "ALTER TABLE organisations DROP COLUMN two_factor_required;"
+    "ALTER TABLE sessions DROP COLUMN via;"};
 
 class StoreTest : public ::testing::Test
 {
@@ -104,7 +119,7 @@ protected:
         for (const char* table :
              {"meta", "organisations", "users", "organisation_members", "companies",
               "memberships", "sessions", "api_keys", "password_links", "audit_log",
-              "mail_accounts", "mail_log"})
+              "mail_accounts", "mail_log", "recovery_codes"})
         {
             sqlite3_stmt* statement = nullptr;
             EXPECT_EQ (sqlite3_prepare_v2 (
@@ -129,6 +144,124 @@ protected:
 };
 
 } // namespace
+
+/* --- The second factor ------------------------------------------------- */
+
+TEST (Totp, base32_is_as_the_rfc_says)
+{
+    /* RFC 4648, section 10, without the padding. */
+    const std::vector<std::pair<std::string, std::string>> examples {
+        {"", ""}, {"f", "MY"}, {"fo", "MZXQ"}, {"foo", "MZXW6"}, {"foob", "MZXW6YQ"},
+        {"fooba", "MZXW6YTB"}, {"foobar", "MZXW6YTBOI"}};
+    for (const auto& [bytes, text] : examples)
+    {
+        EXPECT_EQ (base32 (bytes), text);
+        EXPECT_EQ (from_base32 (text), bytes) << text;
+    }
+    /* As a person types it, and as some apps show it. */
+    EXPECT_EQ (from_base32 ("mzxw 6ytb-oi======"), "foobar");
+    for (const auto* wrong : {"MZXW1", "MZ=XW6", "M", "MZXW6YTBO", "MZXW6Y!"})
+    {
+        EXPECT_FALSE (from_base32 (wrong)) << wrong;
+    }
+    /* The letter left over has to be the padding that it is. */
+    EXPECT_FALSE (from_base32 ("MZ"));
+    std::string every;
+    for (int byte = 0; byte < 256; ++byte)
+        every += static_cast<char> (byte);
+    EXPECT_EQ (from_base32 (base32 (every)), every);
+}
+
+TEST (Totp, the_codes_are_those_of_the_rfc)
+{
+    /* RFC 6238, appendix B, for SHA-1; the last six of its eight digits. */
+    const std::string secret {"12345678901234567890"};
+    const std::vector<std::pair<int64_t, std::string>> examples {
+        {59, "287082"},         {1111111109, "081804"}, {1111111111, "050471"},
+        {1234567890, "005924"}, {2000000000, "279037"}, {20000000000, "353130"}};
+    for (const auto& [time, code] : examples)
+    {
+        EXPECT_EQ (totp_code (secret, totp_step_at (time)), code) << time;
+        EXPECT_EQ (totp_accept (secret, code, time, 0), totp_step_at (time)) << time;
+    }
+}
+
+TEST (Totp, a_code_is_taken_near_its_time_and_once)
+{
+    auto secret {new_totp_secret ()};
+    ASSERT_EQ (secret.size (), totp_secret_bytes);
+    EXPECT_NE (secret, new_totp_secret ());
+    const int64_t now {1796601600};
+    auto step {totp_step_at (now)};
+    auto code {totp_code (secret, step)};
+    ASSERT_EQ (code.size (), totp_digits);
+
+    /* Now, and half a minute to either side, for clocks that are not right. */
+    EXPECT_EQ (totp_accept (secret, code, now, 0), step);
+    EXPECT_EQ (totp_accept (secret, code, now + totp_period, 0), step);
+    EXPECT_EQ (totp_accept (secret, code, now - totp_period, 0), step);
+    EXPECT_FALSE (totp_accept (secret, code, now + 2 * totp_period, 0));
+    EXPECT_FALSE (totp_accept (secret, code, now - 2 * totp_period, 0));
+    /* As it is shown in the app. */
+    EXPECT_EQ (totp_accept (secret, code.substr (0, 3) + " " + code.substr (3), now, 0), step);
+
+    /* Once: neither the same code again nor one that is older. */
+    EXPECT_FALSE (totp_accept (secret, code, now, step));
+    EXPECT_FALSE (totp_accept (secret, totp_code (secret, step - 1), now, step));
+    EXPECT_EQ (totp_accept (secret, totp_code (secret, step + 1), now, step), step + 1);
+
+    /* Not another secret's code, and nothing that is not six digits. */
+    auto other {new_totp_secret ()};
+    if (totp_code (other, step) != code && totp_code (other, step - 1) != code &&
+        totp_code (other, step + 1) != code)
+    {
+        EXPECT_FALSE (totp_accept (other, code, now, 0));
+    }
+    for (const auto* wrong : {"", "12345", "1234567", "12345a", "abcdef", "12 34 5"})
+    {
+        EXPECT_FALSE (totp_accept (secret, wrong, now, 0)) << wrong;
+        EXPECT_FALSE (looks_like_totp (wrong)) << wrong;
+    }
+    EXPECT_TRUE (looks_like_totp ("123 456"));
+}
+
+TEST (Totp, the_address_for_the_app_names_the_account)
+{
+    EXPECT_EQ (otpauth_address ("GnuCash SE", "anna", "12345678901234567890"),
+               "otpauth://totp/GnuCash%20SE:anna?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+               "&issuer=GnuCash%20SE&algorithm=SHA1&digits=6&period=30");
+    /* Nothing of a name gets to be a part of the address. */
+    auto odd {otpauth_address ("A&B?c=d", "x:y/z", "s")};
+    EXPECT_EQ (odd.find ("A&B"), std::string::npos);
+    EXPECT_NE (odd.find ("A%26B%3Fc%3Dd:x%3Ay%2Fz?secret="), std::string::npos) << odd;
+}
+
+TEST (Totp, recovery_codes_are_many_different_and_read_as_typed)
+{
+    auto codes {new_recovery_codes ()};
+    ASSERT_EQ (codes.size (), recovery_codes);
+    std::set<std::string> different (codes.begin (), codes.end ());
+    EXPECT_EQ (different.size (), codes.size ());
+    for (const auto& code : codes)
+    {
+        ASSERT_EQ (code.size (), 14u) << code;
+        EXPECT_EQ (code[4], '-');
+        EXPECT_EQ (code[9], '-');
+        auto plain {recovery_code_plain (code)};
+        EXPECT_EQ (plain.size (), 12u);
+        /* With capitals and spaces, as it may be typed from paper. */
+        std::string typed {" "};
+        for (char c : code)
+            typed += c == '-' ? ' ' : static_cast<char> (std::toupper (static_cast<unsigned char> (c)));
+        EXPECT_EQ (recovery_code_plain (typed), plain);
+        EXPECT_FALSE (looks_like_totp (code));
+    }
+    for (const auto* wrong : {"", "abcd-efgh", "abcd-efgh-jkmn-pqrs", "abcd-efgh-jkm1", "abcd-efgh-jkml",
+                              "123456"})
+    {
+        EXPECT_EQ (recovery_code_plain (wrong), "") << wrong;
+    }
+}
 
 /* --- Secrets ---------------------------------------------------------- */
 
@@ -1357,6 +1490,8 @@ TEST_F (StoreTest, a_database_of_the_first_version_is_brought_to_the_latest)
     m_store.reset ();
     sqlite3* db = nullptr;
     ASSERT_EQ (sqlite3_open (m_path.c_str (), &db), SQLITE_OK);
+    ASSERT_EQ (sqlite3_exec (db, without_sign_in, nullptr, nullptr, nullptr),
+               SQLITE_OK) << sqlite3_errmsg (db);
     ASSERT_EQ (sqlite3_exec (db,
                              "ALTER TABLE companies DROP COLUMN removed_at;"
                              "ALTER TABLE companies DROP COLUMN removed_by;"
@@ -1377,9 +1512,12 @@ TEST_F (StoreTest, a_database_of_the_first_version_is_brought_to_the_latest)
     sqlite3_stmt* statement = nullptr;
     sqlite3_prepare_v2 (again, "PRAGMA user_version", -1, &statement, nullptr);
     ASSERT_EQ (sqlite3_step (statement), SQLITE_ROW);
-    EXPECT_EQ (sqlite3_column_int (statement, 0), 3);
+    EXPECT_EQ (sqlite3_column_int (statement, 0), 4);
     sqlite3_finalize (statement);
     sqlite3_close (again);
+    /* Nobody had a second factor, and nobody is asked for one. */
+    EXPECT_FALSE (m_store->user ("anna")->two_factor);
+    EXPECT_FALSE (m_store->two_factor_required ());
 }
 
 TEST_F (StoreTest, a_database_of_the_second_version_keeps_its_companies)
@@ -1397,6 +1535,8 @@ TEST_F (StoreTest, a_database_of_the_second_version_keeps_its_companies)
     m_store.reset ();
     sqlite3* db = nullptr;
     ASSERT_EQ (sqlite3_open (m_path.c_str (), &db), SQLITE_OK);
+    ASSERT_EQ (sqlite3_exec (db, without_sign_in, nullptr, nullptr, nullptr),
+               SQLITE_OK) << sqlite3_errmsg (db);
     ASSERT_EQ (sqlite3_exec (db,
                              "ALTER TABLE companies DROP COLUMN removed_at;"
                              "ALTER TABLE companies DROP COLUMN removed_by;"
@@ -1656,4 +1796,236 @@ TEST_F (StoreTest, what_was_sent_is_written_down_and_counted)
     EXPECT_EQ (m_store->mail_count_since ("c1", m_now - 3599), 1);
     EXPECT_EQ (m_store->mail_count_since ("", m_now - 3600), 1);
     EXPECT_EQ (m_store->mail_count_since ("c2", 0), 0);
+}
+
+/* --- The second factor in the database ---------------------------------- */
+
+TEST_F (StoreTest, a_database_of_the_third_version_keeps_its_sessions)
+{
+    active_user ("anna", true);
+    auto session {m_store->create_session ("anna", "Firefox", cli)};
+    ASSERT_TRUE (session);
+    m_store.reset ();
+    sqlite3* db = nullptr;
+    ASSERT_EQ (sqlite3_open (m_path.c_str (), &db), SQLITE_OK);
+    ASSERT_EQ (sqlite3_exec (db, without_sign_in, nullptr, nullptr, nullptr),
+               SQLITE_OK) << sqlite3_errmsg (db);
+    ASSERT_EQ (sqlite3_exec (db, "PRAGMA user_version = 3", nullptr, nullptr, nullptr),
+               SQLITE_OK);
+    sqlite3_close (db);
+    reopen ();
+    auto holder {m_store->session_holder (session->token)};
+    ASSERT_TRUE (holder);
+    EXPECT_EQ (holder->session.via, "password");
+    EXPECT_FALSE (holder->user.two_factor);
+    EXPECT_FALSE (m_store->second_factor ("anna")->on);
+}
+
+TEST_F (StoreTest, a_second_factor_is_proved_before_it_is_one)
+{
+    active_user ("anna", true);
+    const Actor anna {"anna", "browser", "", ""};
+    EXPECT_FALSE (m_store->second_factor ("nobody"));
+    EXPECT_FALSE (m_store->second_factor ("anna")->on);
+    /* Nothing to prove yet. */
+    EXPECT_EQ (m_store->enable_second_factor ("anna", 100, {"h1"}, "", anna)
+                   .error ().code,
+               "two-factor.setup-expired");
+    ASSERT_TRUE (m_store->begin_second_factor ("anna", "sealed-one"));
+    ASSERT_TRUE (m_store->begin_second_factor ("anna", "sealed-two"));
+    auto pending {*m_store->second_factor ("anna")};
+    EXPECT_FALSE (pending.on);
+    EXPECT_EQ (pending.sealed_pending, "sealed-two");
+    EXPECT_EQ (pending.pending_until, m_now + Store::pending_lifetime);
+    EXPECT_FALSE (m_store->user ("anna")->two_factor);
+    /* A secret that was shown and never proved is not one for ever. */
+    m_now += Store::pending_lifetime;
+    EXPECT_EQ (m_store->enable_second_factor ("anna", 100, {"h1"}, "", anna)
+                   .error ().code,
+               "two-factor.setup-expired");
+    ASSERT_TRUE (m_store->begin_second_factor ("anna", "sealed-three"));
+
+    /* Turning it on ends the user's other sessions, and only theirs. */
+    active_user ("bob");
+    auto here {*m_store->create_session ("anna", "Firefox", anna)};
+    auto there {*m_store->create_session ("anna", "Safari", anna)};
+    auto bobs {*m_store->create_session ("bob", "Chrome", cli)};
+    auto ended {m_store->enable_second_factor ("anna", 100, {"h1", "h2", "h3"},
+                                               here.session.handle, anna)};
+    ASSERT_TRUE (ended) << ended.error ().code;
+    EXPECT_EQ (*ended, std::vector<std::string> {there.session.handle});
+    EXPECT_TRUE (m_store->session_holder (here.token));
+    EXPECT_FALSE (m_store->session_holder (there.token));
+    EXPECT_TRUE (m_store->session_holder (bobs.token));
+    auto on {*m_store->second_factor ("anna")};
+    EXPECT_TRUE (on.on);
+    EXPECT_EQ (on.sealed_secret, "sealed-three");
+    EXPECT_EQ (on.since, m_now);
+    EXPECT_EQ (on.last_step, 100);
+    EXPECT_EQ (on.recovery_left, 3);
+    EXPECT_TRUE (on.sealed_pending.empty ());
+    EXPECT_TRUE (m_store->user ("anna")->two_factor);
+    EXPECT_TRUE (m_store->session_holder (here.token)->user.two_factor);
+    EXPECT_FALSE (m_store->user ("bob")->two_factor);
+
+    /* What is on is not begun or turned on again. */
+    EXPECT_EQ (m_store->begin_second_factor ("anna", "sealed-four").error ().code,
+               "two-factor.already-on");
+    EXPECT_EQ (m_store->enable_second_factor ("anna", 200, {}, "", anna).error ().code,
+               "two-factor.already-on");
+    EXPECT_EQ (m_store->begin_second_factor ("nobody", "x").error ().code,
+               "user.not-found");
+
+    auto log {m_store->audit_log ()};
+    ASSERT_FALSE (log.empty ());
+    EXPECT_EQ (log[0].action, "two-factor.enabled");
+    EXPECT_EQ (log[0].actor, "anna");
+    EXPECT_EQ (log[0].target, "anna");
+    EXPECT_EQ (log[0].detail, "{}");
+}
+
+TEST_F (StoreTest, a_code_is_taken_once_and_a_recovery_code_is_used_up)
+{
+    active_user ("anna", true);
+    active_user ("bob");
+    const Actor anna {"anna", "browser", "", ""};
+    /* No factor, no step to note. */
+    EXPECT_FALSE (m_store->accept_totp_step ("anna", 500));
+    ASSERT_TRUE (m_store->begin_second_factor ("anna", "sealed"));
+    ASSERT_TRUE (m_store->enable_second_factor ("anna", 500, {"h1", "h2"}, "", anna));
+
+    /* The step that proved the secret, and the ones before it, are used. */
+    EXPECT_FALSE (m_store->accept_totp_step ("anna", 500));
+    EXPECT_FALSE (m_store->accept_totp_step ("anna", 499));
+    EXPECT_TRUE (m_store->accept_totp_step ("anna", 501));
+    EXPECT_FALSE (m_store->accept_totp_step ("anna", 501));
+    EXPECT_TRUE (m_store->accept_totp_step ("anna", 503));
+    EXPECT_FALSE (m_store->accept_totp_step ("anna", 502));
+    EXPECT_EQ (m_store->second_factor ("anna")->last_step, 503);
+    EXPECT_FALSE (m_store->accept_totp_step ("bob", 504));
+    EXPECT_FALSE (m_store->accept_totp_step ("nobody", 504));
+
+    /* A recovery code is its user's, and good once. */
+    EXPECT_FALSE (m_store->use_recovery_code ("bob", "h1", cli));
+    EXPECT_FALSE (m_store->use_recovery_code ("anna", "h9", cli));
+    EXPECT_EQ (m_store->use_recovery_code ("anna", "h1", {"", "browser", "r-1", ""}), 1);
+    EXPECT_FALSE (m_store->use_recovery_code ("anna", "h1", cli));
+    EXPECT_EQ (m_store->second_factor ("anna")->recovery_left, 1);
+    auto log {m_store->audit_log ()};
+    EXPECT_EQ (log[0].action, "two-factor.recovery-used");
+    EXPECT_EQ (log[0].actor, "anna");
+    EXPECT_EQ (log[0].detail, R"({"left":1})");
+    EXPECT_EQ (log[0].request_id, "r-1");
+
+    /* A new set voids the old one. */
+    ASSERT_TRUE (m_store->replace_recovery_codes ("anna", {"n1", "n2", "n3"}, anna));
+    EXPECT_EQ (m_store->second_factor ("anna")->recovery_left, 3);
+    EXPECT_FALSE (m_store->use_recovery_code ("anna", "h2", cli));
+    EXPECT_EQ (m_store->use_recovery_code ("anna", "n3", cli), 2);
+    EXPECT_EQ (m_store->replace_recovery_codes ("bob", {"x"}, cli).error ().code,
+               "two-factor.not-on");
+    EXPECT_EQ (m_store->audit_log ()[1].action, "two-factor.recovery-codes");
+}
+
+TEST_F (StoreTest, a_second_factor_is_turned_off_by_its_user_or_reset_for_them)
+{
+    active_user ("anna", true);
+    active_user ("bob");
+    const Actor anna {"anna", "browser", "", ""};
+    const Actor bob {"bob", "browser", "", ""};
+    EXPECT_EQ (m_store->disable_second_factor ("bob", false, bob).error ().code,
+               "two-factor.not-on");
+    EXPECT_EQ (m_store->disable_second_factor ("nobody", true, anna).error ().code,
+               "user.not-found");
+    ASSERT_TRUE (m_store->begin_second_factor ("bob", "sealed"));
+    ASSERT_TRUE (m_store->enable_second_factor ("bob", 500, {"h1", "h2"}, "", bob));
+    auto session {*m_store->create_session ("bob", "Firefox", bob)};
+
+    /* By the user: it is off, and they stay signed in. */
+    auto off {m_store->disable_second_factor ("bob", false, bob)};
+    ASSERT_TRUE (off) << off.error ().code;
+    EXPECT_TRUE (off->empty ());
+    EXPECT_TRUE (m_store->session_holder (session.token));
+    auto factor {*m_store->second_factor ("bob")};
+    EXPECT_FALSE (factor.on);
+    EXPECT_TRUE (factor.sealed_secret.empty ());
+    EXPECT_EQ (factor.last_step, 0);
+    EXPECT_EQ (factor.recovery_left, 0);
+    EXPECT_FALSE (m_store->use_recovery_code ("bob", "h1", cli));
+    EXPECT_EQ (m_store->audit_log ()[0].action, "two-factor.disabled");
+
+    /* For the user: whatever was signed in as them is signed in no more.
+     * The password is as it was. */
+    ASSERT_TRUE (m_store->begin_second_factor ("bob", "sealed-again"));
+    ASSERT_TRUE (m_store->enable_second_factor ("bob", 600, {"k1"},
+                                                session.session.handle, bob));
+    auto reset {m_store->disable_second_factor ("bob", true, anna)};
+    ASSERT_TRUE (reset) << reset.error ().code;
+    EXPECT_EQ (*reset, std::vector<std::string> {session.session.handle});
+    EXPECT_FALSE (m_store->session_holder (session.token));
+    EXPECT_FALSE (m_store->user ("bob")->two_factor);
+    EXPECT_TRUE (m_store->password_hash ("bob"));
+    auto log {m_store->audit_log ()};
+    EXPECT_EQ (log[0].action, "two-factor.reset");
+    EXPECT_EQ (log[0].actor, "anna");
+    EXPECT_EQ (log[0].target, "bob");
+}
+
+TEST_F (StoreTest, a_link_to_choose_a_password_leaves_the_second_factor_on)
+{
+    active_user ("anna", true);
+    const Actor anna {"anna", "browser", "", ""};
+    ASSERT_TRUE (m_store->begin_second_factor ("anna", "sealed"));
+    ASSERT_TRUE (m_store->enable_second_factor ("anna", 500, {"h1"}, "", anna));
+    auto link {*m_store->create_password_link ("anna", cli)};
+    ASSERT_TRUE (m_store->use_password_link (link.token, *hash_password ("nytt långt lösenord"),
+                                             {"", "link", "", ""}));
+    /* A link would otherwise be a way around the factor. */
+    auto factor {*m_store->second_factor ("anna")};
+    EXPECT_TRUE (factor.on);
+    EXPECT_EQ (factor.sealed_secret, "sealed");
+    EXPECT_EQ (factor.last_step, 500);
+    EXPECT_EQ (factor.recovery_left, 1);
+    ASSERT_TRUE (m_store->set_password ("anna", *hash_password ("ännu ett långt lösenord"),
+                                        anna));
+    EXPECT_TRUE (m_store->user ("anna")->two_factor);
+}
+
+TEST_F (StoreTest, an_organisation_asks_for_a_second_factor_or_not)
+{
+    active_user ("anna", true);
+    const Actor anna {"anna", "browser", "", ""};
+    EXPECT_FALSE (m_store->two_factor_required ());
+    auto before {m_store->audit_log ().size ()};
+    m_store->set_two_factor_required (false, anna);
+    EXPECT_EQ (m_store->audit_log ().size (), before) << "nothing changed, nothing logged";
+    m_store->set_two_factor_required (true, anna);
+    EXPECT_TRUE (m_store->two_factor_required ());
+    auto log {m_store->audit_log ()};
+    EXPECT_EQ (log[0].action, "sign-in.settings-changed");
+    EXPECT_EQ (log[0].detail, R"({"two_factor_required":true})");
+    reopen ();
+    EXPECT_TRUE (m_store->two_factor_required ());
+
+    /* A stream of a session that has yet to turn a factor on is not
+     * listened to; one of a key is. */
+    CompanyRecord company;
+    company.id = std::string (32, 'c');
+    company.slug = "abcdefabcdef";
+    company.name = "Provbolaget AB";
+    company.language = "sv";
+    company.timezone = "Europe/Stockholm";
+    company.storage_kind = "sqlite";
+    company.storage_name = "book.gnucash";
+    ASSERT_TRUE (m_store->add_company (company, "", "anna", cli));
+    auto session {*m_store->create_session ("anna", "Firefox", anna)};
+    auto key {*m_store->create_api_key ("anna", "Skript", "", "", 0, anna)};
+    EXPECT_FALSE (m_store->still_listens ({"anna", session.session.handle, "", company.id}));
+    EXPECT_TRUE (m_store->still_listens ({"anna", "", key.key.id, company.id}));
+    ASSERT_TRUE (m_store->begin_second_factor ("anna", "sealed"));
+    ASSERT_TRUE (m_store->enable_second_factor ("anna", 500, {"h1"},
+                                                session.session.handle, anna));
+    EXPECT_TRUE (m_store->still_listens ({"anna", session.session.handle, "", company.id}));
+    m_store->set_two_factor_required (false, anna);
+    EXPECT_FALSE (m_store->two_factor_required ());
 }

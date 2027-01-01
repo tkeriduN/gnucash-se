@@ -37,6 +37,7 @@ const char* usage_text {
     "  gcse-gateway init --organisation NAME\n"
     "  gcse-gateway user add NAME [--display-name TEXT] [--admin] [--email ADDRESS]\n"
     "  gcse-gateway user link NAME\n"
+    "  gcse-gateway user reset-two-factor NAME\n"
     "  gcse-gateway user set NAME [--display-name TEXT] [--administrator yes|no]\n"
     "                             [--disabled yes|no] [--email ADDRESS]\n"
     "  gcse-gateway user list\n"

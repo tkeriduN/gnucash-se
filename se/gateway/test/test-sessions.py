@@ -204,7 +204,8 @@ class SigningIn(unittest.TestCase):
         # A one-time code is how a book host on its own signs a browser in.
         refused = browser.call("POST", "/session", {"code": "abc"})
         self.assertEqual((refused.status, refused.code), (404, "session.unavailable"))
-        for body in ({"username": "bob"}, {"password": "x" * 12}, {**good, "code": "abc"}, {**good, "extra": 1},
+        for body in ({"username": "bob"}, {"password": "x" * 12}, {**good, "code": ""}, {**good, "code": "1" * 65},
+                     {**good, "code": 123456}, {**good, "extra": 1},
                      {"username": "b" * 65, "password": "x" * 12}, {"username": "bob", "password": "x" * 1025},
                      {"username": "", "password": "x" * 12}, {"username": 1, "password": "x" * 12}, [], "bob"):
             refused = browser.call("POST", "/session", body)

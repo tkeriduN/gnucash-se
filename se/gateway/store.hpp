@@ -67,6 +67,24 @@ struct User
     int64_t created_at = 0;
     int64_t last_login_at = 0;  ///< 0: never.
     std::string email;          ///< Where an invitation can be sent; empty for none.
+    bool two_factor = false;    ///< Signing in with the password takes a code too.
+};
+
+/** A user's second factor: one-time codes from an app (design 22,
+ *  section 2). The secrets are sealed with the server's key before they
+ *  get here, and the recovery codes are hashed with it. */
+struct SecondFactor
+{
+    bool on = false;
+    int64_t since = 0;
+    std::string sealed_secret;  ///< Empty when it is off.
+    /** The step of the last code that was accepted: a code is taken once. */
+    int64_t last_step = 0;
+    int64_t recovery_left = 0;  ///< Recovery codes that have not been used.
+    /** A secret that has been shown and not yet proved, and until when it
+     *  can be. */
+    std::string sealed_pending;
+    int64_t pending_until = 0;
 };
 
 struct UserChange
@@ -185,6 +203,8 @@ struct Session
     int64_t last_seen_at = 0; ///< To the minute.
     int64_t expires_at = 0;
     std::string user_agent;
+    /** How its user showed who they are: "password" for now. */
+    std::string via = "password";
 };
 
 /** A session that was just begun, with the value of its cookie: given
@@ -298,6 +318,9 @@ public:
      *  name, 64 hexadecimal digits. "csrf" is the key that the values
      *  against cross-site requests are derived with. */
     std::string secret (const std::string& name) const;
+
+    /** The time as the store has it: seconds since 1970. */
+    int64_t now () const;
 
     /* --- Users --------------------------------------------------------- */
 
@@ -413,7 +436,8 @@ public:
      *  then the session goes on from one that ended with a password. */
     Result<NewSession> create_session (const std::string& username,
                                        const std::string& user_agent,
-                                       const Actor& actor, bool logged_in = true);
+                                       const Actor& actor, bool logged_in = true,
+                                       const std::string& via = "password");
     /** Who the cookie lets in, if it is a session that is good and its
      *  user can log in. That it was used is noted, at most once a
      *  minute. */
@@ -431,9 +455,10 @@ public:
     bool still_listens (const Listening& listener) const;
     /** An entry of the log for a login that failed. @a username is empty
      *  if the name that was tried is no user's: it is not written down,
-     *  since it may be a password typed in the wrong field. */
+     *  since it may be a password typed in the wrong field. With
+     *  @a second_factor it was the code that was wrong, not the password. */
     void login_failed (const std::string& username, int64_t shut_out_for,
-                       const Actor& actor);
+                       const Actor& actor, bool second_factor = false);
     /** Whether there is such a user, and the stored form of their
      *  password if they are one who can log in with it. */
     struct Credentials
@@ -442,6 +467,48 @@ public:
         std::optional<std::string> hash;
     };
     Credentials credentials (const std::string& username) const;
+
+    /* --- The second factor --------------------------------------------- */
+
+    /** How long a secret that has been shown can be proved. */
+    static constexpr int64_t pending_lifetime = 600;
+
+    /** Nothing if there is no such user. */
+    std::optional<SecondFactor> second_factor (const std::string& username) const;
+    /** Keep a new secret that the user has been shown, until they prove
+     *  that their app has it. Refused when the factor is on. */
+    Result<void> begin_second_factor (const std::string& username,
+                                      const std::string& sealed_secret);
+    /** The secret that was shown is the user's second factor from now:
+     *  @a step is the step of the code that proved it, @a code_hashes
+     *  their recovery codes. Their other sessions than @a keep_session
+     *  end, and are given back by their handles. */
+    Result<std::vector<std::string>>
+    enable_second_factor (const std::string& username, int64_t step,
+                          const std::vector<std::string>& code_hashes,
+                          const std::string& keep_session, const Actor& actor);
+    /** Note that the code of @a step was accepted. False if a code of
+     *  that step or a later one has been: it is not accepted again. */
+    bool accept_totp_step (const std::string& username, int64_t step);
+    /** Use up the recovery code with this hash. Gives how many are left;
+     *  nothing if it is none of the user's, or has been used. */
+    std::optional<int64_t> use_recovery_code (const std::string& username,
+                                              const std::string& code_hash,
+                                              const Actor& actor);
+    /** New recovery codes; the old ones are void. */
+    Result<void> replace_recovery_codes (const std::string& username,
+                                         const std::vector<std::string>& code_hashes,
+                                         const Actor& actor);
+    /** Turn the factor off. With @a reset it is somebody else who does
+     *  it for the user, and every session of the user's ends: they are
+     *  given back by their handles. */
+    Result<std::vector<std::string>>
+    disable_second_factor (const std::string& username, bool reset,
+                           const Actor& actor);
+    /** Whether the organisation asks every user who signs in with a
+     *  password for a second factor. */
+    bool two_factor_required () const;
+    void set_two_factor_required (bool required, const Actor& actor);
 
     /* --- Mail ---------------------------------------------------------- */
 

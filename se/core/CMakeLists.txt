@@ -25,7 +25,6 @@ add_library (gcse-core STATIC gcse-core.cpp gcse-core.hpp books.hpp
   payment-fields.hpp payment-types.hpp payments.cpp
   reminder-fields.hpp reminder-types.hpp reminders.cpp
   supplier-invoice-fields.hpp supplier-invoice-types.hpp supplier-invoices.cpp
-  ${CMAKE_SOURCE_DIR}/se/third-party/qrcodegen/qrcodegen.cpp
   bank.cpp bank.hpp bank-impl.hpp bank-fields.hpp bank-types.hpp
   bank-import.cpp bank-import.hpp bank-statement.cpp bank-statement.hpp
   bank-match.cpp bank-match.hpp bank-matching.cpp
