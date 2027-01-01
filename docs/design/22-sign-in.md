@@ -135,19 +135,163 @@ session again what it may do, so an administrator without a factor is taken to t
 
 ## 3. OIDC
 
-- The organisation's administrator adds a **sign-in service**: a name for the button, the issuer's address,
-  the client id and the client secret (sealed). The gateway reads the service's own description
-  (`/.well-known/openid-configuration`) and keys (JWKS), and keeps them for a while.
-- **Authorization code with PKCE, `state` and `nonce`.** The browser is sent to the service and comes back to
-  `GET /sign-in/{service}/callback`; the gateway exchanges the code for an ID token over HTTPS.
-- **The ID token is checked by us, point by point**: the signature against the service's keys (RS256, ES256;
-  never `none`, never a symmetric algorithm), the issuer, the audience, the times, the nonce.
-- **Who it is.** The pair of issuer and `sub` is linked to a user. The first time, a user is found by an
-  e-mail address that the service says is verified, and only if the administrator has said for that service
-  that its addresses are to be believed. A service can be set to make new users at their first sign-in; they
-  have no roles until somebody gives them some.
-- Addresses of the service are fetched with libcurl, HTTPS only, and never from a private address unless the
-  configuration allows it (the same rule as for SMTP servers, design 15).
+### 3.1 What it is
+
+The organisation's administrator adds a **sign-in service**: a short id that is in its addresses, a name for
+the button, the issuer's address, the client id and the client secret. The sign-in page gets a button for each
+service that is on. The service says who the person is; what they may do is decided here, as before.
+
+| A service has | What |
+|---|---|
+| `id` | Two to 32 of `a`–`z`, `0`–`9` and `-`; in the addresses below, and never changed |
+| `name` | What the button says |
+| `issuer` | An `https` address, without a query. The service's description is read at `{issuer}/.well-known/openid-configuration` |
+| `client_id`, `client_secret` | As the service gave them. The secret is sealed with the server's key and never given back |
+| `trust_email` | Whether an address that the service says is verified finds a user here (3.4). Off unless it is turned on |
+| `create_users` | Whether one that the service knows and this server does not becomes a user here, without roles. Off unless it is turned on |
+| `enabled` | A service that is off has no button and signs nobody in; those who are linked to it stay linked |
+
+At the service the administrator registers the address `{public-url}/sign-in/{id}/callback`.
+
+### 3.2 The way through
+
+Authorization code with PKCE (S256), `state` and `nonce`, with the gateway as a confidential client.
+
+| Step | What |
+|---|---|
+| 1 | The browser opens `GET /sign-in/{id}`. The gateway reads the service's description if it has none that is fresh, makes a `state`, a `nonce` and a PKCE verifier (256 random bits each), and keeps them in its memory for ten minutes together with the checksum of a fourth random value, which it gives the browser as a cookie |
+| 2 | The gateway answers `303` to the service's `authorization_endpoint` with `response_type=code`, `scope=openid email profile`, the client id, the callback address, `state`, `nonce` and the challenge |
+| 3 | The service sends the browser back to `GET /sign-in/{id}/callback?code=…&state=…` |
+| 4 | The gateway takes what it kept for that `state` out of its memory (so that it is used once), and goes on only if the browser has the cookie that belongs to it and the service is the same |
+| 5 | It exchanges the code at the `token_endpoint` (`client_secret_basic`, or `client_secret_post` if that is all the service takes), with the verifier |
+| 6 | It checks the ID token (3.3), finds the user (3.4), begins a session and answers `303` to `/` with the session's cookie |
+
+- **These two addresses are outside `/api`**, since everything under it refuses a request that a browser says
+  comes from another site, and the way back from the service is exactly that. Nothing else is outside it but
+  the files of the web client. They take `GET` only, change nothing by being opened, and the second does
+  nothing without a `state` that the gateway made and the cookie that goes with it.
+- **The cookie of step 1** is `HttpOnly`, `SameSite=Lax` (it has to come along on the way back from another
+  site, which `Strict` would not), `Secure` with `https`, and good for ten minutes. It ties what the service
+  sends back to the browser that began: a link to the callback that somebody else made signs nobody in
+  (login CSRF), since the browser that opens it lacks the cookie.
+- **The session's cookie is as for a password** (`SameSite=Strict`). A browser stores it from the answer to a
+  navigation, and the web client's own requests carry it from then on.
+- **What goes wrong on the way** ends at `/#sign-in-error=CODE`, where the web client says it in words. `CODE`
+  is one of a fixed few (3.6), never text from the service or from the address: nothing of what a stranger
+  sends is shown on the page.
+- **At most 1 000 sign-ins are on their way at once**; the oldest give way. Beginning one costs no more than
+  a request for a file, once the service's description is read.
+
+### 3.3 The ID token is checked by us
+
+Point by point, and each has a test that refuses:
+
+| Point | Rule |
+|---|---|
+| Shape | Three parts; a header and a payload that are JSON objects; at most 16 kB |
+| Algorithm | `RS256` or `ES256`, by the header **and** by the kind of the key. Never `none`, never a symmetric algorithm, never another one because the header says so |
+| Key | The one in the service's keys (JWKS) with the token's `kid`, of the right kind and for signing; without a `kid` only if there is exactly one key that fits. RSA keys of less than 2 048 bits are not taken |
+| Signature | Verified with OpenSSL (`EVP_DigestVerify`) over the first two parts as they came |
+| `iss` | Exactly the issuer that the administrator entered, which is also what the description has to say |
+| `aud` | Is, or holds, the client id; with more than one audience `azp` has to be the client id |
+| `exp`, `iat`, `nbf` | Not expired, not from the future, with a minute's allowance for clocks; `exp` has to be there |
+| `nonce` | The one of step 1 |
+| `sub` | There, and at most 255 bytes |
+
+- The keys are kept for an hour. A `kid` that is not among them has them read again, at most once a minute
+  for a service, so that a service that has changed keys works at once and a flood of made-up tokens does not
+  become a flood of requests to the service.
+- Only the ID token is used. The access token is not kept, and the service's `userinfo` is not asked.
+
+### 3.4 Who it is
+
+| In this order | The session is for |
+|---|---|
+| The pair of service and `sub` is linked to a user | That user |
+| `trust_email` is on, the token says `email_verified: true`, and exactly one user has that address | That user, who is linked from now |
+| `create_users` is on | A new user without roles: the name is made from the address or the name in the token, the display name is the token's `name`. An address that another user here has already is neither kept nor made a name of |
+| Otherwise | Nobody: `no-user` |
+
+- **A user who is shut out stays out**, and one who was invited and has not chosen a password is made active
+  by a sign-in through a service that they are linked to: the service is then how they sign in.
+- **Why the address is not believed unless it is turned on.** Whoever runs the service decides what it says.
+  A service where anyone can register any address would otherwise sign a stranger in as the administrator.
+  It is for the organisation's own service, where the addresses are the organisation's.
+- **A linked user can still sign in with their password**, if they have one. A user who was made by a
+  service has none until they are sent a link to choose one.
+- **The second factor is the service's to ask for** (2.4): a session through a service is not limited where
+  the organisation requires a factor, and is not asked for a code.
+- The log has `sign-in.linked` (user, service), `sign-in.user-created` and the sign-in itself with the
+  service; the subject is not logged in full, since it may be an address. A failed sign-in is logged with its
+  code.
+- The administrator sees which services a user is linked to and can take a link away
+  (`DELETE /users/{username}/identities/{service}`), which also ends the sessions that came through it.
+
+### 3.5 Reading from the service
+
+- With libcurl: `https` only, TLS 1.2 or later, the certificate checked, no redirects followed, no proxy, an
+  answer of at most 1 MiB, ten seconds for all of it.
+- **Never from a private address** (the rule of the SMTP servers, design 15, section 9): the address that is
+  connected to is the one that is checked. `[sign-in] allow-private-hosts = yes` in the configuration file
+  lifts it, for a service on the organisation's own network; `ca-file` names a certificate authority of its
+  own. `timeout` changes the ten seconds.
+- The addresses in the description (`authorization_endpoint`, `token_endpoint`, `jwks_uri`) have to be
+  `https` too; the browser is never sent anywhere else, and `issuer` in it has to be the one entered.
+- The requests are made on threads of their own, two at a time with eight waiting: the network thread never
+  waits for a service, and a slow service holds up nothing but sign-ins through services.
+
+### 3.6 The operations
+
+In the API, for the organisation's administrator; changes only from a browser session:
+
+| Operation | What |
+|---|---|
+| `GET /sign-in-services` | The services, without their secrets |
+| `POST /sign-in-services` | Add one. The description is read first: an issuer that cannot be read is refused (`422 sign-in-service.unreachable`) |
+| `PATCH /sign-in-services/{service}` | Change the name, the issuer, the client id, the secret or the three switches. A new issuer without a new secret is refused, as for a mail account |
+| `DELETE /sign-in-services/{service}` | Take it away, with its links. The sessions that came through it end |
+| `DELETE /users/{username}/identities/{service}` | Take a user's link away |
+
+`GET /server` says how one signs in: `sign_in` has `"password"` and, when there is a service that is on,
+`"oidc"`; `sign_in_services` has the id and the name of each.
+
+What `/#sign-in-error=` can say: `unavailable` (the service cannot be reached or answered wrongly), `denied`
+(the service said no, or the person did), `expired` (the sign-in was begun too long ago, or in another
+browser), `invalid` (the token did not pass 3.3), `no-user` (nobody here is that person), `disabled` (the user
+is shut out), `busy` (too many are signing in). Why a token did not pass is in the server's log, not on the
+page.
+
+### 3.7 As built (`feat/oidc-sign-in`)
+
+**Where it is.** `se/gateway/oidc.*` (the addresses, the challenge, the description, the keys and the check of
+the ID token, on OpenSSL), `se/gateway/https.*` (the requests to the service, on libcurl with the rule about
+private addresses), `se/gateway/sign-in.*` (the descriptions and keys that are kept, the sign-ins that are on
+their way, the threads that ask the service), schema 5 in `se/gateway/store.cpp` (`sign_in_services`,
+`identities`, `sessions.service`), the two addresses and `GET /server` in `front.cpp`, the operations in
+`admin.cpp`, `[sign-in]` in `config.*`. Six operations in `openapi.yaml`. The tests have a sign-in service of
+their own (`se/gateway/test/sign-in-service.py`), which gets things wrong the way it is told to.
+In the web client: the buttons and the reason on `sign-in.svelte`, `sign-in-services.svelte` on the page Sign-in
+under administration, the column and the unlinking on the page of the users, and how a browser was let in on
+My account.
+
+**What differs from the sections above as they were first written.**
+
+| Planned | Built | Why |
+|---|---|---|
+| The operations of 3.6 | Also `GET /sign-in-services/{service}` | As for every other thing that is listed and changed |
+| The description is read "if it has none that is fresh" | When an administrator adds a service or changes its issuer it is always read anew | What the administrator is told about the address has to be about the service as it is now, not as it was within the hour |
+| A service that is turned off "signs nobody in" | It also ends the sessions that came through it; so does another issuer, which takes the users' links away as well | Turning a service off is how an organisation shuts out what came through it. A subject at another issuer is another person |
+| A new user's name "from the address or the name in the token" | The address in lower case, if the service says it is verified, it is a valid user name here and it is free; otherwise `user-` and eight random hexadecimal digits | A name made from what a stranger chose could be made to look like somebody else's. An address that is not verified is not stored either |
+| An ID token's `kid` | One that is there and is not a text is refused (`token.shape`) | It would otherwise be treated as if there were none |
+| The list of a user's own sessions | Each says how it began (`via`: `password` or `oidc`) | The user sees which of their browsers were let in by the service |
+| A failed sign-in "is logged with its code" | In the log of the organisation (`sign-in.failed`, about the service, with the code of 3.6), and in the server's log with the finer reason (`token.signature`, `token.nonce` and so on) and the id of the request | The finer reason is for whoever runs the server; neither holds the token, the code or the subject |
+
+**In the web client.** A button is a link: a whole navigation to `/sign-in/{id}`, out of the program. The reason
+that a sign-in ended without a session is read from the address when the program starts, taken out of it (and
+out of the history) at once, and shown as one of seven fixed texts. The client secret is typed into a password
+field and sent once; nothing gives it back, and an empty field keeps the one that is saved. The address to
+register with the service is shown while the service is entered, to copy. Changes are made in a browser
+session only, so `gcse` has no commands for the services.
 
 ## 4. Trusted headers
 
@@ -174,10 +318,12 @@ session again what it may do, so an administrator without a factor is taken to t
 - The short code is eight characters from an alphabet without look-alikes, good for ten minutes, and tries
   to guess it are counted by the lock.
 
-## 6. The control database (schema 4)
+## 6. The control database
 
-One migration for the whole step, added to in each branch before anything is released; the tables of a branch
-are listed under its "As built".
+One migration for each branch, in the order they are built: schema 4 with the second factor, schema 5 with the
+sign-in services, schema 6 with the codes of `gcse`. (First written as one migration for the whole step; a
+migration that is added to while branches are tested would leave the databases of the earlier branches' tests
+at a version that means two things.) The tables of a branch are listed under its "As built".
 
 ## 7. New dependency
 

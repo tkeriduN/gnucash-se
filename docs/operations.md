@@ -294,6 +294,10 @@ history.
 | No administrator gets past the code | `gcse-gateway user reset-two-factor NAME` on the server |
 | Right codes are refused for everyone | The codes follow the clock: the server's is more than half a minute off. Keep it right with NTP |
 | Codes cannot be checked after a restore, `server.unavailable` | `mail.key` is not the one that the secrets of the second factor were sealed with: `gcse-gateway user reset-two-factor NAME` for each, and they turn it on again |
+| Signing in through a sign-in service ends at the sign-in page with a reason | The page says which of seven it is. The finer reason is in the gateway's log: `"event":"sign-in"` with the service, the code, a detail (`token.signature`, `token.issuer`, `private-host` and so on) and the id of the request. See section 12 |
+| A sign-in service cannot be added, `sign-in-service.unreachable` | The gateway could not read `{issuer}/.well-known/openid-configuration`: the address is not exactly the service's issuer, the certificate is not trusted (`[sign-in] ca-file`), or the service is on the local network (`[sign-in] allow-private-hosts`) |
+| Everyone who signs in through a service is told that the answer was not accepted | The clock of the server is more than a minute off (keep it right with NTP), the address registered with the service is not `{public-url}/sign-in/{id}/callback`, or the client id or secret is not the service's |
+| The secret of a sign-in service cannot be read after a restore | `mail.key` is not the one that it was sealed with: enter the client secret again under *Administration → Sign-in* |
 | The answer to a SIE import does not arrive | The import may have been made all the same: see *Imports that were made* on the page. The page, and `gcse sie import`, can be asked again without harm: a company's books are not read in twice, and for vouchers the program says that the file has been imported before. See section 7 for what a proxy has to wait for |
 
 ## 9. Moving a company here from another program
@@ -402,3 +406,53 @@ that the server took may still end in the recipient's spam; the log says only th
 **Not tried here:** sending through a real mail service. The tests send to an SMTP server of their own, with
 STARTTLS and TLS, logins, refusals and broken connections.
 
+## 12. Sign-in services (OpenID Connect)
+
+**What it is.** The users sign in with the account that they have with the organisation already: at Keycloak,
+Authentik, Dex, Entra ID, Google Workspace or any other service that speaks OpenID Connect. The service says
+who somebody is; what they may do is decided here, as before. Passwords here work as before beside it.
+
+**Setting one up.**
+
+1. At the service, register a client (a "web application", confidential, with the authorization code flow) and
+   give it the address `{public-url}/sign-in/{id}/callback` to send back to, where `{id}` is the short name you
+   will give the service here. The scopes are `openid`, `email` and `profile`.
+2. In the web client, under *Administration → Sign-in*, add the service: the short name, the name for its
+   button, the issuer exactly as the service names itself, the client id and the client secret. The gateway reads
+   the service's description at once and refuses an issuer that it cannot read.
+3. The sign-in page now has a button for the service.
+
+**Who gets in.** A user who is linked to the service. Nobody is, to begin with, and there are two ways to
+become it, both off until they are turned on for the service:
+
+| Switch | What it does | Turn it on when |
+|---|---|---|
+| Link users by verified e-mail address | The first time somebody signs in, they become the one user here who has the same address, if the service says the address is verified | The service is the organisation's own, so that the addresses in it are the organisation's. **Not** for a service where anyone can register any address: whoever controls what the service says decides who becomes whom here, the administrators too |
+| Create users at their first sign-in | One whom the service knows and who is no user here becomes one, without roles in any company | Everyone at the service may have an account here. An administrator still gives them their roles |
+
+With both off, nobody gets in through the service; turn at least the first on, and give the users their addresses
+under *Users*. A user's link can be taken away under *Users*, and is made again at their next sign-in only if
+the switches allow it.
+
+**What it means for the rest.**
+
+- A session through a service is not asked for a code of the second factor, also where the organisation requires
+  one of everybody: asking for it is then the service's matter. Require it there.
+- Turning a service off, changing its issuer or taking it away signs out those who came in through it. Another
+  issuer also takes the users' links away.
+- A user who was made by a service has no password here until an administrator makes them a link to choose one.
+- The client secret is sealed with `mail.key` in the data directory, like the passwords of the mail accounts:
+  keep it with the backups.
+
+**The connection** to the service is `https` with a certificate that holds, and never to a service on a private
+network unless `[sign-in] allow-private-hosts = yes` allows it, for a service on the organisation's own network.
+`[sign-in] ca-file` names certificates to trust beside the system's, and `[sign-in] timeout` (10) is how many
+seconds a request to the service may take. The gateway needs to reach the service; the service never needs to
+reach the gateway.
+
+**The proxy** in front has to pass `/sign-in/` on to the gateway like everything else; the examples in
+`se/gateway/examples/` do.
+
+**Not tried here:** a real sign-in service. The tests sign in through one of their own, which also gets things
+wrong the way a broken or hostile one would: tokens with the wrong signature, issuer, audience, time or nonce,
+unsigned tokens, codes used twice and codes that are somebody else's.
