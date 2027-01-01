@@ -47,6 +47,7 @@ export const en: Messages = {
 		bank: 'Bank',
 		sie: 'SIE import',
 		sieExport: 'SIE export',
+		systemDocumentation: 'System documentation',
 		sent: 'Sent',
 		groups: {
 			books: 'Bookkeeping',
@@ -1330,6 +1331,52 @@ export const en: Messages = {
 				`The first ${shown} of ${all} are shown. The PDF has all.`
 		}
 	},
+	systemDocumentation: {
+		title: 'System documentation',
+		intro:
+			'The description of how the company’s books are kept, which the Swedish Bookkeeping Act requires. The program writes it out of what the books hold, and keeps a version when vouchers are posted for the first time and when a fiscal year is closed.',
+		show: 'Show',
+		asNow: 'As it is now',
+		versionOption: (number: number, when: string, reason: string) =>
+			`Version ${number}, ${when} (${reason})`,
+		reasons: {
+			posting: 'when vouchers were posted',
+			'year-closed': 'when a fiscal year was closed',
+			request: 'on request'
+		},
+		state: {
+			none: 'No version has been kept yet. The program keeps one when vouchers are posted for the first time.',
+			same: (number: number, when: string) =>
+				`This is what was kept as version ${number} on ${when}.`,
+			changed: (number: number, when: string) =>
+				`The documentation has changed since version ${number} was kept on ${when}.`,
+			version: (number: number, when: string, by: string, reason: string) =>
+				`Version ${number}, kept ${when}${by ? ` by ${by}` : ''} ${reason}. A version that is kept does not change.`
+		},
+		keep: 'Keep as a new version',
+		kept: (number: number) => `Kept as version ${number}.`,
+		showNow: 'Show it as it is now',
+		noVersion: 'There is no such version.',
+		contents: 'Contents',
+		tableOf: (section: string) => `Table in the section ${section}`,
+		notes: {
+			title: 'The company’s own words',
+			intro:
+				'What the program cannot know: who keeps the books, where backups and papers are kept, and which other systems hand information to the books. The text is shown in the documentation, at the place named under each field.',
+			where: (section: string) => `Shown in section ${section}.`,
+			left: (count: number) => (count === 1 ? '1 character left' : `${count} characters left`),
+			tooLong: (over: number) =>
+				over === 1
+					? 'The text is 1 character too long.'
+					: `The text is ${over} characters too long.`,
+			save: 'Save the words',
+			saved: 'The words are saved.',
+			reset: 'Reset',
+			unsaved: 'There are changes that are not saved.',
+			readOnly: 'These are changed by an administrator or an accountant.',
+			conflict: 'Somebody else has changed them meanwhile. Read again and make the change again.'
+		}
+	},
 	sieExport: {
 		title: 'SIE export',
 		intro:
@@ -1877,7 +1924,7 @@ export const en: Messages = {
 			'document-removed': 'Document removed',
 			'document-link': 'Document',
 			register: 'Register',
-			record: 'Invoicing',
+			record: 'Record kept',
 			'record-removed': 'Taken back',
 			template: 'Voucher template',
 			vat: 'VAT return',
@@ -3745,6 +3792,17 @@ export const en: Messages = {
 		'sru.stopped': 'The files cannot be made as it is. See what stops them.',
 		'sru.unchanged': 'The last files of the year already say what the books say.',
 		'sru-filing.not-found': 'There are no such files.',
+		'system-documentation.changed':
+			'The documentation has changed since it was shown. Read it again and try again.',
+		'system-documentation.unchanged':
+			'The documentation says the same as the version that was kept last.',
+		'system-documentation.not-found': 'There is no such version of the system documentation.',
+		'system-documentation.note-too-long': 'A note of the company’s own is at most 4000 characters.',
+		'system-documentation.note-invalid':
+			'A note of the company’s own is plain text, without control characters.',
+		'system-documentation.too-large': 'The system documentation is too large to be kept.',
+		'system-documentation.unavailable': 'The server lacks the texts of the system documentation.',
+		'system-documentation.unreadable': 'The version that was kept cannot be read.',
 		'sru-file.not-found': 'The files are INFO.SRU and BLANKETTER.SRU.',
 		'report-layout.unknown': 'There is no such layout of the reports.',
 		'report-layout.invalid': 'The layout of the reports cannot be used.',

@@ -5,6 +5,7 @@ import ArrowLeftRightIcon from '@lucide/svelte/icons/arrow-left-right';
 import BanknoteIcon from '@lucide/svelte/icons/banknote';
 import BellRingIcon from '@lucide/svelte/icons/bell-ring';
 import BookOpenIcon from '@lucide/svelte/icons/book-open';
+import BookOpenTextIcon from '@lucide/svelte/icons/book-open-text';
 import BookTextIcon from '@lucide/svelte/icons/book-text';
 import CalendarRangeIcon from '@lucide/svelte/icons/calendar-range';
 import ChartColumnIcon from '@lucide/svelte/icons/chart-column';
@@ -286,6 +287,14 @@ export function destinations(company: string): Destination[] {
 			href: resolve('/c/[company]/history', { company }),
 			icon: HistoryIcon,
 			permission: 'history.read'
+		},
+		{
+			id: 'system-documentation',
+			group: 'system',
+			label: (t) => t.nav.systemDocumentation,
+			href: resolve('/c/[company]/system-documentation', { company }),
+			icon: BookOpenTextIcon,
+			permission: 'reports.read'
 		},
 		{
 			id: 'sie',

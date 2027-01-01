@@ -2159,6 +2159,99 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/companies/{company}/system-documentation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The system documentation of the company, as it is now
+         * @description The description of how the company's books are kept that the program writes itself (5 kap. 11 § bokföringslagen, BFNAR 2013:2 chapter 9): the chart of accounts, how the accounts are used and put together, the parts of the system, how vouchers are identified, the audit trails, the rules of processing, the plan of the archive, how information is put on paper, and the processing history. It is put together when it is asked for, in the language of the company, out of what the books hold and texts that come with the program; the company's own words are in it as notes.
+         *
+         *     `changed` says whether it says something else than the last version that was kept, or that none has been kept. A version is kept with `createSystemDocumentationVersion`, and by the program itself when vouchers are posted and none has been kept, and when a fiscal year is closed and the document has changed.
+         */
+        get: operations["getSystemDocumentation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/system-documentation/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * The company's own words in the system documentation
+         * @description What only the company knows: who keeps the books, where backups and papers are kept, and which other systems belong to the bookkeeping. Plain text, at most 4 000 characters each; a note that is left out is empty. The change is entered in the processing history.
+         */
+        put: operations["putSystemDocumentationNotes"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/system-documentation/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The versions of the system documentation that have been kept
+         * @description The latest first.
+         */
+        get: operations["listSystemDocumentationVersions"];
+        put?: never;
+        /**
+         * Keep the system documentation as it is
+         * @description Keeps the document as a version that cannot be changed or taken away, and enters it in the processing history with its checksum. The request names the `fingerprint` of the document that was looked at; if the document says something else now, the answer is 409 `system-documentation.changed` and nothing is kept. Refused when the last version says the same (409 `system-documentation.unchanged`).
+         */
+        post: operations["createSystemDocumentationVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/system-documentation/versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                /** @description The number of a version. */
+                version: number;
+            };
+            cookie?: never;
+        };
+        /** A version of the system documentation, as it was kept */
+        get: operations["getSystemDocumentationVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/companies/{company}/invoice-settings": {
         parameters: {
             query?: never;
@@ -5583,6 +5676,104 @@ export interface components {
             /** @description The fields that are not zero, as they are in the file. */
             rows: components["schemas"]["SruFiledRow"][];
             files: components["schemas"]["SruFile"][];
+        };
+        /** @description A document of sections, each of blocks. Nothing in it needs the program to be read: a version that was kept is shown as it is. */
+        SystemDocumentationDocument: {
+            title: string;
+            language: string;
+            /** @description What the company's own words are called, over a note. */
+            own?: string;
+            company: {
+                name: string;
+                organisation_number: string;
+            };
+            /** @description The program that put the document together and the stamp of its rules of processing, each with what it is called. */
+            about: {
+                label: string;
+                value: string;
+            }[];
+            sections: components["schemas"]["SystemDocumentationSection"][];
+        };
+        SystemDocumentationSection: {
+            /** @description `system`, `chart`, `use`, `parts`, `vouchers`, `trail`, `rules`, `archive`, `paper`, `history` or `other`. */
+            id: string;
+            title: string;
+            /** @description The points of the law and the general advice that the section answers. */
+            basis: string;
+            blocks: components["schemas"]["SystemDocumentationBlock"][];
+        };
+        /** @description By `type`: `text` is a paragraph and `heading` a heading, both in `text`; `table` has a `title`, `columns` and `rows` of texts; `note` is the company's own words, by the `name` they are written under, with a `title`, the `text` and what is said when it is `empty`. */
+        SystemDocumentationBlock: {
+            /** @enum {unknown} */
+            type: "text" | "heading" | "table" | "note";
+            text?: string;
+            title?: string;
+            columns?: string[];
+            rows?: string[][];
+            /** @enum {unknown} */
+            name?: "bookkeeping" | "archive" | "other-systems" | "other";
+            empty?: string;
+        };
+        SystemDocumentation: {
+            document: components["schemas"]["SystemDocumentationDocument"];
+            /** @description The SHA-256 of what the document says: its sections, the company and the stamp of the rules. The version of the program is not in it. */
+            fingerprint: string;
+            /** @description The stamp of the rules of processing that the program has: it is another one when a rule is. */
+            rules: string;
+            /** @description The name and the version of the program. */
+            program: string;
+            /** @description The document says something else than the last version that was kept, or none has been kept. */
+            changed: boolean;
+            /** @description The last version that was kept, if any. */
+            kept?: components["schemas"]["SystemDocumentationVersion"];
+            notes: components["schemas"]["SystemDocumentationNotes"];
+        };
+        NewSystemDocumentationNotes: {
+            /** @description Who keeps the books, and how often. */
+            bookkeeping?: string;
+            /** @description Where backups and papers are kept. */
+            archive?: string;
+            /** @description Other systems that belong to the bookkeeping, such as payroll and cash registers. */
+            other_systems?: string;
+            other?: string;
+        };
+        SystemDocumentationNotes: {
+            bookkeeping?: string;
+            archive?: string;
+            other_systems?: string;
+            other?: string;
+            etag: components["schemas"]["ETagValue"];
+        };
+        NewSystemDocumentationVersion: {
+            /** @description The `fingerprint` of the document as it was looked at. */
+            fingerprint: string;
+        };
+        SystemDocumentationVersion: {
+            number: number;
+            kept_at: components["schemas"]["Time"];
+            kept_by?: string;
+            /**
+             * @description `request`: somebody asked for it. `posting`: vouchers were posted and no version had been kept. `year-closed`: a fiscal year was closed and the document had changed.
+             * @enum {unknown}
+             */
+            reason: "request" | "posting" | "year-closed";
+            fingerprint: string;
+            rules: string;
+            program: string;
+            /** @description The bytes of the document as it is kept. */
+            size: number;
+        };
+        SystemDocumentationKept: {
+            number: number;
+            kept_at: components["schemas"]["Time"];
+            kept_by?: string;
+            /** @enum {unknown} */
+            reason: "request" | "posting" | "year-closed";
+            fingerprint: string;
+            rules: string;
+            program: string;
+            size: number;
+            document: components["schemas"]["SystemDocumentationDocument"];
         };
         SruStatement: {
             /** @description The key of the fiscal year. */
@@ -11487,6 +11678,157 @@ export interface operations {
                 };
                 content: {
                     "text/plain": string;
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getSystemDocumentation: {
+        parameters: {
+            query?: {
+                /** @description `json`, which is what is answered when nothing is said, or `pdf`. A PDF is the whole report, set for print, in PDF/A-2a and PDF/UA-1. It has no pages of the answer, so `limit` and `after` do not go with it, and a report with more lines than the server sets is refused with 422 `report.too-large`: a shorter period is to be chosen. The answer has a `Content-Disposition` with a name for the file and is not to be kept by anything on the way. A server without Typst answers 501 `pdf.unavailable`, which `pdf` of `GET /server` says beforehand; 503 `pdf.too-slow` and `server.busy` are answered when the report took too long to set and when too many are waiting to be. */
+                format?: components["parameters"]["reportFormat"];
+                /** @description With `format=pdf`: the language of the PDF. The language of the company if it is not said. */
+                language?: components["parameters"]["reportLanguage"];
+                /** @description With `format=pdf`: to be saved, and not shown. */
+                download?: components["parameters"]["reportDownload"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The document. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemDocumentation"];
+                    "application/pdf": string;
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    putSystemDocumentationNotes: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` of the resource as the client last read it. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSystemDocumentationNotes"];
+            };
+        };
+        responses: {
+            /** @description The notes. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemDocumentationNotes"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listSystemDocumentationVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The versions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["SystemDocumentationVersion"][];
+                    };
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createSystemDocumentationVersion: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A key of the client's choosing, new for each thing it creates. */
+                "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSystemDocumentationVersion"];
+            };
+        };
+        responses: {
+            /** @description The version that was kept. */
+            201: {
+                headers: {
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemDocumentationVersion"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getSystemDocumentationVersion: {
+        parameters: {
+            query?: {
+                /** @description `json`, which is what is answered when nothing is said, or `pdf`. A PDF is the whole report, set for print, in PDF/A-2a and PDF/UA-1. It has no pages of the answer, so `limit` and `after` do not go with it, and a report with more lines than the server sets is refused with 422 `report.too-large`: a shorter period is to be chosen. The answer has a `Content-Disposition` with a name for the file and is not to be kept by anything on the way. A server without Typst answers 501 `pdf.unavailable`, which `pdf` of `GET /server` says beforehand; 503 `pdf.too-slow` and `server.busy` are answered when the report took too long to set and when too many are waiting to be. */
+                format?: components["parameters"]["reportFormat"];
+                /** @description With `format=pdf`: the language of the PDF. The language of the company if it is not said. */
+                language?: components["parameters"]["reportLanguage"];
+                /** @description With `format=pdf`: to be saved, and not shown. */
+                download?: components["parameters"]["reportDownload"];
+            };
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                /** @description The number of a version. */
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The version, with its document. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemDocumentationKept"];
+                    "application/pdf": string;
                 };
             };
             default: components["responses"]["Problem"];

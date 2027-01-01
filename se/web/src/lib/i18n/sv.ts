@@ -48,6 +48,7 @@ export const sv = {
 		bank: 'Bank',
 		sie: 'SIE-import',
 		sieExport: 'SIE-export',
+		systemDocumentation: 'Systemdokumentation',
 		sent: 'Skickat',
 		groups: {
 			books: 'Bokföring',
@@ -1315,6 +1316,50 @@ export const sv = {
 			cut: (shown: number, all: number) => `De första ${shown} av ${all} visas. PDF:en har alla.`
 		}
 	},
+	systemDocumentation: {
+		title: 'Systemdokumentation',
+		intro:
+			'Beskrivningen av hur företagets bokföring är upplagd, som bokföringslagen kräver. Programmet skriver den ur det som finns i bokföringen, och sparar en version när verifikationer bokförs första gången och när ett räkenskapsår avslutas.',
+		show: 'Visa',
+		asNow: 'Som den är nu',
+		versionOption: (number: number, when: string, reason: string) =>
+			`Version ${number}, ${when} (${reason})`,
+		reasons: {
+			posting: 'vid bokföring',
+			'year-closed': 'vid årsavslut',
+			request: 'på begäran'
+		},
+		state: {
+			none: 'Ingen version är sparad än. Programmet sparar en när verifikationer bokförs första gången.',
+			same: (number: number, when: string) =>
+				`Det här är det som sparades som version ${number} den ${when}.`,
+			changed: (number: number, when: string) =>
+				`Dokumentationen har ändrats sedan version ${number} sparades den ${when}.`,
+			version: (number: number, when: string, by: string, reason: string) =>
+				`Version ${number}, sparad ${when}${by ? ` av ${by}` : ''} ${reason}. En sparad version ändras inte.`
+		},
+		keep: 'Spara som ny version',
+		kept: (number: number) => `Sparad som version ${number}.`,
+		showNow: 'Visa som den är nu',
+		noVersion: 'Den versionen finns inte.',
+		contents: 'Innehåll',
+		tableOf: (section: string) => `Tabell i avsnittet ${section}`,
+		notes: {
+			title: 'Företagets egna uppgifter',
+			intro:
+				'Det som programmet inte kan veta: vem som sköter bokföringen, var säkerhetskopior och pappersunderlag förvaras och vilka andra system som lämnar uppgifter till bokföringen. Texten visas i dokumentationen, på platsen som står under varje fält.',
+			where: (section: string) => `Visas i avsnitt ${section}.`,
+			left: (count: number) => (count === 1 ? '1 tecken kvar' : `${count} tecken kvar`),
+			tooLong: (over: number) =>
+				over === 1 ? 'Texten är 1 tecken för lång.' : `Texten är ${over} tecken för lång.`,
+			save: 'Spara uppgifterna',
+			saved: 'Uppgifterna är sparade.',
+			reset: 'Återställ',
+			unsaved: 'Det finns ändringar som inte är sparade.',
+			readOnly: 'Uppgifterna ändras av en administratör eller redovisare.',
+			conflict: 'Någon annan har ändrat uppgifterna under tiden. Läs om och gör ändringen igen.'
+		}
+	},
 	sieExport: {
 		title: 'SIE-export',
 		intro:
@@ -1854,7 +1899,7 @@ export const sv = {
 			'document-removed': 'Underlag raderat',
 			'document-link': 'Underlag',
 			register: 'Register',
-			record: 'Fakturering',
+			record: 'Sparad handling',
 			'record-removed': 'Återtaget',
 			template: 'Konteringsmall',
 			vat: 'Momsdeklaration',
@@ -3716,6 +3761,16 @@ export const sv = {
 		'sru.stopped': 'Filerna kan inte göras som det är nu. Se vad som hindrar.',
 		'sru.unchanged': 'De senaste filerna för året säger redan det som bokföringen säger.',
 		'sru-filing.not-found': 'Det finns inga sådana filer.',
+		'system-documentation.changed':
+			'Dokumentationen har ändrats sedan den visades. Läs om den och försök igen.',
+		'system-documentation.unchanged':
+			'Dokumentationen säger samma sak som den senast sparade versionen.',
+		'system-documentation.not-found': 'Den versionen av systemdokumentationen finns inte.',
+		'system-documentation.note-too-long': 'En egen uppgift får vara högst 4000 tecken.',
+		'system-documentation.note-invalid': 'En egen uppgift är vanlig text, utan styrtecken.',
+		'system-documentation.too-large': 'Systemdokumentationen är för stor för att sparas.',
+		'system-documentation.unavailable': 'Servern saknar texterna till systemdokumentationen.',
+		'system-documentation.unreadable': 'Den sparade versionen går inte att läsa.',
 		'sru-file.not-found': 'Filerna heter INFO.SRU och BLANKETTER.SRU.',
 		'report-layout.unknown': 'Rapportuppställningen finns inte.',
 		'report-layout.invalid': 'Rapportuppställningen går inte att använda.',
