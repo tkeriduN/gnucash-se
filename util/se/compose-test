@@ -41,6 +41,15 @@ fail() {
     compose logs --tail 60 >&2 || true
     exit 1
 }
+answers() {
+    for attempt in $(seq 1 90); do
+        if curl -sk --max-time 5 "$address/api/v1/server" | grep -q '"max_document_size"'; then
+            return 0
+        fi
+        sleep 2
+    done
+    fail "the gateway does not answer through Caddy at $address"
+}
 cleanup() {
     compose down -v --remove-orphans >/dev/null 2>&1 || true
     rm -rf "$work"
@@ -64,15 +73,7 @@ compose config >/dev/null || fail "the example is not a compose file that this c
 
 step "PostgreSQL, the gateway and Caddy"
 compose up -d
-answered=no
-for attempt in $(seq 1 90); do
-    if curl -sk --max-time 5 "$address/api/v1/server" | grep -q '"max_document_size"'; then
-        answered=yes
-        break
-    fi
-    sleep 2
-done
-[ "$answered" = yes ] || fail "the gateway does not answer through Caddy at $address"
+answers
 curl -sk --max-time 5 "$address/api/v1/server"
 echo
 curl -sk --max-time 5 -o /dev/null -w '%{http_code}\n' "$address/" | grep -q 200 ||
@@ -93,6 +94,10 @@ echo "$made" | grep -q '"storage":"postgres"' || fail "the company is not in a d
 roles=$(in_postgres "SELECT COUNT(*) FROM pg_database d JOIN pg_roles r ON r.oid = d.datdba
                      WHERE d.datname ~ '^gcse_[0-9a-f]{12}\$' AND r.rolname = d.datname AND NOT r.rolcreatedb")
 [ "$roles" = 1 ] || fail "the company's database has no role of its own ($roles)"
+# A gateway that is running starts the book host of a company that was made beside it the
+# next time it starts.
+compose restart -t 90 gateway
+answers
 # The book host gets its books: the role's password is what the gateway made it.
 ready=no
 for attempt in $(seq 1 60); do
