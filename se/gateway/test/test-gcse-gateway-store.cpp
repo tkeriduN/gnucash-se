@@ -59,9 +59,21 @@ const Actor cli {"cli:test", "cli", "", ""};
 
 /* Takes a database back to before the fourth version, as far as its
  * tables go. */
+/* Takes a database back to before the eighth version, when an organisation
+ * had no quotas and nobody registered. */
+#define WITHOUT_QUOTAS                                                        \
+    "DROP TABLE registrations;"                                               \
+    "ALTER TABLE companies DROP COLUMN stored_at;"                            \
+    "ALTER TABLE companies DROP COLUMN stored_bytes;"                         \
+    "ALTER TABLE organisations DROP COLUMN quota_mail;"                       \
+    "ALTER TABLE organisations DROP COLUMN quota_storage;"                    \
+    "ALTER TABLE organisations DROP COLUMN quota_users;"                      \
+    "ALTER TABLE organisations DROP COLUMN quota_companies;"
+
 /* Takes a database back to before the seventh version, when a server had
  * one organisation. */
 #define WITHOUT_ORGANISATIONS                                                 \
+    WITHOUT_QUOTAS                                                            \
     "DROP INDEX organisations_slug;"                                          \
     "ALTER TABLE organisations DROP COLUMN slug;"                             \
     "ALTER TABLE organisations DROP COLUMN state;"                            \
@@ -1540,7 +1552,7 @@ TEST_F (StoreTest, a_database_of_the_first_version_is_brought_to_the_latest)
     sqlite3_stmt* statement = nullptr;
     sqlite3_prepare_v2 (again, "PRAGMA user_version", -1, &statement, nullptr);
     ASSERT_EQ (sqlite3_step (statement), SQLITE_ROW);
-    EXPECT_EQ (sqlite3_column_int (statement, 0), 7);
+    EXPECT_EQ (sqlite3_column_int (statement, 0), 8);
     sqlite3_finalize (statement);
     sqlite3_close (again);
     /* Nobody had a second factor, and nobody is asked for one. */
@@ -4082,4 +4094,308 @@ TEST_F (StoreTest, a_database_of_the_sixth_version_gets_short_names_and_homes)
     EXPECT_EQ (m_store->companies_of ("anna").size (), 1u);
     /* Another organisation can be added to it now. */
     EXPECT_TRUE (m_store->add_organisation ("Kunden AB", "", cli));
+}
+
+/* --- Quotas and registration (design 24, section 3) ------------------------ */
+
+TEST_F (StoreTest, an_organisation_has_as_much_as_it_may_and_no_more)
+{
+    /* The first one has no limits. */
+    auto first {m_store->this_organisation ()};
+    ASSERT_TRUE (first);
+    EXPECT_FALSE (first->quotas.companies || first->quotas.users ||
+                  first->quotas.storage || first->quotas.mail);
+    for (const char* what : {"companies", "users", "storage"})
+        EXPECT_FALSE (m_store->full (what)) << what;
+    EXPECT_FALSE (m_store->mail_spent (1000));
+    active_user ("anna", true);
+
+    Quotas quotas {2, 2, 1000, 3};
+    auto second {m_store->add_organisation ("Kunden AB", "", cli, quotas)};
+    ASSERT_TRUE (second) << second.error ().detail;
+    EXPECT_EQ (second->quotas.companies, 2);
+    EXPECT_EQ (second->quotas.users, 2);
+    EXPECT_EQ (second->quotas.storage, 1000);
+    EXPECT_EQ (second->quotas.mail, 3);
+    for (const Quotas& bad : {Quotas {-1, {}, {}, {}}, Quotas {{}, -1, {}, {}},
+                              Quotas {{}, {}, -1, {}}, Quotas {{}, {}, {}, -1},
+                              Quotas {{}, {}, int64_t {1} << 60, {}}})
+        EXPECT_EQ (m_store->add_organisation ("Ingen", "", cli, bad).error ().code,
+                   "quota.invalid");
+    EXPECT_EQ (m_store->organisations ().size (), 2u);
+
+    /* Users: the ones on its list, whether they have said yes or not. */
+    m_store->enter (second->id);
+    ASSERT_TRUE (m_store->create_user ("cia", "", true, cli));
+    ASSERT_TRUE (m_store->create_user ("dan", "", false, cli));
+    EXPECT_EQ (m_store->create_user ("eva", "", false, cli).error ().code, "quota.users");
+    EXPECT_EQ (m_store->invite_guest ("anna", false, cli).error ().code, "quota.users");
+    EXPECT_FALSE (m_store->user ("eva"));
+    EXPECT_EQ (m_store->full ("users")->code, "quota.users");
+
+    /* Companies: the ones that are there. */
+    auto alfa {a_company ('a', "Alfa AB")};
+    auto beta {a_company ('b', "Beta AB")};
+    ASSERT_TRUE (m_store->add_company (alfa, "", "cia", cli));
+    ASSERT_TRUE (m_store->add_company (beta, "", "cia", cli));
+    EXPECT_EQ (m_store->add_company (a_company ('c', "Gamma AB"), "", "cia", cli)
+                   .error ().code,
+               "quota.companies");
+    auto usage {m_store->usage ()};
+    EXPECT_EQ (usage.companies, 2);
+    EXPECT_EQ (usage.users, 2);
+    EXPECT_EQ (usage.stored, 0);
+    EXPECT_EQ (usage.measured_at, 0);
+    EXPECT_EQ (usage.mail, 0);
+
+    /* Storage: what its companies were last measured to take. */
+    m_store->set_stored (alfa.id, 600);
+    EXPECT_EQ (m_store->usage ().measured_at, 0);
+    m_now += 60;
+    m_store->set_stored (beta.id, 300);
+    EXPECT_EQ (m_store->usage ().stored, 900);
+    EXPECT_EQ (m_store->usage ().measured_at, m_now - 60);
+    EXPECT_FALSE (m_store->full ("storage"));
+    m_store->set_stored (beta.id, 400);
+    ASSERT_TRUE (m_store->full ("storage"));
+    EXPECT_EQ (m_store->full ("storage")->code, "quota.storage");
+    m_store->set_stored (beta.id, -5);
+    EXPECT_EQ (m_store->usage ().stored, 600);
+
+    /* Mail: what is on its way counts. */
+    EXPECT_FALSE (m_store->mail_spent (2));
+    EXPECT_TRUE (m_store->mail_spent (3));
+
+    /* Each that is named is set; a lower limit takes nothing away. */
+    OrganisationChange change;
+    change.storage = std::optional<int64_t> {};
+    change.users = std::optional<int64_t> {1};
+    auto changed {m_store->change_organisation (second->id, change, cli)};
+    ASSERT_TRUE (changed) << changed.error ().detail;
+    EXPECT_FALSE (changed->quotas.storage);
+    EXPECT_EQ (changed->quotas.users, 1);
+    EXPECT_EQ (changed->quotas.companies, 2);
+    EXPECT_EQ (changed->quotas.mail, 3);
+    EXPECT_EQ (m_store->users ().size (), 2u);
+    m_store->set_stored (beta.id, 1 << 30);
+    EXPECT_FALSE (m_store->full ("storage"));
+    OrganisationChange wrong;
+    wrong.companies = std::optional<int64_t> {-1};
+    EXPECT_EQ (m_store->change_organisation (second->id, wrong, cli).error ().code,
+               "quota.invalid");
+    EXPECT_EQ (m_store->organisation_by (second->id)->quotas.companies, 2);
+
+    /* The other organisation is as it was. */
+    EXPECT_EQ (m_store->usage_of (first->id).companies, 0);
+    m_store->enter (first->id);
+    EXPECT_EQ (m_store->usage ().users, 1);
+    EXPECT_TRUE (m_store->create_user ("eva", "", false, cli));
+    reopen ();
+    EXPECT_EQ (m_store->organisation_by (second->id)->quotas.users, 1);
+    EXPECT_EQ (m_store->usage_of (second->id).stored, 600 + (1 << 30));
+}
+
+TEST_F (StoreTest, one_who_registers_is_nobody_until_the_address_is_theirs_and_the_owner_says_yes)
+{
+    const Actor person {"", "registration", "", ""};
+    constexpr int64_t a_day {86400};
+    m_store->enter ("");
+    NewRegistration wanted {"Nya Byrån AB", "lena", "Lena Ny", "lena@exempel.se", "192.0.2.1"};
+    auto asked {m_store->request_registration (wanted, a_day, 20)};
+    ASSERT_TRUE (asked) << asked.error ().detail;
+    const auto& [registration, token] {*asked};
+    EXPECT_EQ (registration.state, "unconfirmed");
+    EXPECT_EQ (registration.expires_at, m_now + a_day);
+    EXPECT_EQ (token.size (), 64u);
+    /* What is stored of the token is its checksum. */
+    EXPECT_EQ (everything_stored ().find (token), std::string::npos);
+    /* Nobody's yet: not listed, and not answered. */
+    EXPECT_TRUE (m_store->registrations (true).empty ());
+    EXPECT_EQ (m_store->decide_registration (registration.id, true, {}, cli).error ().code,
+               "registration.not-found");
+    EXPECT_EQ (m_store->organisations ().size (), 1u);
+
+    for (const std::string& none : {std::string {}, std::string (64, '0'), token + "0"})
+        EXPECT_EQ (m_store->confirm_registration (none, true, {}, person).error ().code,
+                   "registration.invalid");
+    auto confirmed {m_store->confirm_registration (token, true, {}, person)};
+    ASSERT_TRUE (confirmed) << confirmed.error ().detail;
+    EXPECT_EQ (confirmed->registration.state, "waiting");
+    EXPECT_EQ (confirmed->registration.confirmed_at, m_now);
+    EXPECT_FALSE (confirmed->link);
+    EXPECT_EQ (m_store->confirm_registration (token, true, {}, person).error ().code,
+               "registration.invalid");
+    EXPECT_EQ (m_store->organisations ().size (), 1u);
+    ASSERT_EQ (m_store->registrations ().size (), 1u);
+    EXPECT_EQ (m_store->registrations ()[0].id, registration.id);
+    /* The name is hers while she waits, whatever the case. */
+    auto same {wanted};
+    same.email = "en.annan@exempel.se";
+    EXPECT_EQ (m_store->request_registration (same, a_day, 20).error ().code, "user.exists");
+
+    /* A yes makes the organisation, with her as its administrator. */
+    Quotas quotas {1, 2, {}, {}};
+    auto made {m_store->decide_registration (registration.id, true, quotas, cli)};
+    ASSERT_TRUE (made) << made.error ().detail;
+    EXPECT_EQ (made->registration.state, "approved");
+    EXPECT_EQ (made->registration.decided_by, "cli:test");
+    ASSERT_TRUE (made->link);
+    auto organisation {m_store->organisation_by (made->registration.organisation_id)};
+    ASSERT_TRUE (organisation);
+    EXPECT_EQ (organisation->name, "Nya Byrån AB");
+    EXPECT_EQ (organisation->quotas.companies, 1);
+    EXPECT_EQ (organisation->quotas.users, 2);
+    EXPECT_EQ (m_store->decide_registration (registration.id, false, {}, cli).error ().code,
+               "registration.decided");
+    EXPECT_TRUE (m_store->registrations ().empty ());
+    EXPECT_EQ (m_store->registrations (true).size (), 1u);
+    m_store->enter (organisation->id);
+    auto lena {m_store->user ("lena")};
+    ASSERT_TRUE (lena);
+    EXPECT_TRUE (lena->administrator);
+    EXPECT_EQ (lena->home, organisation->id);
+    EXPECT_EQ (lena->display_name, "Lena Ny");
+    EXPECT_TRUE (m_store->use_password_link (made->link->token,
+                                             *hash_password ("ett långt lösenord"),
+                                             {"", "link", "", ""}));
+    m_store->enter ("");
+
+    /* A no makes nothing, and gives the name back. */
+    NewRegistration other {"Mias Måleri", "mia", "", "mia@exempel.se", "192.0.2.2"};
+    auto second {m_store->request_registration (other, a_day, 20)};
+    ASSERT_TRUE (second);
+    EXPECT_EQ (second->first.display_name, "mia");
+    ASSERT_TRUE (m_store->confirm_registration (second->second, true, {}, person));
+    auto refused {m_store->decide_registration (second->first.id, false, {}, cli)};
+    ASSERT_TRUE (refused);
+    EXPECT_EQ (refused->registration.state, "refused");
+    EXPECT_FALSE (refused->link);
+    EXPECT_TRUE (refused->registration.organisation_id.empty ());
+    EXPECT_EQ (m_store->organisations ().size (), 2u);
+    other.email = "mia.tva@exempel.se";
+    EXPECT_TRUE (m_store->request_registration (other, a_day, 20));
+
+    /* Where anyone may register, the link is the yes, and the person is
+     * the one who decided. */
+    NewRegistration open {"Ullas Bokföring", "ulla", "Ulla", "ulla@exempel.se", ""};
+    auto third {m_store->request_registration (open, a_day, 20)};
+    ASSERT_TRUE (third);
+    auto at_once {m_store->confirm_registration (third->second, false, quotas, person)};
+    ASSERT_TRUE (at_once) << at_once.error ().detail;
+    EXPECT_EQ (at_once->registration.state, "approved");
+    EXPECT_EQ (at_once->registration.decided_by, "ulla");
+    ASSERT_TRUE (at_once->link);
+    EXPECT_EQ (m_store->organisations ().size (), 3u);
+
+    /* A link is good for as long as it was said, and what was never
+     * confirmed is forgotten. */
+    NewRegistration late {"Veras Vård", "vera", "", "vera@exempel.se", ""};
+    auto fourth {m_store->request_registration (late, a_day, 20)};
+    ASSERT_TRUE (fourth);
+    m_now += a_day + 1;
+    EXPECT_EQ (m_store->confirm_registration (fourth->second, false, quotas, person)
+                   .error ().code,
+               "registration.invalid");
+    EXPECT_TRUE (m_store->registration (fourth->first.id));
+    late.username = "vera2";
+    ASSERT_TRUE (m_store->request_registration (late, a_day, 20));
+    EXPECT_FALSE (m_store->registration (fourth->first.id));
+
+    /* What is wrong with a request is said of the field. */
+    NewRegistration bad {"", "xerxes", "", "xerxes@exempel.se", ""};
+    EXPECT_EQ (m_store->request_registration (bad, a_day, 20).error ().field, "organisation");
+    bad = {"En Byrå", "X Y", "", "xerxes@exempel.se", ""};
+    EXPECT_EQ (m_store->request_registration (bad, a_day, 20).error ().field, "username");
+    bad = {"En Byrå", "xerxes", "", "ingen adress", ""};
+    EXPECT_EQ (m_store->request_registration (bad, a_day, 20).error ().field, "email");
+
+    /* In the server's log, and in no organisation's. */
+    auto servers {actions_of (m_store->audit_log ())};
+    for (const char* action : {"registration.asked", "registration.confirmed",
+                               "registration.approved", "registration.refused"})
+        EXPECT_TRUE (has (servers, action)) << action;
+    /* An address that nobody has confirmed is not in the log. */
+    for (const auto& entry : m_store->audit_log ({"", 1000, 0}))
+        EXPECT_EQ (entry.detail.find ("vera@exempel.se"), std::string::npos);
+}
+
+TEST_F (StoreTest, only_so_many_register)
+{
+    constexpr int64_t a_day {86400};
+    m_store->enter ("");
+    int number {0};
+    auto ask {[this, &number] (const std::string& address, const std::string& email,
+                               int64_t most)
+              {
+                  ++number;
+                  auto name {"person" + std::to_string (number)};
+                  NewRegistration wanted {
+                      "En Byrå", name, "",
+                      email.empty () ? name + "@exempel.se" : email, address};
+                  auto asked {m_store->request_registration (wanted, a_day, most)};
+                  return asked ? std::string {} : asked.error ().code;
+              }};
+    /* On the whole server in an hour. */
+    EXPECT_EQ (ask ("192.0.2.1", "", 2), "");
+    EXPECT_EQ (ask ("192.0.2.2", "", 2), "");
+    EXPECT_EQ (ask ("192.0.2.3", "", 2), "registration.limit");
+    m_now += 3601;
+    EXPECT_EQ (ask ("192.0.2.3", "", 2), "");
+
+    /* From one address in an hour. */
+    m_now += 2 * a_day;
+    for (int count {0}; count < 5; ++count)
+        EXPECT_EQ (ask ("192.0.2.9", "", 1000), "") << count;
+    EXPECT_EQ (ask ("192.0.2.9", "", 1000), "registration.limit");
+    EXPECT_EQ (ask ("192.0.2.10", "", 1000), "");
+    /* An address that is not known is not counted as one. */
+    for (int count {0}; count < 7; ++count)
+        EXPECT_EQ (ask ("", "", 1000), "") << count;
+    m_now += 3601;
+    EXPECT_EQ (ask ("192.0.2.9", "", 1000), "");
+
+    /* To one e-mail address in a day, however it is written. */
+    m_now += 2 * a_day;
+    EXPECT_EQ (ask ("192.0.2.11", "hit@exempel.se", 1000), "");
+    EXPECT_EQ (ask ("192.0.2.12", "Hit@Exempel.se", 1000), "");
+    EXPECT_EQ (ask ("192.0.2.13", "hit@exempel.se", 1000), "");
+    EXPECT_EQ (ask ("192.0.2.14", "hit@exempel.se", 1000), "registration.limit");
+    m_now += 3601;
+    EXPECT_EQ (ask ("192.0.2.14", "hit@exempel.se", 1000), "registration.limit");
+    m_now += a_day;
+    EXPECT_EQ (ask ("192.0.2.14", "hit@exempel.se", 1000), "");
+}
+
+TEST_F (StoreTest, a_database_of_the_seventh_version_gets_quotas_and_registrations)
+{
+    active_user ("anna", true);
+    auto alfa {a_company ('a', "Alfa AB")};
+    ASSERT_TRUE (m_store->add_company (alfa, "", "anna", cli));
+    auto organisation {m_store->organisation ()};
+    m_store.reset ();
+    sqlite3* db = nullptr;
+    ASSERT_EQ (sqlite3_open (m_path.c_str (), &db), SQLITE_OK);
+    ASSERT_EQ (sqlite3_exec (db, WITHOUT_QUOTAS "PRAGMA user_version = 7", nullptr,
+                             nullptr, nullptr),
+               SQLITE_OK) << sqlite3_errmsg (db);
+    sqlite3_close (db);
+    reopen ();
+    /* What there was has no limits, and has not been measured. */
+    auto found {m_store->this_organisation ()};
+    ASSERT_TRUE (found);
+    EXPECT_EQ (found->id, organisation);
+    EXPECT_FALSE (found->quotas.companies || found->quotas.users ||
+                  found->quotas.storage || found->quotas.mail);
+    auto usage {m_store->usage ()};
+    EXPECT_EQ (usage.companies, 1);
+    EXPECT_EQ (usage.users, 1);
+    EXPECT_EQ (usage.stored, 0);
+    EXPECT_EQ (usage.measured_at, 0);
+    EXPECT_TRUE (m_store->create_user ("bob", "", false, cli));
+    m_store->set_stored (alfa.id, 4096);
+    EXPECT_EQ (m_store->usage ().stored, 4096);
+    /* And somebody can register. */
+    m_store->enter ("");
+    NewRegistration wanted {"Nya Byrån AB", "lena", "", "lena@exempel.se", ""};
+    EXPECT_TRUE (m_store->request_registration (wanted, 86400, 20));
 }

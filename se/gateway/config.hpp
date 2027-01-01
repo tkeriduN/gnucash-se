@@ -111,6 +111,57 @@ struct Config
     };
     SignIn sign_in;
 
+    /** What an organisation may have when it is made ([quotas]); design
+     *  24, section 3.1. Nothing is no limit. They are copied to the
+     *  organisation then, and are the owner's to change for each. */
+    struct QuotaDefaults
+    {
+        std::optional<int64_t> companies;
+        std::optional<int64_t> users;
+        std::optional<int64_t> storage_mb;
+        std::optional<int64_t> mail_per_hour;
+    };
+    QuotaDefaults quotas;
+    /** Those, as an organisation keeps them: the storage in bytes. */
+    Quotas default_quotas () const
+    {
+        Quotas out;
+        out.companies = quotas.companies;
+        out.users = quotas.users;
+        if (quotas.storage_mb)
+            out.storage = *quotas.storage_mb * 1024 * 1024;
+        out.mail = quotas.mail_per_hour;
+        return out;
+    }
+
+    /** Whether somebody can ask for an organisation of their own
+     *  ([registration]); design 24, section 3.2. "closed", "approval"
+     *  (the server's owner says yes) or "open"; and the most requests in
+     *  an hour on the whole server. */
+    struct Registration
+    {
+        std::string mode = "closed";
+        int per_hour = 20;
+        bool on () const { return mode != "closed"; }
+    };
+    Registration registration;
+
+    /** The account that the server's own messages are sent with
+     *  ([server-mail]): the links that confirm the address of one who
+     *  registers, and what the owner decided. */
+    struct ServerMail
+    {
+        std::string host;
+        int port = 587;
+        std::string security = "starttls";
+        std::string username;
+        std::string password;
+        std::string from_name;
+        std::string from_address;
+        bool any () const { return !host.empty (); }
+    };
+    ServerMail server_mail;
+
     /** What a reverse proxy in front is believed about ([trusted-proxy]);
      *  design 22, section 4. Nothing, unless the section is there. */
     TrustedProxy trusted_proxy;

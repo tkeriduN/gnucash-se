@@ -51,6 +51,9 @@ struct FrontSettings
     /** How often the streams that are open are looked over: whether what
      *  each was opened with is still good. */
     std::chrono::milliseconds sweep {5000};
+    /** How often what the companies store is measured (design 24, section
+     *  3.1), besides when the gateway starts and when a file is taken. */
+    std::chrono::seconds measure {600};
     UpstreamLimits upstream;
     /** On a person's own machine (profile = local): what the program that
      *  started the gateway shows to be given a one-time code for a

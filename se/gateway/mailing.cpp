@@ -443,6 +443,96 @@ invitation (const Config& config, const User& user, const std::string& url, int6
     return message;
 }
 
+Delivery
+deliver_from_server (const Config& config, const mail::Message& message)
+{
+    Delivery delivery;
+    const auto& own {config.server_mail};
+    mail::Account account {own.host,      own.port,         own.security,
+                           own.username,  own.password,     own.from_name,
+                           own.from_address, "",            ""};
+    if (!own.any ())
+    {
+        delivery.outcome = {false, "mail.no-account", ""};
+        return delivery;
+    }
+    auto id {random_hex (16)};
+    auto text {mail::compose (account, message, static_cast<int64_t> (std::time (nullptr)),
+                              id)};
+    delivery.outcome = mail::send (account, message.to, text,
+                                   {config.mail.allow_private_hosts, config.mail.ca_file,
+                                    config.mail.timeout});
+    if (delivery.outcome.sent)
+        delivery.message_id = mail::message_id (account, id);
+    forget (account.password);
+    return delivery;
+}
+
+mail::Message
+registration_confirmation (const Config& config, const Registration& asked,
+                           const std::string& url)
+{
+    auto until {utc_minute (asked.expires_at)};
+    mail::Message message;
+    message.to = {asked.email};
+    message.subject = "Bekräfta din registrering / Confirm your registration";
+    message.text =
+        "Hej " + asked.display_name + "!\n\n"
+        "Någon har bett om att registrera " + asked.organisation +
+        " i GnuCash SE på " + config.public_url + " med den här adressen och "
+        "användarnamnet " + asked.username + ". Var det du, bekräfta adressen här:\n\n" +
+        url + "\n\n"
+        "Länken kan användas en gång och gäller till " + until +
+        " (UTC). Var det inte du kan du bortse från brevet: ingenting läggs upp "
+        "utan bekräftelsen.\n\n"
+        "* * *\n\n"
+        "Hello " + asked.display_name + ",\n\n"
+        "somebody has asked to register " + asked.organisation +
+        " in GnuCash SE at " + config.public_url + " with this address and the user "
+        "name " + asked.username + ". If it was you, confirm the address here:\n\n" +
+        url + "\n\n"
+        "The link can be used once and holds until " + until +
+        " (UTC). If it was not you, you can ignore this message: nothing is made "
+        "without the confirmation.\n";
+    return message;
+}
+
+mail::Message
+registration_decided (const Config& config, const Registration& asked,
+                      const std::string& url, int64_t expires_at)
+{
+    mail::Message message;
+    message.to = {asked.email};
+    if (url.empty ())
+    {
+        message.subject = "Din registrering / Your registration";
+        message.text =
+            "Hej " + asked.display_name + "!\n\n"
+            "Registreringen av " + asked.organisation + " i GnuCash SE på " +
+            config.public_url + " har inte godkänts. Ingenting har lagts upp.\n\n"
+            "* * *\n\n"
+            "Hello " + asked.display_name + ",\n\n"
+            "the registration of " + asked.organisation + " in GnuCash SE at " +
+            config.public_url + " has not been approved. Nothing has been made.\n";
+        return message;
+    }
+    auto until {utc_minute (expires_at)};
+    message.subject = "Din registrering är godkänd / Your registration is approved";
+    message.text =
+        "Hej " + asked.display_name + "!\n\n" +
+        asked.organisation + " är upplagd i GnuCash SE på " + config.public_url +
+        ", och du är dess administratör med användarnamnet " + asked.username +
+        ". Välj ditt lösenord här:\n\n" + url + "\n\n"
+        "Länken kan användas en gång och gäller till " + until + " (UTC).\n\n"
+        "* * *\n\n"
+        "Hello " + asked.display_name + ",\n\n" +
+        asked.organisation + " has been made in GnuCash SE at " + config.public_url +
+        ", and you are its administrator, with the user name " + asked.username +
+        ". Choose your password here:\n\n" + url + "\n\n"
+        "The link can be used once and holds until " + until + " (UTC).\n";
+    return message;
+}
+
 mail::Message
 test_message (const std::string& to, const std::string& language,
               const std::string& company_name)

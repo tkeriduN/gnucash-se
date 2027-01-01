@@ -36,8 +36,12 @@ int command_user (int argc, char** argv);
  *  exist. */
 int command_company (int argc, char** argv);
 
-/** "organisation add|set|list": the organisations of the server. */
+/** "organisation add|set|list": the organisations of the server, and
+ *  what each may have. */
 int command_organisation (int argc, char** argv);
+/** "registration list|approve|refuse": those who ask for an organisation
+ *  of their own (design 24, section 3.2). */
+int command_registration (int argc, char** argv);
 
 /** "member set|remove|list": who has which role in a company. */
 int command_member (int argc, char** argv);

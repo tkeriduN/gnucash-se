@@ -221,23 +221,28 @@ execute (sqlite3* db, const char* sql)
 class Transaction
 {
 public:
-    explicit Transaction (sqlite3* db) : m_db {db}
+    /* One that is begun inside another is a part of it: it is undone by
+     * itself if it is not committed, and kept only if the outer one is. */
+    explicit Transaction (sqlite3* db)
+        : m_db {db}, m_inner {sqlite3_get_autocommit (db) == 0}
     {
-        execute (db, "BEGIN IMMEDIATE");
+        execute (db, m_inner ? "SAVEPOINT inner" : "BEGIN IMMEDIATE");
     }
     ~Transaction ()
     {
         if (!m_done)
-            sqlite3_exec (m_db, "ROLLBACK", nullptr, nullptr, nullptr);
+            sqlite3_exec (m_db, m_inner ? "ROLLBACK TO inner; RELEASE inner" : "ROLLBACK",
+                          nullptr, nullptr, nullptr);
     }
     void commit ()
     {
-        execute (m_db, "COMMIT");
+        execute (m_db, m_inner ? "RELEASE inner" : "COMMIT");
         m_done = true;
     }
 
 private:
     sqlite3* m_db;
+    bool m_inner;
     bool m_done = false;
 };
 
@@ -525,10 +530,44 @@ UPDATE api_keys SET organisation_id = COALESCE (
   '');
 )sql"};
 
+/* Quotas and registration (design 24, section 3). An organisation may have
+ * a most of companies, of users, of bytes stored and of messages in an
+ * hour; NULL is no limit. A company has what it was last measured to take.
+ * A registration is somebody's request for an organisation of their own:
+ * what is stored of its token is the checksum. */
+const char* schema_8 {R"sql(
+ALTER TABLE organisations ADD COLUMN quota_companies INTEGER;
+ALTER TABLE organisations ADD COLUMN quota_users INTEGER;
+ALTER TABLE organisations ADD COLUMN quota_storage INTEGER;
+ALTER TABLE organisations ADD COLUMN quota_mail INTEGER;
+
+ALTER TABLE companies ADD COLUMN stored_bytes INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE companies ADD COLUMN stored_at INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE registrations (
+  id TEXT PRIMARY KEY,
+  token_hash TEXT NOT NULL UNIQUE,
+  organisation_name TEXT NOT NULL,
+  username TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  email TEXT NOT NULL,
+  address TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL
+    CHECK (state IN ('unconfirmed', 'waiting', 'approved', 'refused')),
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  confirmed_at INTEGER NOT NULL DEFAULT 0,
+  decided_at INTEGER NOT NULL DEFAULT 0,
+  decided_by TEXT NOT NULL DEFAULT '',
+  organisation_id TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE INDEX registrations_state ON registrations (state, created_at);
+)sql"};
+
 /* What takes a database from one version to the next, in order: the
  * entry at index N makes version N + 1. */
 const std::vector<const char*> migrations {schema_1, schema_2, schema_3, schema_4,
-                                           schema_5, schema_6, schema_7};
+                                           schema_5, schema_6, schema_7, schema_8};
 
 Failure
 refused (std::string code, std::string detail, std::string field = "")
@@ -1014,8 +1053,17 @@ const char* select_organisation {
     "       (SELECT COUNT (*) FROM companies c"
     "         WHERE c.organisation_id = o.id AND c.removed_at IS NULL),"
     "       (SELECT COUNT (*) FROM organisation_members m"
-    "         WHERE m.organisation_id = o.id AND m.pending = 0)"
+    "         WHERE m.organisation_id = o.id AND m.pending = 0),"
+    "       o.quota_companies, o.quota_users, o.quota_storage, o.quota_mail"
     "  FROM organisations o"};
+
+std::optional<int64_t>
+quota_of (const Statement& row, int column)
+{
+    if (row.column_is_null (column))
+        return std::nullopt;
+    return row.column_integer (column);
+}
 
 Organisation
 read_organisation (const Statement& row)
@@ -1029,6 +1077,8 @@ read_organisation (const Statement& row)
     organisation.two_factor_required = row.column_integer (5) != 0;
     organisation.companies = row.column_integer (6);
     organisation.users = row.column_integer (7);
+    organisation.quotas = {quota_of (row, 8), quota_of (row, 9), quota_of (row, 10),
+                           quota_of (row, 11)};
     return organisation;
 }
 
@@ -1087,10 +1137,44 @@ Store::this_organisation () const
     return read_organisation (statement);
 }
 
+namespace
+{
+
+/* A quota is a number that is not negative, and not more than can be
+ * counted with. */
+bool
+good_quota (const std::optional<int64_t>& quota)
+{
+    return !quota || (*quota >= 0 && *quota <= (int64_t {1} << 50));
+}
+
+Failure
+bad_quota (const char* field)
+{
+    return refused ("quota.invalid", "A quota is a whole number that is not negative.",
+                    field);
+}
+
+json::value
+quota_json (const std::optional<int64_t>& quota)
+{
+    return quota ? json::value (*quota) : json::value (nullptr);
+}
+
+} // namespace
+
 Result<Organisation>
 Store::add_organisation (const std::string& name, const std::string& slug,
-                         const Actor& actor)
+                         const Actor& actor, const Quotas& quotas)
 {
+    if (!good_quota (quotas.companies))
+        return std::unexpected (bad_quota ("companies"));
+    if (!good_quota (quotas.users))
+        return std::unexpected (bad_quota ("users"));
+    if (!good_quota (quotas.storage))
+        return std::unexpected (bad_quota ("storage"));
+    if (!good_quota (quotas.mail))
+        return std::unexpected (bad_quota ("mail"));
     if (!good_organisation_name (name))
         return std::unexpected (refused ("organisation.name-invalid",
                                          "The organisation needs a name, of at most 200 "
@@ -1106,9 +1190,17 @@ Store::add_organisation (const std::string& name, const std::string& slug,
     auto id {random_hex (16)};
     auto short_name {slug.empty () ? m_impl->free_slug (organisation_slug_of (name))
                                    : slug};
-    Statement {m_impl->db, "INSERT INTO organisations (id, name, created_at, slug)"
-                           " VALUES (?1, ?2, ?3, ?4)"}
-        .text (id).text (name).integer (m_impl->now ()).text (short_name).run ();
+    {
+        Statement made {m_impl->db,
+                        "INSERT INTO organisations (id, name, created_at, slug,"
+                        " quota_companies, quota_users, quota_storage, quota_mail)"
+                        " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"};
+        made.text (id).text (name).integer (m_impl->now ()).text (short_name);
+        for (const auto& quota :
+             {quotas.companies, quotas.users, quotas.storage, quotas.mail})
+            quota ? made.integer (*quota) : made.null ();
+        made.run ();
+    }
     auto detail {json::serialize (json::object {{"name", name}, {"slug", short_name}})};
     m_impl->audit ("", actor, "organisation.created", "organisation", id, "", detail);
     m_impl->audit (id, actor, "organisation.created", "organisation", id, "", detail);
@@ -1127,6 +1219,14 @@ Store::change_organisation (const std::string& id, const OrganisationChange& cha
                                          "name"));
     if (change.slug && !valid_organisation_slug (*change.slug))
         return std::unexpected (bad_slug ());
+    if (change.companies && !good_quota (*change.companies))
+        return std::unexpected (bad_quota ("companies"));
+    if (change.users && !good_quota (*change.users))
+        return std::unexpected (bad_quota ("users"));
+    if (change.storage && !good_quota (*change.storage))
+        return std::unexpected (bad_quota ("storage"));
+    if (change.mail && !good_quota (*change.mail))
+        return std::unexpected (bad_quota ("mail"));
     Transaction transaction {m_impl->db};
     std::optional<Organisation> before;
     {
@@ -1161,6 +1261,26 @@ Store::change_organisation (const std::string& id, const OrganisationChange& cha
             .text (*change.suspended ? "suspended" : "active").text (id).run ();
         detail["suspended"] = *change.suspended;
     }
+    /* A quota that is lowered below what there is takes nothing away: it
+     * stops what would add to it. */
+    auto quota {[&] (const std::optional<std::optional<int64_t>>& wanted,
+                     const std::optional<int64_t>& had, const char* column,
+                     const char* name)
+                {
+                    if (!wanted || *wanted == had)
+                        return;
+                    Statement set {m_impl->db,
+                                   (std::string {"UPDATE organisations SET "} + column +
+                                    " = ?1 WHERE id = ?2").c_str ()};
+                    *wanted ? set.integer (**wanted) : set.null ();
+                    set.text (id).run ();
+                    detail[name] = quota_json (*wanted);
+                }};
+    quota (change.companies, before->quotas.companies, "quota_companies",
+           "quota_companies");
+    quota (change.users, before->quotas.users, "quota_users", "quota_users");
+    quota (change.storage, before->quotas.storage, "quota_storage", "quota_storage");
+    quota (change.mail, before->quotas.mail, "quota_mail", "quota_mail");
     if (!detail.empty ())
     {
         /* Which one it was, for whoever reads the log of the server: the
@@ -1172,6 +1292,68 @@ Store::change_organisation (const std::string& id, const OrganisationChange& cha
     }
     transaction.commit ();
     return *organisation_by (id);
+}
+
+Usage
+Store::usage_of (const std::string& organisation) const
+{
+    Usage usage;
+    Statement statement {
+        m_impl->db,
+        "SELECT (SELECT COUNT (*) FROM companies c"
+        "         WHERE c.organisation_id = ?1 AND c.removed_at IS NULL),"
+        "       (SELECT COUNT (*) FROM organisation_members m"
+        "         WHERE m.organisation_id = ?1),"
+        "       (SELECT COALESCE (SUM (c.stored_bytes), 0) FROM companies c"
+        "         WHERE c.organisation_id = ?1 AND c.removed_at IS NULL),"
+        "       (SELECT COALESCE (MIN (c.stored_at), 0) FROM companies c"
+        "         WHERE c.organisation_id = ?1 AND c.removed_at IS NULL),"
+        "       (SELECT COUNT (*) FROM mail_log l"
+        "         WHERE l.organisation_id = ?1 AND l.at >= ?2)"};
+    statement.text (organisation).integer (m_impl->now () - 3600);
+    if (organisation.empty () || !statement.step ())
+        return usage;
+    usage.companies = statement.column_integer (0);
+    usage.users = statement.column_integer (1);
+    usage.stored = statement.column_integer (2);
+    usage.measured_at = statement.column_integer (3);
+    usage.mail = statement.column_integer (4);
+    return usage;
+}
+
+Usage
+Store::usage () const
+{
+    return usage_of (m_organisation);
+}
+
+std::optional<Failure>
+Store::full (const std::string& what) const
+{
+    auto organisation {this_organisation ()};
+    if (!organisation)
+        return std::nullopt;
+    const auto& quotas {organisation->quotas};
+    auto used {usage ()};
+    if (what == "companies" && quotas.companies && used.companies >= *quotas.companies)
+        return refused ("quota.companies",
+                        "The organisation has as many companies as it may have.");
+    if (what == "users" && quotas.users && used.users >= *quotas.users)
+        return refused ("quota.users",
+                        "The organisation has as many users as it may have.");
+    if (what == "storage" && quotas.storage && used.stored >= *quotas.storage)
+        return refused ("quota.storage",
+                        "The organisation stores as much as it may. Nothing more is "
+                        "taken in as a file, and no company is added.");
+    return std::nullopt;
+}
+
+bool
+Store::mail_spent (int64_t on_way) const
+{
+    auto organisation {this_organisation ()};
+    return organisation && organisation->quotas.mail &&
+        usage ().mail + on_way >= *organisation->quotas.mail;
 }
 
 Result<Organisation>
@@ -1282,6 +1464,8 @@ Store::invite_guest (const std::string& username, bool administrator,
         return std::unexpected (refused (
             "user.exists",
             "The user is a member here already, or has been asked.", "username"));
+    if (auto no_more {full ("users")})
+        return std::unexpected (*no_more);
     Statement {m_impl->db, "INSERT INTO organisation_members (organisation_id, "
                            "username, administrator, pending, created_at, created_by) "
                            "VALUES (?1, ?2, ?3, 1, ?4, ?5)"}
@@ -1427,6 +1611,8 @@ Store::create_user (const std::string& username, const std::string& display_name
             "There is a user with that name already. A user name is never given "
             "to someone else.",
             "username"));
+    if (auto no_more {full ("users")})
+        return std::unexpected (*no_more);
     Statement {m_impl->db, "INSERT INTO users (username, display_name, state, "
                            "created_at, email, home_organisation) "
                            "VALUES (?1, ?2, 'invited', ?3, ?4, ?5)"}
@@ -1719,6 +1905,9 @@ Store::add_company (const CompanyRecord& company, const std::string& key,
         !administrator.empty () && (!member || member->pending))
         return std::unexpected (
             refused ("user.not-found", "There is no such user.", "administrator"));
+    for (const char* what : {"companies", "storage"})
+        if (auto no_more {full (what)})
+            return std::unexpected (*no_more);
     /* The books of a company that was removed can be taken in again: they
      * are the same books, with the same id, so it is the same company. */
     Statement {m_impl->db,
@@ -1865,6 +2054,25 @@ Store::set_load_time (const std::string& id, int64_t milliseconds)
 {
     Statement {m_impl->db, "UPDATE companies SET last_load_ms = ?1 WHERE id = ?2"}
         .integer (milliseconds).text (id).run ();
+}
+
+void
+Store::set_stored (const std::string& id, int64_t bytes)
+{
+    Statement {m_impl->db,
+               "UPDATE companies SET stored_bytes = ?1, stored_at = ?2 WHERE id = ?3"}
+        .integer (std::max<int64_t> (bytes, 0)).integer (m_impl->now ()).text (id).run ();
+}
+
+std::vector<CompanyRecord>
+Store::companies_everywhere () const
+{
+    std::vector<CompanyRecord> all;
+    Statement statement {m_impl->db, (std::string {select_company} +
+                                      " WHERE removed_at IS NULL ORDER BY id").c_str ()};
+    while (statement.step ())
+        all.push_back (read_company (statement));
+    return all;
 }
 
 /* --- Who may do what in a company ------------------------------------- */
@@ -3265,6 +3473,9 @@ Store::sign_in_through (const Identity& identity, const std::string& user_agent,
     }
     if (username.empty () && service->create_users)
     {
+        /* An organisation that is full gets no more users this way either. */
+        if (auto no_more {full ("users")})
+            return std::unexpected (*no_more);
         /* An address that a user here has already is that user's: the new
          * one is neither named after it nor given it. */
         if (address)
@@ -3366,6 +3577,8 @@ Store::sign_in_by_proxy (const std::string& username, const std::string& display
     {
         if (!create || m_organisation.empty ())
             return std::unexpected (nobody);
+        if (auto no_more {full ("users")})
+            return std::unexpected (*no_more);
         /* A name is never given to someone else: not one that is somebody's
          * elsewhere either. */
         {
@@ -3659,6 +3872,280 @@ Store::mail_count_since (const std::string& owner, int64_t since) const
                                      " AND owner = ?2 AND at >= ?3"};
     statement.text (m_organisation).text (owner).integer (since);
     return statement.step () ? statement.column_integer (0) : 0;
+}
+
+/* --- Registration ------------------------------------------------------ */
+
+namespace
+{
+
+const char* select_registration {
+    "SELECT id, organisation_name, username, display_name, email, state,"
+    "       created_at, expires_at, confirmed_at, decided_at, decided_by,"
+    "       organisation_id"
+    "  FROM registrations"};
+
+Registration
+read_registration (const Statement& row)
+{
+    Registration found;
+    found.id = row.column_text (0);
+    found.organisation = row.column_text (1);
+    found.username = row.column_text (2);
+    found.display_name = row.column_text (3);
+    found.email = row.column_text (4);
+    found.state = row.column_text (5);
+    found.created_at = row.column_integer (6);
+    found.expires_at = row.column_integer (7);
+    found.confirmed_at = row.column_integer (8);
+    found.decided_at = row.column_integer (9);
+    found.decided_by = row.column_text (10);
+    found.organisation_id = row.column_text (11);
+    return found;
+}
+
+/* The most requests that are kept without having been confirmed, from one
+ * address in an hour, and to one e-mail address in a day. */
+constexpr int64_t most_unconfirmed = 1000;
+constexpr int64_t most_from_an_address = 5;
+constexpr int64_t most_to_an_address = 3;
+
+Failure
+too_many_registrations ()
+{
+    return refused ("registration.limit",
+                    "Too many have asked to register. Try again later.");
+}
+
+/* Whether the name is somebody's, or one that a confirmed request waits
+ * with (@a but that one aside). */
+bool
+name_is_taken (sqlite3* db, const std::string& username, const std::string& but = "")
+{
+    Statement user {db, "SELECT 1 FROM users WHERE username = ?1"};
+    user.text (username);
+    if (user.step ())
+        return true;
+    Statement waiting {db, "SELECT 1 FROM registrations WHERE username = ?1"
+                           " AND state = 'waiting' AND id <> ?2"};
+    waiting.text (username).text (but);
+    return waiting.step ();
+}
+
+} // namespace
+
+std::optional<Registration>
+Store::registration (const std::string& id) const
+{
+    Statement statement {m_impl->db,
+                         (std::string {select_registration} + " WHERE id = ?1").c_str ()};
+    statement.text (id);
+    if (id.empty () || !statement.step ())
+        return std::nullopt;
+    return read_registration (statement);
+}
+
+std::vector<Registration>
+Store::registrations (bool all, int64_t limit) const
+{
+    std::vector<Registration> found;
+    {
+        Statement waiting {m_impl->db,
+                           (std::string {select_registration} +
+                            " WHERE state = 'waiting' ORDER BY confirmed_at, id"
+                            " LIMIT ?1").c_str ()};
+        waiting.integer (limit);
+        while (waiting.step ())
+            found.push_back (read_registration (waiting));
+    }
+    if (all && static_cast<int64_t> (found.size ()) < limit)
+    {
+        Statement decided {m_impl->db,
+                           (std::string {select_registration} +
+                            " WHERE state IN ('approved', 'refused')"
+                            " ORDER BY decided_at DESC, id LIMIT ?1").c_str ()};
+        decided.integer (limit - static_cast<int64_t> (found.size ()));
+        while (decided.step ())
+            found.push_back (read_registration (decided));
+    }
+    return found;
+}
+
+Result<std::pair<Registration, std::string>>
+Store::request_registration (const NewRegistration& wanted, int64_t lifetime,
+                             int64_t most_an_hour)
+{
+    if (!good_organisation_name (wanted.organisation))
+        return std::unexpected (refused ("organisation.name-invalid",
+                                         "The organisation needs a name, of at most 200 "
+                                         "characters.",
+                                         "organisation"));
+    if (!valid_username (wanted.username))
+        return std::unexpected (refused (
+            "user.name-invalid",
+            "A user name is 3 to 64 of a-z, 0-9, '.', '_', '@' and '-', and begins "
+            "with a letter or a digit.",
+            "username"));
+    if (!wanted.display_name.empty () && !good_organisation_name (wanted.display_name))
+        return std::unexpected (
+            refused ("user.name-invalid", "The name is too long.", "display_name"));
+    if (!mail::valid_address (wanted.email))
+        return std::unexpected (refused (
+            "user.email-invalid", "The e-mail address is not one: local@domain.", "email"));
+
+    Transaction transaction {m_impl->db};
+    auto now {m_impl->now ()};
+    /* What was never confirmed is nobody's, and is forgotten. */
+    Statement {m_impl->db,
+               "DELETE FROM registrations WHERE state = 'unconfirmed' AND expires_at < ?1"}
+        .integer (now).run ();
+    auto count {[this] (const char* where, const std::string& text, int64_t since)
+                {
+                    Statement statement {
+                        m_impl->db, (std::string {"SELECT COUNT (*) FROM registrations "
+                                                  "WHERE created_at >= ?1 AND "} +
+                                     where).c_str ()};
+                    statement.integer (since).text (text);
+                    return statement.step () ? statement.column_integer (0) : 0;
+                }};
+    if (count ("?2 = ''", "", now - 3600) >= most_an_hour ||
+        count ("state = 'unconfirmed' AND ?2 = ''", "", 0) >= most_unconfirmed ||
+        (!wanted.address.empty () &&
+         count ("address = ?2", wanted.address, now - 3600) >= most_from_an_address) ||
+        count ("lower (email) = lower (?2)", wanted.email, now - 86400) >=
+            most_to_an_address)
+        return std::unexpected (too_many_registrations ());
+    if (name_is_taken (m_impl->db, wanted.username))
+        return std::unexpected (refused (
+            "user.exists",
+            "There is a user with that name already. A user name is never given "
+            "to someone else.",
+            "username"));
+
+    auto id {random_hex (16)};
+    auto token {random_hex (32)};
+    Statement {m_impl->db,
+               "INSERT INTO registrations (id, token_hash, organisation_name, username,"
+               " display_name, email, address, state, created_at, expires_at)"
+               " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'unconfirmed', ?8, ?9)"}
+        .text (id).text (token_hash (token)).text (wanted.organisation)
+        .text (wanted.username)
+        .text (wanted.display_name.empty () ? wanted.username : wanted.display_name)
+        .text (wanted.email).text (wanted.address)
+        .integer (now).integer (now + lifetime).run ();
+    /* The address is not in the log: until it is confirmed it may be
+     * anybody's. */
+    Actor nobody;
+    nobody.login = "registration";
+    nobody.ip = wanted.address;
+    m_impl->audit ("", nobody, "registration.asked", "registration", id, "",
+                   json::serialize (json::object {{"organisation", wanted.organisation},
+                                                  {"username", wanted.username}}));
+    transaction.commit ();
+    return std::pair {*registration (id), token};
+}
+
+namespace
+{
+
+json::object
+about_registration (const Registration& asked)
+{
+    return json::object {{"organisation", asked.organisation},
+                         {"username", asked.username}};
+}
+
+} // namespace
+
+Result<Registered>
+Store::confirm_registration (const std::string& token, bool approval,
+                             const Quotas& quotas, const Actor& actor)
+{
+    const auto invalid {refused ("registration.invalid",
+                                 "The link is not good: it has been used, is too old or "
+                                 "is none.")};
+    Transaction transaction {m_impl->db};
+    std::optional<Registration> asked;
+    {
+        Statement statement {m_impl->db,
+                             (std::string {select_registration} +
+                              " WHERE token_hash = ?1 AND state = 'unconfirmed'"
+                              " AND expires_at >= ?2").c_str ()};
+        statement.text (token_hash (token)).integer (m_impl->now ());
+        if (token.empty () || !statement.step ())
+            return std::unexpected (invalid);
+        asked = read_registration (statement);
+    }
+    /* The name may have become somebody's since it was asked for. */
+    if (name_is_taken (m_impl->db, asked->username, asked->id))
+        return std::unexpected (refused (
+            "user.exists",
+            "The user name has been taken since. Register again with another.",
+            "username"));
+    Statement {m_impl->db, "UPDATE registrations SET state = 'waiting', confirmed_at = ?1"
+                           " WHERE id = ?2"}
+        .integer (m_impl->now ()).text (asked->id).run ();
+    Actor by {actor};
+    by.name = asked->username;
+    m_impl->audit ("", by, "registration.confirmed", "registration", asked->id, "",
+                   json::serialize (about_registration (*asked)));
+    if (approval)
+    {
+        transaction.commit ();
+        return Registered {*registration (asked->id), std::nullopt};
+    }
+    auto made {decide_registration (asked->id, true, quotas, by)};
+    if (!made)
+        return made;
+    transaction.commit ();
+    return made;
+}
+
+Result<Registered>
+Store::decide_registration (const std::string& id, bool approve, const Quotas& quotas,
+                            const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    auto asked {registration (id)};
+    if (!asked || asked->state == "unconfirmed")
+        return std::unexpected (
+            refused ("registration.not-found", "There is no such registration."));
+    if (asked->state != "waiting")
+        return std::unexpected (
+            refused ("registration.decided", "The registration has been decided."));
+    std::optional<PasswordLink> link;
+    std::string organisation_id;
+    if (approve)
+    {
+        /* What the owner would have made by hand: an organisation, and a
+         * user with it as home who is its administrator. */
+        auto organisation {add_organisation (asked->organisation, "", actor, quotas)};
+        if (!organisation)
+            return std::unexpected (organisation.error ());
+        organisation_id = organisation->id;
+        auto before {m_organisation};
+        enter (organisation_id);
+        auto user {create_user (asked->username, asked->display_name, true, actor,
+                                asked->email)};
+        Result<PasswordLink> made {std::unexpected (Failure {})};
+        if (user)
+            made = create_password_link (asked->username, actor);
+        enter (before);
+        if (!user)
+            return std::unexpected (user.error ());
+        if (!made)
+            return std::unexpected (made.error ());
+        link = *made;
+    }
+    Statement {m_impl->db,
+               "UPDATE registrations SET state = ?1, decided_at = ?2, decided_by = ?3,"
+               " organisation_id = ?4 WHERE id = ?5"}
+        .text (approve ? "approved" : "refused").integer (m_impl->now ())
+        .text (actor.name).text (organisation_id).text (id).run ();
+    m_impl->audit ("", actor, approve ? "registration.approved" : "registration.refused",
+                   "registration", id, "", json::serialize (about_registration (*asked)));
+    transaction.commit ();
+    return Registered {*registration (id), link};
 }
 
 /* --- The log ---------------------------------------------------------- */

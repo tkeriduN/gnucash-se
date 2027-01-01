@@ -112,6 +112,9 @@ class Gateway:
         self.sign_in = {}
         self.trusted_proxy = {}
         self.local = {}
+        self.quotas = {}
+        self.registration = {}
+        self.server_mail = {}
         self.process = None
         self.log = []          # What the gateway wrote to standard error, a line of JSON each.
         self.since = 0         # Where in the log the gateway that runs now began.
@@ -141,6 +144,11 @@ class Gateway:
         if self.local:
             lines.append("[local]")
             lines += [f"{name} = {value}" for name, value in self.local.items()]
+        for section, settings in (("quotas", self.quotas), ("registration", self.registration),
+                                  ("server-mail", self.server_mail)):
+            if settings:
+                lines.append(f"[{section}]")
+                lines += [f"{name} = {value}" for name, value in settings.items()]
         if os.path.exists(self.config):
             os.remove(self.config)
         with open(os.open(self.config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:

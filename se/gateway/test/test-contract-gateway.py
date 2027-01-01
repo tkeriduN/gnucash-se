@@ -21,12 +21,15 @@ GCSE_REQUIRE_CONTRACT is set.
 
 import atexit
 import base64
+import email
+import email.policy
 import hashlib
 import hmac
 import http.client
 import importlib.util
 import json
 import os
+import re
 import shutil
 import struct
 import sys
@@ -427,6 +430,58 @@ def organisations(client, gateway, browser, origin):
     call("DELETE", "/api/v1/session", headers=carl, expect=204, login=False)
 
 
+# Registration, which sends its links with an account of the server's own.
+REGISTRATION_OPERATIONS = {"register", "confirmRegistration", "listRegistrations", "getRegistration",
+                           "decideRegistration"}
+
+
+def registrations(client, browser, origin, sink):
+    """One who asks for an organisation of their own: the address is shown
+    to be theirs with the link that was sent to it, and the owner of the
+    server, whose browser this is, says yes."""
+    get, post = client.get, client.post
+    path = "/api/v1/registrations"
+    assert get("/api/v1/server", login=False).json["registration"] == "approval"
+    asked = {"organisation": "Fjärde Byrån AB", "username": "doris", "display_name": "Doris Dal",
+             "email": "doris@kontrakt.se"}
+    # From a page of the server's own, and with a name that is nobody's.
+    post(path, asked, expect=403, login=False)
+    post(path, {**asked, "username": "anna"}, headers=origin, expect=409, login=False)
+    post(path, {"organisation": "Fjärde Byrån AB"}, headers=origin, expect=400, login=False)
+    before = len(sink.messages())
+    sent = post(path, asked, headers=origin, expect=202, login=False)
+    assert set(sent.json) == {"expires_at"}, sent
+    letter = sink.messages()[before]
+    assert letter["to"] == ["doris@kontrakt.se"], letter
+    text = email.message_from_bytes(letter["data"], policy=email.policy.default).get_body().get_content()
+    token = re.search(r"/register#confirm=([0-9a-f]{64})", text).group(1)
+    # Not listed until the link has been followed.
+    assert get(path + "?all=true", headers=browser, login=False).json["items"] == []
+    post(path + "/confirmation", {"token": "0" * 64}, headers=origin, expect=404, login=False)
+    confirmed = post(path + "/confirmation", {"token": token}, headers=origin, expect=200, login=False)
+    assert confirmed.json == {"state": "waiting", "organisation": "Fjärde Byrån AB", "username": "doris"}, confirmed
+    post(path + "/confirmation", {"token": token}, headers=origin, expect=404, login=False)
+
+    # The owner of the server answers, as a person.
+    get(path, expect=403)
+    waiting = get(path, headers=browser, login=False).json["items"]
+    assert [(one["username"], one["state"]) for one in waiting] == [("doris", "waiting")], waiting
+    one = f"{path}/{waiting[0]['id']}"
+    assert get(one, headers=browser, login=False).json == waiting[0]
+    get(f"{path}/{'0' * 32}", headers=browser, expect=404, login=False)
+    post(one + "/decision", {"approve": True}, expect=403)
+    post(one + "/decision", {"approve": "yes"}, headers=browser, expect=400, login=False)
+    decided = post(one + "/decision", {"approve": True}, headers=browser, expect=200, login=False)
+    assert decided.json["told"] is True and "link" not in decided.json, decided
+    assert decided.json["registration"]["state"] == "approved", decided
+    post(one + "/decision", {"approve": False}, headers=browser, expect=409, login=False)
+    assert get(path + "?all=false", headers=browser, login=False).json["items"] == []
+    listed = get(path + "?all=true", headers=browser, login=False).json["items"]
+    assert [each["state"] for each in listed] == ["approved"], listed
+    made = get("/api/v1/organisations/" + listed[0]["organisation_id"], headers=browser, login=False).json
+    assert made["name"] == "Fjärde Byrån AB" and made["usage"]["users"] == 1, made
+
+
 def own(host, client, gateway, other_company, sink=None, service=None):
     """What the gateway answers itself, each operation at least once."""
     get, post, call = client.get, client.post, client.call
@@ -548,6 +603,10 @@ def own(host, client, gateway, other_company, sink=None, service=None):
     # The organisations of the server; from here on it has three.
     organisations(client, gateway, browser, origin)
 
+    # One that is asked for by somebody who is nobody here yet.
+    if sink:
+        registrations(client, browser, origin, sink)
+
     # Shut out, she is signed out; and signing out is the end of a session.
     third = post("/api/v1/session", {"username": "berit", "password": PASSWORD + "-2"}, headers=origin, login=False)
     leaving = {**origin, "Cookie": third.headers["set-cookie"].split(";")[0], "X-GCSE-CSRF": third.json["csrf_token"]}
@@ -647,6 +706,8 @@ def main():
             gateway.settings.update({"server-binary": book_host, "listen": "127.0.0.1:0"})
             if sink:
                 gateway.mail = {"allow-private-hosts": "yes", "ca-file": cert}
+                gateway.registration = {"mode": "approval"}
+                gateway.server_mail = {"host": "127.0.0.1", "port": sink.port, "from-address": "server@kontrakt.se"}
             if service:
                 gateway.sign_in = {"allow-private-hosts": "yes", "ca-file": service.cert}
             gateway.book_hosts = {"first-backoff-ms": 100}
@@ -695,7 +756,7 @@ def main():
     if not sink:
         print("test-contract-gateway: without openssl, mail and the sign-in services are not carried out",
               file=sys.stderr)
-        every -= MAIL_OPERATIONS | SIGN_IN_OPERATIONS
+        every -= MAIL_OPERATIONS | SIGN_IN_OPERATIONS | REGISTRATION_OPERATIONS
     for missing in sorted(every - contract.carried_out):
         problems.append(f"{missing}: never carried out by this test")
     for _, _, _, operation, parameters in contract.operations:

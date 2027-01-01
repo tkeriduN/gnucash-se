@@ -42,10 +42,11 @@ const char* usage_text {
     "                             [--disabled yes|no] [--email ADDRESS]\n"
     "  gcse-gateway user list\n"
     "  gcse-gateway user set NAME --server-owner yes|no\n"
-    "  gcse-gateway organisation add --name NAME [--short-name TEXT]\n"
+    "  gcse-gateway organisation add --name NAME [--short-name TEXT] [QUOTAS]\n"
     "  gcse-gateway organisation set ORGANISATION [--name NAME] [--short-name TEXT]\n"
-    "                                             [--suspended yes|no]\n"
+    "                                             [--suspended yes|no] [QUOTAS]\n"
     "  gcse-gateway organisation list\n"
+    "  gcse-gateway registration list [--all] | approve ID | refuse ID\n"
     "  gcse-gateway company add --name NAME [--organisation-number NUMBER]\n"
     "                           [--chart ID] [--currency SEK] [--fiscal-year-start MM-DD]\n"
     "                           [--language sv] [--timezone Europe/Stockholm]\n"
@@ -93,6 +94,12 @@ const char* usage_text {
     "--organisation SHORT-NAME; a company says by itself which it belongs to.\n"
     "The owner of the server looks after the organisations, and sees no books:\n"
     "who that is, is set here with --server-owner and nowhere else.\n"
+    "\n"
+    "QUOTAS are what an organisation may have: --companies, --users,\n"
+    "--storage-mb and --mail-per-hour, each a number or none for no limit. A\n"
+    "new organisation gets those of [quotas] in the settings. With\n"
+    "[registration] mode = approval or open, people ask for an organisation of\n"
+    "their own; \"registration\" lists the ones that wait and answers them.\n"
     "\n"
     "A role is administrator, accountant, clerk or reader. A key is what a\n"
     "program shows in place of a password (Authorization: Bearer KEY); it is\n"
@@ -196,7 +203,7 @@ main (int argc, char** argv)
         return version (more);
     if (command != "init" && command != "user" && command != "company" &&
         command != "member" && command != "key" && command != "organisation" &&
-        command != "serve")
+        command != "registration" && command != "serve")
         return wrong_use (command.empty () ? "No command is given."
                                            : "There is no command " + command + ".");
     /* The gateway is what the network reaches. It has no use for the
@@ -235,6 +242,8 @@ main (int argc, char** argv)
             return command_key (argc - 1, argv + 1);
         if (command == "organisation")
             return command_organisation (argc - 1, argv + 1);
+        if (command == "registration")
+            return command_registration (argc - 1, argv + 1);
         return command_serve (argc - 1, argv + 1);
     }
     catch (const std::exception& error)

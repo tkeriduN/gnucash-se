@@ -118,6 +118,10 @@ class TheSettings(Commands):
         self.assertIn("[postgres]\nhost = 127.0.0.1", text)
         self.assertIn("[book-hosts]\nloading-at-once = 2", text)
         self.assertIn("[documents]\nmax-size = 25", text)
+        # What an organisation may have, and who registers.
+        self.assertIn("[quotas]\ncompanies = 5\nusers = 10\nstorage-mb = 2000\nmail-per-hour = 50", text)
+        self.assertIn("[registration]\nmode = closed\nper-hour = 20", text)
+        self.assertIn("[server-mail]\nhost = smtp.example.se\nport = 587\nsecurity = starttls", text)
         # A size that is none is refused, with the line it is on.
         for size in ("0", "2000", "25 MB", "-1"):
             with open(other.config, "w", encoding="utf-8") as file:

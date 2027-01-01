@@ -129,6 +129,18 @@ if (Python3_Interpreter_FOUND)
       ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
       TIMEOUT 900)
 
+    # What an organisation may have, and registration: the limits refuse
+    # what is over them and never the bookkeeping, and whoever registers is
+    # nobody until the address is theirs and the owner has said yes.
+    # Skipped where openssl is missing.
+    add_test (NAME test-gcse-gateway-quotas
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-quotas.py
+              $<TARGET_FILE:gcse-gateway> $<TARGET_FILE:gcse-server> $<TARGET_FILE:gcse>)
+    set_tests_properties (test-gcse-gateway-quotas PROPERTIES
+      ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
+      SKIP_RETURN_CODE 77
+      TIMEOUT 900)
+
     # Mail through the gateway: the accounts, sending with reports as PDFs,
     # the log, the limit per hour and invitations, against smtp-sink.py.
     # Skipped where openssl is missing.

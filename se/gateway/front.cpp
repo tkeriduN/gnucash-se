@@ -483,6 +483,17 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
     static constexpr std::chrono::minutes signing_in_for {10};
     std::map<std::string, SigningIn> signing_in; ///< By the checksum of the state.
     std::deque<std::pair<std::string, Steady::time_point>> signing_in_order;
+    /* How much the companies store (design 24, section 3.1): measured on
+     * a thread of its own, one measuring at a time, all of them or the
+     * ones that were just added to. And the organisations that store as
+     * much as they may, as it was last measured: a file is not read from
+     * the network to be refused afterwards. */
+    Hashers measurers {net, 1, 2};
+    asio::steady_timer measure_timer {net};
+    bool measuring = false;
+    bool measure_all = false;
+    std::map<std::string, CompanyRecord> to_measure;
+    std::set<std::string> stored_full;
     std::map<std::string, size_t> mailing; ///< Messages on their way, by account.
     std::set<std::string> mailing_keys;    ///< Their Idempotency-Keys, by account.
     asio::steady_timer sweep_timer {net};
@@ -885,6 +896,21 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                 return refuse (turn, 405, "method.not-allowed",
                                "A link is used, and nothing else.");
             return choose_password (turn);
+        }
+
+        /* One who asks for an organisation of their own, and the link that
+         * shows the address to be theirs (design 24, section 3.2): nobody
+         * yet, either. What the server's owner does with them is further
+         * down, for one who is signed in. */
+        if (settings.config.registration.on () &&
+            ((rest == "/registrations" && request.method == "POST") ||
+             rest == "/registrations/confirmation"))
+        {
+            if (request.method != "POST")
+                return refuse (turn, 405, "method.not-allowed",
+                               "A registration is confirmed with POST.");
+            return rest == "/registrations" ? ask_to_register (turn)
+                                            : confirm_registration (turn);
         }
 
         /* The program that started the gateway on a person's own machine
@@ -1765,7 +1791,9 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                                         self->settings.config.max_document},
                                        {"pdf", self->makes_pdfs ()},
                                        {"sign_in", std::move (ways)},
-                                       {"sign_in_services", std::move (buttons)}};
+                                       {"sign_in_services", std::move (buttons)},
+                                       {"registration",
+                                        self->settings.config.registration.mode}};
                 /* Whose page it is, for one that named it. */
                 if (about && about->organisation && !named.empty ())
                     described["organisation"] = json::object {
@@ -2186,8 +2214,15 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                 if (outcome->own_session_ended)
                     outcome->response.headers.emplace_back ("Set-Cookie",
                                                             self->session_cookie (""));
+                /* What an organisation may store was perhaps changed. */
+                if (rest.rfind ("/organisations/", 0) == 0 &&
+                    turn->exchange->request ().method == "PATCH")
+                    self->measure ();
                 if (outcome->invite)
                     return self->send_invitation (turn, std::move (*outcome->invite));
+                if (outcome->decided)
+                    return self->tell_decided (turn, std::move (*outcome->decided),
+                                               std::move (outcome->response));
                 self->answer (turn, std::move (outcome->response));
             });
     }
@@ -2921,17 +2956,20 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                     const auto& code {made.error ().code};
                     bool asked_wrong {code.rfind ("company.", 0) == 0 ||
                                       code.rfind ("chart.", 0) == 0 ||
-                                      code.rfind ("user.", 0) == 0};
+                                      code.rfind ("user.", 0) == 0 ||
+                                      code.rfind ("quota.", 0) == 0};
                     if (!asked_wrong)
                         gcse::http::log_event ({{"event", "error"},
                                                 {"code", code},
                                                 {"detail", made.error ().detail},
                                                 {"request_id", turn->note.request_id}});
                     return asked_wrong
-                        ? self->refuse (turn, made.error (), 400)
+                        ? self->refuse (turn, made.error (),
+                                        failure_status_of (made.error ().code))
                         : self->refuse (turn, 503, "server.unavailable",
                                         "The company could not be made right now.");
                 }
+                self->measure (*made);
                 /* A company that is there already was made with this key
                  * before: it is the answer, and nothing was made. */
                 bool replayed {self->supervisor.status (made->id).has_value ()};
@@ -3230,6 +3268,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         std::optional<MailAccountRecord> account;
         std::optional<SentMail> replay;
         int64_t count = 0;
+        /** The organisation has sent as much in an hour as it may. */
+        bool spent = false;
     };
 
     /* Ask for the account, whether the key has sent already and how many
@@ -3239,14 +3279,20 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                        std::function<void (MailAccountRecord)> go)
     {
         auto since {static_cast<int64_t> (std::time (nullptr)) - 3600};
+        /* What is on its way counts too, this one aside. */
+        int64_t going {0};
+        for (const auto& [account, messages] : mailing)
+            going += static_cast<int64_t> (messages);
         ask (
             turn,
-            [owner = on_way->owner, key = on_way->key, since] (Store& database)
+            [owner = on_way->owner, key = on_way->key, since,
+             going = going - 1] (Store& database)
             {
                 MailPrepared prepared;
                 prepared.account = database.mail_account (owner);
                 prepared.replay = database.sent_with_key (owner, key);
                 prepared.count = database.mail_count_since (owner, since);
+                prepared.spent = database.mail_spent (going);
                 return prepared;
             },
             [self = shared_from_this (), turn, on_way,
@@ -3284,6 +3330,14 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                     return self->refuse (turn, 429, "mail.limit",
                                          "As many messages as may be sent in an hour have "
                                          "been sent. Try again later.",
+                                         60);
+                }
+                if (prepared->spent)
+                {
+                    self->end_mailing (on_way);
+                    return self->refuse (turn, 429, "quota.mail",
+                                         "The organisation has sent as many messages as "
+                                         "it may in an hour. Try again later.",
                                          60);
                 }
                 go (std::move (*prepared->account));
@@ -3711,6 +3765,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         bool own {rest == "/session" || rest == "/account/organisations" ||
                   rest.rfind ("/account/organisations/", 0) == 0};
         bool servers {rest == "/organisations" || rest.rfind ("/organisations/", 0) == 0 ||
+                      rest == "/registrations" ||
+                      rest.rfind ("/registrations/", 0) == 0 ||
                       rest == "/server/audit-log"};
         if (!own && !servers)
         {
@@ -3986,6 +4042,12 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                              *role, gcse::http::Permission::VouchersWrite))
                 return refuse (turn, 403, "auth.forbidden",
                                "The caller's role does not allow this.");
+            /* An organisation that stores as much as it may takes in no
+             * more files. What is bookkeeping alone is never refused. */
+            if (stored_full.contains (reach.company.organisation))
+                return refuse (turn, 403, "quota.storage",
+                               "The organisation stores as much as it may. Nothing "
+                               "more is taken in as a file.");
             switch (turn->exchange->read_body (
                 [self = shared_from_this (), turn]
                 {
@@ -4042,9 +4104,14 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             limits.answer = limits.pdf;
         ask_book_host (
             net, std::move (upstream), limits,
-            [self = shared_from_this (), turn, id, changes] (UpstreamAnswer answer)
+            [self = shared_from_this (), turn, id, changes,
+             filed = turn->file_read ? std::optional<CompanyRecord> {reach.company}
+                                     : std::nullopt] (UpstreamAnswer answer)
             {
                 self->leave (self->in_flight, id);
+                /* A file was taken: the company stores more than it did. */
+                if (filed)
+                    self->measure (*filed);
                 self->answered (turn, std::move (answer), changes);
             },
             [self = shared_from_this (), turn, listening] (
@@ -4271,11 +4338,275 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             });
     }
 
+    /* --- How much is stored (design 24, section 3.1) -------------------- */
+
+    /* Measure what @a one company stores, or what all of them do, and find
+     * out which organisations store as much as they may. Asked for as often
+     * as anything changes; done one measuring at a time. */
+    void measure (std::optional<CompanyRecord> one = std::nullopt)
+    {
+        /* On a person's own machine there is nobody to set a limit. */
+        if (settings.config.local || stopping)
+            return;
+        if (one)
+            to_measure.insert_or_assign (one->id, std::move (*one));
+        else
+            measure_all = true;
+        if (!measuring)
+            measure_next ();
+    }
+
+    void measure_next ()
+    {
+        measuring = false;
+        if (stopping || (!measure_all && to_measure.empty ()))
+            return;
+        measuring = true;
+        if (!measure_all)
+        {
+            std::vector<CompanyRecord> some;
+            for (auto& entry : to_measure)
+                some.push_back (std::move (entry.second));
+            to_measure.clear ();
+            return measure_these (std::move (some));
+        }
+        measure_all = false;
+        to_measure.clear ();
+        store.ask ([] (Store& database) { return database.companies_everywhere (); },
+                   [self = shared_from_this ()] (
+                       std::optional<std::vector<CompanyRecord>> found)
+                   {
+                       if (!found)
+                       {
+                           self->measuring = false;
+                           return;
+                       }
+                       self->measure_these (std::move (*found));
+                   });
+    }
+
+    void measure_these (std::vector<CompanyRecord> companies)
+    {
+        bool asked {measurers.ask (
+            [config = settings.config, companies = std::move (companies)]
+            { return measure_storage (config, companies); },
+            [self = shared_from_this ()] (std::map<std::string, int64_t> sizes)
+            {
+                self->store.ask (
+                    [sizes = std::move (sizes)] (Store& database)
+                    {
+                        for (const auto& [id, bytes] : sizes)
+                            database.set_stored (id, bytes);
+                        std::set<std::string> full;
+                        for (const auto& organisation : database.organisations ())
+                            if (organisation.quotas.storage &&
+                                database.usage_of (organisation.id).stored >=
+                                    *organisation.quotas.storage)
+                                full.insert (organisation.id);
+                        return full;
+                    },
+                    [self] (std::optional<std::set<std::string>> full)
+                    {
+                        if (full)
+                            self->stored_full = std::move (*full);
+                        self->measure_next ();
+                    });
+            })};
+        if (!asked)
+            measuring = false;
+    }
+
+    /* All of it when the gateway starts, and then now and again: what a
+     * book host writes by itself is seen that way. */
+    void measure_regularly ()
+    {
+        if (settings.config.local || stopping)
+            return;
+        measure ();
+        measure_timer.expires_after (settings.measure);
+        measure_timer.async_wait (
+            [self = shared_from_this ()] (boost::system::error_code cancelled)
+            {
+                if (!cancelled && !self->stopping)
+                    self->measure_regularly ();
+            });
+    }
+
+    /* --- Registration (design 24, section 3.2) -------------------------- */
+
+    /* Hand @a message in with the server's own account, on a thread of its
+     * own, and say to @a then whether it went. */
+    void from_the_server (const TurnPtr& turn, std::shared_ptr<mail::Message> message,
+                          std::function<void (bool)> then)
+    {
+        bool asked {mailers.ask (
+            [config = settings.config, message]
+            { return deliver_from_server (config, *message); },
+            [turn, then] (Delivery delivery)
+            {
+                if (!delivery.outcome.sent)
+                    gcse::http::log_event ({{"event", "error"},
+                                            {"code", delivery.outcome.code},
+                                            {"detail", "A message of the server's own was "
+                                                       "not sent: " +
+                                                           delivery.outcome.reply},
+                                            {"request_id", turn->note.request_id}});
+                then (delivery.outcome.sent);
+            })};
+        if (!asked)
+            then (false);
+    }
+
+    /* Somebody asks for an organisation of their own. The request is kept,
+     * and a link is sent to the address: nothing is made until it has been
+     * followed. */
+    void ask_to_register (const TurnPtr& turn)
+    {
+        if (!from_a_form (turn))
+            return;
+        const auto& request {turn->exchange->request ()};
+        boost::system::error_code unreadable;
+        auto parsed {json::parse (request.body, unreadable)};
+        NewRegistration wanted;
+        const std::vector<std::pair<const char*, std::string*>> members {
+            {"organisation", &wanted.organisation},
+            {"username", &wanted.username},
+            {"display_name", &wanted.display_name},
+            {"email", &wanted.email}};
+        bool readable {!unreadable && parsed.is_object ()};
+        if (readable)
+            for (const auto& member : parsed.as_object ())
+            {
+                auto known {std::find_if (members.begin (), members.end (),
+                                          [&member] (const auto& one)
+                                          { return member.key () == one.first; })};
+                if (known == members.end () || !member.value ().is_string () ||
+                    member.value ().as_string ().size () > 1000)
+                {
+                    readable = false;
+                    break;
+                }
+                *known->second = std::string {member.value ().as_string ()};
+            }
+        if (!readable || wanted.organisation.empty () || wanted.username.empty () ||
+            wanted.email.empty ())
+            return refuse (turn, 400, "request.invalid",
+                           "The name of the organisation, a user name and an e-mail "
+                           "address are needed, and a name of one's own may come along.");
+        wanted.username = lower (wanted.username);
+        wanted.address = turn->client;
+        constexpr int64_t good_for {24 * 3600};
+        store.ask (
+            [wanted, most = settings.config.registration.per_hour] (Store& database)
+            {
+                database.enter ("");
+                return database.request_registration (wanted, good_for, most);
+            },
+            [self = shared_from_this (), turn] (
+                std::optional<Result<std::pair<Registration, std::string>>> kept)
+            {
+                if (!kept)
+                    return self->refuse (turn, 503, "server.unavailable",
+                                         "The server cannot answer right now.");
+                if (!*kept)
+                {
+                    auto status {failure_status_of (kept->error ().code)};
+                    if (status == 429)
+                        return self->refuse (turn, 429, kept->error ().code.c_str (),
+                                             kept->error ().detail, 600);
+                    return self->refuse (turn, kept->error (), status);
+                }
+                const auto& [registration, token] {**kept};
+                auto message {std::make_shared<mail::Message> (registration_confirmation (
+                    self->settings.config, registration,
+                    self->settings.config.public_url + "/register#confirm=" + token))};
+                self->from_the_server (
+                    turn, message,
+                    [self, turn, expires_at = registration.expires_at] (bool sent)
+                    {
+                        if (!sent)
+                            return self->refuse (turn, 503, "registration.mail-failed",
+                                                 "The message with the link could not be "
+                                                 "sent right now. Try again later.",
+                                                 60);
+                        self->answer (turn,
+                                      json_response (
+                                          202, json::object {{"expires_at",
+                                                              gcse::http::rfc3339 (expires_at)}}));
+                    });
+            });
+    }
+
+    /* The link was followed: the address is the person's. Where anyone may
+     * register, the organisation is made now, and the answer has the link
+     * that its administrator chooses a password with. */
+    void confirm_registration (const TurnPtr& turn)
+    {
+        if (!from_a_form (turn))
+            return;
+        auto texts {read_texts (turn->exchange->request ().body, {{"token", 256}})};
+        if (!texts)
+            return refuse (turn, 400, "request.invalid",
+                           "The token of the link is needed, and nothing else.");
+        store.ask (
+            [token = (*texts)["token"],
+             approval = settings.config.registration.mode == "approval",
+             quotas = settings.config.default_quotas (),
+             by = actor (turn, "", "registration")] (Store& database)
+            {
+                database.enter ("");
+                return database.confirm_registration (token, approval, quotas, by);
+            },
+            [self = shared_from_this (), turn] (std::optional<Result<Registered>> done)
+            {
+                if (!done)
+                    return self->refuse (turn, 503, "server.unavailable",
+                                         "The server cannot answer right now.");
+                if (!*done)
+                    return self->refuse (turn, done->error (),
+                                         failure_status_of (done->error ().code));
+                const auto& registration {(*done)->registration};
+                turn->note.user = registration.username;
+                json::object answer {{"state", registration.state},
+                                     {"organisation", registration.organisation},
+                                     {"username", registration.username}};
+                if ((*done)->link)
+                    answer["link"] = link_json (self->settings.config, *(*done)->link);
+                self->answer (turn, json_response (200, std::move (answer)));
+            });
+    }
+
+    /* The server's owner has said yes or no: the person is told, and the
+     * owner's answer says whether they were. With a yes that could not be
+     * sent, the answer has the link, to be handed over in another way. */
+    void tell_decided (const TurnPtr& turn, Registered decided, Response response)
+    {
+        const auto& registration {decided.registration};
+        auto message {std::make_shared<mail::Message> (registration_decided (
+            settings.config, registration,
+            decided.link ? link_address (settings.config, *decided.link) : std::string {},
+            decided.link ? decided.link->expires_at : 0))};
+        from_the_server (
+            turn, message,
+            [self = shared_from_this (), turn, decided,
+             response = std::move (response)] (bool sent) mutable
+            {
+                json::object answer;
+                answer["registration"] = registration_json (decided.registration);
+                answer["told"] = sent;
+                if (!sent && decided.link)
+                    answer["link"] = link_json (self->settings.config, *decided.link);
+                auto status {response.status};
+                self->answer (turn, json_response (status, std::move (answer)));
+            });
+    }
+
     void stop ()
     {
         stopping = true;
         quit_timer.cancel ();
         sweep_timer.cancel ();
+        measure_timer.cancel ();
         end_streams ([] (const Open&) { return true; });
     }
 };
@@ -4301,6 +4632,7 @@ Front::Front (asio::io_context& net, FrontSettings settings, StoreThread& store,
             return counted (self->in_flight) || counted (self->streaming);
         });
     m_impl->watch_for_quit ();
+    m_impl->measure_regularly ();
 }
 
 Front::~Front () = default;

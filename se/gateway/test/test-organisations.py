@@ -118,7 +118,8 @@ class OnTheServerItself(unittest.TestCase):
         self.assertEqual([(one["short_name"], one["name"], one["suspended"]) for one in listed][:2],
                          [(FIRST, "Alfa Byrå", False), (SECOND, "Beta Kund AB", False)])
         self.assertEqual(set(listed[0]),
-                         {"id", "short_name", "name", "suspended", "created_at", "companies", "users"})
+                         {"id", "short_name", "name", "suspended", "created_at", "companies", "users", "quotas",
+                          "usage"})
         unsaid = GATEWAY.run("user", "list")
         self.assertEqual(unsaid[0], 1, unsaid)
         self.assertIn("organisation.unsaid", unsaid[2])

@@ -59,6 +59,14 @@ status_of (const std::string& code)
         {"mail.no-account", 409},
         {"mail.password-required", 422},
         {"mail.limit", 429},
+        {"quota.companies", 403},
+        {"quota.users", 403},
+        {"quota.storage", 403},
+        {"quota.mail", 429},
+        {"registration.not-found", 404},
+        {"registration.invalid", 404},
+        {"registration.decided", 409},
+        {"registration.limit", 429},
         {"store.failed", 503},
     };
     auto found {statuses.find (code)};
@@ -412,6 +420,11 @@ inviting_account (Asked& asked)
         return std::unexpected (Failure {"mail.limit",
                                          "As many messages as may be sent in an hour have "
                                          "been sent. Try again later.",
+                                         ""});
+    if (asked.store.mail_spent ())
+        return std::unexpected (Failure {"quota.mail",
+                                         "The organisation has sent as many messages as "
+                                         "it may in an hour. Try again later.",
                                          ""});
     return *account;
 }
@@ -943,16 +956,83 @@ audit_log (Asked& asked, bool servers = false)
 
 /* --- Organisations (design 24, section 2) -------------------------------- */
 
-json::object
-organisation_json (const Organisation& organisation)
+/* A quota as the API has it: a number, or null for no limit. */
+json::value
+limit_json (const std::optional<int64_t>& limit)
 {
-    return json::object {{"id", organisation.id},
-                         {"short_name", organisation.slug},
-                         {"name", organisation.name},
-                         {"suspended", organisation.state != "active"},
-                         {"created_at", rfc3339 (organisation.created_at)},
-                         {"companies", organisation.companies},
-                         {"users", organisation.users}};
+    return limit ? json::value (*limit) : json::value (nullptr);
+}
+
+/* An organisation with what it may have and what it has (design 24,
+ * section 3.1): for its administrators and for the server's owner, who
+ * both see the numbers and nothing that is counted. */
+json::object
+organisation_json (const Store& store, const Organisation& organisation)
+{
+    auto usage {store.usage_of (organisation.id)};
+    json::object quotas;
+    quotas["companies"] = limit_json (organisation.quotas.companies);
+    quotas["users"] = limit_json (organisation.quotas.users);
+    quotas["storage"] = limit_json (organisation.quotas.storage);
+    quotas["mail_per_hour"] = limit_json (organisation.quotas.mail);
+    json::object used;
+    used["companies"] = usage.companies;
+    used["users"] = usage.users;
+    used["storage"] = usage.stored;
+    if (usage.measured_at)
+        used["storage_measured_at"] = rfc3339 (usage.measured_at);
+    used["mail_last_hour"] = usage.mail;
+    json::object out;
+    out["id"] = organisation.id;
+    out["short_name"] = organisation.slug;
+    out["name"] = organisation.name;
+    out["suspended"] = organisation.state != "active";
+    out["created_at"] = rfc3339 (organisation.created_at);
+    out["companies"] = organisation.companies;
+    out["users"] = organisation.users;
+    out["quotas"] = std::move (quotas);
+    out["usage"] = std::move (used);
+    return out;
+}
+
+/* A member of the body that is a quota: a whole number, or null for no
+ * limit. False if it is there and something else. */
+bool
+quota_member (const json::object& body, const char* name,
+              std::optional<std::optional<int64_t>>& into)
+{
+    auto found {body.if_contains (name)};
+    if (!found)
+        return true;
+    if (found->is_null ())
+    {
+        into = std::optional<int64_t> {};
+        return true;
+    }
+    if (!found->is_int64 ())
+        return false;
+    into = std::optional<int64_t> {found->as_int64 ()};
+    return true;
+}
+
+/* The member "quotas" of a body, into what is set of each. */
+bool
+quota_members (const json::object& body, OrganisationChange& change)
+{
+    auto found {body.if_contains ("quotas")};
+    if (!found)
+        return true;
+    if (!found->is_object ())
+        return false;
+    const auto& quotas {found->as_object ()};
+    for (const auto& member : quotas)
+        if (member.key () != "companies" && member.key () != "users" &&
+            member.key () != "storage" && member.key () != "mail_per_hour")
+            return false;
+    return quota_member (quotas, "companies", change.companies) &&
+        quota_member (quotas, "users", change.users) &&
+        quota_member (quotas, "storage", change.storage) &&
+        quota_member (quotas, "mail_per_hour", change.mail);
 }
 
 /* The organisations that the asker is in, and the ones that ask them in:
@@ -1046,7 +1126,7 @@ own_organisation (Asked& asked)
         if (!found)
             return asked.refuse (404, "organisation.not-found",
                                  "There is no such organisation.");
-        return asked.give (200, organisation_json (*found));
+        return asked.give (200, organisation_json (store, *found));
     }
     if (method != "PATCH")
         return asked.not_allowed ();
@@ -1057,7 +1137,7 @@ own_organisation (Asked& asked)
     auto changed {store.rename_organisation (*name, asker.actor ())};
     if (!changed)
         return asked.refuse (changed.error ());
-    return asked.give (200, organisation_json (*changed));
+    return asked.give (200, organisation_json (store, *changed));
 }
 
 /* The organisations of the server, for the one who looks after it. They
@@ -1079,7 +1159,7 @@ organisations (Asked& asked, const std::vector<std::string>& parts)
         {
             json::array items;
             for (const auto& organisation : store.organisations ())
-                items.push_back (organisation_json (organisation));
+                items.push_back (organisation_json (store, organisation));
             return asked.give (200, json::object {{"items", items}});
         }
         if (method != "POST")
@@ -1087,11 +1167,24 @@ organisations (Asked& asked, const std::vector<std::string>& parts)
         /* A change of what the whole server holds comes from a person. */
         if (!asker.browser && !asker.device)
             return asked.forbidden ();
-        auto body {asked.body ({"name", "short_name", "administrator"})};
+        auto body {asked.body ({"name", "short_name", "administrator", "quotas"})};
         std::optional<std::string> name, short_name;
+        /* What it may have: the defaults of the settings, and what the
+         * request says of each in their place. */
+        OrganisationChange said;
         if (!body || !text_member (*body, "name", name, 1000) ||
-            !text_member (*body, "short_name", short_name) || !name)
+            !text_member (*body, "short_name", short_name) || !name ||
+            !quota_members (*body, said))
             return asked.unreadable ();
+        auto quotas {asked.config.default_quotas ()};
+        if (said.companies)
+            quotas.companies = *said.companies;
+        if (said.users)
+            quotas.users = *said.users;
+        if (said.storage)
+            quotas.storage = *said.storage;
+        if (said.mail)
+            quotas.mail = *said.mail;
         /* Its first administrator: a new user, who gets a link to choose
          * a password with, or one who has an account already, who is asked
          * in. Everything about them is looked at before anything is made:
@@ -1128,7 +1221,7 @@ organisations (Asked& asked, const std::vector<std::string>& parts)
                                  "That is not an e-mail address.",
                                  "administrator.email");
         auto made {store.add_organisation (*name, short_name.value_or (""),
-                                           asker.actor ())};
+                                           asker.actor (), quotas)};
         if (!made)
             return asked.refuse (made.error ());
         store.enter (made->id);
@@ -1155,7 +1248,8 @@ organisations (Asked& asked, const std::vector<std::string>& parts)
             answer["link"] = link_json (asked.config, *link);
         }
         store.enter ("");
-        answer["organisation"] = organisation_json (*store.organisation_by (made->id));
+        answer["organisation"] =
+            organisation_json (store, *store.organisation_by (made->id));
         return asked.give (201, answer);
     }
     auto found {names_organisation (parts[1]) ? store.organisation_by (parts[1])
@@ -1164,16 +1258,17 @@ organisations (Asked& asked, const std::vector<std::string>& parts)
         return asked.refuse (404, "organisation.not-found",
                              "There is no such organisation.");
     if (method == "GET" || method == "HEAD")
-        return asked.give (200, organisation_json (*found));
+        return asked.give (200, organisation_json (store, *found));
     if (method != "PATCH")
         return asked.not_allowed ();
     if (!asker.browser && !asker.device)
         return asked.forbidden ();
-    auto body {asked.body ({"name", "short_name", "suspended"})};
+    auto body {asked.body ({"name", "short_name", "suspended", "quotas"})};
     OrganisationChange change;
     if (!body || !text_member (*body, "name", change.name, 1000) ||
         !text_member (*body, "short_name", change.slug) ||
-        !bool_member (*body, "suspended", change.suspended))
+        !bool_member (*body, "suspended", change.suspended) ||
+        !quota_members (*body, change))
         return asked.unreadable ();
     auto changed {store.change_organisation (found->id, change, asker.actor ())};
     if (!changed)
@@ -1193,7 +1288,69 @@ organisations (Asked& asked, const std::vector<std::string>& parts)
             }
         store.enter ("");
     }
-    return asked.give (200, organisation_json (*changed));
+    return asked.give (200, organisation_json (store, *changed));
+}
+
+/* --- Registrations (design 24, section 3.2) ------------------------------ */
+
+/* Those who ask for an organisation of their own and have shown that the
+ * address is theirs, for the server's owner: listed, and answered with a
+ * yes or a no. */
+Outcome
+registrations (Asked& asked, const std::vector<std::string>& parts)
+{
+    const auto& asker {asked.asker};
+    const auto& method {asked.request.method};
+    const auto& query {asked.request.query};
+    auto& store {asked.store};
+    if (!asker.owner ())
+        return asked.forbidden ();
+    store.enter ("");
+    if (parts.size () == 1)
+    {
+        if (method != "GET" && method != "HEAD")
+            return asked.not_allowed ();
+        bool all {false};
+        if (auto found {query.find ("all")}; found != query.end ())
+        {
+            if (found->second != "true" && found->second != "false")
+                return asked.refuse (400, "request.invalid",
+                                     "all is true or false.", "all");
+            all = found->second == "true";
+        }
+        json::array items;
+        for (const auto& registration : store.registrations (all))
+            items.push_back (registration_json (registration));
+        return asked.give (200, json::object {{"items", items}});
+    }
+    auto found {store.registration (parts[1])};
+    if (!found || found->state == "unconfirmed")
+        return asked.refuse (404, "registration.not-found",
+                             "There is no such registration.");
+    if (parts.size () == 2)
+    {
+        if (method != "GET" && method != "HEAD")
+            return asked.not_allowed ();
+        return asked.give (200, registration_json (*found));
+    }
+    if (method != "POST")
+        return asked.not_allowed ();
+    /* As for an organisation that the owner makes by hand: from a person. */
+    if (!asker.browser && !asker.device)
+        return asked.forbidden ();
+    auto body {asked.body ({"approve"})};
+    std::optional<bool> approve;
+    if (!body || !bool_member (*body, "approve", approve) || !approve)
+        return asked.unreadable ();
+    auto decided {store.decide_registration (found->id, *approve,
+                                             asked.config.default_quotas (),
+                                             asker.actor ())};
+    if (!decided)
+        return asked.refuse (decided.error ());
+    /* The person is told by mail before the owner is answered, so that
+     * the answer can say whether they were. */
+    asked.outcome.decided = *decided;
+    return asked.give (200, registration_json (decided->registration));
 }
 
 /* --- Mail accounts, and what was sent ----------------------------------- */
@@ -1375,6 +1532,28 @@ api_key_json (const ApiKey& key)
     return out;
 }
 
+json::object
+registration_json (const Registration& registration)
+{
+    json::object out;
+    out["id"] = registration.id;
+    out["organisation"] = registration.organisation;
+    out["username"] = registration.username;
+    out["display_name"] = registration.display_name;
+    out["email"] = registration.email;
+    out["state"] = registration.state;
+    out["created_at"] = rfc3339 (registration.created_at);
+    if (registration.confirmed_at)
+        out["confirmed_at"] = rfc3339 (registration.confirmed_at);
+    if (registration.decided_at)
+        out["decided_at"] = rfc3339 (registration.decided_at);
+    if (!registration.decided_by.empty ())
+        out["decided_by"] = registration.decided_by;
+    if (!registration.organisation_id.empty ())
+        out["organisation_id"] = registration.organisation_id;
+    return out;
+}
+
 std::string
 link_address (const Config& config, const PasswordLink& link)
 {
@@ -1386,6 +1565,12 @@ link_json (const Config& config, const PasswordLink& link)
 {
     return {{"url", link_address (config, link)},
             {"expires_at", rfc3339 (link.expires_at)}};
+}
+
+int
+failure_status_of (const std::string& code)
+{
+    return status_of (code);
 }
 
 bool
@@ -1402,6 +1587,8 @@ admin_address (const std::string& rest)
         return parts.size () == 1;
     if (parts[0] == "organisations")
         return parts.size () <= 2;
+    if (parts[0] == "registrations")
+        return parts.size () <= 2 || (parts.size () == 3 && parts[2] == "decision");
     if (parts[0] == "server")
         return parts.size () == 2 && parts[1] == "audit-log";
     if (parts[0] == "users")
@@ -1437,6 +1624,8 @@ admin_request (Store& store, const Config& config, const Asker& asker,
         return own_organisation (asked);
     if (parts[0] == "organisations")
         return organisations (asked, parts);
+    if (parts[0] == "registrations")
+        return registrations (asked, parts);
     if (parts[0] == "server")
         return audit_log (asked, true);
     if (parts[0] == "users")

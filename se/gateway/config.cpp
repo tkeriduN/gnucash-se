@@ -141,6 +141,7 @@ load_config (const std::string& path)
     std::string secret_file;
     bool said_on_demand = false, said_idle_stop = false, has_local = false;
     bool said_server_binary = false;
+    bool has_server_mail = false;
     std::string section;
     std::string line;
     int number = 0;
@@ -158,9 +159,12 @@ load_config (const std::string& path)
                 has_proxy = true;
             else if (line == "[local]")
                 has_local = true;
+            else if (line == "[server-mail]")
+                has_server_mail = true;
             else if (line != "[book-hosts]" && line != "[documents]" && line != "[pdf]" &&
                      line != "[mail]" && line != "[sign-in]" && line != "[local]" &&
-                     line != "[trusted-proxy]")
+                     line != "[trusted-proxy]" && line != "[quotas]" &&
+                     line != "[registration]")
                 return std::unexpected (wrong (path, number, "there is no section " + line));
             section = line.substr (1, line.size () - 2);
             continue;
@@ -436,9 +440,79 @@ load_config (const std::string& path)
                     path, number, name + " is the address of a page: https://HOST/PATH"));
             proxy.sign_out_url = value;
         }
+        else if (full == "quotas.companies" || full == "quotas.users" ||
+                 full == "quotas.storage-mb" || full == "quotas.mail-per-hour")
+        {
+            /* Users: the one who is made with the organisation is one. */
+            int least {full == "quotas.users" ? 1 : 0};
+            if (value.size () > 9 ||
+                value.find_first_not_of ("0123456789") != std::string::npos ||
+                std::stoi (value) < least)
+                return std::unexpected (wrong (
+                    path, number,
+                    name + " is a number, at least " + std::to_string (least) +
+                        "; left out, there is no limit"));
+            (full == "quotas.companies" ? config.quotas.companies
+             : full == "quotas.users" ? config.quotas.users
+             : full == "quotas.storage-mb" ? config.quotas.storage_mb
+             : config.quotas.mail_per_hour) = std::stoi (value);
+        }
+        else if (full == "registration.mode")
+        {
+            if (value != "closed" && value != "approval" && value != "open")
+                return std::unexpected (
+                    wrong (path, number, name + " is closed, approval or open"));
+            config.registration.mode = value;
+        }
+        else if (full == "registration.per-hour")
+        {
+            if (value.size () > 5 ||
+                value.find_first_not_of ("0123456789") != std::string::npos ||
+                std::stoi (value) < 1 || std::stoi (value) > 10000)
+                return std::unexpected (
+                    wrong (path, number, name + " is a number from 1 to 10000"));
+            config.registration.per_hour = std::stoi (value);
+        }
+        else if (full == "server-mail.host")
+            config.server_mail.host = value;
+        else if (full == "server-mail.port")
+        {
+            if (value.size () > 5 ||
+                value.find_first_not_of ("0123456789") != std::string::npos ||
+                std::stoi (value) < 1 || std::stoi (value) > 65535)
+                return std::unexpected (
+                    wrong (path, number, name + " is a number from 1 to 65535"));
+            config.server_mail.port = std::stoi (value);
+        }
+        else if (full == "server-mail.security")
+        {
+            if (value != "starttls" && value != "tls")
+                return std::unexpected (wrong (path, number, name + " is starttls or tls"));
+            config.server_mail.security = value;
+        }
+        else if (full == "server-mail.username")
+            config.server_mail.username = value;
+        else if (full == "server-mail.password")
+            config.server_mail.password = value;
+        else if (full == "server-mail.from-name")
+            config.server_mail.from_name = value;
+        else if (full == "server-mail.from-address")
+            config.server_mail.from_address = value;
         else
             return std::unexpected (wrong (path, number, "there is no setting " + full));
     }
+
+    if (has_server_mail &&
+        (config.server_mail.host.empty () || config.server_mail.from_address.empty ()))
+        return std::unexpected (
+            wrong (path, 0, "[server-mail] needs host and from-address"));
+    /* An address that nobody has confirmed is nobody's: without an account
+     * to send the link with, nobody registers. */
+    if (config.registration.on () && !config.server_mail.any ())
+        return std::unexpected (wrong (
+            path, 0,
+            "[registration] mode = " + config.registration.mode +
+                " needs [server-mail]: the account that the links are sent with"));
 
     if (has_proxy)
     {
@@ -536,6 +610,9 @@ load_config (const std::string& path)
         if (has_postgres || has_proxy)
             return std::unexpected (wrong (
                 path, 0, "profile = local has no [postgres] and no [trusted-proxy]"));
+        if (config.registration.on ())
+            return std::unexpected (
+                wrong (path, 0, "profile = local has no registration"));
         if (config.public_url.empty ())
             config.public_url = "http://" + config.listen;
         else if (config.public_url.rfind ("http://" + here, 0) != 0)

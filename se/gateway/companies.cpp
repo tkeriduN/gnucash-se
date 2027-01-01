@@ -26,6 +26,8 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <memory>
 #include <sstream>
 #include <thread>
 
@@ -157,6 +159,28 @@ public:
             there = PQntuples (result) > 0;
         PQclear (result);
         return there;
+    }
+
+    /* How many bytes the database takes; nothing if the server did not
+     * say. */
+    std::optional<int64_t> database_size (const std::string& name)
+    {
+        const char* values[] {name.c_str ()};
+        auto result {PQexecParams (m_connection,
+                                   "SELECT pg_database_size (oid)::text FROM pg_database"
+                                   " WHERE datname = $1",
+                                   1, nullptr, values, nullptr, nullptr, 0)};
+        std::optional<int64_t> size;
+        if (result && PQresultStatus (result) == PGRES_TUPLES_OK &&
+            PQntuples (result) == 1)
+        {
+            std::string text {PQgetvalue (result, 0, 0)};
+            if (!text.empty () && text.size () < 19 &&
+                text.find_first_not_of ("0123456789") == std::string::npos)
+                size = std::stoll (text);
+        }
+        PQclear (result);
+        return size;
     }
 
     /* The name as an identifier of SQL, quoted by the server's own rules. */
@@ -570,6 +594,53 @@ company_directory (const Config& config, const CompanyRecord& company)
     return company_directory (config, company.slug);
 }
 
+std::map<std::string, int64_t>
+measure_storage (const Config& config, const std::vector<CompanyRecord>& companies)
+{
+    std::map<std::string, int64_t> sizes;
+    std::unique_ptr<Maintenance> server;
+    for (const auto& company : companies)
+    {
+        /* The files of the company: its documents, and its books if they
+         * are a file. Links are not followed, and what cannot be read is
+         * not counted: a company that cannot be measured is none that
+         * takes nothing, so it is left as it was measured last. */
+        int64_t bytes {0};
+        bool measured {true};
+        std::error_code failure;
+        std::filesystem::recursive_directory_iterator
+            files {company_directory (config, company),
+                   std::filesystem::directory_options::skip_permission_denied, failure},
+            end;
+        if (failure)
+            measured = false;
+        for (; !failure && files != end; files.increment (failure))
+        {
+            std::error_code unreadable;
+            if (files->is_regular_file (unreadable) && !files->is_symlink (unreadable))
+            {
+                auto size {files->file_size (unreadable)};
+                if (!unreadable)
+                    bytes += static_cast<int64_t> (size);
+            }
+        }
+        if (company.storage_kind == "postgres" && config.postgres)
+        {
+            if (!server)
+                server = std::make_unique<Maintenance> (*config.postgres);
+            auto size {server->connected () ? server->database_size (company.storage_name)
+                                            : std::nullopt};
+            if (size)
+                bytes += *size;
+            else
+                measured = false;
+        }
+        if (measured)
+            sizes.emplace (company.id, bytes);
+    }
+    return sizes;
+}
+
 std::string
 storage_uri (const Config& config, const CompanyRecord& company)
 {
@@ -588,6 +659,10 @@ create_company (const Config& config, Store& store, const NewCompany& wanted,
     if (!wanted.key.empty ())
         if (auto made {store.company_by_key (wanted.key)})
             return *made;
+    /* Said before anything is put on the disk. */
+    for (const char* what : {"companies", "storage"})
+        if (auto no_more {store.full (what)})
+            return std::unexpected (*no_more);
     if (wanted.name.empty () || wanted.name.size () > 200)
         return std::unexpected (
             Failure {"company.name-missing", "The company needs a name.", "name"});

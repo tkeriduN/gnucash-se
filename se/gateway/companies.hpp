@@ -19,6 +19,7 @@
 #include "config.hpp"
 #include "store.hpp"
 
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -75,6 +76,14 @@ struct AdoptedCompany
  *  books if they are a file, the files of its supporting documents, its
  *  lock. */
 std::string company_directory (const Config& config, const CompanyRecord& company);
+
+/** How many bytes each of the companies takes: the files of its directory
+ *  (its supporting documents, and its books if they are a file) and, for
+ *  books in PostgreSQL, the database. A company that could not be
+ *  measured is left out. Reads the disk and asks the database server: not
+ *  for the thread that answers requests. */
+std::map<std::string, int64_t>
+measure_storage (const Config& config, const std::vector<CompanyRecord>& companies);
 
 /** Where the company's books are, as the book host is told it: with the
  *  password, if the books are in PostgreSQL. Never logged, never stored,

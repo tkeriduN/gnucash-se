@@ -9,6 +9,7 @@
 
 #include "companies.hpp"
 #include "config.hpp"
+#include "mailing.hpp"
 #include "secrets.hpp"
 #include "store.hpp"
 
@@ -211,16 +212,67 @@ open_in (const Config& config, const po::variables_map& given,
         "organisation"});
 }
 
-json::object
-organisation_json (const Organisation& organisation)
+json::value
+limit_json (const std::optional<int64_t>& limit)
 {
-    return json::object {{"id", organisation.id},
-                         {"short_name", organisation.slug},
-                         {"name", organisation.name},
-                         {"suspended", organisation.state != "active"},
-                         {"created_at", gcse::http::rfc3339 (organisation.created_at)},
-                         {"companies", organisation.companies},
-                         {"users", organisation.users}};
+    return limit ? json::value (*limit) : json::value (nullptr);
+}
+
+/* An organisation with what it may have and what it has, as the API
+ * gives it to the server's owner. */
+json::object
+organisation_json (const Store& store, const Organisation& organisation)
+{
+    auto usage {store.usage_of (organisation.id)};
+    json::object quotas;
+    quotas["companies"] = limit_json (organisation.quotas.companies);
+    quotas["users"] = limit_json (organisation.quotas.users);
+    quotas["storage"] = limit_json (organisation.quotas.storage);
+    quotas["mail_per_hour"] = limit_json (organisation.quotas.mail);
+    json::object used;
+    used["companies"] = usage.companies;
+    used["users"] = usage.users;
+    used["storage"] = usage.stored;
+    if (usage.measured_at)
+        used["storage_measured_at"] = gcse::http::rfc3339 (usage.measured_at);
+    used["mail_last_hour"] = usage.mail;
+    json::object out;
+    out["id"] = organisation.id;
+    out["short_name"] = organisation.slug;
+    out["name"] = organisation.name;
+    out["suspended"] = organisation.state != "active";
+    out["created_at"] = gcse::http::rfc3339 (organisation.created_at);
+    out["companies"] = organisation.companies;
+    out["users"] = organisation.users;
+    out["quotas"] = std::move (quotas);
+    out["usage"] = std::move (used);
+    return out;
+}
+
+/* A quota as it is said on the command line: a whole number, or "none"
+ * for no limit. Nothing, with @a problem left empty, if it is not said. */
+std::optional<std::optional<int64_t>>
+quota_option (const po::variables_map& given, const char* name, std::string& problem)
+{
+    if (!given.count (name))
+        return std::nullopt;
+    auto value {given[name].as<std::string> ()};
+    if (value == "none")
+        return std::optional<int64_t> {};
+    if (value.empty () || value.size () > 12 ||
+        value.find_first_not_of ("0123456789") != std::string::npos)
+    {
+        problem = std::string {"--"} + name + " is a whole number, or none for no limit.";
+        return std::nullopt;
+    }
+    return std::optional<int64_t> {std::stoll (value)};
+}
+
+/* "12/20", or "12" where there is no limit. */
+std::string
+used_of (int64_t used, const std::optional<int64_t>& limit)
+{
+    return std::to_string (used) + (limit ? "/" + std::to_string (*limit) : "");
 }
 
 } // namespace
@@ -862,7 +914,11 @@ command_organisation (int argc, char** argv)
         ("organisation", po::value<std::string> (), "")
         ("name", po::value<std::string> (), "")
         ("short-name", po::value<std::string> (), "")
-        ("suspended", po::value<std::string> (), "");
+        ("suspended", po::value<std::string> (), "")
+        ("companies", po::value<std::string> (), "")
+        ("users", po::value<std::string> (), "")
+        ("storage-mb", po::value<std::string> (), "")
+        ("mail-per-hour", po::value<std::string> (), "");
     std::string problem;
     auto given {parse (argc, argv, options, {"action", "organisation"}, problem)};
     if (!given)
@@ -873,12 +929,31 @@ command_organisation (int argc, char** argv)
                    (action == "add" && which.empty () && given->count ("name")) ||
                    (action == "set" && !which.empty ())};
     if (!complete)
-        return wrong_use ("organisation add --name NAME [--short-name TEXT], "
+        return wrong_use ("organisation add --name NAME [--short-name TEXT] [QUOTAS], "
                           "organisation set ORGANISATION [--name NAME] [--short-name "
-                          "TEXT] [--suspended yes|no] or organisation list.");
+                          "TEXT] [--suspended yes|no] [QUOTAS] or organisation list. "
+                          "QUOTAS are --companies, --users, --storage-mb and "
+                          "--mail-per-hour, each a number or none.");
     if (action != "set" && given->count ("suspended"))
         return wrong_use ("--suspended is for organisation set.");
-    if (action == "list" && (given->count ("name") || given->count ("short-name")))
+    /* What the organisation may have (design 24, section 3.1): a number
+     * for each that is said, or none for no limit. */
+    OrganisationChange change;
+    change.companies = quota_option (*given, "companies", problem);
+    change.users = quota_option (*given, "users", problem);
+    change.storage = quota_option (*given, "storage-mb", problem);
+    change.mail = quota_option (*given, "mail-per-hour", problem);
+    if (!problem.empty ())
+        return wrong_use (problem);
+    if (change.storage && *change.storage)
+    {
+        if (**change.storage > (int64_t {1} << 30))
+            return wrong_use ("--storage-mb is too large.");
+        change.storage = std::optional<int64_t> {**change.storage * 1024 * 1024};
+    }
+    bool quotas_said {change.companies || change.users || change.storage || change.mail};
+    if (action == "list" &&
+        (given->count ("name") || given->count ("short-name") || quotas_said))
         return wrong_use ("organisation list takes nothing.");
     auto config {settings (*given)};
     if (!config)
@@ -902,27 +977,50 @@ command_organisation (int argc, char** argv)
         {
             json::array items;
             for (const auto& organisation : all)
-                items.push_back (organisation_json (organisation));
+                items.push_back (organisation_json (store, organisation));
             std::cout << json::serialize (json::object {{"items", items}}) << std::endl;
             return exit_ok;
         }
+        /* What each has of what it may have; the storage in MB. */
         for (const auto& organisation : all)
-            std::printf ("%-24s %-10s %3lld companies %3lld users  %s\n",
+        {
+            auto usage {store.usage_of (organisation.id)};
+            const auto& quotas {organisation.quotas};
+            constexpr int64_t mb {1024 * 1024};
+            std::printf ("%-24s %-10s %9s companies %9s users %11s MB %9s mail/h  %s\n",
                          organisation.slug.c_str (),
                          organisation.state == "active" ? "" : "suspended",
-                         static_cast<long long> (organisation.companies),
-                         static_cast<long long> (organisation.users),
+                         used_of (usage.companies, quotas.companies).c_str (),
+                         used_of (usage.users, quotas.users).c_str (),
+                         used_of ((usage.stored + mb - 1) / mb,
+                                  quotas.storage
+                                      ? std::optional<int64_t> {*quotas.storage / mb}
+                                      : std::nullopt).c_str (),
+                         used_of (usage.mail, quotas.mail).c_str (),
                          organisation.name.c_str ());
+        }
         return exit_ok;
     }
     if (action == "add")
     {
+        /* The defaults of the settings, and what is said here in their
+         * place. */
+        auto quotas {config->default_quotas ()};
+        if (change.companies)
+            quotas.companies = *change.companies;
+        if (change.users)
+            quotas.users = *change.users;
+        if (change.storage)
+            quotas.storage = *change.storage;
+        if (change.mail)
+            quotas.mail = *change.mail;
         auto made {store.add_organisation ((*given)["name"].as<std::string> (),
-                                           text_option (*given, "short-name"), by)};
+                                           text_option (*given, "short-name"), by,
+                                           quotas)};
         if (!made)
             return failed (made.error ());
         if (as_json)
-            std::cout << json::serialize (organisation_json (*made)) << std::endl;
+            std::cout << json::serialize (organisation_json (store, *made)) << std::endl;
         else
             std::cout << "Added the organisation " << made->name << " ("
                       << made->slug << ").\n"
@@ -934,7 +1032,6 @@ command_organisation (int argc, char** argv)
     if (!found)
         return failed ({"organisation.not-found",
                         "There is no organisation " + which + ".", ""});
-    OrganisationChange change;
     if (given->count ("name"))
         change.name = (*given)["name"].as<std::string> ();
     if (given->count ("short-name"))
@@ -942,18 +1039,25 @@ command_organisation (int argc, char** argv)
     change.suspended = yes_or_no (*given, "suspended", problem);
     if (!problem.empty ())
         return wrong_use (problem);
-    if (!change.name && !change.slug && !change.suspended)
-        return wrong_use ("organisation set changes --name, --short-name or "
-                          "--suspended yes|no.");
+    if (!change.name && !change.slug && !change.suspended && !quotas_said)
+        return wrong_use ("organisation set changes --name, --short-name, "
+                          "--suspended yes|no, --companies, --users, --storage-mb or "
+                          "--mail-per-hour.");
     auto changed {store.change_organisation (found->id, change, by)};
     if (!changed)
         return failed (changed.error ());
     if (as_json)
-        std::cout << json::serialize (organisation_json (*changed)) << std::endl;
+        std::cout << json::serialize (organisation_json (store, *changed)) << std::endl;
     else
     {
         std::cout << changed->name << " (" << changed->slug << ") is "
                   << (changed->state == "active" ? "open" : "suspended") << ".\n";
+        /* What it may store is looked at by a gateway that runs when it
+         * next measures: within ten minutes. */
+        if (quotas_said)
+            std::cout << "Its quotas are set. A gateway that is running goes by what "
+                         "it may store from when it next measures, within ten "
+                         "minutes.\n";
         /* A gateway that runs looks at what an organisation is for every
          * request, but starts and stops book hosts for what it is told
          * through its own API. */
@@ -964,6 +1068,92 @@ command_organisation (int argc, char** argv)
                       << (*change.suspended ? "stopped" : "started")
                       << " when the gateway is started again.\n";
     }
+    return exit_ok;
+}
+
+int
+command_registration (int argc, char** argv)
+{
+    po::options_description options;
+    options.add_options ()
+        ("action", po::value<std::string> (), "")
+        ("registration", po::value<std::string> (), "")
+        ("all", "");
+    std::string problem;
+    auto given {parse (argc, argv, options, {"action", "registration"}, problem)};
+    if (!given)
+        return wrong_use (problem);
+    auto action {text_option (*given, "action")};
+    auto which {text_option (*given, "registration")};
+    bool decides {action == "approve" || action == "refuse"};
+    if (!((action == "list" && which.empty ()) ||
+          (decides && !which.empty () && !given->count ("all"))))
+        return wrong_use ("registration list [--all], registration approve ID or "
+                          "registration refuse ID.");
+    auto config {settings (*given)};
+    if (!config)
+        return failed (config.error ());
+    auto opened {Store::open (config->control_database ())};
+    if (!opened)
+        return failed (opened.error ());
+    auto& store {**opened};
+    store.enter ("");
+    bool as_json {given->count ("json") != 0};
+
+    if (action == "list")
+    {
+        auto all {store.registrations (given->count ("all") != 0)};
+        if (as_json)
+        {
+            json::array items;
+            for (const auto& registration : all)
+                items.push_back (registration_json (registration));
+            std::cout << json::serialize (json::object {{"items", items}}) << std::endl;
+            return exit_ok;
+        }
+        for (const auto& registration : all)
+            std::printf ("%s  %-9s %-24s %-32s %s\n", registration.id.c_str (),
+                         registration.state.c_str (), registration.username.c_str (),
+                         registration.email.c_str (), registration.organisation.c_str ());
+        return exit_ok;
+    }
+    auto decided {store.decide_registration (which, action == "approve",
+                                             config->default_quotas (),
+                                             operator_of_the_server ())};
+    if (!decided)
+        return failed (decided.error ());
+    /* The person is told by mail, as when the owner decides in the web
+     * client; where that cannot be done, the link is written out to be
+     * handed over in another way. */
+    bool told {false};
+    if (config->server_mail.any ())
+    {
+        auto message {registration_decided (
+            *config, decided->registration,
+            decided->link ? link_address (*config, *decided->link) : std::string {},
+            decided->link ? decided->link->expires_at : 0)};
+        told = deliver_from_server (*config, message).outcome.sent;
+    }
+    if (as_json)
+    {
+        json::object out;
+        out["registration"] = registration_json (decided->registration);
+        out["told"] = told;
+        if (!told && decided->link)
+            out["link"] = link_json (*config, *decided->link);
+        std::cout << json::serialize (out) << std::endl;
+        return exit_ok;
+    }
+    std::cout << (action == "approve" ? "Approved " : "Refused ")
+              << decided->registration.username << " ("
+              << decided->registration.organisation << "). "
+              << (told ? "They have been told by mail.\n"
+                       : "They could not be told by mail.\n");
+    if (!told && decided->link)
+        std::cout << "They choose a password at this address, which is good once and "
+                     "until "
+                  << gcse::http::rfc3339 (decided->link->expires_at) << ":\n\n  "
+                  << link_address (*config, *decided->link) << "\n";
     return exit_ok;
 }
 

@@ -112,6 +112,17 @@ Delivery deliver (const Config& config, const MailAccountRecord& account,
 mail::Message invitation (const Config& config, const User& user, const std::string& url,
                           int64_t expires_at);
 
+/** Hand @a message in with the server's own account ([server-mail]). */
+Delivery deliver_from_server (const Config& config, const mail::Message& message);
+
+/** The message that asks one who registered to confirm their address with
+ *  @a url, and the one that says what the server's owner decided: with a
+ *  @a url to choose a password with for a yes, and without for a no. */
+mail::Message registration_confirmation (const Config& config, const Registration& asked,
+                                         const std::string& url);
+mail::Message registration_decided (const Config& config, const Registration& asked,
+                                    const std::string& url, int64_t expires_at);
+
 /** A message that says nothing but that the account works, in @a language
  *  ("sv" or "en"; both for anything else). */
 mail::Message test_message (const std::string& to, const std::string& language,

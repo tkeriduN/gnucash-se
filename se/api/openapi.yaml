@@ -828,7 +828,9 @@ paths:
       operationId: getOrganisation
       summary: The organisation of the request
       x-gcse-served-by: [gateway]
-      description: For an administrator of the organisation.
+      description: >
+        For an administrator of the organisation: its name, what it may
+        have (`quotas`) and what it has of that (`usage`).
       responses:
         "200":
           description: The organisation.
@@ -891,7 +893,9 @@ paths:
         link to choose a password with, once; or one who has an account on
         the server already, who is asked in by name and is its
         administrator when they have said yes. 409
-        `organisation.slug-taken` if the short name is another's.
+        `organisation.slug-taken` if the short name is another's. It may
+        have what the settings of the server say a new organisation may
+        (`[quotas]`), and what `quotas` says in their place.
       parameters:
         - $ref: "#/components/parameters/csrf"
       requestBody:
@@ -933,6 +937,9 @@ paths:
         in: every request in it is answered 403 `organisation.suspended`,
         and its companies are not run. Nothing of it is removed, and it is
         opened again the same way. An organisation is never deleted.
+        `quotas` sets what it may have: each that is named, to a number or
+        to `null` for no limit. One that has more than it may keeps what it
+        has, and gets no more.
       parameters:
         - $ref: "#/components/parameters/csrf"
       requestBody:
@@ -969,6 +976,154 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AuditPage" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /registrations:
+    get:
+      tags: [administration]
+      operationId: listRegistrations
+      summary: Those who ask for an organisation of their own
+      x-gcse-served-by: [gateway]
+      description: >
+        For the owner of the server. The ones that have shown their address
+        to be theirs and wait for an answer, the oldest first; with `all`
+        also the ones that were answered, the latest first. One that has
+        not followed its link is nobody's, and is not listed.
+      parameters:
+        - name: all
+          in: query
+          description: Also the ones that have been answered.
+          schema: { type: boolean }
+      responses:
+        "200":
+          description: The registrations.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegistrationList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [session]
+      operationId: register
+      summary: Ask for an organisation of one's own
+      x-gcse-served-by: [gateway]
+      description: >
+        For anyone, where the server takes registrations (`registration` of
+        `GET /server` is `approval` or `open`; elsewhere this is not
+        there). The request is kept for a day, and a link is sent to the
+        address. Nothing is made until the link has been followed
+        (`POST /registrations/confirmation`). 409 `user.exists` for a user
+        name that is somebody's; 429 `registration.limit` when too many
+        have asked (on the whole server in an hour, from one address in an
+        hour, or to one e-mail address in a day); 503
+        `registration.mail-failed` when the link could not be sent. From a
+        page of the server's own: a browser says where its request comes
+        from.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewRegistration" }
+      responses:
+        "202":
+          description: The link is on its way to the address.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [expires_at]
+                additionalProperties: false
+                properties:
+                  expires_at:
+                    allOf: [{ $ref: "#/components/schemas/Time" }]
+                    description: Until when the link is good.
+        default: { $ref: "#/components/responses/Problem" }
+
+  /registrations/confirmation:
+    post:
+      tags: [session]
+      operationId: confirmRegistration
+      summary: Show that the address of a registration is one's own
+      x-gcse-served-by: [gateway]
+      description: >
+        With the token of the link that was sent, the part after
+        `#confirm=`. Where anyone may register (`open`), the organisation
+        is made now, with the one who registered as its administrator, and
+        the answer has a link to choose a password with, once. Where the
+        server's owner decides (`approval`), the request waits, and the
+        person is told by mail what was decided. 404 `registration.invalid`
+        for a token that is none, has been used or is too old; 409
+        `user.exists` if the user name has become somebody's since.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              additionalProperties: false
+              properties:
+                token: { type: string, minLength: 1, maxLength: 256 }
+      responses:
+        "200":
+          description: What became of the registration.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConfirmedRegistration" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /registrations/{registration}:
+    parameters:
+      - $ref: "#/components/parameters/registration"
+    get:
+      tags: [administration]
+      operationId: getRegistration
+      summary: One who asks for an organisation of their own
+      x-gcse-served-by: [gateway]
+      description: For the owner of the server.
+      responses:
+        "200":
+          description: The registration.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Registration" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /registrations/{registration}/decision:
+    parameters:
+      - $ref: "#/components/parameters/registration"
+    post:
+      tags: [administration]
+      operationId: decideRegistration
+      summary: Say yes or no to a registration
+      x-gcse-served-by: [gateway]
+      description: >
+        For the owner of the server, as a person. With a yes the
+        organisation is made, with the quotas that a new organisation gets,
+        and the one who registered as its administrator. The person is told
+        by mail, and with a yes the message has the link to choose a
+        password with; `told` says whether it could be sent, and if a yes
+        could not, the answer has the link, to be handed over in another
+        way. 409 `registration.decided` for one that has been answered.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [approve]
+              additionalProperties: false
+              properties:
+                approve: { type: boolean }
+      responses:
+        "200":
+          description: The registration, as it was decided.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DecidedRegistration" }
         default: { $ref: "#/components/responses/Problem" }
 
   /sign-in-settings:
@@ -5325,6 +5480,12 @@ components:
       required: true
       description: The id of an organisation, or its short name.
       schema: { type: string, minLength: 2, maxLength: 64 }
+    registration:
+      name: registration
+      in: path
+      required: true
+      description: The id of a registration.
+      schema: { $ref: "#/components/schemas/Id" }
     sign_in_service:
       name: service
       in: path
@@ -6039,7 +6200,7 @@ components:
 
     Organisation:
       type: object
-      required: [id, short_name, name, suspended, created_at, companies, users]
+      required: [id, short_name, name, suspended, created_at, companies, users, quotas, usage]
       additionalProperties: false
       properties:
         id: { type: string }
@@ -6049,6 +6210,119 @@ components:
         created_at: { $ref: "#/components/schemas/Time" }
         companies: { type: integer, minimum: 0, description: The companies that are not removed. }
         users: { type: integer, minimum: 0, description: "Its members, the guests that have said yes among them." }
+        quotas: { $ref: "#/components/schemas/Quotas" }
+        usage:
+          type: object
+          description: What the organisation has of what its quotas are about.
+          required: [companies, users, storage, mail_last_hour]
+          additionalProperties: false
+          properties:
+            companies: { type: integer, minimum: 0, description: The companies that are not removed. }
+            users:
+              type: integer
+              minimum: 0
+              description: "Those on its list: its own users, its guests, and those it has asked in who have not answered."
+            storage:
+              type: integer
+              minimum: 0
+              description: >
+                Bytes: the books and the supporting documents of its
+                companies as they were last measured. What is in the trash
+                is not counted.
+            storage_measured_at:
+              allOf: [{ $ref: "#/components/schemas/Time" }]
+              description: When the company that was measured longest ago was. Absent while one of them never was.
+            mail_last_hour: { type: integer, minimum: 0, description: The messages that its accounts tried to send in the last hour. }
+
+    Quotas:
+      type: object
+      description: >
+        What an organisation may have; `null` is no limit. At the limit a
+        new company, user, file or message is refused (403
+        `quota.companies`, `quota.users`, `quota.storage`; 429
+        `quota.mail`). Bookkeeping is never refused.
+      required: [companies, users, storage, mail_per_hour]
+      additionalProperties: false
+      properties:
+        companies: { type: [integer, "null"], minimum: 0 }
+        users: { type: [integer, "null"], minimum: 0 }
+        storage: { type: [integer, "null"], minimum: 0, description: Bytes. }
+        mail_per_hour: { type: [integer, "null"], minimum: 0 }
+
+    QuotaChange:
+      type: object
+      description: "Each quota that is named is set: to a number, or to `null` for no limit."
+      additionalProperties: false
+      properties:
+        companies: { type: [integer, "null"], minimum: 0 }
+        users: { type: [integer, "null"], minimum: 0 }
+        storage: { type: [integer, "null"], minimum: 0, description: Bytes. }
+        mail_per_hour: { type: [integer, "null"], minimum: 0 }
+
+    NewRegistration:
+      type: object
+      required: [organisation, username, email]
+      additionalProperties: false
+      properties:
+        organisation: { type: string, minLength: 1, maxLength: 200, description: The name that the organisation is to have. }
+        username: { type: string, minLength: 3, maxLength: 64 }
+        display_name: { type: string, maxLength: 200, description: The person's own name; the user name if it is not said. }
+        email: { type: string, minLength: 3, maxLength: 254 }
+
+    Registration:
+      type: object
+      required: [id, organisation, username, display_name, email, state, created_at]
+      additionalProperties: false
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        organisation: { type: string, description: The name that the organisation is to have. }
+        username: { type: string }
+        display_name: { type: string }
+        email: { type: string }
+        state:
+          enum: [waiting, approved, refused]
+          description: "`waiting`: for the server's owner."
+        created_at: { $ref: "#/components/schemas/Time" }
+        confirmed_at: { $ref: "#/components/schemas/Time" }
+        decided_at: { $ref: "#/components/schemas/Time" }
+        decided_by:
+          type: string
+          description: Who said yes or no. Where anyone may register, the one who registered.
+        organisation_id: { type: string, description: The organisation that was made. }
+
+    RegistrationList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Registration" }
+
+    DecidedRegistration:
+      type: object
+      required: [registration, told]
+      additionalProperties: false
+      properties:
+        registration: { $ref: "#/components/schemas/Registration" }
+        told: { type: boolean, description: Whether the message to the person could be sent. }
+        link:
+          allOf: [{ $ref: "#/components/schemas/PasswordLink" }]
+          description: With a yes that the person could not be told of.
+
+    ConfirmedRegistration:
+      type: object
+      required: [state, organisation, username]
+      additionalProperties: false
+      properties:
+        state:
+          enum: [waiting, approved]
+          description: "`waiting`: the server's owner decides, and the person is told by mail."
+        organisation: { type: string }
+        username: { type: string }
+        link:
+          allOf: [{ $ref: "#/components/schemas/PasswordLink" }]
+          description: "With `approved`: where the password is chosen."
 
     OrganisationList:
       type: object
@@ -6073,6 +6347,7 @@ components:
         name: { type: string, minLength: 1, maxLength: 200 }
         short_name: { type: string, minLength: 2, maxLength: 40 }
         suspended: { type: boolean }
+        quotas: { $ref: "#/components/schemas/QuotaChange" }
 
     NewOrganisation:
       type: object
@@ -6097,6 +6372,7 @@ components:
             username: { type: string, minLength: 1, maxLength: 200 }
             display_name: { type: string, maxLength: 200 }
             email: { type: string, maxLength: 254 }
+        quotas: { $ref: "#/components/schemas/QuotaChange" }
 
     CreatedOrganisation:
       type: object
@@ -6326,6 +6602,12 @@ components:
             properties:
               id: { type: string }
               name: { type: string, description: What the button says. }
+        registration:
+          enum: [closed, approval, open]
+          description: >
+            Only from the gateway. Whether somebody can ask for an
+            organisation of their own (`POST /registrations`): not at all,
+            with the server's owner saying yes to each, or freely.
         organisation:
           type: object
           description: "Only with `organisation` in the request: whose sign-in page it is."

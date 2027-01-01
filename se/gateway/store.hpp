@@ -116,6 +116,27 @@ struct UserChange
 
 /** An organisation: those who share companies, users and a log. Design 24,
  *  section 2. */
+/** The most that an organisation may have; nothing is no limit. */
+struct Quotas
+{
+    std::optional<int64_t> companies;
+    std::optional<int64_t> users;
+    std::optional<int64_t> storage;  ///< Bytes.
+    std::optional<int64_t> mail;     ///< Messages in an hour.
+};
+
+/** What an organisation has of what its quotas are about. */
+struct Usage
+{
+    int64_t companies = 0; ///< That are not removed.
+    int64_t users = 0;     ///< On its list: members, and those asked in.
+    int64_t stored = 0;    ///< Bytes, as its companies were last measured.
+    /** When the company that was measured longest ago was; 0 if one of
+     *  them never was. */
+    int64_t measured_at = 0;
+    int64_t mail = 0;      ///< Messages in the last hour.
+};
+
 struct Organisation
 {
     std::string id;
@@ -128,6 +149,7 @@ struct Organisation
     bool two_factor_required = false;
     int64_t companies = 0;      ///< That are not removed.
     int64_t users = 0;          ///< Members, the guests that said yes among them.
+    Quotas quotas;
 };
 
 struct OrganisationChange
@@ -135,6 +157,40 @@ struct OrganisationChange
     std::optional<std::string> name;
     std::optional<std::string> slug;
     std::optional<bool> suspended;
+    /** Each quota that is named is set, to a number or to no limit. */
+    std::optional<std::optional<int64_t>> companies;
+    std::optional<std::optional<int64_t>> users;
+    std::optional<std::optional<int64_t>> storage;
+    std::optional<std::optional<int64_t>> mail;
+};
+
+/** Somebody who asks for an organisation of their own (design 24,
+ *  section 3.2). */
+struct NewRegistration
+{
+    std::string organisation;   ///< The name that the organisation is to have.
+    std::string username;
+    std::string display_name;
+    std::string email;
+    std::string address;        ///< Where the request came from, if known.
+};
+
+struct Registration
+{
+    std::string id;
+    std::string organisation;
+    std::string username;
+    std::string display_name;
+    std::string email;
+    /** "unconfirmed" (the link has not been followed), "waiting" (for the
+     *  server's owner), "approved" or "refused". */
+    std::string state;
+    int64_t created_at = 0;
+    int64_t expires_at = 0;
+    int64_t confirmed_at = 0;
+    int64_t decided_at = 0;
+    std::string decided_by;
+    std::string organisation_id; ///< What it became, once approved.
 };
 
 /** An organisation as a user belongs to it. */
@@ -164,6 +220,15 @@ struct PasswordLink
 {
     std::string token;
     int64_t expires_at = 0;
+};
+
+/** What became of a registration that was confirmed or decided: with an
+ *  organisation made, the link that its administrator chooses a password
+ *  with. */
+struct Registered
+{
+    Registration registration;
+    std::optional<PasswordLink> link;
 };
 
 struct AuditEntry
@@ -493,7 +558,19 @@ public:
      *  short name is made out of the name. Written in the server's log. */
     Result<Organisation> add_organisation (const std::string& name,
                                            const std::string& slug,
-                                           const Actor& actor);
+                                           const Actor& actor,
+                                           const Quotas& quotas = {});
+    /** What the organisation that is asked in has of what its quotas are
+     *  about; @a now is the time that the last hour of mail is counted
+     *  back from (0 for the store's clock). */
+    Usage usage () const;
+    Usage usage_of (const std::string& organisation) const;
+    /** Why the organisation that is asked in takes no more of @a what
+     *  ("companies", "users", "storage"); nothing if it does. */
+    std::optional<Failure> full (const std::string& what) const;
+    /** Whether the organisation has sent as much mail in an hour as it
+     *  may, @a on_way messages that are being sent counted too. */
+    bool mail_spent (int64_t on_way = 0) const;
     /** Change an organisation by its id, as the server's owner does:
      *  written in the server's log and in the organisation's. One that is
      *  suspended lets nobody in: the sessions of its users are not
@@ -640,6 +717,12 @@ public:
      *  in good order (true). */
     void set_clean_stop (const std::string& id, bool clean);
     void set_load_time (const std::string& id, int64_t milliseconds);
+    /** How much the company's books and documents take, as it was just
+     *  measured: of a company in any organisation. */
+    void set_stored (const std::string& id, int64_t bytes);
+    /** Every company that is not removed, in every organisation: what is
+     *  measured. */
+    std::vector<CompanyRecord> companies_everywhere () const;
 
     /* --- Who may do what in a company ---------------------------------- */
 
@@ -894,6 +977,34 @@ public:
     /** How many messages were tried with the owner's account since
      *  @a since, of every kind: what the limit per hour counts. */
     int64_t mail_count_since (const std::string& owner, int64_t since) const;
+
+    /* --- Registration (design 24, section 3.2) ------------------------- */
+
+    /** Somebody asks for an organisation of their own. Kept until
+     *  @a lifetime seconds have passed unless the token is brought back;
+     *  the token is given once, here. Refused with `user.exists` for a
+     *  name that is a user's or that a confirmed request waits with, and
+     *  with `registration.limit` when @a most_an_hour requests have been
+     *  made in the last hour, five of them from the same address, or
+     *  three to the same e-mail address in a day. Written in the server's
+     *  log. */
+    Result<std::pair<Registration, std::string>>
+    request_registration (const NewRegistration& wanted, int64_t lifetime,
+                          int64_t most_an_hour);
+    /** The link was followed: the address is the person's. With
+     *  @a approval the request waits for the server's owner; without, the
+     *  organisation is made with @a quotas and the person as its
+     *  administrator. Refused with `registration.invalid` for a token
+     *  that is none, is used or is too old. */
+    Result<Registered> confirm_registration (const std::string& token, bool approval,
+                                             const Quotas& quotas, const Actor& actor);
+    /** The server's owner says yes or no to one that waits. */
+    Result<Registered> decide_registration (const std::string& id, bool approve,
+                                            const Quotas& quotas, const Actor& actor);
+    /** Those that wait, the oldest first; with @a all also the ones that
+     *  were decided, the latest first, at most @a limit. */
+    std::vector<Registration> registrations (bool all = false, int64_t limit = 200) const;
+    std::optional<Registration> registration (const std::string& id) const;
 
     /* --- The log ------------------------------------------------------- */
 

@@ -117,7 +117,16 @@ struct Outcome
     std::vector<std::string> stopped;
     /** An organisation is let in again: book hosts are run for these. */
     std::vector<CompanyRecord> started;
+
+    /** The server's owner said yes or no to one who registered: the
+     *  person is told by mail from the server's own account before the
+     *  owner is answered, and the answer says whether they were. */
+    std::optional<Registered> decided;
 };
+
+/** The status that a failure of the database's is answered with: 400
+ *  where nothing else is said of its code. */
+int failure_status_of (const std::string& code);
 
 /** Whether the address (below /api/v1) is one of those answered here. */
 bool admin_address (const std::string& rest);
@@ -135,6 +144,7 @@ Outcome admin_request (Store& store, const Config& config, const Asker& asker,
 boost::json::object user_json (const User& user);
 boost::json::object api_key_json (const ApiKey& key);
 boost::json::object link_json (const Config& config, const PasswordLink& link);
+boost::json::object registration_json (const Registration& registration);
 /** The address that a user opens to choose a password. The token is in
  *  the fragment, which a browser sends to no server and no server logs. */
 std::string link_address (const Config& config, const PasswordLink& link);
