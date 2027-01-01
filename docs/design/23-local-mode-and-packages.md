@@ -90,6 +90,31 @@ Measured in the branch, with the books of design 05: the time from the first req
 a company that rests, at 1 000, 10 000 and 50 000 vouchers, in SQLite and PostgreSQL; and what a resting
 company costs the gateway (nothing but its row). The numbers decide what the operations guide recommends.
 
+### 2.5 As built (`feat/book-hosts-on-demand`)
+
+As sections 2.1 to 2.3, with this said more exactly:
+
+- Settings: `on-demand` (`yes` or `no`), `idle-stop-ms` (ten minutes by default, at least a second) and
+  `most-running` (0 is no limit) under `[book-hosts]`. `idle-stop-ms` and `most-running` without `on-demand`
+  are refused, so that nobody believes that they do something.
+- The supervisor's state `resting` is `resting` in the API (`CompanyAccess.state`, the list of the
+  administration) and in the log, where a company goes `resting` → `waiting` → `starting` → `ready` →
+  `stopping` → `resting`. A company that is on its way to rest and is asked for is started again when it has
+  stopped; whoever asked gets `503 company.loading` all the while.
+- A request to a resting company wakes it and is answered `503 company.loading` with `Retry-After: 1`. At
+  the limit, with every book host in use, it is `503 company.too-many-open` with `Retry-After: 5`. "In use"
+  is a request that has not been answered or a stream that is open.
+- A book host that ends with nobody there leaves its company resting, and is not started for nobody; one
+  that ends while it is used is started again as it always was. **One that cannot be started is
+  `unavailable`, as before, and is not tried again by a request**: a company whose books cannot be read
+  would otherwise be started over and over by a window that asks every second.
+- A company that is made, adopted or read in from a backup is read at once, whatever the limit says about
+  the others: the limit makes room for it like for one that is asked for.
+- The web client needed nothing new: it already showed that a company's books are being read, and the start
+  of a company's page asks again by itself.
+
+Section 2.4 is filled in when the measurement has been run.
+
 ## 3. Local mode
 
 ### 3.1 What the user sees
@@ -198,6 +223,115 @@ started again.
   company it is.
 - A company whose books are in PostgreSQL is backed up with the server's own backup (step 16); this file
   is for books in SQLite, which is what a local installation has.
+
+### 3.9 As built (`feat/local-mode`)
+
+What differs from sections 3.1 to 3.8 is marked **differs**.
+
+**Settings.** `profile = local` in the gateway's file of settings (not a flag of `serve`; **differs** from
+3.3). The profile asks that `listen` is `127.0.0.1:PORT`, refuses `[postgres]` and `[trusted-proxy]`, needs
+no `public-url`, and has book hosts on demand unless the file says otherwise, with two minutes of
+`idle-stop-ms`. Under `[local]`: `quit-after-ms` (five minutes by default, 0 is never), `user` (`local` by
+default) and `backup-dir` (`DATA/backups` by default). `[local]` in the server profile is refused.
+`server-binary` and `web-root` default to places beside the program itself (`../share/gnucash-se/web`), so
+that an installation that is moved as a whole still finds its parts.
+
+**The files.** In the local profile a company is in `companies/<Name>-<12 hex>/` with the books in
+`book.sqlite` and the documents in `documents/`. The name is the company's as it was when it was made, with
+what is not a letter or a digit as a hyphen, and at most forty characters; the twelve characters are the
+ones that the socket of the book host is named after. The server profile keeps its directories as they
+were (the id alone, `books.sqlite`): a server that is upgraded has nothing moved.
+
+**Getting in.** As 3.4, with `run/local.json` holding `url`, `pid` and `secret` (mode 0600). The address
+that the browser is opened at is `URL/#code=CODE` (**differs**: not `#local=`). The operations:
+
+| Operation | What |
+|---|---|
+| `POST /local/codes` | `Authorization: Bearer SECRET`, and neither `Origin` nor `Cookie`: a program asks, never a page. `201` with `code` and `expires_in` (60). Anything else is `401 auth.required` |
+| `POST /session` with `{"code": …}` | The session, `via: "local"`. A code that is wrong, used or old is `401 session.code-invalid`. A password is `404 session.unavailable` |
+| `GET /server` | `profile: "local"` and `sign_in: ["code"]` |
+| `GET /local` | `data_dir`, `companies_dir`, `trash_dir`, `backup_dir`, `quit_after_ms` |
+| `GET /local/backups`, `POST /local/backups`, `POST /local/backups/restore` | Section 3.8 below |
+| `POST /local/quit` | `202`, and the gateway stops in good order |
+
+All of `/local` but the codes is for the administrator of the organisation in a session of a browser: an
+API key gets `403`. In the server profile all of it is `404`. The API has **208 operations**.
+
+A secret that is good is not counted against anybody, and a wrong one is not either: the request can only
+come from this machine, and the secret has 256 bits.
+
+**The one user** is made by `gcse-gateway init` in the local profile, without a password, with the name of
+`[local] user` (`local` when nothing is said) and, with `--display-name`, what they are called. `gcse-desktop`
+takes both from the account on the computer the first time: the name that the user logs in with, when it is
+one that the gateway takes for a user name, and the full name when the machine knows one. The history of the
+books is signed with the first, and the second is what others would see in a list. **Differs** from 3.5: the
+name is not changed on the start page but with `gcse-gateway user set`.
+
+**One window for each company.** As 3.6. A company's link on the start page opens the window named
+`gcse-company-<id>`; opening it again goes to that window without loading it again (`window.open('', name)`
+finds it, and it is loaded only when it is new or shows something else). A link that is clicked with a
+modifier key, or with the middle button, is left to the browser. Inside a company there is no switcher, the
+menu has no *Members*, and where the user's menu was there is *All companies*, which goes to the window
+`gcse-start`. The start page does not go into the only company by itself, as the server's does. What is
+known not to work: **a window of a company that was not opened from the start page**, by a bookmark say, is
+not found by the name, and a second one is opened.
+
+**What is left out** of the client in the local profile: signing out, the switcher, members, and on the
+start page everything of the administration. The pages for users, sign-in services and the log are not
+linked to; they are still there under their addresses, and answer as they do on a server with one user.
+
+**When the program ends.** **Differs** from 3.7: there is no stream of the gateway's own
+(`/local/events`). The gateway looks at what it already knows: no request for `quit-after-ms`, no stream of
+events open (a window of a company holds one) and no request being answered. The start page asks for the
+companies every thirty seconds, and at once when it gets the focus, which is a request; so the program
+lives while a start page or a company is on the screen. A page that gets no answer says that the program
+has ended and how it is started. *Quit* asks first. The gateway logs `{"event":"quitting"}` and leaves
+`clean_stop` set, as after a stop that it was told to make.
+
+**A backup as one file.** As 3.8 for the format: a ustar archive with `manifest.json` (`format: 1`,
+`kind: "gnucash-se-company-backup"`, the company, the program's version, and name, size and SHA-256 of
+every file), `book.sqlite`, and `documents/<2 hex>/<64 hex>`. The file is
+`<name>-<YYYY-MM-DD>[-N].gcse-backup`.
+
+- **Differs: it is written to a folder, and read from one, not through the browser.** *Back up* writes the
+  file in the backup folder of the settings, and the start page lists what is in that folder, with *Read
+  in* for each file. The page says where the folder is, and the path can be copied; there is no button that
+  opens the folder in the file manager. Why: a download of a company with a gigabyte of documents through
+  the browser is a copy too many, and reading one in would be an upload of the same size to a program on
+  the same disk. Putting the file somewhere else is a matter of copying it.
+- The books are copied with SQLite's backup while the book host runs, and **the lock that the engine keeps
+  as a row of the books (`gnclock`) is taken out of the copy**: the copy is not open anywhere. A file from
+  another installation that has the row is read in all the same, with the row taken out.
+- Refusals: `422 backup.invalid` (not an archive of ours, a name that the manifest does not list, a path, a
+  link, a size or a sum that is wrong), `422 backup.newer` (a format that this program does not know),
+  `404 backup.missing`, `422 backup.not-a-file`, `422 backup.directory`, `409 company.exists` (the company
+  is here already, also in the trash; the answer says which), `503 backup.failed`. A file that is refused
+  leaves nothing behind.
+- `gcse-gateway company backup ID [--to DIR]` and `gcse-gateway company restore FILE [--administrator U]`
+  do the same from the command line, **in both profiles**, for companies whose books are in SQLite. That is
+  how a company is moved from a computer to a server, or back.
+- Making a backup is in the log of the administration as `company.backed-up`.
+
+**`gcse-desktop`.** Finds `XDG_CONFIG_HOME/gnucash-se` and `XDG_DATA_HOME/gnucash-se` (or `--config-dir`,
+`--data-dir`), writes `gateway.conf` and runs `gcse-gateway init` the first time, starts the gateway as a
+process of its own session if `run/local.json` leads to nothing that answers, asks for a code and opens the
+browser: `--browser PROGRAM`, else `GCSE_BROWSER`, else `xdg-open`. `--print-url` prints the address instead
+of opening it, `--where` says where the files are, `--quit` ends a gateway that runs. The port is the one
+of the last time when it is free (the browser remembers theme and language by address), else another.
+A `local.json` that somebody else could have written (not the user's own, or readable by others) is not
+trusted.
+
+**Two changes outside the gateway.**
+
+- `Listener::listen` in `se/common/transport.cpp` closes its acceptor when the address could not be bound,
+  so that another port can be tried with the same listener.
+- **A hook in an inherited file**, `libgnucash/backend/dbi/gnc-backend-dbi.cpp`: SQLite is given twenty
+  seconds to wait for a lock (`sqlite3_timeout`) before it gives up. A backup that is being copied holds a
+  read lock for a moment, and without the wait a voucher that was saved in that moment failed with "database
+  is locked". It is in [the list of deviations](../deviations-from-upstream.md).
+
+**Not tried:** a code that has become too old (the test would have to wait a minute or move the clock of a
+process that it starts), and the menu entry, which comes with the package (section 4).
 
 ## 4. Packages
 

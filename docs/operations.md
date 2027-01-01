@@ -5,8 +5,8 @@ tested in the tests except where it explicitly says otherwise; the example files
 [`se/gateway/examples/`](../se/gateway/examples/).
 How the gateway is constructed, and why, is in [design 11](design/11-gateway.md).
 
-Local mode (a single book host that one person starts on their own computer, `gcse open`) is not affected by
-this.
+The same gateway on a person's own computer, started from the menu and without a sign-in, is section 16.
+A book host by itself (`gcse open`) is for development and is not affected by any of this.
 
 ## 1. What is run
 
@@ -665,3 +665,76 @@ own left in the storage is broken when the company is next read in, and nobody e
 was just made is read in at once.
 
 In the log a company goes `resting` → `waiting` → `starting` → `ready` → `stopping` → `resting`.
+
+## 16. On one's own computer (local mode)
+
+`gcse-desktop` is the program in the menu. It runs the same gateway and the same web client as a server, for
+one person on one machine: nobody signs in, a company is opened in a window of its own, and only what is
+open is kept in memory. How it is constructed is in
+[design 23](design/23-local-mode-and-packages.md), section 3.
+
+```sh
+gcse-desktop              # start it if it does not run, and open the browser
+gcse-desktop --where      # say where the settings and the data are
+gcse-desktop --print-url  # print the address instead of opening it (good once, for a minute)
+gcse-desktop --quit       # end it
+```
+
+**Where things are.**
+
+| What | Where |
+|---|---|
+| Settings | `~/.config/gnucash-se/gateway.conf` (`XDG_CONFIG_HOME`), written the first time |
+| The companies | `~/.local/share/gnucash-se/companies/<Name>-<id>/` (`XDG_DATA_HOME`): `book.sqlite` and `documents/` |
+| The register of the companies | `~/.local/share/gnucash-se/control.sqlite` |
+| Backups | `~/.local/share/gnucash-se/backups/` unless the settings say another folder |
+| Companies that were taken away | `~/.local/share/gnucash-se/trash/`: nothing is deleted |
+
+`--config-dir` and `--data-dir` put them somewhere else. The start page says where the folders are.
+
+**The settings** that are for this profile:
+
+```
+profile = local
+data-dir = /home/anna/.local/share/gnucash-se
+listen = 127.0.0.1:8743
+
+[local]
+user = anna
+quit-after-ms = 300000
+backup-dir = /media/anna/backup/gnucash-se
+```
+
+- **`profile = local`**: the gateway listens to this machine only, has no `[postgres]` and no
+  `[trusted-proxy]`, needs no `public-url`, and reads a company's books in when it is opened (section 15,
+  with two minutes of `idle-stop-ms` unless something else is said).
+- **`user`**: the one user, who is the administrator of everything. `gcse-desktop` writes the name that the
+  person logs in to the computer with; it is who the history of the books says made an entry. The user is
+  made by `gcse-gateway init`, so a name that is changed here afterwards names nobody.
+- **`quit-after-ms`**: the program ends by itself when no window has been open and nothing has been asked
+  for this long. Five minutes by default; 0 is never.
+- **`backup-dir`**: where *Back up* on the start page writes its files, and where *Read in* looks for them.
+
+**Who gets in.** The gateway writes `run/local.json` in the data directory, readable by its owner alone,
+with a secret that is new at every start. `gcse-desktop` gets a one-time code for the secret and opens the
+browser with it; the browser then has a session like any other. Another user of the same machine cannot
+read the file, and a page of another site cannot use the session (design 23, 3.4). **The data directory
+must stay the owner's alone**: whoever can read it can read the books anyway.
+
+**Backup.** A company is saved as one file, `<name>-<date>.gcse-backup`, with the books and every supporting
+document: a tar archive with a list of its files and their SHA-256 sums. It is made while the company is
+open, and read in again on the same computer, on another one or on a server. A company that is here already
+is never replaced: take it away first, or read the file in somewhere else.
+
+```sh
+gcse-gateway company backup ID [--to DIR] --config FILE
+gcse-gateway company restore FILE [--administrator USER] --config FILE
+```
+
+The two commands are in both profiles, for companies whose books are in SQLite. That is how a company moves
+from a computer to a server or back. The folder of backups is on the same disk as the books until somebody
+copies the files somewhere else, **and the law asks that they are** (section 4): a backup is to be kept apart
+from what it is a copy of.
+
+**What is not there** in this profile: passwords, users and members, sign-in services, the second factor.
+API keys and `gcse login` work, for the one user.
