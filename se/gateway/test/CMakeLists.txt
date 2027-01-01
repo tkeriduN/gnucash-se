@@ -141,6 +141,16 @@ if (Python3_Interpreter_FOUND)
       SKIP_RETURN_CODE 77
       TIMEOUT 900)
 
+    # Where the control database is: the file or a database on a server,
+    # and the move between them. What needs a server is run where
+    # GCSE_PG_URL says that there is one.
+    add_test (NAME test-gcse-gateway-database
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-database.py
+              $<TARGET_FILE:gcse-gateway> $<TARGET_FILE:gcse-server>)
+    set_tests_properties (test-gcse-gateway-database PROPERTIES
+      ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
+      TIMEOUT 600)
+
     # Mail through the gateway: the accounts, sending with reports as PDFs,
     # the log, the limit per hour and invitations, against smtp-sink.py.
     # Skipped where openssl is missing.
@@ -175,6 +185,13 @@ set (test_gcse_gateway_store_LIBS gcse-gateway-core gtest)
 gnc_add_test (test-gcse-gateway-store test-gcse-gateway-store.cpp
   test_gcse_gateway_store_INCLUDES test_gcse_gateway_store_LIBS)
 target_compile_definitions (test-gcse-gateway-store PRIVATE BOOST_JSON_NO_LIB)
+# The same tests with the control database on a PostgreSQL server, where
+# GCSE_PG_URL says that there is one (util/se/pg-env); they are skipped
+# where there is none.
+add_test (NAME test-gcse-gateway-store-postgres
+  COMMAND test-gcse-gateway-store --gtest_filter=StoreTest.*)
+set_tests_properties (test-gcse-gateway-store-postgres PROPERTIES
+  ENVIRONMENT "GCSE_STORE_ON=postgres$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>")
 
 # E-mail: a message put together and handed to an SMTP server, which
 # smtp-sink.py stands in for. gcse-mail-probe runs the mail module on what

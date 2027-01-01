@@ -2236,6 +2236,8 @@ export const en: Messages = {
 			'company.created': 'Made a company',
 			'company.removed': 'Removed a company',
 			'company.backed-up': 'Backed up a company',
+			'gateway.initialised': 'Set up the server',
+			'gateway.database-moved': "Moved the server's own database",
 			'mail.account-set': 'Set a mail account',
 			'mail.account-removed': 'Took a mail account away',
 			'two-factor.enabled': 'Turned two-step verification on',

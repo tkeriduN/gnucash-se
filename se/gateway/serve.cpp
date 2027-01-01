@@ -213,6 +213,27 @@ command_serve (int argc, char** argv)
                                 local_file + " cannot be written.", ""});
     }
     front_settings.csrf_key = store.secret ("csrf");
+
+    /* What could not be put in the trash when a company was removed, in
+     * each organisation. */
+    {
+        auto entered {store.organisation ()};
+        for (const auto& organisation : store.organisations ())
+        {
+            store.enter (organisation.id);
+            for (const auto& failure : finish_removals (*config, store))
+                log_event ({{"event", "error"},
+                            {"code", failure.code},
+                            {"detail", failure.detail}});
+        }
+        store.enter (entered);
+    }
+
+    /* Read here, before the database is handed to its thread: from then
+     * on this thread asks nothing of it. A connection is one thread's at a
+     * time. */
+    const auto hosted_companies {store.all_companies ()};
+
     /* The control database has a thread of its own: the network thread
      * never waits for the disk. */
     StoreThread store_thread {store, net};
@@ -273,25 +294,10 @@ command_serve (int argc, char** argv)
     listener.start ([&front] (std::shared_ptr<gcse::http::Exchange> exchange)
                     { front.handle (std::move (exchange)); });
 
-    /* What could not be put in the trash when a company was removed, in
-     * each organisation. */
-    {
-        auto entered {store.organisation ()};
-        for (const auto& organisation : store.organisations ())
-        {
-            store.enter (organisation.id);
-            for (const auto& failure : finish_removals (*config, store))
-                log_event ({{"event", "error"},
-                            {"code", failure.code},
-                            {"detail", failure.detail}});
-        }
-        store.enter (entered);
-    }
-
     /* The companies of every organisation that lets anybody in: one that
      * is shut runs nothing. */
     size_t started = 0;
-    for (const auto& hosted : store.all_companies ())
+    for (const auto& hosted : hosted_companies)
     {
         const auto& company {hosted.company};
         if (hosted.suspended || company.state != "active")

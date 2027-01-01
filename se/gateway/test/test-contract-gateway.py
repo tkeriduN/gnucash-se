@@ -13,7 +13,8 @@ own (signing in, the account, users, members, companies, the log, the
 sign-in services) here.
 
 The companies are kept where the gateway keeps them: in SQLite, and once
-more in PostgreSQL where GCSE_PG_HOST says that util/se/pg-env runs one.
+more in PostgreSQL, with the control database there too, where GCSE_PG_URL
+says that util/se/pg-env runs a server.
 
 Exits with 77 (skipped) where PyYAML or jsonschema is missing, unless
 GCSE_REQUIRE_CONTRACT is set.
@@ -685,7 +686,7 @@ def main():
     with open(description, encoding="utf-8") as file:
         contract = server_contract.Contract(yaml.safe_load(file), "gateway")
 
-    storages = ["sqlite"] + (["postgres"] if os.environ.get("GCSE_PG_HOST") else [])
+    storages = ["sqlite"] + (["postgres"] if os.environ.get("GCSE_PG_URL") else [])
     problems = []
     log = []
     # Also when the test fails: ctest waits for as long as somebody holds its output.
@@ -712,8 +713,12 @@ def main():
                 gateway.sign_in = {"allow-private-hosts": "yes", "ca-file": service.cert}
             gateway.book_hosts = {"first-backoff-ms": 100}
             if storage == "postgres":
-                gateway.postgres = {"host": os.environ["GCSE_PG_HOST"], "port": os.environ.get("GCSE_PG_PORT", "5432"),
-                                    "user": os.environ["GCSE_PG_USER"], "password": os.environ["GCSE_PG_PASSWORD"]}
+                # util/se/pg-env: the role gnc with the password gnc may make
+                # databases. What the gateway keeps of its own is on the
+                # server too, so that everything it answers is asked for
+                # there as well.
+                gateway.postgres = {"host": "127.0.0.1", "user": "gnc", "password": "gnc",
+                                    "control-database": f"gcse_control_{os.getpid()}"}
             gateway.write_config()
             gateway.init()
             gateway.json("user", "add", "anna", "--admin")

@@ -3,6 +3,8 @@
 
 #include "config.hpp"
 
+#include "database.hpp"
+
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -230,6 +232,15 @@ load_config (const std::string& path)
             postgres.user = value;
         else if (full == "postgres.password")
             postgres.password = value;
+        else if (full == "postgres.control-database")
+        {
+            if (!own_database_name (value))
+                return std::unexpected (wrong (
+                    path, number,
+                    name + " is the name of a database of the gateway's own: a-z, "
+                           "0-9 and _, as in gcse_control"));
+            postgres.control_database = value;
+        }
         else if (full == "postgres.port")
         {
             if (value.size () > 5 ||
@@ -658,6 +669,32 @@ load_config (const std::string& path)
             config.web_root = web.string ();
     }
     return config;
+}
+
+bool
+own_database_name (const std::string& value)
+{
+    /* The names that the gateway gives the companies' databases are
+     * "gcse_" and hexadecimal digits: this is none of them. */
+    bool plain {!value.empty () && value.size () <= 63 &&
+                std::all_of (value.begin (), value.end (), [] (char c)
+                             {
+                                 return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+                                     c == '_';
+                             })};
+    bool a_company {value.rfind ("gcse_", 0) == 0 &&
+                    value.find_first_not_of ("0123456789abcdef", 5) == std::string::npos};
+    return plain && !a_company && value != "postgres" && value != "template0" &&
+        value != "template1";
+}
+
+std::string
+Config::control_database () const
+{
+    if (postgres && !postgres->control_database.empty ())
+        return postgres_location (postgres->host, postgres->port, postgres->user,
+                                  postgres->password, postgres->control_database);
+    return control_file ();
 }
 
 } // namespace gcse::gateway

@@ -43,6 +43,11 @@ int command_organisation (int argc, char** argv);
  *  of their own (design 24, section 3.2). */
 int command_registration (int argc, char** argv);
 
+/** "database show|move": where the gateway keeps what is its own, and
+ *  moving it between a file of SQLite and a database in PostgreSQL
+ *  (design 24, section 4). */
+int command_database (int argc, char** argv);
+
 /** "member set|remove|list": who has which role in a company. */
 int command_member (int argc, char** argv);
 

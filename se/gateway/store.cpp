@@ -2,12 +2,14 @@
 // SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 /** @file store.cpp
- *  @brief The control database in SQLite. Every statement of SQL that the
- *  gateway has is in this file.
+ *  @brief The control database. Every statement of SQL that the gateway
+ *  has is in this file, in the dialect of SQLite; database.cpp runs it
+ *  there or in PostgreSQL.
  */
 
 #include "store.hpp"
 
+#include "database.hpp"
 #include "mail.hpp"
 #include "secrets.hpp"
 
@@ -15,7 +17,6 @@
 
 #include <boost/json.hpp>
 
-#include <sqlite3.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -124,127 +125,10 @@ organisation_slug_of (const std::string& name)
 namespace
 {
 
-/* The database could not do what it was asked: the disk is full, the
- * file is not a database, another process holds it for too long. Nothing
- * that a request can put right, so it is thrown past the callers and
- * answered as a failure of the server. */
-struct StoreError : std::runtime_error
-{
-    using std::runtime_error::runtime_error;
-};
-
-/* One statement: prepared, bound, stepped and finalized. */
-class Statement
-{
-public:
-    Statement (sqlite3* db, const char* sql) : m_db {db}
-    {
-        if (sqlite3_prepare_v2 (db, sql, -1, &m_statement, nullptr) != SQLITE_OK)
-            throw StoreError {std::string {"prepare: "} + sqlite3_errmsg (db)};
-    }
-    ~Statement () { sqlite3_finalize (m_statement); }
-    Statement (const Statement&) = delete;
-    Statement& operator= (const Statement&) = delete;
-
-    Statement& text (const std::string& value)
-    {
-        sqlite3_bind_text (m_statement, ++m_bound, value.data (),
-                           static_cast<int> (value.size ()), SQLITE_TRANSIENT);
-        return *this;
-    }
-    Statement& integer (int64_t value)
-    {
-        sqlite3_bind_int64 (m_statement, ++m_bound, value);
-        return *this;
-    }
-    Statement& null ()
-    {
-        sqlite3_bind_null (m_statement, ++m_bound);
-        return *this;
-    }
-    /** The text, or NULL for an empty one. */
-    Statement& text_or_null (const std::string& value)
-    {
-        return value.empty () ? null () : text (value);
-    }
-
-    /** True while there is a row to read. */
-    bool step ()
-    {
-        auto result {sqlite3_step (m_statement)};
-        if (result == SQLITE_ROW)
-            return true;
-        if (result == SQLITE_DONE)
-            return false;
-        throw StoreError {std::string {"step: "} + sqlite3_errmsg (m_db)};
-    }
-    void run () { step (); }
-
-    std::string column_text (int index) const
-    {
-        auto text {sqlite3_column_text (m_statement, index)};
-        return text ? std::string {reinterpret_cast<const char*> (text),
-                                   static_cast<size_t> (
-                                       sqlite3_column_bytes (m_statement, index))}
-                    : std::string {};
-    }
-    int64_t column_integer (int index) const
-    {
-        return sqlite3_column_int64 (m_statement, index);
-    }
-    bool column_is_null (int index) const
-    {
-        return sqlite3_column_type (m_statement, index) == SQLITE_NULL;
-    }
-
-private:
-    sqlite3* m_db;
-    sqlite3_stmt* m_statement = nullptr;
-    int m_bound = 0;
-};
-
-void
-execute (sqlite3* db, const char* sql)
-{
-    char* message = nullptr;
-    if (sqlite3_exec (db, sql, nullptr, nullptr, &message) != SQLITE_OK)
-    {
-        std::string what {message ? message : "unknown"};
-        sqlite3_free (message);
-        throw StoreError {"exec: " + what};
-    }
-}
-
-/* A change is one transaction, taken for writing from its start, so that
- * what it reads is what it writes over: two processes never both find
- * the last administrator still to be there. */
-class Transaction
-{
-public:
-    /* One that is begun inside another is a part of it: it is undone by
-     * itself if it is not committed, and kept only if the outer one is. */
-    explicit Transaction (sqlite3* db)
-        : m_db {db}, m_inner {sqlite3_get_autocommit (db) == 0}
-    {
-        execute (db, m_inner ? "SAVEPOINT inner" : "BEGIN IMMEDIATE");
-    }
-    ~Transaction ()
-    {
-        if (!m_done)
-            sqlite3_exec (m_db, m_inner ? "ROLLBACK TO inner; RELEASE inner" : "ROLLBACK",
-                          nullptr, nullptr, nullptr);
-    }
-    void commit ()
-    {
-        execute (m_db, m_inner ? "RELEASE inner" : "COMMIT");
-        m_done = true;
-    }
-
-private:
-    sqlite3* m_db;
-    bool m_inner;
-    bool m_done = false;
-};
+/* What the database throws when it cannot do what it was asked
+ * (database.hpp): thrown past the callers and answered as a failure of the
+ * server. */
+using StoreError = DatabaseError;
 
 /* The first version of the database. A change to it after the gateway
  * has been in use is a new entry in migrations below, never an edit
@@ -681,7 +565,8 @@ split_token (const std::string& token, std::string& id, std::string& secret)
 const char* select_user {
     "SELECT u.username, u.display_name, u.state, u.auth_version, u.created_at,"
     "       COALESCE (u.last_login_at, 0),"
-    "       COALESCE (m.administrator = 1 AND m.pending = 0, 0), u.email,"
+    "       CASE WHEN m.administrator = 1 AND m.pending = 0 THEN 1 ELSE 0 END,"
+    "       u.email,"
     "       u.totp_secret <> '',"
     "       COALESCE ((SELECT group_concat (DISTINCT i.service) FROM identities i"
     "                   WHERE i.username = u.username AND i.organisation_id = ?1), ''),"
@@ -712,60 +597,39 @@ unanswered (const User& user)
 
 struct Store::Impl
 {
-    sqlite3* db = nullptr;
+    std::unique_ptr<Database> database;
+    Database* db = nullptr;
     Clock clock;
-
-    ~Impl ()
-    {
-        if (db)
-            sqlite3_close (db);
-    }
 
     int64_t now () const { return clock (); }
 
-    /* Open the file, which is this user's alone, and set the connection
-     * up: what is committed is on the disk, and a process that finds the
-     * database taken waits a while for it. */
-    void connect (const std::string& path, bool create)
+    /* Open the database: a file of SQLite, which is made if @a create
+     * says so, or a database on a PostgreSQL server. */
+    void connect (const std::string& where, bool create)
     {
-        int flags {SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW |
-                   (create ? SQLITE_OPEN_CREATE : 0)};
-        if (sqlite3_open_v2 (path.c_str (), &db, flags, nullptr) != SQLITE_OK)
-        {
-            std::string what {db ? sqlite3_errmsg (db) : "out of memory"};
-            throw StoreError {path + ": " + what};
-        }
-        ::chmod (path.c_str (), 0600);
-        sqlite3_busy_timeout (db, 5000);
-        execute (db, "PRAGMA journal_mode = WAL");
-        execute (db, "PRAGMA synchronous = FULL");
-        execute (db, "PRAGMA foreign_keys = ON");
-        execute (db, "PRAGMA trusted_schema = OFF");
+        database = Database::open (where, create);
+        db = database.get ();
     }
 
-    int version ()
-    {
-        Statement statement {db, "PRAGMA user_version"};
-        return statement.step () ? static_cast<int> (statement.column_integer (0)) : 0;
-    }
-
-    /* Bring the database to the version of this program. */
+    /* Bring the database to the version of this program. The version is
+     * read inside the transaction that changes it: of two processes that
+     * start at once, the second finds the work done. */
     void migrate ()
     {
-        auto have {version ()};
-        if (have > static_cast<int> (migrations.size ()))
+        if (db->version () > static_cast<int> (migrations.size ()))
             throw StoreError {"the database is of a newer version of the gateway"};
-        for (auto next = static_cast<size_t> (have); next < migrations.size ();
-             ++next)
+        while (static_cast<size_t> (db->version ()) < migrations.size ())
         {
             Transaction transaction {db};
-            execute (db, migrations[next]);
+            auto next {static_cast<size_t> (db->version ())};
+            if (next >= migrations.size ())
+                break;
+            db->execute (migrations[next]);
             /* The organisations that were there before they had short
              * names get them now. */
             if (migrations[next] == schema_7)
                 name_organisations ();
-            execute (db, ("PRAGMA user_version = " + std::to_string (next + 1))
-                             .c_str ());
+            db->set_version (static_cast<int> (next) + 1);
             transaction.commit ();
         }
     }
@@ -964,7 +828,7 @@ Store::create (const std::string& path, const std::string& organisation,
             "letter or a digit.",
             "slug"));
     struct stat status {};
-    if (::lstat (path.c_str (), &status) == 0)
+    if (!is_postgres (path) && ::lstat (path.c_str (), &status) == 0)
         return std::unexpected (
             refused ("store.exists", "There is something at " + path + " already."));
     std::unique_ptr<Store> store {new Store};
@@ -972,6 +836,16 @@ Store::create (const std::string& path, const std::string& organisation,
     try
     {
         store->m_impl->connect (path, true);
+        /* A database on a server is there before it has anything in it:
+         * it is taken when it has an organisation. */
+        if (store->m_impl->db->version () != 0)
+        {
+            Statement any {store->m_impl->db, "SELECT 1 FROM organisations LIMIT 1"};
+            if (any.step ())
+                return std::unexpected (refused (
+                    "store.exists",
+                    "There is a control database in " + shown (path) + " already."));
+        }
         store->m_impl->migrate ();
         Transaction transaction {store->m_impl->db};
         store->m_organisation = random_hex (16);
@@ -995,7 +869,7 @@ Result<std::unique_ptr<Store>>
 Store::open (const std::string& path, Clock clock)
 {
     struct stat status {};
-    if (::stat (path.c_str (), &status) != 0)
+    if (!is_postgres (path) && ::stat (path.c_str (), &status) != 0)
         return std::unexpected (
             refused ("store.missing", "There is no database at " + path + "."));
     std::unique_ptr<Store> store {new Store};
@@ -1003,6 +877,9 @@ Store::open (const std::string& path, Clock clock)
     try
     {
         store->m_impl->connect (path, false);
+        if (store->m_impl->db->version () == 0)
+            return std::unexpected (refused (
+                "store.missing", "There is no control database in " + shown (path) + "."));
         store->m_impl->migrate ();
         /* With one organisation it is the one that is asked in; with more,
          * whoever asks says which. */
@@ -1011,7 +888,7 @@ Store::open (const std::string& path, Clock clock)
                              "LIMIT 2"};
         if (!statement.step ())
             return std::unexpected (refused (
-                "store.failed", "The database at " + path + " has no organisation."));
+                "store.failed", "The database at " + shown (path) + " has no organisation."));
         store->m_organisation = statement.column_text (0);
         if (statement.step ())
             store->m_organisation.clear ();
@@ -1021,6 +898,91 @@ Store::open (const std::string& path, Clock clock)
         return std::unexpected (refused ("store.failed", error.what ()));
     }
     return store;
+}
+
+namespace
+{
+
+/* The tables of the schema in the order they were made, which is an order
+ * in which each can be filled after what it refers to; and those of them
+ * that number their rows themselves. Read out of the schema, so that a
+ * table that is added is copied without anybody remembering it here. */
+void
+tables_of_the_schema (std::vector<std::string>& tables, std::vector<std::string>& numbered)
+{
+    const std::string create {"CREATE TABLE "};
+    for (std::string schema : migrations)
+    {
+        for (auto at {schema.find (create)}; at != std::string::npos;
+             at = schema.find (create, at + 1))
+        {
+            auto from {at + create.size ()};
+            auto end {schema.find_first_of (" (\n", from)};
+            if (end == std::string::npos)
+                continue;
+            auto name {schema.substr (from, end - from)};
+            tables.push_back (name);
+            auto close {schema.find (";", end)};
+            if (schema.substr (end, close == std::string::npos ? close : close - end)
+                    .find ("AUTOINCREMENT") != std::string::npos)
+                numbered.push_back (name);
+        }
+    }
+}
+
+} // namespace
+
+Result<int64_t>
+Store::copy (const std::string& from, const std::string& to)
+{
+    struct stat status {};
+    if (!is_postgres (from) && ::stat (from.c_str (), &status) != 0)
+        return std::unexpected (
+            refused ("store.missing", "There is no database at " + from + "."));
+    if (!is_postgres (to) && ::lstat (to.c_str (), &status) == 0)
+        return std::unexpected (
+            refused ("store.exists", "There is something at " + to + " already."));
+    bool made {false};
+    try
+    {
+        Impl source;
+        source.connect (from, false);
+        if (source.db->version () == 0)
+            return std::unexpected (refused (
+                "store.missing", "There is no control database in " + shown (from) + "."));
+        source.migrate ();
+        Impl target;
+        target.connect (to, true);
+        made = !is_postgres (to);
+        target.migrate ();
+        {
+            /* Tables without rows are what an attempt that failed leaves
+             * on a server; an organisation is a control database in use. */
+            Statement any {target.db, "SELECT 1 FROM organisations LIMIT 1"};
+            if (any.step ())
+                return std::unexpected (refused (
+                    "store.exists",
+                    "There is a control database in " + shown (to) +
+                        " already. Nothing is copied over one."));
+        }
+        std::vector<std::string> tables, numbered;
+        tables_of_the_schema (tables, numbered);
+        /* Nothing is written to the source while it is read, and the
+         * target gets everything or nothing. */
+        Transaction reading {source.db};
+        Transaction writing {target.db};
+        auto rows {copy_tables (*source.db, *target.db, tables, numbered)};
+        writing.commit ();
+        return rows;
+    }
+    catch (const StoreError& error)
+    {
+        /* A file that was made for this is not left half filled. */
+        if (made)
+            for (const char* suffix : {"", "-wal", "-shm", "-journal"})
+                ::unlink ((to + suffix).c_str ());
+        return std::unexpected (refused ("store.failed", error.what ()));
+    }
 }
 
 std::string
@@ -1925,8 +1887,8 @@ Store::add_company (const CompanyRecord& company, const std::string& key,
                " clean_stop = 1, last_load_ms = NULL, create_key = excluded.create_key,"
                " created_at = excluded.created_at, created_by = excluded.created_by,"
                " removed_at = NULL, removed_by = ''"
-               " WHERE removed_at IS NOT NULL"
-               "   AND organisation_id = excluded.organisation_id"}
+               " WHERE companies.removed_at IS NOT NULL"
+               "   AND companies.organisation_id = excluded.organisation_id"}
         .text (company.id).text (m_organisation).text (company.slug)
         .text (company.name).text (company.organisation_number)
         .text (company.language).text (company.timezone).text (company.storage_kind)
@@ -2518,7 +2480,7 @@ Store::end_session (const std::string& token, const Actor& actor)
     Statement {m_impl->db,
                "DELETE FROM sessions WHERE id_hash = ?1 AND via <> 'device'"}
         .text (token_hash (token)).run ();
-    if (sqlite3_changes (m_impl->db) == 0)
+    if (m_impl->db->changes () == 0)
         return false;
     m_impl->audit (m_impl->home_of (actor.name), actor, "logout", "user", actor.name,
                    "", "{}");
@@ -2533,7 +2495,7 @@ Store::end_session_by_handle (const std::string& username, const std::string& ha
     Transaction transaction {m_impl->db};
     Statement {m_impl->db, "DELETE FROM sessions WHERE handle = ?1 AND username = ?2"}
         .text (handle).text (username).run ();
-    if (sqlite3_changes (m_impl->db) == 0)
+    if (m_impl->db->changes () == 0)
         return std::unexpected (
             refused ("session.not-found", "There is no such session."));
     m_impl->audit (m_impl->home_of (username), actor, "session.ended", "user",
@@ -2811,7 +2773,7 @@ Store::end_device_session (const std::string& token, const Actor& actor)
     Statement {m_impl->db,
                "DELETE FROM sessions WHERE id_hash = ?1 AND via = 'device'"}
         .text (token_hash (plain)).run ();
-    if (sqlite3_changes (m_impl->db) == 0)
+    if (m_impl->db->changes () == 0)
         return false;
     m_impl->audit (m_impl->home_of (actor.name), actor, "logout", "user", actor.name,
                    "", "{}");
@@ -2961,7 +2923,7 @@ namespace
 {
 
 void
-store_recovery_codes (sqlite3* db, const std::string& username,
+store_recovery_codes (Database* db, const std::string& username,
                       const std::vector<std::string>& code_hashes)
 {
     Statement {db, "DELETE FROM recovery_codes WHERE username = ?1"}
@@ -2974,7 +2936,7 @@ store_recovery_codes (sqlite3* db, const std::string& username,
 
 /* End the user's sessions, but for one, and say which they were. */
 std::vector<std::string>
-end_sessions (sqlite3* db, const std::string& username, const std::string& keep)
+end_sessions (Database* db, const std::string& username, const std::string& keep)
 {
     std::vector<std::string> ended;
     {
@@ -3029,7 +2991,7 @@ Store::accept_totp_step (const std::string& username, int64_t step)
                            " WHERE username = ?2 AND totp_secret <> ''"
                            "   AND totp_last_step < ?1"}
         .integer (step).text (username).run ();
-    return sqlite3_changes (m_impl->db) == 1;
+    return m_impl->db->changes () == 1;
 }
 
 std::optional<int64_t>
@@ -3041,7 +3003,7 @@ Store::use_recovery_code (const std::string& username, const std::string& code_h
                            " WHERE username = ?2 AND code_hash = ?3"
                            "   AND used_at IS NULL"}
         .integer (m_impl->now ()).text (username).text (code_hash).run ();
-    if (sqlite3_changes (m_impl->db) != 1)
+    if (m_impl->db->changes () != 1)
         return std::nullopt;
     auto left {second_factor (username)->recovery_left};
     Actor by {actor};
@@ -3205,7 +3167,7 @@ service_detail (const SignInService& service)
 /* End the sessions that were begun through the service, of one user or
  * of all, and say which they were. */
 std::vector<std::string>
-end_service_sessions (sqlite3* db, const std::string& organisation,
+end_service_sessions (Database* db, const std::string& organisation,
                       const std::string& service, const std::string& username)
 {
     const char* which {
@@ -3414,7 +3376,7 @@ Store::unlink_identity (const std::string& username, const std::string& service,
     Statement {m_impl->db, "DELETE FROM identities WHERE organisation_id = ?1"
                            " AND service = ?2 AND username = ?3"}
         .text (m_organisation).text (service).text (username).run ();
-    if (sqlite3_changes (m_impl->db) == 0)
+    if (m_impl->db->changes () == 0)
         return std::unexpected (refused (
             "identity.not-found", "The user is not linked to that sign-in service."));
     auto ended {end_service_sessions (m_impl->db, m_organisation, service, username)};
@@ -3764,7 +3726,7 @@ Store::remove_mail_account (const std::string& owner, const Actor& actor)
     Statement statement {m_impl->db, "DELETE FROM mail_accounts WHERE organisation_id = ?1 "
                                      "AND owner = ?2"};
     statement.text (m_organisation).text (owner).run ();
-    if (sqlite3_changes (m_impl->db) == 0)
+    if (m_impl->db->changes () == 0)
         return std::unexpected (refused ("mail.no-account", "There is no mail account to remove."));
     m_impl->audit (m_organisation, actor, "mail.account-removed", "mail-account",
                    owner.empty () ? "server" : owner, owner, "{}");
@@ -3783,18 +3745,19 @@ Store::record_mail (const SentMail& mail)
         attachments.emplace_back (json::object {{"name", attached.name},
                                                 {"size", attached.size},
                                                 {"sha256", attached.sha256}});
-    Statement {m_impl->db,
-               "INSERT INTO mail_log (at, organisation_id, owner, kind, sender, recipients,"
-               " subject, attachments, sent, code, reply, message_id, request_id,"
-               " idempotency_key)"
-               " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"}
-        .integer (mail.at ? mail.at : m_impl->now ()).text (m_organisation)
+    Statement row {m_impl->db,
+                   "INSERT INTO mail_log (at, organisation_id, owner, kind, sender,"
+                   " recipients, subject, attachments, sent, code, reply, message_id,"
+                   " request_id, idempotency_key)"
+                   " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"
+                   " RETURNING id"};
+    row.integer (mail.at ? mail.at : m_impl->now ()).text (m_organisation)
         .text (mail.owner).text (mail.kind)
         .text (mail.sender).text (json::serialize (to)).text (mail.subject)
         .text (json::serialize (attachments)).integer (mail.sent ? 1 : 0).text (mail.code)
         .text (mail.reply).text (mail.message_id).text (mail.request_id)
-        .text (mail.idempotency_key).run ();
-    return sqlite3_last_insert_rowid (m_impl->db);
+        .text (mail.idempotency_key);
+    return row.step () ? row.column_integer (0) : 0;
 }
 
 namespace
@@ -3920,7 +3883,7 @@ too_many_registrations ()
 /* Whether the name is somebody's, or one that a confirmed request waits
  * with (@a but that one aside). */
 bool
-name_is_taken (sqlite3* db, const std::string& username, const std::string& but = "")
+name_is_taken (Database* db, const std::string& username, const std::string& but = "")
 {
     Statement user {db, "SELECT 1 FROM users WHERE username = ?1"};
     user.text (username);

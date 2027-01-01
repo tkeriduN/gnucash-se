@@ -9,6 +9,7 @@
 
 #include "companies.hpp"
 #include "config.hpp"
+#include "database.hpp"
 #include "mailing.hpp"
 #include "secrets.hpp"
 #include "store.hpp"
@@ -18,7 +19,9 @@
 #include <boost/json.hpp>
 #include <boost/program_options.hpp>
 
+#include <fcntl.h>
 #include <pwd.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -303,6 +306,8 @@ command_init (int argc, char** argv)
          {config->data_dir, config->data_dir + "/companies", config->data_dir + "/run"})
         if (auto made {private_directory (directory, true)}; !made)
             return failed (made.error ());
+    if (auto there {ensure_control_database (*config)}; !there)
+        return failed (there.error ());
     auto store {Store::create (config->control_database (),
                                given->count ("organisation")
                                    ? (*given)["organisation"].as<std::string> ()
@@ -1155,6 +1160,169 @@ command_registration (int argc, char** argv)
                   << gcse::http::rfc3339 (decided->link->expires_at) << ":\n\n  "
                   << link_address (*config, *decided->link) << "\n";
     return exit_ok;
+}
+
+int
+command_database (int argc, char** argv)
+{
+    po::options_description options;
+    options.add_options () ("action", po::value<std::string> (), "")
+        ("from-postgres", po::value<std::string> (), "");
+    std::string problem;
+    auto given {parse (argc, argv, options, {"action"}, problem)};
+    if (!given)
+        return wrong_use (problem);
+    if (!given->count ("action"))
+        return wrong_use ("What to do with the database: show or move.");
+    auto action {(*given)["action"].as<std::string> ()};
+    if (action != "show" && action != "move")
+        return wrong_use ("\"" + action + "\" is not known for the database: show or move.");
+    if (action != "move" && given->count ("from-postgres"))
+        return wrong_use ("--from-postgres is for move.");
+    auto config {settings (*given)};
+    if (!config)
+        return failed (config.error ());
+    bool as_json {given->count ("json") != 0};
+    auto where {config->control_database ()};
+    auto kind {is_postgres (where) ? "postgres" : "sqlite"};
+
+    if (action == "show")
+    {
+        /* Where the settings say that it is, and whether it is there. */
+        auto opened {Store::open (where)};
+        if (!opened && opened.error ().code != "store.missing")
+            return failed (opened.error ());
+        bool there {opened.has_value ()};
+        if (as_json)
+        {
+            json::object out {{"kind", kind}, {"set_up", there}};
+            if (is_postgres (where))
+            {
+                out["database"] = config->postgres->control_database;
+                out["host"] = config->postgres->host;
+                out["port"] = config->postgres->port;
+            }
+            else
+                out["file"] = where;
+            std::cout << json::serialize (out) << std::endl;
+            return exit_ok;
+        }
+        std::cout << "The control database is " << shown (where) << ".\n";
+        if (!there)
+            std::cout << "There is none there yet: gcse-gateway init makes one, and\n"
+                         "gcse-gateway database move brings one from the other place.\n";
+        return exit_ok;
+    }
+
+    /* From the other place than the one that the settings name. */
+    std::string from;
+    if (is_postgres (where))
+    {
+        if (given->count ("from-postgres"))
+            return wrong_use ("The settings say that the control database is " +
+                              shown (where) +
+                              ": it is moved there, from the file in the data "
+                              "directory. To move it to the file, take "
+                              "control-database out of the settings first.");
+        from = config->control_file ();
+    }
+    else
+    {
+        if (!given->count ("from-postgres"))
+            return wrong_use ("The settings say that the control database is the file " +
+                              where +
+                              ". To move it there, say which database it is in: "
+                              "--from-postgres NAME. To move it to a database, name "
+                              "it as control-database in [postgres] first.");
+        auto name {(*given)["from-postgres"].as<std::string> ()};
+        if (!config->postgres)
+            return failed ({"storage.not-configured",
+                            "The settings have no [postgres]: where the server is "
+                            "that the database is on is not known.",
+                            ""});
+        if (!own_database_name (name))
+            return wrong_use ("\"" + name + "\" is not the name of a database of the "
+                              "gateway's own.");
+        from = postgres_location (config->postgres->host, config->postgres->port,
+                                  config->postgres->user, config->postgres->password,
+                                  name);
+    }
+
+    /* Nothing is moved under a gateway that runs: it would go on writing
+     * to what has been left. */
+    if (auto checked {private_directory (config->data_dir, false)}; !checked)
+        return failed (checked.error ());
+    auto lock {::open ((config->data_dir + "/gateway.lock").c_str (),
+                       O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600)};
+    if (lock < 0 || ::flock (lock, LOCK_EX | LOCK_NB) != 0)
+    {
+        if (lock >= 0)
+            ::close (lock);
+        std::cerr << "gcse-gateway: gateway.running: A gateway runs on "
+                  << config->data_dir << ". Stop it first.\n";
+        return exit_locked;
+    }
+    auto done_with {[lock] (int code)
+                    {
+                        ::close (lock);
+                        return code;
+                    }};
+
+    /* The file that is left is kept under another name, so that a
+     * gateway with the old settings does not start on what is no longer
+     * the truth. There must be room for that name. */
+    auto left_as {config->control_file () + ".moved"};
+    struct stat status {};
+    if (is_postgres (where) && ::lstat (left_as.c_str (), &status) == 0)
+        return done_with (failed ({"store.exists",
+                                   "There is a " + left_as +
+                                       " from an earlier move. Take it away first.",
+                                   ""}));
+    if (auto there {ensure_control_database (*config)}; !there)
+        return done_with (failed (there.error ()));
+    auto rows {Store::copy (from, where)};
+    if (!rows)
+        return done_with (failed (rows.error ()));
+    {
+        auto moved {Store::open (where)};
+        if (!moved)
+            return done_with (failed (moved.error ()));
+        json::object detail {{"to", kind}, {"rows", *rows}};
+        (*moved)->audit (operator_of_the_server (), "gateway.database-moved", "", "", "",
+                         json::serialize (detail));
+    }
+    bool kept {false};
+    if (is_postgres (where))
+    {
+        kept = ::rename (from.c_str (), left_as.c_str ()) == 0;
+        /* What SQLite keeps beside the file is of no use without it. */
+        for (const char* suffix : {"-wal", "-shm"})
+            ::unlink ((from + suffix).c_str ());
+        if (!kept)
+            std::cerr << "gcse-gateway: " << from << " could not be given the name "
+                      << left_as << " (" << std::strerror (errno)
+                      << "). Take it away by hand: it is no longer used.\n";
+    }
+    if (as_json)
+    {
+        json::object out {{"kind", kind}, {"rows", *rows}};
+        if (kept)
+            out["left"] = left_as;
+        std::cout << json::serialize (out) << std::endl;
+        return done_with (exit_ok);
+    }
+    std::cout << "The control database is now " << shown (where) << " (" << *rows
+              << " rows).\n";
+    if (is_postgres (where))
+    {
+        if (kept)
+            std::cout << "The file it was in is kept as " << left_as
+                      << ". Take it away when the gateway has run on the database.\n";
+    }
+    else
+        std::cout << "The database it was in is left on the server, with what it "
+                     "held. Drop it when\nthe gateway has run on the file.\n";
+    return done_with (exit_ok);
 }
 
 } // namespace gcse::gateway

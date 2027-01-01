@@ -234,6 +234,30 @@ drop_database (const Config& config, const std::string& name)
         server.execute ("DROP DATABASE IF EXISTS " + server.identifier (name));
 }
 
+} // namespace
+
+Result<void>
+ensure_control_database (const Config& config)
+{
+    if (!config.postgres || config.postgres->control_database.empty ())
+        return {};
+    Maintenance server {*config.postgres};
+    if (!server.connected ())
+        return std::unexpected (
+            Failure {"storage.unreachable",
+                     "The database server cannot be reached: " + server.why (), ""});
+    auto there {server.has_database (config.postgres->control_database)};
+    if (!there)
+        return std::unexpected (Failure {
+            "storage.failed", "The database server did not answer: " + server.why (), ""});
+    if (*there)
+        return {};
+    return create_database (config, config.postgres->control_database);
+}
+
+namespace
+{
+
 /* When a company was removed, in the name of what is left of it. */
 std::string
 stamp (int64_t seconds)
@@ -750,6 +774,11 @@ adopt_company (const Config& config, Store& store, const ExistingCompany& existi
             return std::unexpected (Failure {
                 "company.storage-unknown",
                 "The name of a database is of a-z, 0-9 and '_'.", "database"});
+        /* The gateway's own database holds no books. */
+        if (existing.database == config.postgres->control_database)
+            return std::unexpected (Failure {
+                "company.storage-unknown",
+                "That is the gateway's own database, not a company's.", "database"});
         company.storage_kind = "postgres";
         company.storage_name = existing.database;
         if (auto made {private_directory (directory)}; !made)

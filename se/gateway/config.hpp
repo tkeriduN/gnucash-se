@@ -50,6 +50,9 @@ struct Config
         int port = 5432;
         std::string user;
         std::string password;
+        /** The database on that server that the gateway keeps what is its
+         *  own in; empty when that is the file in the data directory. */
+        std::string control_database;
     };
     std::optional<Postgres> postgres;
 
@@ -196,11 +199,22 @@ struct Config
     /** The key that the passwords of the mail accounts are sealed with. */
     std::string mail_key_file () const { return data_dir + "/mail.key"; }
 
-    std::string control_database () const { return data_dir + "/control.sqlite"; }
+    /** The control database as a file of SQLite: where it is unless the
+     *  settings name a database on the server. */
+    std::string control_file () const { return data_dir + "/control.sqlite"; }
+    /** Where the control database is (database.hpp): the file, or the
+     *  database of [postgres] control-database. The text may hold the
+     *  password of the server; show it with shown(). */
+    std::string control_database () const;
     /** Whether the public address is one that cookies are marked Secure
      *  for. */
     bool secure () const { return public_url.rfind ("https://", 0) == 0; }
 };
+
+/** Whether @a name can be the name of a database of the gateway's own on
+ *  the server of [postgres]: a-z, 0-9 and _, none of the names that the
+ *  companies' databases get, and none of the server's own. */
+bool own_database_name (const std::string& name);
 
 /** Read the file at @a path. Refused, with why, if it cannot be read, is
  *  readable by others than its owner, has a setting that is not known,

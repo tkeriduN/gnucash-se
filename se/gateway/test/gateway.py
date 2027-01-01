@@ -26,16 +26,31 @@ def token_of(link):
     return re.fullmatch(r".*/#set-password=([0-9a-f]{64})", link).group(1)
 
 
+def control_rows(gateway, statement):
+    """Rows of the gateway's control database, where its settings say that
+    it is: the file in the data directory, or a database on the server of
+    the tests (util/se/pg-env), which is read as the server's own user."""
+    name = gateway.postgres.get("control-database")
+    if name:
+        done = subprocess.run(
+            ["psql", "-q", "-h", gateway.postgres.get("host", "127.0.0.1"), "-U", "postgres", "-d", name,
+             "-v", "ON_ERROR_STOP=1", "-At", "-F", "\x1f", "-c", statement],
+            check=True, capture_output=True, text=True, timeout=60)
+        return [tuple(line.split("\x1f")) for line in done.stdout.splitlines()]
+    database = sqlite3.connect(f"file:{gateway.data}/control.sqlite?mode=ro", uri=True)
+    try:
+        return database.execute(statement).fetchall()
+    finally:
+        database.close()
+
+
 def audit_rows(gateway, action=None):
     """The entries of the gateway's own log of who did what, oldest first:
     (action, actor, target, detail, login, request id, company)."""
-    database = sqlite3.connect(f"file:{gateway.data}/control.sqlite?mode=ro", uri=True)
-    try:
-        rows = database.execute(
-            "SELECT action, actor, target, detail, login, request_id, COALESCE(company_id, '')"
-            " FROM audit_log ORDER BY id").fetchall()
-    finally:
-        database.close()
+    rows = control_rows(
+        gateway,
+        "SELECT action, actor, target, detail, login, request_id, COALESCE(company_id, '')"
+        " FROM audit_log ORDER BY id")
     return [row for row in rows if action is None or row[0] == action]
 
 
@@ -192,6 +207,16 @@ class Gateway:
         """Everything in the files of the control database, as bytes: to
         look for what must not be there."""
         found = b""
+        if self.postgres.get("control-database"):
+            dumped = subprocess.run(
+                ["pg_dump", "-h", self.postgres.get("host", "127.0.0.1"), "-U", "postgres", "--inserts",
+                 self.postgres["control-database"]],
+                capture_output=True, timeout=120)
+            # A database that is not there holds nothing; anything else that
+            # goes wrong must not pass for "nothing was found".
+            if dumped.returncode != 0 and b"does not exist" not in dumped.stderr:
+                raise AssertionError("pg_dump: " + dumped.stderr.decode("utf-8", "replace"))
+            found = dumped.stdout if dumped.returncode == 0 else b""
         for name in sorted(os.listdir(self.data)):
             if name.startswith("control.sqlite"):
                 with open(os.path.join(self.data, name), "rb") as file:

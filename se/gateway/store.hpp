@@ -27,8 +27,6 @@
 #include <string>
 #include <vector>
 
-struct sqlite3;
-
 namespace gcse::gateway
 {
 
@@ -520,7 +518,9 @@ public:
 
     /** Make a new database at @a path, with one organisation, whose short
      *  name is @a slug or is made out of its name. Refused if there is
-     *  something at the path already. */
+     *  something at the path already. The path is that of a file of SQLite
+     *  or the location of a database in PostgreSQL (database.hpp); that
+     *  database is there already, and is refused if it has an organisation. */
     static Result<std::unique_ptr<Store>> create (const std::string& path,
                                                   const std::string& organisation,
                                                   Clock clock = nullptr,
@@ -529,6 +529,10 @@ public:
      *  program if it is of an older one. */
     static Result<std::unique_ptr<Store>> open (const std::string& path,
                                                 Clock clock = nullptr);
+    /** Copy a whole control database to a place that has none: from a
+     *  file to a server, or back. The place it came from is left as it is.
+     *  Gives how many rows there were. */
+    static Result<int64_t> copy (const std::string& from, const std::string& to);
     ~Store ();
     Store (const Store&) = delete;
     Store& operator= (const Store&) = delete;

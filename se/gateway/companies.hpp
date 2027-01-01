@@ -96,6 +96,11 @@ std::string storage_uri (const Config& config, const CompanyRecord& company);
 Result<CompanyRecord> create_company (const Config& config, Store& store,
                                       const NewCompany& wanted, const Actor& actor);
 
+/** With [postgres] control-database in the settings: make that database
+ *  on the server if it has none of the name. It is empty then; the store
+ *  fills it. */
+Result<void> ensure_control_database (const Config& config);
+
 /** Take a company in whose books exist. One that lacks files of its
  *  supporting documents is taken in all the same: the books are what they
  *  are, and whoever asked is told. */

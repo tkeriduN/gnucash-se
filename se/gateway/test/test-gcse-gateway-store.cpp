@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <database.hpp>
 #include <logins.hpp>
 #include <mail.hpp>
 #include <oidc.hpp>
@@ -47,10 +48,91 @@ using namespace gcse::gateway;
 namespace
 {
 
+/* The tests of the store are run twice: on a file of SQLite, and, with
+ * GCSE_STORE_ON=postgres, on a database of the PostgreSQL server that
+ * GCSE_PG_URL says where is (util/se/pg-env). Without a server the second
+ * run has nothing to do. */
+bool
+on_postgres ()
+{
+    auto on {std::getenv ("GCSE_STORE_ON")};
+    return on && std::string {on} == "postgres";
+}
+
+std::string
+postgres_server ()
+{
+    auto url {std::getenv ("GCSE_PG_URL")};
+    return url ? url : "";
+}
+
+/* The database of this run, and a second one for the tests that copy. */
+std::string
+postgres_database (const char* suffix = "")
+{
+    return "gcse_store_test_" + std::to_string (::getpid ()) + suffix;
+}
+
+void
+on_the_server (const std::string& statement)
+{
+    Database::postgres (postgres_server () + "/postgres")->execute (statement.c_str ());
+}
+
+/* Every table of a database, as text: one line for a row, the rows of a
+ * table in order, whatever order they were stored in. */
+std::string
+everything_in (const std::string& where)
+{
+    auto db {Database::open (where, false)};
+    std::string all;
+    for (const char* table :
+         {"meta", "organisations", "users", "organisation_members", "companies",
+          "memberships", "sessions", "api_keys", "password_links", "audit_log",
+          "mail_accounts", "mail_log", "recovery_codes", "sign_in_services",
+          "identities", "device_requests", "registrations"})
+    {
+        std::vector<std::string> rows;
+        Statement statement {db.get (), (std::string {"SELECT * FROM "} + table).c_str ()};
+        while (statement.step ())
+        {
+            std::string row {table};
+            for (int column = 0; column < statement.columns (); ++column)
+            {
+                /* The number that PostgreSQL keeps the order of the rows
+                 * by is not a part of what is stored. */
+                if (statement.column_name (column) == "rowid")
+                    continue;
+                row += "\n" + statement.column_name (column) + "=" +
+                    (statement.column_is_null (column) ? std::string {"(null)"}
+                                                       : statement.column_text (column));
+            }
+            rows.push_back (row);
+        }
+        std::sort (rows.begin (), rows.end ());
+        for (const auto& row : rows)
+            all += row + "\n";
+    }
+    return all;
+}
+
 class Environment : public ::testing::Environment
 {
 public:
-    void SetUp () override { ASSERT_TRUE (start_secrets ()); }
+    void SetUp () override
+    {
+        ASSERT_TRUE (start_secrets ());
+        if (on_postgres () && !postgres_server ().empty ())
+            for (const char* suffix : {"", "_b"})
+                on_the_server ("CREATE DATABASE " + postgres_database (suffix));
+    }
+    void TearDown () override
+    {
+        if (on_postgres () && !postgres_server ().empty ())
+            for (const char* suffix : {"", "_b"})
+                on_the_server ("DROP DATABASE IF EXISTS " + postgres_database (suffix) +
+                               " WITH (FORCE)");
+    }
 };
 const auto* const environment {
     ::testing::AddGlobalTestEnvironment (new Environment)};
@@ -99,6 +181,12 @@ const char* without_sign_in {
     "ALTER TABLE organisations DROP COLUMN two_factor_required;"
     "ALTER TABLE sessions DROP COLUMN via;"};
 
+/* The databases of earlier versions are files that earlier gateways left:
+ * there are none of them on a server. */
+#define FILE_OF_SQLITE_ONLY()                                                 \
+    if (on_postgres ())                                                       \
+        GTEST_SKIP () << "About a file of SQLite."
+
 class StoreTest : public ::testing::Test
 {
 protected:
@@ -108,6 +196,14 @@ protected:
         ASSERT_NE (::mkdtemp (directory), nullptr);
         m_directory = directory;
         m_path = m_directory + "/control.sqlite";
+        if (on_postgres ())
+        {
+            if (postgres_server ().empty ())
+                GTEST_SKIP () << "There is no PostgreSQL server (GCSE_PG_URL).";
+            m_path = postgres_server () + "/" + postgres_database ();
+            empty (m_path);
+            empty (postgres_server () + "/" + postgres_database ("_b"));
+        }
         auto made {Store::create (m_path, "Testbyrån AB", clock ())};
         ASSERT_TRUE (made) << made.error ().code << ": " << made.error ().detail;
         m_store = std::move (*made);
@@ -117,8 +213,19 @@ protected:
     {
         m_store.reset ();
         for (const char* suffix : {"", "-wal", "-shm"})
-            ::unlink ((m_path + suffix).c_str ());
+        {
+            ::unlink ((m_directory + "/control.sqlite" + suffix).c_str ());
+            ::unlink ((m_directory + "/copy.sqlite" + suffix).c_str ());
+        }
         ::rmdir (m_directory.c_str ());
+    }
+
+    /* A database on the server as it was before anything was made in it. */
+    static void empty (const std::string& where)
+    {
+        auto db {Database::postgres (where)};
+        db->execute ("DROP SCHEMA public CASCADE");
+        db->execute ("CREATE SCHEMA public");
     }
 
     /* The clock of the test: it stands still until it is moved. */
@@ -147,35 +254,9 @@ protected:
                                                  {"", "link", "", ""}));
     }
 
-    /* Everything that is in the database file, as text: to look for what
-     * must not be there. */
-    std::string everything_stored ()
-    {
-        sqlite3* db = nullptr;
-        EXPECT_EQ (sqlite3_open_v2 (m_path.c_str (), &db, SQLITE_OPEN_READONLY,
-                                    nullptr), SQLITE_OK);
-        std::string all;
-        for (const char* table :
-             {"meta", "organisations", "users", "organisation_members", "companies",
-              "memberships", "sessions", "api_keys", "password_links", "audit_log",
-              "mail_accounts", "mail_log", "recovery_codes", "sign_in_services",
-              "identities", "device_requests"})
-        {
-            sqlite3_stmt* statement = nullptr;
-            EXPECT_EQ (sqlite3_prepare_v2 (
-                           db, (std::string {"SELECT * FROM "} + table).c_str (), -1,
-                           &statement, nullptr), SQLITE_OK) << table;
-            while (sqlite3_step (statement) == SQLITE_ROW)
-                for (int column = 0; column < sqlite3_column_count (statement);
-                     ++column)
-                    if (auto text {sqlite3_column_text (statement, column)})
-                        all += std::string {reinterpret_cast<const char*> (text)} +
-                            "\n";
-            sqlite3_finalize (statement);
-        }
-        sqlite3_close (db);
-        return all;
-    }
+    /* Everything that is in the database, as text: to look for what must
+     * not be there. */
+    std::string everything_stored () { return everything_in (m_path); }
 
     std::string m_directory;
     std::string m_path;
@@ -369,9 +450,12 @@ TEST_F (StoreTest, it_is_made_once_and_opened_again)
     auto csrf {m_store->secret ("csrf")};
     EXPECT_EQ (csrf.size (), 64u);
     EXPECT_EQ (m_store->secret ("none"), "");
-    struct stat status {};
-    ASSERT_EQ (::stat (m_path.c_str (), &status), 0);
-    EXPECT_EQ (status.st_mode & 0777, 0600u);
+    if (!on_postgres ())
+    {
+        struct stat status {};
+        ASSERT_EQ (::stat (m_path.c_str (), &status), 0);
+        EXPECT_EQ (status.st_mode & 0777, 0600u);
+    }
 
     auto organisation {m_store->organisation ()};
     reopen ();
@@ -399,6 +483,7 @@ TEST_F (StoreTest, it_is_made_once_and_opened_again)
 
 TEST_F (StoreTest, a_database_of_a_newer_gateway_is_left_alone)
 {
+    FILE_OF_SQLITE_ONLY ();
     m_store.reset ();
     sqlite3* db = nullptr;
     ASSERT_EQ (sqlite3_open (m_path.c_str (), &db), SQLITE_OK);
@@ -1526,6 +1611,7 @@ TEST (Mail, an_account_and_a_message_are_checked_before_anything_is_sent)
 
 TEST_F (StoreTest, a_database_of_the_first_version_is_brought_to_the_latest)
 {
+    FILE_OF_SQLITE_ONLY ();
     active_user ("anna", true);
     m_store.reset ();
     sqlite3* db = nullptr;
@@ -1562,6 +1648,7 @@ TEST_F (StoreTest, a_database_of_the_first_version_is_brought_to_the_latest)
 
 TEST_F (StoreTest, a_database_of_the_second_version_keeps_its_companies)
 {
+    FILE_OF_SQLITE_ONLY ();
     active_user ("anna", true);
     CompanyRecord company;
     company.id = std::string (32, 'c');
@@ -1842,6 +1929,7 @@ TEST_F (StoreTest, what_was_sent_is_written_down_and_counted)
 
 TEST_F (StoreTest, a_database_of_the_third_version_keeps_its_sessions)
 {
+    FILE_OF_SQLITE_ONLY ();
     active_user ("anna", true);
     auto session {m_store->create_session ("anna", "Firefox", cli)};
     ASSERT_TRUE (session);
@@ -3548,6 +3636,7 @@ TEST_F (StoreTest, what_a_program_calls_itself_is_plain_and_short)
 
 TEST_F (StoreTest, a_database_of_the_fifth_version_gets_the_table_of_programs)
 {
+    FILE_OF_SQLITE_ONLY ();
     active_user ("anna", true);
     auto session {m_store->create_session ("anna", "Firefox", cli)};
     ASSERT_TRUE (session);
@@ -4048,6 +4137,7 @@ TEST_F (StoreTest, the_owner_of_the_server_is_said_on_the_server_and_is_of_no_or
 
 TEST_F (StoreTest, a_database_of_the_sixth_version_gets_short_names_and_homes)
 {
+    FILE_OF_SQLITE_ONLY ();
     active_user ("anna", true);
     active_user ("bob");
     auto alfa {a_company ('a', "Alfa AB")};
@@ -4368,6 +4458,7 @@ TEST_F (StoreTest, only_so_many_register)
 
 TEST_F (StoreTest, a_database_of_the_seventh_version_gets_quotas_and_registrations)
 {
+    FILE_OF_SQLITE_ONLY ();
     active_user ("anna", true);
     auto alfa {a_company ('a', "Alfa AB")};
     ASSERT_TRUE (m_store->add_company (alfa, "", "anna", cli));
@@ -4398,4 +4489,166 @@ TEST_F (StoreTest, a_database_of_the_seventh_version_gets_quotas_and_registratio
     m_store->enter ("");
     NewRegistration wanted {"Nya Byrån AB", "lena", "", "lena@exempel.se", ""};
     EXPECT_TRUE (m_store->request_registration (wanted, 86400, 20));
+}
+
+/* --- Where the control database is kept (design 24, section 4) ----------- */
+
+TEST (Database, a_place_is_a_file_or_a_database_on_a_server)
+{
+    EXPECT_FALSE (is_postgres ("/var/lib/gcse/control.sqlite"));
+    EXPECT_FALSE (is_postgres ("postgres"));
+    EXPECT_TRUE (is_postgres ("postgres://gnc:hemligt@127.0.0.1/gcse_control"));
+    EXPECT_TRUE (is_postgres ("postgresql://gnc:hemligt@127.0.0.1/gcse_control"));
+    auto place {postgres_location ("db.exempel.se", 5433, "gcse", "ett 'svårt' l\\ösen",
+                                   "gcse_control")};
+    EXPECT_TRUE (is_postgres (place));
+
+    /* What is shown says which database and where, and never with what
+     * it is connected to. */
+    EXPECT_EQ (shown ("/var/lib/gcse/control.sqlite"), "/var/lib/gcse/control.sqlite");
+    auto said {shown (place)};
+    EXPECT_NE (said.find ("gcse_control"), std::string::npos);
+    EXPECT_NE (said.find ("db.exempel.se"), std::string::npos);
+    EXPECT_EQ (said.find ("svårt"), std::string::npos);
+    EXPECT_EQ (said.find ("gcse "), std::string::npos);
+    auto of_an_address {shown ("postgres://gnc:hemligt@127.0.0.1/gcse_control")};
+    EXPECT_NE (of_an_address.find ("gcse_control"), std::string::npos);
+    EXPECT_EQ (of_an_address.find ("hemligt"), std::string::npos);
+    EXPECT_EQ (of_an_address.find ("gnc"), std::string::npos);
+}
+
+TEST (Database, a_statement_of_sqlite_is_said_the_way_postgresql_takes_it)
+{
+    EXPECT_EQ (statement_for_postgres ("SELECT a FROM t WHERE b = ?1 AND c = ?12"),
+               "SELECT a FROM t WHERE b = $1 AND c = $12");
+    /* What is inside quotation marks is text, and is left as it is. */
+    EXPECT_EQ (statement_for_postgres ("SELECT '?1 it''s ?2', ?3"),
+               "SELECT '?1 it''s ?2', $3");
+    EXPECT_EQ (statement_for_postgres ("SELECT group_concat (role) FROM m WHERE u = ?1"),
+               "SELECT string_agg (role, ',') FROM m WHERE u = $1");
+    EXPECT_EQ (statement_for_postgres (
+                   "SELECT (SELECT group_concat (lower (x)) FROM a WHERE k = ?2), ?1"),
+               "SELECT (SELECT string_agg (lower (x), ',') FROM a WHERE k = $2), $1");
+    /* A question mark without a number is nothing of ours. */
+    EXPECT_EQ (statement_for_postgres ("SELECT '?' || ?1"), "SELECT '?' || $1");
+}
+
+TEST (Database, a_schema_of_sqlite_is_said_the_way_postgresql_takes_it)
+{
+    auto plain {schema_for_postgres (
+        "CREATE TABLE things (\n  name TEXT PRIMARY KEY,\n  made_at INTEGER NOT NULL\n"
+        ") STRICT;\n"
+        "CREATE INDEX things_made ON things (made_at);\n"
+        "ALTER TABLE things ADD COLUMN state TEXT NOT NULL DEFAULT 'new';\n")};
+    /* Whole numbers are of 64 bits, text is compared byte by byte, and
+     * the rows have the order they were made in. */
+    EXPECT_NE (plain.find ("rowid BIGINT GENERATED ALWAYS AS IDENTITY"), std::string::npos)
+        << plain;
+    EXPECT_NE (plain.find ("name TEXT COLLATE \"C\" PRIMARY KEY"), std::string::npos) << plain;
+    EXPECT_NE (plain.find ("made_at BIGINT NOT NULL"), std::string::npos) << plain;
+    EXPECT_EQ (plain.find ("STRICT"), std::string::npos) << plain;
+    EXPECT_EQ (plain.find ("INTEGER"), std::string::npos) << plain;
+    EXPECT_NE (plain.find ("CREATE INDEX things_made ON things (made_at);"),
+               std::string::npos) << plain;
+    EXPECT_NE (plain.find ("ADD COLUMN state TEXT COLLATE \"C\" NOT NULL DEFAULT 'new'"),
+               std::string::npos) << plain;
+
+    /* A table that numbers its rows keeps doing so, and gets no second
+     * number. */
+    auto numbered {schema_for_postgres (
+        "CREATE TABLE entries (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n"
+        "  what TEXT NOT NULL\n) STRICT;\n")};
+    EXPECT_NE (numbered.find ("id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY"),
+               std::string::npos) << numbered;
+    EXPECT_EQ (numbered.find ("rowid"), std::string::npos) << numbered;
+    EXPECT_EQ (numbered.find ("AUTOINCREMENT"), std::string::npos) << numbered;
+}
+
+TEST_F (StoreTest, it_is_copied_to_another_place_with_all_that_is_in_it)
+{
+    active_user ("anna", true);
+    active_user ("bob");
+    auto alfa {a_company ('a', "Alfa AB")};
+    ASSERT_TRUE (m_store->add_company (alfa, "", "anna", cli));
+    ASSERT_TRUE (m_store->set_member (alfa.id, "bob", "reader", cli));
+    auto session {m_store->create_session ("anna", "en webbläsare", {"anna", "web", "", ""})};
+    ASSERT_TRUE (session) << session.error ().code;
+    auto csrf {m_store->secret ("csrf")};
+    auto entries {m_store->audit_log ().size ()};
+    ASSERT_GT (entries, 3u);
+    auto before {everything_stored ()};
+    m_store.reset ();
+
+    /* What is not there is not copied, and nothing is copied over what
+     * is there. */
+    auto file {m_directory + "/copy.sqlite"};
+    EXPECT_EQ (Store::copy (m_directory + "/none.sqlite", file).error ().code,
+               "store.missing");
+    EXPECT_NE (::access (file.c_str (), F_OK), 0);
+    EXPECT_EQ (Store::copy (m_path, m_path).error ().code, "store.exists");
+
+    auto rows {Store::copy (m_path, file)};
+    ASSERT_TRUE (rows) << rows.error ().code << ": " << rows.error ().detail;
+    EXPECT_GT (*rows, 10);
+    EXPECT_EQ (everything_in (file), before);
+    struct stat status {};
+    ASSERT_EQ (::stat (file.c_str (), &status), 0);
+    EXPECT_EQ (status.st_mode & 0777, 0600u);
+    /* The place it came from is as it was. */
+    EXPECT_EQ (everything_stored (), before);
+    EXPECT_EQ (Store::copy (m_path, file).error ().code, "store.exists");
+
+    /* The copy is a control database like any other: the same people,
+     * the same secrets, and what is made in it is numbered on from what
+     * was there. */
+    auto use {[&] (const std::string& where)
+              {
+                  auto opened {Store::open (where, clock ())};
+                  ASSERT_TRUE (opened) << opened.error ().code << ": "
+                                       << opened.error ().detail;
+                  auto& copy {**opened};
+                  EXPECT_EQ (copy.organisation_name (), "Testbyrån AB");
+                  EXPECT_EQ (copy.secret ("csrf"), csrf);
+                  EXPECT_EQ (copy.member_role ("bob", alfa.id), "reader");
+                  EXPECT_TRUE (copy.session_holder (session->token));
+                  auto log {copy.audit_log ()};
+                  ASSERT_EQ (log.size (), entries);
+                  auto latest {log.front ().id};
+                  ASSERT_TRUE (copy.create_user ("cia", "", false, cli));
+                  auto after {copy.audit_log ()};
+                  ASSERT_EQ (after.size (), entries + 1);
+                  EXPECT_EQ (after.front ().action, "user.created");
+                  EXPECT_GT (after.front ().id, latest);
+              }};
+    use (file);
+
+    if (on_postgres ())
+    {
+        /* And from a file to a server: the second database of the run. */
+        auto second {postgres_server () + "/" + postgres_database ("_b")};
+        ::unlink (file.c_str ());
+        ASSERT_TRUE (Store::copy (m_path, file));
+        auto there {Store::copy (file, second)};
+        ASSERT_TRUE (there) << there.error ().code << ": " << there.error ().detail;
+        EXPECT_EQ (*there, *rows);
+        EXPECT_EQ (everything_in (second), before);
+        EXPECT_EQ (Store::copy (file, second).error ().code, "store.exists");
+        use (second);
+    }
+}
+
+TEST_F (StoreTest, a_copy_that_fails_leaves_no_half_of_a_file)
+{
+    FILE_OF_SQLITE_ONLY ();
+    active_user ("anna", true);
+    m_store.reset ();
+    /* A source that is no database. */
+    auto text {m_directory + "/text"};
+    std::ofstream {text} << "not a database, just some text\n";
+    auto file {m_directory + "/copy.sqlite"};
+    auto copied {Store::copy (text, file)};
+    ASSERT_FALSE (copied);
+    EXPECT_EQ (copied.error ().code, "store.failed");
+    EXPECT_NE (::access (file.c_str (), F_OK), 0);
+    ::unlink (text.c_str ());
 }

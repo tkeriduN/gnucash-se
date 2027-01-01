@@ -2212,6 +2212,8 @@ export const sv = {
 			'company.created': 'Skapade företag',
 			'company.removed': 'Tog bort företag',
 			'company.backed-up': 'Säkerhetskopierade företag',
+			'gateway.initialised': 'Satte upp servern',
+			'gateway.database-moved': 'Flyttade serverns egen databas',
 			'mail.account-set': 'Ställde in e-postkonto',
 			'mail.account-removed': 'Tog bort e-postkonto',
 			'two-factor.enabled': 'Slog på tvåstegsverifiering',

@@ -50,6 +50,7 @@ add_library (gcse-gateway-core STATIC
   commands.cpp
   companies.cpp
   config.cpp
+  database.cpp
   front.cpp
   https.cpp
   logins.cpp

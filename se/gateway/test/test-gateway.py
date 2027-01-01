@@ -116,6 +116,9 @@ class TheSettings(Commands):
             self.assertEqual(code, 0, error)
             self.assertEqual(other.json("user", "list"), {"items": []})
         self.assertIn("[postgres]\nhost = 127.0.0.1", text)
+        # Where the gateway's own database is is said, and not put in by
+        # taking the signs away: it would need a server.
+        self.assertIn("\n# control-database = gcse_control\n", text)
         self.assertIn("[book-hosts]\nloading-at-once = 2", text)
         self.assertIn("[documents]\nmax-size = 25", text)
         # What an organisation may have, and who registers.

@@ -59,6 +59,7 @@ const char* usage_text {
     "  gcse-gateway member set COMPANY USER ROLE | remove COMPANY USER | list COMPANY\n"
     "  gcse-gateway key add USER [--name TEXT] [--company ID] [--role ROLE]\n"
     "  gcse-gateway key list USER | revoke USER KEY\n"
+    "  gcse-gateway database show | move [--from-postgres NAME]\n"
     "  gcse-gateway serve [--quiet]\n"
     "  gcse-gateway --version [--json]\n"
     "\n"
@@ -73,6 +74,7 @@ const char* usage_text {
     "  web-root = /usr/share/gcse/web\n"
     "  [postgres]                        if companies are kept in PostgreSQL\n"
     "  host = ...  port = 5432  user = ...  password = ...  (a line each)\n"
+    "  control-database = gcse_control   and the gateway's own database too\n"
     "  [documents]\n"
     "  max-size = 25                     the largest supporting document, in MB\n"
     "\n"
@@ -100,6 +102,12 @@ const char* usage_text {
     "new organisation gets those of [quotas] in the settings. With\n"
     "[registration] mode = approval or open, people ask for an organisation of\n"
     "their own; \"registration\" lists the ones that wait and answers them.\n"
+    "\n"
+    "What the gateway keeps of its own (users, companies, roles, logs) is in\n"
+    "the file control.sqlite in the data directory, or, with control-database\n"
+    "in [postgres], in that database on the server. \"database move\" copies it\n"
+    "to where the settings say it is, from the other place, while no gateway\n"
+    "runs: from the file, or from the database that --from-postgres names.\n"
     "\n"
     "A role is administrator, accountant, clerk or reader. A key is what a\n"
     "program shows in place of a password (Authorization: Bearer KEY); it is\n"
@@ -203,7 +211,7 @@ main (int argc, char** argv)
         return version (more);
     if (command != "init" && command != "user" && command != "company" &&
         command != "member" && command != "key" && command != "organisation" &&
-        command != "registration" && command != "serve")
+        command != "registration" && command != "database" && command != "serve")
         return wrong_use (command.empty () ? "No command is given."
                                            : "There is no command " + command + ".");
     /* The gateway is what the network reaches. It has no use for the
@@ -244,6 +252,8 @@ main (int argc, char** argv)
             return command_organisation (argc - 1, argv + 1);
         if (command == "registration")
             return command_registration (argc - 1, argv + 1);
+        if (command == "database")
+            return command_database (argc - 1, argv + 1);
         return command_serve (argc - 1, argv + 1);
     }
     catch (const std::exception& error)
