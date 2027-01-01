@@ -1149,3 +1149,34 @@ database server with a role for the gateway (`postgres/10-gcse-role.sh` makes it
 gateway with the companies and its own database there, and Caddy in front with a certificate. Copy
 `example.env` to `.env`, write the password of the database into the file that it names, set the address in
 `Caddyfile`, and `podman compose up -d` (or `docker compose`).
+
+## 24. The system documentation of a company
+
+Every company has a system documentation that the program writes: the chart of accounts, how the accounts
+are used and summed, the series and where a voucher can be followed, the rules by which the program makes
+entries by itself, the archive plan, and how the books are taken out in a form that can be read
+([design 25](design/25-system-documentation.md)). It is under System in the web client, and:
+
+```sh
+gcse documentation show                      # as it is now
+gcse documentation show --pdf --output documentation.pdf
+gcse documentation versions                  # the versions that have been kept
+gcse documentation show 2 --pdf --output version-2.pdf
+gcse documentation keep                      # keep what it says now as a new version
+gcse documentation note archive --stdin < where-the-backups-are.txt
+```
+
+- **Versions are kept by the program.** The first one when something is posted for the first time (a
+  period is locked, a VAT return is filed, a SIE file is imported), and then at the end of each fiscal year
+  when the documentation no longer says what the last version says. Anybody who may write it
+  (administrators and accountants) can keep one in between. A version is a sealed record in the books of the
+  company, with an event in the processing history, and is never changed or removed.
+- **What only the company knows is written by the company:** who keeps the books, where backups and paper
+  documents are, which other systems hold accounting records. Those four notes are part of the
+  documentation, and the one about the archive is where what sections 5 and 21 of this document lead to
+  belongs: where the backups of this server go and how long they are kept.
+- **The rules follow the program.** A new version of the program that makes its entries differently gives a
+  documentation that differs from the last version kept, and the web client says so. Nothing is kept by the
+  upgrade itself; the processing history has the day on which the rules changed.
+- **The versions are in the books**, so a backup of a company (sections 5 and 21) has them, and they come
+  along when a company is moved to another server.
