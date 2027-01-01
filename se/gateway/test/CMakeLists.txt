@@ -73,6 +73,17 @@ if (Python3_Interpreter_FOUND)
       SKIP_RETURN_CODE 77
       TIMEOUT 900)
 
+    # Behind a reverse proxy that is believed: one that signs users in and
+    # names them in a header, and says where a request first came from;
+    # and the same headers from anybody else. The proxy of the test calls
+    # from 127.0.0.2.
+    add_test (NAME test-gcse-gateway-trusted-proxy
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-trusted-proxy.py
+              $<TARGET_FILE:gcse-gateway> $<TARGET_FILE:gcse-server>)
+    set_tests_properties (test-gcse-gateway-trusted-proxy PROPERTIES
+      ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
+      TIMEOUT 900)
+
     # What the gateway answers out of its own database: the caller's own
     # account, the users, the members of a company, new companies, the log.
     add_test (NAME test-gcse-gateway-admin

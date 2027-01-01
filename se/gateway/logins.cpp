@@ -143,6 +143,59 @@ Throttle::dropped (const std::string& name)
         m_names.erase (found);
 }
 
+Addresses::Addresses (Clock clock, size_t most_addresses)
+    : m_clock {std::move (clock)}, m_most {std::max<size_t> (most_addresses, 1)}
+{
+}
+
+int64_t
+Addresses::now () const
+{
+    return m_clock ? m_clock () : static_cast<int64_t> (std::time (nullptr));
+}
+
+bool
+Addresses::admit (const std::string& address, int64_t& wait)
+{
+    wait = 0;
+    auto found {m_addresses.find (address)};
+    if (address.empty () || found == m_addresses.end ())
+        return true;
+    auto at {now ()};
+    const auto& tries {found->second};
+    if (tries.since + period <= at)
+    {
+        m_addresses.erase (found);
+        return true;
+    }
+    if (tries.failures < most_failures)
+        return true;
+    wait = tries.since + period - at;
+    return false;
+}
+
+void
+Addresses::failed (const std::string& address)
+{
+    if (address.empty ())
+        return;
+    auto at {now ()};
+    auto found {m_addresses.find (address)};
+    if (found == m_addresses.end ())
+    {
+        if (m_addresses.size () >= m_most)
+            std::erase_if (m_addresses, [at] (const auto& entry)
+                           { return entry.second.since + period <= at; });
+        if (m_addresses.size () >= m_most)
+            return;
+        found = m_addresses.emplace (address, Tries {0, at}).first;
+    }
+    auto& tries {found->second};
+    if (tries.since + period <= at)
+        tries = Tries {0, at};
+    ++tries.failures;
+}
+
 Hashers::Hashers (boost::asio::io_context& net, int threads, size_t waiting)
     : m_net {net}, m_io {std::max (threads, 1)},
       m_work {boost::asio::make_work_guard (m_io)},

@@ -55,6 +55,7 @@ add_library (gcse-gateway-core STATIC
   mail.cpp
   mailing.cpp
   oidc.cpp
+  proxy-trust.cpp
   secrets.cpp
   serve.cpp
   sign-in.cpp
@@ -73,6 +74,7 @@ add_library (gcse-gateway-core STATIC
   mail.hpp
   mailing.hpp
   oidc.hpp
+  proxy-trust.hpp
   secrets.hpp
   sign-in.hpp
   store-thread.hpp

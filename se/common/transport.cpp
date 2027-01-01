@@ -143,6 +143,22 @@ struct Listener::Impl
 namespace
 {
 
+/* The address at the other end of a connection, as it is written; empty
+ * over a Unix socket, and if it cannot be asked for any more. */
+std::string
+peer_of (const tcp::socket& socket)
+{
+    beast::error_code failure;
+    auto other {socket.remote_endpoint (failure)};
+    return failure ? std::string {} : other.address ().to_string ();
+}
+
+std::string
+peer_of (const local::socket&)
+{
+    return {};
+}
+
 /* One connection, and the exchange that is under way on it: there is
  * never more than one. @a Protocol is tcp or local. */
 template <typename Protocol>
@@ -156,6 +172,7 @@ public:
     Connection (Listener::Impl& listener, Socket socket, bool is_local)
         : m_listener {listener}, m_stream {std::move (socket)}, m_local {is_local}
     {
+        m_peer = peer_of (m_stream.socket ());
     }
 
     void start () { read (); }
@@ -444,6 +461,7 @@ private:
                               "not taken.");
 
         m_request.local_socket = m_local;
+        m_request.peer = m_peer;
         m_request.target = std::string {message.target ()};
         const auto& target {m_request.target};
         if (target.empty () || target.front () != '/')
@@ -630,6 +648,8 @@ private:
                             {"us", microseconds (Clock::now () - m_started)}};
         if (!m_note.user.empty ())
             entry["user"] = m_note.user;
+        if (!m_note.client.empty ())
+            entry["client"] = m_note.client;
         if (m_note.engine >= 0)
         {
             entry["queue_us"] = static_cast<int64_t> (m_note.queue * 1000);
@@ -643,6 +663,7 @@ private:
     Listener::Impl& m_listener;
     beast::basic_stream<Protocol> m_stream;
     bool m_local;
+    std::string m_peer; ///< The address at the other end; empty over a Unix socket.
     beast::flat_buffer m_buffer;
     std::optional<bhttp::request_parser<bhttp::string_body>> m_parser;
     State m_state = State::Reading;

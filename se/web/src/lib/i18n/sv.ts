@@ -192,7 +192,10 @@ export const sv = {
 			'no-user':
 				'Inloggningstjänsten känner dig, men du har ingen användare här. Be en administratör lägga till dig.',
 			disabled: 'Din användare är avstängd. Kontakta en administratör.',
-			busy: 'Många loggar in just nu. Försök igen strax.'
+			busy: 'Många loggar in just nu. Försök igen strax.',
+			'proxy-no-user':
+				'Du är inloggad hos serverns inloggning, men har ingen användare här. Be en administratör lägga till dig.',
+			'proxy-disabled': 'Din användare är avstängd. Kontakta en administratör.'
 		},
 		roles: {
 			administrator: 'Administratör',
@@ -2327,7 +2330,8 @@ export const sv = {
 		unlinkConfirm: 'Ta bort kopplingen',
 		unlinked: (username: string, service: string) =>
 			`${username} är inte längre kopplad till ${service}.`,
-		viaService: 'Genom inloggningstjänst'
+		viaService: 'Genom inloggningstjänst',
+		viaProxy: 'Genom serverns inloggning'
 	},
 	parties: {
 		customer: {
@@ -3230,6 +3234,9 @@ export const sv = {
 		'auth.required': 'Du är inte inloggad.',
 		'auth.forbidden': 'Din roll tillåter inte det här.',
 		'auth.credentials-invalid': 'Användarnamnet eller lösenordet stämmer inte.',
+		'auth.proxy-no-user':
+			'Du är inloggad hos serverns inloggning, men har ingen användare här. Be en administratör lägga till dig.',
+		'auth.proxy-disabled': 'Din användare är avstängd. Kontakta en administratör.',
 		'auth.throttled': 'För många misslyckade försök. Vänta en stund och försök igen.',
 		'auth.busy': 'Många loggar in just nu. Försök igen strax.',
 		'auth.second-factor-required': 'En kod från autentiseringsappen behövs.',

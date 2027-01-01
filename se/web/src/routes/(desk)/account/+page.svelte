@@ -287,9 +287,9 @@ they are signed in with, and their keys to the API.
 								{#if one.current}
 									<Badge variant="secondary" class="ml-2">{d.thisBrowser}</Badge>
 								{/if}
-								{#if one.via === 'oidc'}
+								{#if one.via === 'oidc' || one.via === 'proxy'}
 									<span class="block text-xs font-normal text-muted-foreground">
-										{t.signInServices.viaService}
+										{one.via === 'oidc' ? t.signInServices.viaService : t.signInServices.viaProxy}
 									</span>
 								{/if}
 							</th>

@@ -2263,6 +2263,64 @@ Store::sign_in_through (const Identity& identity, const std::string& user_agent,
     return SignedIn {std::move (*made), *m_impl->user (m_organisation, username)};
 }
 
+Result<SignedIn>
+Store::sign_in_by_proxy (const std::string& username, const std::string& display_name,
+                         const std::string& email, bool create,
+                         const std::string& user_agent, const Actor& actor)
+{
+    const auto nobody {refused ("auth.proxy-no-user",
+                                "Nobody here is the one that the proxy names.")};
+    if (!valid_username (username))
+        return std::unexpected (nobody);
+    Transaction transaction {m_impl->db};
+    Actor by {actor};
+    by.name = username;
+    auto user {m_impl->user (m_organisation, username)};
+    if (!user)
+    {
+        if (!create)
+            return std::unexpected (nobody);
+        /* A name is never given to someone else: not one that is somebody's
+         * elsewhere either. */
+        {
+            Statement taken {m_impl->db, "SELECT 1 FROM users WHERE username = ?1"};
+            taken.text (username);
+            if (taken.step ())
+                return std::unexpected (nobody);
+        }
+        std::string shown;
+        for (unsigned char c : display_name.substr (0, 200))
+            if (c >= ' ' && c != 127)
+                shown.push_back (static_cast<char> (c));
+        if (!mail::valid_utf8 (shown))
+            shown.clear ();
+        Statement {m_impl->db, "INSERT INTO users (username, display_name, state,"
+                               " created_at, email) VALUES (?1, ?2, 'active', ?3, ?4)"}
+            .text (username).text (shown.empty () ? username : shown)
+            .integer (m_impl->now ())
+            .text (mail::valid_address (email) ? email : std::string {}).run ();
+        Statement {m_impl->db, "INSERT INTO organisation_members (organisation_id,"
+                               " username, administrator) VALUES (?1, ?2, 0)"}
+            .text (m_organisation).text (username).run ();
+        m_impl->audit (m_organisation, by, "sign-in.user-created", "user", username, "",
+                       json::serialize (json::object {{"proxy", true}}));
+        user = m_impl->user (m_organisation, username);
+    }
+    if (!user || user->state == "disabled")
+        return std::unexpected (refused ("auth.proxy-disabled", "The user is shut out."));
+    /* One who was invited and never chose a password signs in this way
+     * from now. */
+    if (user->state == "invited")
+        Statement {m_impl->db, "UPDATE users SET state = 'active' WHERE username = ?1"}
+            .text (username).run ();
+    auto made {m_impl->begin_session (m_organisation, username, user_agent, by, true,
+                                      "proxy", "")};
+    if (!made)
+        return std::unexpected (made.error ());
+    transaction.commit ();
+    return SignedIn {std::move (*made), *m_impl->user (m_organisation, username)};
+}
+
 /* --- Mail ------------------------------------------------------------- */
 
 namespace

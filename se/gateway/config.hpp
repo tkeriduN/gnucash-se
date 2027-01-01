@@ -12,6 +12,7 @@
 #ifndef GCSE_GATEWAY_CONFIG_HPP
 #define GCSE_GATEWAY_CONFIG_HPP
 
+#include "proxy-trust.hpp"
 #include "store.hpp"
 
 #include <optional>
@@ -103,6 +104,10 @@ struct Config
         int timeout = 10;
     };
     SignIn sign_in;
+
+    /** What a reverse proxy in front is believed about ([trusted-proxy]);
+     *  design 22, section 4. Nothing, unless the section is there. */
+    TrustedProxy trusted_proxy;
 
     /** The key that the passwords of the mail accounts are sealed with. */
     std::string mail_key_file () const { return data_dir + "/mail.key"; }

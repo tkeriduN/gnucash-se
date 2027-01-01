@@ -169,6 +169,17 @@ paths:
         What the caller may do in a company is said with the company, in
         `GET /companies`: behind the gateway it differs from one company to
         the next.
+
+
+        Where a reverse proxy in front of the gateway signs users in
+        (`proxy` in `sign_in` of `GET /server`), this is also where a
+        session begins: asked through the proxy without a session, by a
+        user that the proxy names, the answer is that user's new session
+        with its cookie. It is `403` with `auth.proxy-no-user` if the one
+        that the proxy names is no user here, and with
+        `auth.proxy-disabled` if the user is shut out. Such a session
+        lasts for as long as the proxy names the same user with every
+        request; after that it is `401` with `session.ended`.
       responses:
         "200":
           description: The caller.
@@ -5139,8 +5150,10 @@ components:
         id: { type: string, description: Names the session; it is not what the cookie holds. }
         via:
           type: string
-          enum: [password, oidc]
-          description: How the user showed who they are, with the password or through a sign-in service.
+          enum: [password, oidc, proxy]
+          description: >
+            How the user showed who they are: with the password, through a
+            sign-in service, or to a reverse proxy that signs users in.
         created_at: { $ref: "#/components/schemas/Time" }
         last_seen_at: { $ref: "#/components/schemas/Time", description: To the minute. }
         expires_at: { $ref: "#/components/schemas/Time" }
@@ -5512,6 +5525,20 @@ components:
             The organisation asks for a second factor and the caller has
             none: until one is on, the session reaches only
             `/account/two-factor`, this description of itself and its end.
+        via:
+          enum: [password, oidc, proxy]
+          description: >
+            Only with a browser session behind the gateway: how the user
+            showed who they are, with the password, through a sign-in
+            service, or to a reverse proxy that signs users in.
+        sign_out_url:
+          type: string
+          description: >
+            Only with a session that a reverse proxy began, and only if the
+            server names one: where to send the browser to sign out at the
+            proxy, once the session here is ended. Without it there is
+            nothing to sign out of here: the proxy would begin the session
+            again.
 
     ServerInfo:
       type: object
@@ -5530,9 +5557,11 @@ components:
             How a browser signs in here: with a one-time code (a book host
             that serves the web client on its own), with a user name and a
             password (the gateway), or through a sign-in service (`oidc`:
-            the gateway, when there is a service that is on). Empty where a
+            the gateway, when there is a service that is on). `proxy`: a
+            reverse proxy in front of the gateway signs users in, and
+            `GET /session` through it begins the session. Empty where a
             browser cannot sign in.
-          items: { enum: [code, password, oidc] }
+          items: { enum: [code, password, oidc, proxy] }
         sign_in_services:
           type: array
           description: >

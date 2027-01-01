@@ -110,6 +110,7 @@ class Gateway:
         self.pdf = {}
         self.mail = {}
         self.sign_in = {}
+        self.trusted_proxy = {}
         self.process = None
         self.log = []          # What the gateway wrote to standard error, a line of JSON each.
         self.since = 0         # Where in the log the gateway that runs now began.
@@ -133,6 +134,9 @@ class Gateway:
         if self.sign_in:
             lines.append("[sign-in]")
             lines += [f"{name} = {value}" for name, value in self.sign_in.items()]
+        if self.trusted_proxy:
+            lines.append("[trusted-proxy]")
+            lines += [f"{name} = {value}" for name, value in self.trusted_proxy.items()]
         if os.path.exists(self.config):
             os.remove(self.config)
         with open(os.open(self.config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:

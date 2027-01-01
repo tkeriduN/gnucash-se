@@ -104,8 +104,13 @@ class TheSettings(Commands):
         for text in (example, re.sub(r"(?m)^#(\[[a-z-]+\]|[a-z-]+ = )", r"\1", example)):
             other = Gateway(BINARY)
             self.addCleanup(other.close)
+            # The secret of the proxy is in a file of its own.
+            secret = os.path.join(other.directory, "proxy.secret")
+            with open(os.open(secret, os.O_WRONLY | os.O_CREAT, 0o600), "w") as file:
+                file.write("en-hemlighet-som-bara-proxyn-har\n")
             with open(other.config, "w", encoding="utf-8") as file:
-                file.write(text.replace("data-dir = /var/lib/gcse", "data-dir = " + other.data))
+                file.write(text.replace("data-dir = /var/lib/gcse", "data-dir = " + other.data)
+                           .replace("secret-file = /etc/gcse/proxy.secret", "secret-file = " + secret))
             os.chmod(other.config, 0o600)
             code, _, error = other.run("init", "--organisation", "Byrån AB")
             self.assertEqual(code, 0, error)
@@ -146,6 +151,90 @@ class TheSettings(Commands):
             self.assertNotEqual(code, 0, setting)
             self.assertIn(why, error)
             self.assertIn(":4", error)
+
+    def test_what_a_proxy_is_believed_about_is_said_whole(self):
+        gateway = self.gateway
+        secret = os.path.join(gateway.directory, "proxy.secret")
+
+        def write_secret(text="en-hemlighet-som-bara-proxyn-har\n", mode=0o600):
+            if os.path.exists(secret):
+                os.remove(secret)
+            with open(os.open(secret, os.O_WRONLY | os.O_CREAT, 0o600), "w") as file:
+                file.write(text)
+            os.chmod(secret, mode)
+
+        def outcome(**settings):
+            gateway.trusted_proxy = {name.replace("_", "-"): value for name, value in settings.items()}
+            gateway.write_config()
+            code, _, error = gateway.run("user", "list")
+            return code, error
+
+        def refused(why, **settings):
+            code, error = outcome(**settings)
+            self.assertEqual(code, 1, settings)
+            self.assertIn(why, error, settings)
+            self.assertNotIn("en-hemlighet", error)
+
+        write_secret()
+        self.assertEqual(gateway.run("init", "--organisation", "X")[0], 0)
+        whole = {"addresses": "127.0.0.1, ::1, 10.0.0.0/8, unix", "client_address_header": "X-Forwarded-For",
+                 "user_header": "Remote-User", "name_header": "Remote-Name", "email_header": "Remote-Email",
+                 "create_users": "yes", "sign_out_url": "https://auth.example.test/logout?rd=https://bok.example.test/",
+                 "secret_header": "X-Proxy-Secret", "secret_file": secret}
+        self.assertEqual(outcome(**whole)[0], 0, outcome(**whole))
+        # Where a request first came from can be asked of a proxy that
+        # signs nobody in, and then without a secret.
+        self.assertEqual(outcome(addresses="127.0.0.1", client_address_header="X-Real-IP")[0], 0)
+        # A proxy that is the gateway's own user needs none either.
+        self.assertEqual(outcome(addresses="unix", user_header="Remote-User")[0], 0)
+        self.assertEqual(outcome(addresses="192.0.2.10", user_header="Remote-User")[0], 0)
+
+        # Where the proxy calls from has to be said, and be somewhere.
+        refused("needs addresses", user_header="Remote-User")
+        for addresses in ("proxy.example.test", "127.0.0.1/33", "10.1.0.0/8", "127.0.0.1 127.0.0.2", "localhost",
+                          "127.0.0.1;127.0.0.2", "[::1]:8080"):
+            refused("is neither", addresses=addresses, client_address_header="X-Forwarded-For")
+        for everybody in ("0.0.0.0/0", "::/0", "127.0.0.1, 0.0.0.0/0"):
+            refused("cannot be every address", addresses=everybody, client_address_header="X-Forwarded-For")
+        # A section that asks nothing of the proxy is a slip.
+        refused("needs user-header or client-address-header", addresses="127.0.0.1")
+        # On this machine, the header that names the user needs the secret.
+        for addresses in ("127.0.0.1", "::1", "127.0.0.0/8", "10.0.0.0/8, 127.0.0.2", "0.0.0.0/1", "::/1"):
+            refused("secret-header and secret-file are needed", addresses=addresses, user_header="Remote-User")
+        refused("come together", addresses="127.0.0.1", user_header="Remote-User", secret_header="X-Proxy-Secret")
+        refused("come together", addresses="127.0.0.1", client_address_header="X-Real-IP", secret_file=secret)
+        # What belongs to signing in needs the header that names the user.
+        for extra in ({"name_header": "Remote-Name"}, {"email_header": "Remote-Email"}, {"create_users": "yes"},
+                      {"sign_out_url": "https://auth.example.test/logout"}):
+            refused("need user-header", addresses="127.0.0.1", client_address_header="X-Real-IP", **extra)
+        # A header of the proxy's own: not one that means something else.
+        for header in ("Authorization", "Cookie", "Host", "X-GCSE-User", "Remote User", "Remote_User", "Origin",
+                       "Content-Length"):
+            for setting in ("user_header", "client_address_header", "secret_header", "name_header"):
+                refused("is the name of a header", **{**whole, setting: header})
+        refused("is named twice", **{**whole, "name_header": "remote-user"})
+        refused("is named twice", **{**whole, "secret_header": "X-Forwarded-For"})
+        refused("yes or no", **{**whole, "create_users": "maybe"})
+        for address in ("auth.example.test/logout", "javascript:alert(1)", "https://", "/logout",
+                        "https://auth.example.test/log out", 'https://auth.example.test/"><script>'):
+            refused("is the address of a page", **{**whole, "sign_out_url": address})
+        refused("no setting", **{**whole, "password": "x"})
+        # The secret is in a file that nobody else reads, and is one.
+        refused("a whole path", **{**whole, "secret_file": "proxy.secret"})
+        refused("cannot be read", **{**whole, "secret_file": secret + ".none"})
+        for others in (0o644, 0o640, 0o604):
+            write_secret(mode=others)
+            refused("chmod 600", **whole)
+        for text in ("", "\n", "kort\n", "en hemlighet med mellanslag i sig\n", "två-rader-är-inte-en-hemlighet\nrad-två\n",
+                     "x" * 513 + "\n"):
+            write_secret(text)
+            refused("holds the secret that the proxy sends", **whole)
+        write_secret("x" * 24)
+        self.assertEqual(outcome(**whole)[0], 0)
+        # It is in its file and in no database.
+        write_secret()
+        self.assertEqual(outcome(**whole)[0], 0)
+        self.assertNotIn(b"en-hemlighet-som-bara-proxyn-har", gateway.stored())
 
     def test_the_database_of_the_companies_is_described_whole(self):
         gateway = self.gateway

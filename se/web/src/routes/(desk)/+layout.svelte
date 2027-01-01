@@ -53,10 +53,12 @@ account, and what an administrator of the organisation sees to.
 			</nav>
 			<div class="flex items-center gap-1">
 				<PreferencesMenu />
-				<Button variant="ghost" size="sm" class="gap-2" onclick={() => session.signOut()}>
-					<LogOutIcon aria-hidden="true" />
-					<span class="max-sm:sr-only">{t.session.signOut}</span>
-				</Button>
+				{#if session.canSignOut}
+					<Button variant="ghost" size="sm" class="gap-2" onclick={() => session.signOut()}>
+						<LogOutIcon aria-hidden="true" />
+						<span class="max-sm:sr-only">{t.session.signOut}</span>
+					</Button>
+				{/if}
 			</div>
 		</div>
 	</header>

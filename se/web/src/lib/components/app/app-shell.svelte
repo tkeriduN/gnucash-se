@@ -270,11 +270,13 @@ header with search, and who is logged in.
 								{/each}
 							</DropdownMenu.Group>
 						{/if}
-						<DropdownMenu.Separator />
-						<DropdownMenu.Item onSelect={() => session.signOut()}>
-							<LogOutIcon aria-hidden="true" />
-							{t.session.signOut}
-						</DropdownMenu.Item>
+						{#if session.canSignOut}
+							<DropdownMenu.Separator />
+							<DropdownMenu.Item onSelect={() => session.signOut()}>
+								<LogOutIcon aria-hidden="true" />
+								{t.session.signOut}
+							</DropdownMenu.Item>
+						{/if}
 					</DropdownMenu.Content>
 				</DropdownMenu.Root>
 			</div>

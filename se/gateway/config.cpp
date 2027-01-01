@@ -10,6 +10,9 @@
 #include <cerrno>
 #include <cstring>
 #include <fstream>
+#include <iterator>
+#include <set>
+#include <sstream>
 
 namespace gcse::gateway
 {
@@ -132,6 +135,9 @@ load_config (const std::string& path)
     Config config;
     Config::Postgres postgres;
     bool has_postgres = false;
+    TrustedProxy proxy;
+    bool has_proxy = false;
+    std::string secret_file;
     std::string section;
     std::string line;
     int number = 0;
@@ -145,8 +151,11 @@ load_config (const std::string& path)
         {
             if (line == "[postgres]")
                 has_postgres = true;
+            else if (line == "[trusted-proxy]")
+                has_proxy = true;
             else if (line != "[book-hosts]" && line != "[documents]" && line != "[pdf]" &&
-                     line != "[mail]" && line != "[sign-in]")
+                     line != "[mail]" && line != "[sign-in]" &&
+                     line != "[trusted-proxy]")
                 return std::unexpected (wrong (path, number, "there is no section " + line));
             section = line.substr (1, line.size () - 2);
             continue;
@@ -280,8 +289,165 @@ load_config (const std::string& path)
                     path, number, name + " is a number from 1 to 120"));
             config.sign_in.timeout = std::stoi (value);
         }
+        else if (full == "trusted-proxy.addresses")
+        {
+            /* Where the proxy calls from: addresses and ranges, and "unix"
+             * for the gateway's own socket. */
+            std::istringstream parts {value};
+            std::string part;
+            while (std::getline (parts, part, ','))
+            {
+                part = trimmed (part);
+                if (part == "unix")
+                {
+                    proxy.unix_socket = true;
+                    continue;
+                }
+                auto range {parse_range (part)};
+                if (!range)
+                    return std::unexpected (wrong (
+                        path, number,
+                        name + " is a list of addresses and ranges (192.0.2.1, "
+                               "10.0.0.0/8, ::1) and \"unix\"; \"" + part +
+                               "\" is neither"));
+                /* Everybody is nobody in particular. */
+                if (range->bits == 0)
+                    return std::unexpected (wrong (
+                        path, number, name + " cannot be every address there is"));
+                proxy.addresses.push_back (*range);
+            }
+        }
+        else if (full == "trusted-proxy.user-header" ||
+                 full == "trusted-proxy.name-header" ||
+                 full == "trusted-proxy.email-header" ||
+                 full == "trusted-proxy.client-address-header" ||
+                 full == "trusted-proxy.secret-header")
+        {
+            std::string header {value};
+            for (auto& letter : header)
+                if (letter >= 'A' && letter <= 'Z')
+                    letter = static_cast<char> (letter - 'A' + 'a');
+            if (!valid_proxy_header (header))
+                return std::unexpected (wrong (
+                    path, number,
+                    name + " is the name of a header of the proxy's own, such as "
+                           "Remote-User: letters, digits and hyphens, and not one "
+                           "that means something else"));
+            (full == "trusted-proxy.user-header" ? proxy.user_header
+             : full == "trusted-proxy.name-header" ? proxy.name_header
+             : full == "trusted-proxy.email-header" ? proxy.email_header
+             : full == "trusted-proxy.client-address-header"
+                 ? proxy.client_address_header
+                 : proxy.secret_header) = header;
+        }
+        else if (full == "trusted-proxy.secret-file")
+        {
+            if (value.front () != '/')
+                return std::unexpected (wrong (path, number, name + " is a whole path"));
+            secret_file = value;
+        }
+        else if (full == "trusted-proxy.create-users")
+        {
+            auto answer {yes_or_no (value)};
+            if (!answer)
+                return std::unexpected (wrong (path, number, name + " is yes or no"));
+            proxy.create_users = *answer;
+        }
+        else if (full == "trusted-proxy.sign-out-url")
+        {
+            bool plain {std::all_of (value.begin (), value.end (), [] (unsigned char c)
+                                     {
+                                         return c > ' ' && c < 127 && c != '"' &&
+                                                c != '<' && c != '>' && c != '\\';
+                                     })};
+            bool web {value.rfind ("https://", 0) == 0 || value.rfind ("http://", 0) == 0};
+            if (!plain || !web || value.size () > 2000 ||
+                value.find ("://") + 3 >= value.size ())
+                return std::unexpected (wrong (
+                    path, number, name + " is the address of a page: https://HOST/PATH"));
+            proxy.sign_out_url = value;
+        }
         else
             return std::unexpected (wrong (path, number, "there is no setting " + full));
+    }
+
+    if (has_proxy)
+    {
+        const std::string section_name {"[trusted-proxy]"};
+        if (!proxy.any ())
+            return std::unexpected (wrong (
+                path, 0,
+                section_name + " needs addresses: where the proxy calls from"));
+        if (proxy.user_header.empty () && proxy.client_address_header.empty ())
+            return std::unexpected (wrong (
+                path, 0,
+                section_name + " needs user-header or client-address-header: "
+                               "without them nothing is asked of the proxy"));
+        if (proxy.user_header.empty () &&
+            (!proxy.name_header.empty () || !proxy.email_header.empty () ||
+             proxy.create_users || !proxy.sign_out_url.empty ()))
+            return std::unexpected (wrong (
+                path, 0,
+                section_name + ": name-header, email-header, create-users and "
+                               "sign-out-url are for a proxy that signs users in, "
+                               "and need user-header"));
+        if (proxy.secret_header.empty () != secret_file.empty ())
+            return std::unexpected (wrong (
+                path, 0,
+                section_name + ": secret-header and secret-file come together"));
+        /* An address of this machine is every program's on it to call
+         * from. What says who the user is has to be the proxy's and nobody
+         * else's: there the secret is not for leaving out. */
+        bool this_machine {std::any_of (
+            proxy.addresses.begin (), proxy.addresses.end (), [] (const Range& range)
+            {
+                return loopback (range.base) ||
+                    within (range, *parse_address ("127.0.0.1")) ||
+                    within (range, *parse_address ("::1"));
+            })};
+        if (this_machine && !proxy.user_header.empty () && secret_file.empty ())
+            return std::unexpected (wrong (
+                path, 0,
+                section_name + ": every program on this machine can call from an "
+                               "address of the machine's own. With user-header, the "
+                               "proxy shows that it is the proxy with a secret: "
+                               "secret-header and secret-file are needed"));
+        /* One header says one thing. */
+        std::set<std::string> said;
+        for (const auto* header : {&proxy.user_header, &proxy.name_header,
+                                   &proxy.email_header, &proxy.client_address_header,
+                                   &proxy.secret_header})
+            if (!header->empty () && !said.insert (*header).second)
+                return std::unexpected (wrong (
+                    path, 0, section_name + ": " + *header + " is named twice"));
+        if (!secret_file.empty ())
+        {
+            /* As the settings themselves: nobody else's to read. */
+            struct stat held {};
+            if (::stat (secret_file.c_str (), &held) != 0 || !S_ISREG (held.st_mode))
+                return std::unexpected (wrong (path, 0, secret_file + " cannot be read"));
+            if (held.st_uid != ::geteuid () || (held.st_mode & 0077) != 0)
+                return std::unexpected (wrong (
+                    path, 0,
+                    secret_file + " must belong to the user that the gateway runs "
+                                  "as and be readable by nobody else (chmod 600)"));
+            std::ifstream secret {secret_file, std::ios::binary};
+            std::string held_text ((std::istreambuf_iterator<char> (secret)),
+                                   std::istreambuf_iterator<char> ());
+            while (!held_text.empty () &&
+                   (held_text.back () == '\n' || held_text.back () == '\r'))
+                held_text.pop_back ();
+            proxy.secret = held_text;
+            bool plain {std::all_of (proxy.secret.begin (), proxy.secret.end (),
+                                     [] (unsigned char c) { return c > ' ' && c < 127; })};
+            if (!secret || proxy.secret.size () < 24 || proxy.secret.size () > 512 ||
+                !plain)
+                return std::unexpected (wrong (
+                    path, 0,
+                    secret_file + " holds the secret that the proxy sends: one line "
+                                  "of 24 to 512 characters without spaces"));
+        }
+        config.trusted_proxy = std::move (proxy);
     }
 
     if (config.data_dir.empty () || config.data_dir.front () != '/')

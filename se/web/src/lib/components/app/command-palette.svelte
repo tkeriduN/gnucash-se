@@ -74,10 +74,12 @@ The command palette: every view and action by name, from the keyboard.
 				<span>{t.palette.shortcuts}</span>
 				<Command.Shortcut>Ctrl /</Command.Shortcut>
 			</Command.Item>
-			<Command.Item onSelect={() => run(() => session.signOut())}>
-				<LogOutIcon aria-hidden="true" />
-				<span>{t.session.signOut}</span>
-			</Command.Item>
+			{#if session.canSignOut}
+				<Command.Item onSelect={() => run(() => session.signOut())}>
+					<LogOutIcon aria-hidden="true" />
+					<span>{t.session.signOut}</span>
+				</Command.Item>
+			{/if}
 		</Command.Group>
 	</Command.List>
 </Command.Dialog>

@@ -88,6 +88,53 @@ private:
     std::map<std::string, Tries> m_names;
 };
 
+/** The tries to log in that failed, by the address that they came from:
+ *  what one address gets to guess at across all the names there are. It
+ *  is known only where a go-between that is believed says it (design 22,
+ *  section 4); without an address nothing is counted here.
+ *
+ *  Thirty tries that failed within a quarter of an hour shut the address
+ *  out for the rest of it. One that lets a user in forgets nothing: an
+ *  address with one user of its own gets no more guesses at the others.
+ *  Many people can share an address, so the count is far above what a
+ *  name is given. A try counts when it is known to have failed, so a few
+ *  more than thirty get through if they come at once: as many as are
+ *  computed at a time.
+ *
+ *  With more addresses than there is room for, the ones that are new are
+ *  not counted: the names still are, and a stranger with that many
+ *  addresses is not stopped by this anyway. Kept in memory; belongs to
+ *  one thread. */
+class Addresses
+{
+public:
+    static constexpr int most_failures = 30;
+    static constexpr int64_t period = 15 * 60;
+
+    explicit Addresses (Clock clock = nullptr, size_t most_addresses = 20000);
+
+    /** Whether a login from @a address may be tried now. If not, @a wait
+     *  is the seconds until it may. An empty address always may. */
+    bool admit (const std::string& address, int64_t& wait);
+    /** A try from @a address failed. */
+    void failed (const std::string& address);
+
+    size_t addresses () const { return m_addresses.size (); }
+
+private:
+    struct Tries
+    {
+        int failures = 0;
+        int64_t since = 0;
+    };
+
+    int64_t now () const;
+
+    Clock m_clock;
+    size_t m_most;
+    std::map<std::string, Tries> m_addresses;
+};
+
 /** The threads that passwords are computed on. What is asked is done in
  *  turn; the answer is given on the network thread. */
 class Hashers

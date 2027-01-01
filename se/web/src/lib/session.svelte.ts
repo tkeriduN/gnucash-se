@@ -14,7 +14,9 @@ import { api, ApiError, setCsrfToken, unwrap, whenSessionEnds, type Schemas } fr
  * let in only to turn one on. Where the organisation has sign-in services,
  * the browser can go to one of them and come back signed in: a whole
  * navigation to /sign-in/{id}, outside this program, that ends here again
- * with a session or with the reason in the address.
+ * with a session or with the reason in the address. Where a reverse proxy
+ * in front of the server signs users in, the same GET /session begins the
+ * session, and signing out is done at the proxy.
  * Design: docs/design/09-web-client.md, section 3.2,
  * docs/design/11-gateway.md, section 10, and docs/design/22-sign-in.md.
  */
@@ -43,7 +45,9 @@ export const signInErrors = [
 	'disabled',
 	'busy'
 ] as const;
-export type SignInError = (typeof signInErrors)[number];
+/** Why a reverse proxy that signs users in did not get its user in here. */
+export const proxyRefusals = ['proxy-no-user', 'proxy-disabled'] as const;
+export type SignInError = (typeof signInErrors)[number] | (typeof proxyRefusals)[number];
 
 /** How a browser signs in on this server: with a name and a password
  *  (the gateway), or let in by "gcse open" (a book host on its own). */
@@ -62,6 +66,12 @@ class Session {
 	services = $state<SignInService[]>([]);
 	/** A sign-in through a service just ended without a session, and why. */
 	signInError = $state<SignInError | ''>('');
+	/** A reverse proxy in front of the server signs users in. */
+	#proxy = false;
+	/** The session is one that such a proxy began. */
+	#viaProxy = $state(false);
+	/** Where one signs out at the proxy, if the server says. */
+	#signOutUrl = $state('');
 	/** A password was just chosen here: what is left is to sign in with it. */
 	passwordChosen = $state(false);
 	/** The organisation asks for a second factor and the user has none:
@@ -73,8 +83,19 @@ class Session {
 
 	constructor() {
 		whenSessionEnds(() => {
-			if (this.state === 'ready') this.#leave('ended');
+			if (this.state !== 'ready') return;
+			// Behind a proxy that signs users in, asking who one is begins
+			// the session anew, for whoever the proxy says it is now.
+			if (this.#proxy) void this.start();
+			else this.#leave('ended');
 		});
+	}
+
+	/** Whether there is anything to sign out of. A session that a proxy
+	 *  began ends at the proxy: ended here alone, it would only be begun
+	 *  again. */
+	get canSignOut(): boolean {
+		return !this.#viaProxy || this.#signOutUrl !== '';
 	}
 
 	/** Whether the user may do what the permission names, of what belongs
@@ -97,6 +118,7 @@ class Session {
 			const server = await unwrap(api.GET('/server'));
 			this.way = server.sign_in.includes('password') ? 'password' : 'code';
 			this.services = server.sign_in_services ?? [];
+			this.#proxy = server.sign_in.includes('proxy');
 		} catch (error) {
 			if (error instanceof ApiError && error.status === 0) {
 				this.state = 'unreachable';
@@ -114,6 +136,15 @@ class Session {
 			this.#enter(await unwrap(api.GET('/session')));
 			return;
 		} catch (error) {
+			// The proxy let somebody through who is nobody here.
+			if (error instanceof ApiError && error.status === 403) {
+				const refusal = proxyRefusals.find((one) => error.code === `auth.${one}`);
+				if (refusal) {
+					this.#leave('anonymous');
+					this.signInError = refusal;
+					return;
+				}
+			}
 			if (!(error instanceof ApiError) || error.status !== 401) {
 				this.state = 'unreachable';
 				return;
@@ -176,12 +207,16 @@ class Session {
 	}
 
 	async signOut() {
+		const elsewhere = this.#viaProxy ? this.#signOutUrl : '';
 		try {
 			await unwrap(api.DELETE('/session'));
 		} catch {
 			// Signed out here whatever the server says.
 		}
 		this.#leave('anonymous');
+		// On to where the proxy signs out: the address is the server's own
+		// setting, and nothing that a page or a link can choose.
+		if (elsewhere && /^https?:\/\//.test(elsewhere)) location.assign(elsewhere);
 	}
 
 	#enter(session: Schemas['Session']) {
@@ -190,6 +225,8 @@ class Session {
 		this.#permissions = new Set(session.permissions);
 		setCsrfToken(session.csrf_token ?? '');
 		this.enrolmentRequired = session.enrolment_required ?? false;
+		this.#viaProxy = session.via === 'proxy';
+		this.#signOutUrl = session.sign_out_url ?? '';
 		this.signInError = '';
 		this.state = 'ready';
 	}
@@ -200,6 +237,8 @@ class Session {
 		this.#permissions = new Set();
 		setCsrfToken('');
 		this.enrolmentRequired = false;
+		this.#viaProxy = false;
+		this.#signOutUrl = '';
 		this.state = state;
 	}
 }

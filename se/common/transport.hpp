@@ -71,6 +71,9 @@ struct Note
 {
     std::string request_id;
     std::string user;
+    /** The address that the request first came from, where a go-between
+     *  that is believed says so. */
+    std::string client;
     /** Time waited for the engine and time in it, in milliseconds; less
      *  than zero where there was none. */
     double queue = -1;

@@ -12,6 +12,7 @@
 #include <logins.hpp>
 #include <mail.hpp>
 #include <oidc.hpp>
+#include <proxy-trust.hpp>
 #include <secrets.hpp>
 #include <store.hpp>
 #include <totp.hpp>
@@ -2808,4 +2809,370 @@ TEST_F (StoreTest, a_link_or_a_service_that_is_taken_away_ends_what_came_through
     EXPECT_EQ (m_store->sign_in_through (somebody ("annan", "s-eva"), "", browser)
                    .error ().code,
                "sign-in.no-user");
+}
+
+/* --- A reverse proxy that is believed (design 22, section 4) ----------- */
+
+TEST (ProxyTrust, an_address_is_read_as_go_betweens_write_it)
+{
+    auto text {[] (const char* written)
+               {
+                   auto address {parse_address (written)};
+                   return address ? address_text (*address) : std::string {"-"};
+               }};
+    EXPECT_EQ (text ("192.0.2.1"), "192.0.2.1");
+    EXPECT_EQ (text (" 192.0.2.1 "), "192.0.2.1");
+    EXPECT_EQ (text ("192.0.2.1:4711"), "192.0.2.1");
+    EXPECT_EQ (text ("2001:db8::1"), "2001:db8::1");
+    EXPECT_EQ (text ("2001:DB8:0:0::1"), "2001:db8::1");
+    EXPECT_EQ (text ("[2001:db8::1]"), "2001:db8::1");
+    EXPECT_EQ (text ("[2001:db8::1]:4711"), "2001:db8::1");
+    /* One address, however it is written. */
+    EXPECT_EQ (text ("::ffff:192.0.2.1"), "192.0.2.1");
+    EXPECT_TRUE (parse_address ("::ffff:192.0.2.1")->v4);
+    EXPECT_EQ (*parse_address ("::ffff:127.0.0.1"), *parse_address ("127.0.0.1"));
+
+    for (const char* none :
+         {"", " ", "unknown", "localhost", "example.test", "192.0.2", "192.0.2.256",
+          "192.0.2.1.5", "0x7f.0.0.1", "0177.0.0.1", "127.1", "192.0.2.1:", "192.0.2.1:port",
+          "192.0.2.1:123456", "[192.0.2.1]", "[2001:db8::1", "[2001:db8::1]x",
+          "[2001:db8::1]:", "fe80::1%eth0", "2001:db8::1::2", "_hidden", "192.0.2.1 x",
+          "192.0.2.1,192.0.2.2"})
+        EXPECT_FALSE (parse_address (none)) << none;
+
+    EXPECT_TRUE (loopback (*parse_address ("127.0.0.1")));
+    EXPECT_TRUE (loopback (*parse_address ("127.255.0.9")));
+    EXPECT_TRUE (loopback (*parse_address ("::1")));
+    EXPECT_TRUE (loopback (*parse_address ("::ffff:127.0.0.1")));
+    EXPECT_FALSE (loopback (*parse_address ("128.0.0.1")));
+    EXPECT_FALSE (loopback (*parse_address ("::2")));
+    EXPECT_FALSE (loopback (*parse_address ("10.0.0.1")));
+}
+
+TEST (ProxyTrust, a_range_is_addresses_that_begin_alike)
+{
+    auto in {[] (const char* range, const char* address)
+             {
+                 auto parsed {parse_range (range)};
+                 EXPECT_TRUE (parsed) << range;
+                 return parsed && within (*parsed, *parse_address (address));
+             }};
+    EXPECT_TRUE (in ("10.0.0.0/8", "10.200.3.4"));
+    EXPECT_FALSE (in ("10.0.0.0/8", "11.0.0.1"));
+    EXPECT_TRUE (in ("192.0.2.1", "192.0.2.1"));
+    EXPECT_FALSE (in ("192.0.2.1", "192.0.2.2"));
+    EXPECT_TRUE (in ("192.0.2.1/32", "192.0.2.1"));
+    EXPECT_TRUE (in ("172.16.0.0/12", "172.31.255.255"));
+    EXPECT_FALSE (in ("172.16.0.0/12", "172.32.0.0"));
+    EXPECT_TRUE (in ("192.0.2.128/25", "192.0.2.200"));
+    EXPECT_FALSE (in ("192.0.2.128/25", "192.0.2.127"));
+    EXPECT_TRUE (in ("fd00::/8", "fd12:3456::1"));
+    EXPECT_FALSE (in ("fd00::/8", "fe80::1"));
+    EXPECT_TRUE (in ("::1", "::1"));
+    EXPECT_TRUE (in ("2001:db8::/33", "2001:db8:7fff::1"));
+    EXPECT_FALSE (in ("2001:db8::/33", "2001:db8:8000::1"));
+    /* The two versions are apart, however alike their bits. */
+    EXPECT_FALSE (in ("::/8", "0.0.0.1"));
+    EXPECT_FALSE (in ("0.0.0.0/1", "::1"));
+    /* Written as one of version 6, an address of version 4 is of version 4. */
+    EXPECT_TRUE (in ("10.0.0.0/8", "::ffff:10.1.2.3"));
+
+    for (const char* none :
+         {"", "10.0.0.0/", "10.0.0.0/33", "10.0.0.0/-1", "10.0.0.0/8/8", "10.0.0.0/ 8",
+          "10.0.0.0/08x", "::/129", "proxy", "10.0.0.0:80/8", "[::1]/128",
+          /* Bits set after the ones that count: most often a slip. */
+          "10.1.0.0/8", "192.0.2.1/24", "fd00::1/8"})
+        EXPECT_FALSE (parse_range (none)) << none;
+}
+
+namespace
+{
+
+TrustedProxy
+a_proxy ()
+{
+    TrustedProxy proxy;
+    proxy.addresses = {*parse_range ("127.0.0.2"), *parse_range ("10.0.0.0/8"),
+                       *parse_range ("fd00::/8")};
+    proxy.user_header = "remote-user";
+    proxy.client_address_header = "x-forwarded-for";
+    return proxy;
+}
+
+} // namespace
+
+TEST (ProxyTrust, only_the_proxy_is_the_proxy)
+{
+    auto proxy {a_proxy ()};
+    std::map<std::string, std::string> headers {{"remote-user", "anna"}};
+    EXPECT_TRUE (proxy.any ());
+    EXPECT_TRUE (proxy.signs_in ());
+    EXPECT_TRUE (from_proxy (proxy, "127.0.0.2", false, headers));
+    EXPECT_TRUE (from_proxy (proxy, "10.9.8.7", false, headers));
+    EXPECT_TRUE (from_proxy (proxy, "fd00::17", false, headers));
+    EXPECT_TRUE (from_proxy (proxy, "::ffff:10.9.8.7", false, headers));
+    /* From anywhere else it is anybody, whatever it says. */
+    EXPECT_FALSE (from_proxy (proxy, "127.0.0.1", false, headers));
+    EXPECT_FALSE (from_proxy (proxy, "11.0.0.1", false, headers));
+    EXPECT_FALSE (from_proxy (proxy, "::1", false, headers));
+    EXPECT_FALSE (from_proxy (proxy, "", false, headers));
+    EXPECT_FALSE (from_proxy (proxy, "not an address", false, headers));
+    /* The gateway's own socket is the proxy's only if that is said, and
+     * then no address is. */
+    EXPECT_FALSE (from_proxy (proxy, "", true, headers));
+    EXPECT_FALSE (from_proxy (proxy, "127.0.0.2", true, headers));
+    proxy.unix_socket = true;
+    EXPECT_TRUE (from_proxy (proxy, "", true, headers));
+
+    /* With a secret, the address alone is not enough, */
+    proxy.secret_header = "x-proxy-secret";
+    proxy.secret = "en hemlighet som bara proxyn har";
+    EXPECT_FALSE (from_proxy (proxy, "127.0.0.2", false, headers));
+    EXPECT_FALSE (from_proxy (proxy, "", true, headers));
+    headers["x-proxy-secret"] = "en hemlighet som bara proxyn ha";
+    EXPECT_FALSE (from_proxy (proxy, "127.0.0.2", false, headers));
+    headers["x-proxy-secret"] = "";
+    EXPECT_FALSE (from_proxy (proxy, "127.0.0.2", false, headers));
+    /* sent twice it is not the secret, */
+    headers["x-proxy-secret"] = proxy.secret + ", " + proxy.secret;
+    EXPECT_FALSE (from_proxy (proxy, "127.0.0.2", false, headers));
+    headers["x-proxy-secret"] = proxy.secret;
+    EXPECT_TRUE (from_proxy (proxy, "127.0.0.2", false, headers));
+    EXPECT_TRUE (from_proxy (proxy, "", true, headers));
+    /* and the secret alone is not either. */
+    EXPECT_FALSE (from_proxy (proxy, "127.0.0.1", false, headers));
+
+    /* Nothing said, nothing believed. */
+    TrustedProxy none;
+    EXPECT_FALSE (none.any ());
+    EXPECT_FALSE (none.signs_in ());
+    EXPECT_FALSE (from_proxy (none, "127.0.0.1", false, headers));
+    EXPECT_FALSE (from_proxy (none, "", true, headers));
+    none.user_header = "remote-user";
+    EXPECT_FALSE (none.signs_in ());
+}
+
+TEST (ProxyTrust, the_callers_address_is_the_last_that_is_not_the_proxys)
+{
+    auto proxy {a_proxy ()};
+    EXPECT_EQ (client_address (proxy, "203.0.113.7"), "203.0.113.7");
+    EXPECT_EQ (client_address (proxy, " 203.0.113.7 "), "203.0.113.7");
+    EXPECT_EQ (client_address (proxy, "203.0.113.7:51234"), "203.0.113.7");
+    EXPECT_EQ (client_address (proxy, "[2001:db8::7]:51234"), "2001:db8::7");
+    /* What the caller sent along itself stands first, and is its own
+     * tale. */
+    EXPECT_EQ (client_address (proxy, "127.0.0.1, 203.0.113.7"), "203.0.113.7");
+    EXPECT_EQ (client_address (proxy, "10.0.0.1,198.51.100.4,  203.0.113.7"),
+               "203.0.113.7");
+    /* Our own go-betweens are passed by, from the right. */
+    EXPECT_EQ (client_address (proxy, "198.51.100.4, 203.0.113.7, 10.0.0.5"),
+               "203.0.113.7");
+    EXPECT_EQ (client_address (proxy, "203.0.113.7, 10.0.0.5, fd00::2, 127.0.0.2"),
+               "203.0.113.7");
+    /* An address of this machine that is not the proxy's is a caller as
+     * any other. */
+    EXPECT_EQ (client_address (proxy, "203.0.113.7, 127.0.0.1"), "127.0.0.1");
+    /* Nothing that can be read, or nobody but ourselves: no address. */
+    EXPECT_EQ (client_address (proxy, ""), "");
+    EXPECT_EQ (client_address (proxy, "unknown"), "");
+    EXPECT_EQ (client_address (proxy, "10.0.0.5, 127.0.0.2"), "");
+    /* What cannot be read ends the chain: nothing before it is believed. */
+    EXPECT_EQ (client_address (proxy, "203.0.113.7, unknown, 10.0.0.5"), "");
+    EXPECT_EQ (client_address (proxy, "203.0.113.7,"), "");
+    EXPECT_EQ (client_address (proxy, "203.0.113.7, , 10.0.0.5"), "");
+}
+
+TEST (ProxyTrust, tries_are_counted_by_what_one_subscriber_has)
+{
+    EXPECT_EQ (counted_as ("203.0.113.7"), "203.0.113.7");
+    EXPECT_EQ (counted_as ("2001:db8:1:2:3:4:5:6"), "2001:db8:1:2::/64");
+    EXPECT_EQ (counted_as ("2001:db8:1:2::9"), "2001:db8:1:2::/64");
+    EXPECT_NE (counted_as ("2001:db8:1:3::9"), counted_as ("2001:db8:1:2::9"));
+    EXPECT_EQ (counted_as ("::ffff:203.0.113.7"), "203.0.113.7");
+    EXPECT_EQ (counted_as (""), "");
+    EXPECT_EQ (counted_as ("somewhere"), "");
+}
+
+TEST (ProxyTrust, a_header_of_the_proxys_is_one_that_means_nothing_else)
+{
+    for (const char* good : {"remote-user", "x-forwarded-for", "x-real-ip",
+                             "x-authentik-username", "x-proxy-secret", "cf-connecting-ip"})
+        EXPECT_TRUE (valid_proxy_header (good)) << good;
+    for (const char* bad :
+         {"", "Remote-User", "remote user", "remote_user", "remote-user:", "host",
+          "authorization", "cookie", "origin", "content-length", "content-type",
+          "user-agent", "x-gcse-csrf", "x-gcse-user", "x-gcse-client", "idempotency-key",
+          "sec-fetch-site", "transfer-encoding"})
+        EXPECT_FALSE (valid_proxy_header (bad)) << bad;
+    EXPECT_FALSE (valid_proxy_header (std::string (65, 'a')));
+
+    std::string said {"  Anna Berg \t"};
+    EXPECT_EQ (header_said (&said, 200), "Anna Berg");
+    said = "Åsa Öberg";
+    EXPECT_EQ (header_said (&said, 200), "Åsa Öberg");
+    EXPECT_FALSE (header_said (nullptr, 200));
+    for (const char* none : {"", "   ", "Anna\x01" "Berg", "Anna\x7f", "\xc5sa", "\xff"})
+    {
+        said = none;
+        EXPECT_FALSE (header_said (&said, 200)) << none;
+    }
+    said = std::string (65, 'a');
+    EXPECT_FALSE (header_said (&said, 64));
+    EXPECT_TRUE (header_said (&said, 65));
+}
+
+TEST (Addresses, thirty_failures_shut_an_address_out_for_the_rest_of_the_period)
+{
+    int64_t now {1796601600};
+    Addresses addresses {[&now] { return now; }};
+    int64_t wait {-1};
+    /* Without an address nothing is counted. */
+    for (int number {0}; number < 100; ++number)
+    {
+        addresses.failed ("");
+        ASSERT_TRUE (addresses.admit ("", wait));
+    }
+    EXPECT_EQ (addresses.addresses (), 0U);
+
+    for (int number {0}; number < Addresses::most_failures; ++number)
+    {
+        ASSERT_TRUE (addresses.admit ("203.0.113.7", wait)) << number;
+        EXPECT_EQ (wait, 0);
+        addresses.failed ("203.0.113.7");
+        now += 10;
+    }
+    EXPECT_FALSE (addresses.admit ("203.0.113.7", wait));
+    EXPECT_EQ (wait, Addresses::period - 10 * Addresses::most_failures);
+    /* Others are not held up, */
+    EXPECT_TRUE (addresses.admit ("203.0.113.8", wait));
+    EXPECT_EQ (wait, 0);
+    /* and nothing but time lets the address in again: there is nothing
+     * that a login that went well forgets. */
+    now += Addresses::period - 10 * Addresses::most_failures - 1;
+    EXPECT_FALSE (addresses.admit ("203.0.113.7", wait));
+    EXPECT_EQ (wait, 1);
+    now += 1;
+    EXPECT_TRUE (addresses.admit ("203.0.113.7", wait));
+    EXPECT_EQ (addresses.addresses (), 0U);
+
+    /* Failures that are spread out never add up. */
+    for (int number {0}; number < 3 * Addresses::most_failures; ++number)
+    {
+        ASSERT_TRUE (addresses.admit ("203.0.113.9", wait)) << number;
+        addresses.failed ("203.0.113.9");
+        now += Addresses::period / (Addresses::most_failures - 1) + 1;
+    }
+}
+
+TEST (Addresses, with_no_room_left_new_addresses_are_not_counted)
+{
+    int64_t now {1796601600};
+    Addresses addresses {[&now] { return now; }, 3};
+    int64_t wait {0};
+    for (const char* address : {"192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4"})
+        for (int number {0}; number < Addresses::most_failures; ++number)
+            addresses.failed (address);
+    EXPECT_EQ (addresses.addresses (), 3U);
+    EXPECT_FALSE (addresses.admit ("192.0.2.1", wait));
+    EXPECT_FALSE (addresses.admit ("192.0.2.3", wait));
+    /* Nobody is shut out for the sake of others. */
+    EXPECT_TRUE (addresses.admit ("192.0.2.4", wait));
+    /* What has had its time gives room. */
+    now += Addresses::period;
+    for (int number {0}; number < Addresses::most_failures; ++number)
+        addresses.failed ("192.0.2.4");
+    EXPECT_FALSE (addresses.admit ("192.0.2.4", wait));
+    EXPECT_EQ (addresses.addresses (), 1U);
+}
+
+TEST_F (StoreTest, a_proxy_that_is_believed_signs_a_user_in)
+{
+    Actor proxy {"", "proxy", "r1", "203.0.113.7"};
+    active_user ("anna", true);
+    ASSERT_TRUE (m_store->create_user ("bob", "Bob Ek", false, cli));
+    active_user ("eve");
+    UserChange shut;
+    shut.disabled = true;
+    ASSERT_TRUE (m_store->update_user ("eve", shut, cli));
+
+    auto in {m_store->sign_in_by_proxy ("anna", "Någon Annan", "other@example.test",
+                                        false, "agent", proxy)};
+    ASSERT_TRUE (in) << in.error ().code;
+    EXPECT_EQ (in->user.username, "anna");
+    EXPECT_EQ (in->made.session.via, "proxy");
+    /* What the proxy says of one who is here already changes nothing. */
+    EXPECT_EQ (in->user.display_name, "anna");
+    EXPECT_EQ (in->user.email, "");
+    auto holder {m_store->session_holder (in->made.token)};
+    ASSERT_TRUE (holder);
+    EXPECT_EQ (holder->user.username, "anna");
+    EXPECT_EQ (holder->session.via, "proxy");
+
+    /* One who was invited and never chose a password is let in, and has
+     * no password still. */
+    auto invited {m_store->sign_in_by_proxy ("bob", "", "", false, "", proxy)};
+    ASSERT_TRUE (invited) << invited.error ().code;
+    EXPECT_EQ (invited->user.state, "active");
+    EXPECT_FALSE (m_store->credentials ("bob").hash);
+
+    /* Nobody: no such user, a name that is none, one who is shut out. */
+    for (const char* nobody : {"carl", "", "ab", "Anna", "anna berg", "anna\n"})
+    {
+        auto none {m_store->sign_in_by_proxy (nobody, "", "", false, "", proxy)};
+        ASSERT_FALSE (none) << nobody;
+        EXPECT_EQ (none.error ().code, "auth.proxy-no-user") << nobody;
+    }
+    auto out {m_store->sign_in_by_proxy ("eve", "", "", true, "", proxy)};
+    ASSERT_FALSE (out);
+    EXPECT_EQ (out.error ().code, "auth.proxy-disabled");
+    EXPECT_EQ (m_store->users ().size (), 3U);
+
+    /* The login is in the log, with where it came from. */
+    bool logged {false};
+    for (const auto& entry : m_store->audit_log ({"", 1000, 0}))
+        if (entry.action == "login.succeeded" && entry.actor == "bob")
+        {
+            logged = true;
+            EXPECT_EQ (entry.login, "proxy");
+        }
+    EXPECT_TRUE (logged);
+}
+
+TEST_F (StoreTest, a_proxy_makes_users_only_if_that_is_said_and_without_roles)
+{
+    Actor proxy {"", "proxy", "r1", ""};
+    active_user ("anna", true);
+    auto made {m_store->sign_in_by_proxy ("carl", "Carl \x01Åkesson", "Carl@Example.Test",
+                                          true, "agent", proxy)};
+    ASSERT_TRUE (made) << made.error ().code;
+    EXPECT_EQ (made->user.username, "carl");
+    EXPECT_EQ (made->user.display_name, "Carl Åkesson");
+    EXPECT_EQ (made->user.email, "Carl@Example.Test");
+    EXPECT_EQ (made->user.state, "active");
+    EXPECT_FALSE (made->user.administrator);
+    EXPECT_TRUE (m_store->companies_of ("carl").empty ());
+    EXPECT_FALSE (m_store->credentials ("carl").hash);
+    /* The same again is the same user. */
+    ASSERT_TRUE (m_store->sign_in_by_proxy ("carl", "", "", true, "", proxy));
+    EXPECT_EQ (m_store->users ().size (), 2U);
+
+    /* A name alone is enough; an address that is none is not kept. */
+    auto plain {m_store->sign_in_by_proxy ("dora", "", "not an address", true, "",
+                                           proxy)};
+    ASSERT_TRUE (plain);
+    EXPECT_EQ (plain->user.display_name, "dora");
+    EXPECT_EQ (plain->user.email, "");
+    /* A name that is none makes nobody. */
+    auto none {m_store->sign_in_by_proxy ("Carl Åkesson", "", "", true, "", proxy)};
+    ASSERT_FALSE (none);
+    EXPECT_EQ (none.error ().code, "auth.proxy-no-user");
+    EXPECT_EQ (m_store->users ().size (), 3U);
+
+    std::string actions;
+    for (const auto& entry : m_store->audit_log ({"", 1000, 0}))
+        if (entry.action == "sign-in.user-created")
+            actions += entry.target + " ";
+    EXPECT_EQ (actions.find ("carl"), actions.rfind ("carl"));
+    EXPECT_NE (actions.find ("carl"), std::string::npos);
+    EXPECT_NE (actions.find ("dora"), std::string::npos);
 }

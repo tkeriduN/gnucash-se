@@ -85,6 +85,8 @@ export interface paths {
         /**
          * Who the caller is
          * @description What the caller may do in a company is said with the company, in `GET /companies`: behind the gateway it differs from one company to the next.
+         *
+         *     Where a reverse proxy in front of the gateway signs users in (`proxy` in `sign_in` of `GET /server`), this is also where a session begins: asked through the proxy without a session, by a user that the proxy names, the answer is that user's new session with its cookie. It is `403` with `auth.proxy-no-user` if the one that the proxy names is no user here, and with `auth.proxy-disabled` if the user is shut out. Such a session lasts for as long as the proxy names the same user with every request; after that it is `401` with `session.ended`.
          */
         get: operations["getSession"];
         put?: never;
@@ -3244,10 +3246,10 @@ export interface components {
             /** @description Names the session; it is not what the cookie holds. */
             id: string;
             /**
-             * @description How the user showed who they are, with the password or through a sign-in service.
+             * @description How the user showed who they are: with the password, through a sign-in service, or to a reverse proxy that signs users in.
              * @enum {string}
              */
-            via: "password" | "oidc";
+            via: "password" | "oidc" | "proxy";
             created_at: components["schemas"]["Time"];
             /** @description To the minute. */
             last_seen_at: components["schemas"]["Time"];
@@ -3509,6 +3511,13 @@ export interface components {
             csrf_token?: string;
             /** @description The organisation asks for a second factor and the caller has none: until one is on, the session reaches only `/account/two-factor`, this description of itself and its end. */
             enrolment_required?: boolean;
+            /**
+             * @description Only with a browser session behind the gateway: how the user showed who they are, with the password, through a sign-in service, or to a reverse proxy that signs users in.
+             * @enum {unknown}
+             */
+            via?: "password" | "oidc" | "proxy";
+            /** @description Only with a session that a reverse proxy began, and only if the server names one: where to send the browser to sign out at the proxy, once the session here is ended. Without it there is nothing to sign out of here: the proxy would begin the session again. */
+            sign_out_url?: string;
         };
         ServerInfo: {
             name: string;
@@ -3520,8 +3529,8 @@ export interface components {
             max_document_size: number;
             /** @description Whether the reports can be had as PDF (`format=pdf`). */
             pdf: boolean;
-            /** @description How a browser signs in here: with a one-time code (a book host that serves the web client on its own), with a user name and a password (the gateway), or through a sign-in service (`oidc`: the gateway, when there is a service that is on). Empty where a browser cannot sign in. */
-            sign_in: ("code" | "password" | "oidc")[];
+            /** @description How a browser signs in here: with a one-time code (a book host that serves the web client on its own), with a user name and a password (the gateway), or through a sign-in service (`oidc`: the gateway, when there is a service that is on). `proxy`: a reverse proxy in front of the gateway signs users in, and `GET /session` through it begins the session. Empty where a browser cannot sign in. */
+            sign_in: ("code" | "password" | "oidc" | "proxy")[];
             /** @description The sign-in services that are on. A browser signs in through one by opening `/sign-in/{id}` (outside the API): it is sent to the service and comes back signed in, or to `/#sign-in-error=CODE` with one of `unavailable`, `denied`, `expired`, `invalid`, `no-user`, `disabled` and `busy`. */
             sign_in_services?: {
                 id: string;

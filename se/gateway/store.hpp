@@ -540,6 +540,18 @@ public:
     Result<SignedIn> sign_in_through (const Identity& identity,
                                       const std::string& user_agent,
                                       const Actor& actor);
+    /** Begin a session for the user that a reverse proxy has signed in
+     *  (design 22, section 4). Whether the proxy is one that is believed
+     *  is for the caller to have settled. @a username is what the proxy
+     *  said, in lower case. With @a create a user who is not there is
+     *  made, without a role in any company, with @a display_name and
+     *  @a email if they are ones that can be kept. Refused with
+     *  "auth.proxy-no-user" or "auth.proxy-disabled". */
+    Result<SignedIn> sign_in_by_proxy (const std::string& username,
+                                       const std::string& display_name,
+                                       const std::string& email, bool create,
+                                       const std::string& user_agent,
+                                       const Actor& actor);
     /** Who the cookie lets in, if it is a session that is good and its
      *  user can log in. That it was used is noted, at most once a
      *  minute. */

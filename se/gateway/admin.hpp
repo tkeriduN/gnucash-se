@@ -47,6 +47,8 @@ struct Asker
      *  role of the membership, no more than the key's; empty if none. */
     std::string role;
     std::string request_id;
+    /** The address that the request first came from, if that is known. */
+    std::string ip;
     /** An issuer whose description has just been read for this request:
      *  a sign-in service at it can be added (see Outcome::issuer_to_read). */
     std::string issuer_read;
@@ -58,7 +60,7 @@ struct Asker
     }
     Actor actor () const
     {
-        return {user.username, browser ? "browser" : "key", request_id, ""};
+        return {user.username, browser ? "browser" : "key", request_id, ip};
     }
 };
 

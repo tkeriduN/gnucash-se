@@ -192,7 +192,10 @@ export const en: Messages = {
 			'no-user':
 				'The sign-in service knows you, but you have no user here. Ask an administrator to add you.',
 			disabled: 'Your user is disabled. Contact an administrator.',
-			busy: 'Many are signing in right now. Try again shortly.'
+			busy: 'Many are signing in right now. Try again shortly.',
+			'proxy-no-user':
+				"You are signed in at the server's sign-in, but you have no user here. Ask an administrator to add you.",
+			'proxy-disabled': 'Your user is disabled. Contact an administrator.'
 		},
 		roles: {
 			administrator: 'Administrator',
@@ -2349,7 +2352,8 @@ export const en: Messages = {
 		unlinkConfirm: 'Remove the link',
 		unlinked: (username: string, service: string) =>
 			`${username} is no longer linked to ${service}.`,
-		viaService: 'Through a sign-in service'
+		viaService: 'Through a sign-in service',
+		viaProxy: "Through the server's sign-in"
 	},
 	parties: {
 		customer: {
@@ -3251,6 +3255,9 @@ export const en: Messages = {
 		'auth.required': 'You are not signed in.',
 		'auth.forbidden': 'Your role does not allow this.',
 		'auth.credentials-invalid': 'The user name or the password is not right.',
+		'auth.proxy-no-user':
+			"You are signed in at the server's sign-in, but you have no user here. Ask an administrator to add you.",
+		'auth.proxy-disabled': 'Your user is disabled. Contact an administrator.',
 		'auth.throttled': 'Too many tries have failed. Wait a while and try again.',
 		'auth.busy': 'Many are signing in right now. Try again in a moment.',
 		'auth.second-factor-required': 'A code from the authenticator app is needed.',

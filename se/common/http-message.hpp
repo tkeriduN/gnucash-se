@@ -42,6 +42,10 @@ struct Request
     std::map<std::string, std::string> headers; ///< Names in lower case.
     std::string body;
     bool local_socket = false; ///< It came over the Unix socket.
+    /** The address at the other end of the connection, as it is written:
+     *  "127.0.0.1". Empty over the Unix socket. It is the last program
+     *  that passed the request on, not where it first came from. */
+    std::string peer;
 
     /** The header, or nullptr. @a name is in lower case. */
     const std::string* header (const std::string& name) const;

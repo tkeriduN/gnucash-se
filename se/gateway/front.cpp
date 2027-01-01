@@ -12,6 +12,7 @@
 #include "logins.hpp"
 #include "mail.hpp"
 #include "mailing.hpp"
+#include "proxy-trust.hpp"
 #include "secrets.hpp"
 #include "sign-in.hpp"
 #include "two-factor.hpp"
@@ -378,6 +379,9 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
      * from the passwords, so that a right password never opens the way
      * to more guesses at a code. Only a right code forgets them. */
     Throttle codes;
+    /* Tries that failed, by the address they came from, where that is
+     * known: across all names. */
+    Addresses addresses;
     Hashers hashers {net};
     /* Where companies are made: one at a time, a few may wait. */
     Hashers makers {net, 1, 4};
@@ -417,6 +421,12 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         Steady::time_point began {Steady::now ()};
         bool head = false;
         bool file_read = false; ///< A file came with it, and has been read.
+        /** It came from the reverse proxy that the settings say is
+         *  believed. Of no other request is any of the proxy's headers
+         *  looked at. */
+        bool proxied = false;
+        /** The address that it first came from, if that is known. */
+        std::string client;
     };
     using TurnPtr = std::shared_ptr<Turn>;
 
@@ -486,7 +496,15 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                               {"login", caller.session ? "browser" : "token"},
                               {"permissions", server_permissions (caller)}};
         if (caller.session)
+        {
             session["csrf_token"] = csrf_of (caller.cookie);
+            session["via"] = caller.session->via;
+            /* A session that the proxy began ends at the proxy: here it
+             * would only be begun again. */
+            if (caller.session->via == "proxy" &&
+                !settings.config.trusted_proxy.sign_out_url.empty ())
+                session["sign_out_url"] = settings.config.trusted_proxy.sign_out_url;
+        }
         if (caller.limited)
             session["enrolment_required"] = true;
         return session;
@@ -494,7 +512,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
 
     Actor actor (const TurnPtr& turn, const std::string& name, const char* login) const
     {
-        return Actor {name, login, turn->note.request_id, ""};
+        return Actor {name, login, turn->note.request_id, turn->client};
     }
 
     /* --- A request ----------------------------------------------------- */
@@ -509,7 +527,131 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         turn->note.request_id = random_hex (8);
         const auto& request {turn->exchange->request ()};
         turn->head = request.method == "HEAD";
+        whose_connection (turn);
         take_up (turn);
+    }
+
+    /* --- The reverse proxy (design 22, section 4) ---------------------- */
+
+    /* Whether the request is the proxy's, and where it first came from.
+     * Settled once, before anything else looks at the request. */
+    void whose_connection (const TurnPtr& turn) const
+    {
+        const auto& request {turn->exchange->request ()};
+        const auto& trust {settings.config.trusted_proxy};
+        turn->proxied = trust.any () &&
+            from_proxy (trust, request.peer, request.local_socket, request.headers);
+        if (turn->proxied && !trust.client_address_header.empty ())
+        {
+            if (auto forwarded {request.header (trust.client_address_header)})
+                turn->client = client_address (trust, *forwarded);
+        }
+        else if (!turn->proxied && !request.local_socket)
+        {
+            /* Called straight from another machine: the caller is at the
+             * other end. From this machine itself there is no telling
+             * which program it is, and no address worth the name. */
+            if (auto peer {parse_address (request.peer)}; peer && !loopback (*peer))
+                turn->client = address_text (*peer);
+        }
+        turn->note.client = turn->client;
+    }
+
+    /* The user that the proxy has signed in, as the proxy says it. Nothing
+     * unless the request is the proxy's: a header that anybody else sends
+     * is never read. */
+    std::optional<std::string> proxy_user (const TurnPtr& turn) const
+    {
+        const auto& trust {settings.config.trusted_proxy};
+        if (!turn->proxied || trust.user_header.empty ())
+            return std::nullopt;
+        auto said {header_said (turn->exchange->request ().header (trust.user_header),
+                                64)};
+        if (!said)
+            return std::nullopt;
+        return lower (std::move (*said));
+    }
+
+    /* Begin a session for the user that the proxy names, and answer with
+     * it as a session that is read. */
+    void sign_in_by_proxy (const TurnPtr& turn, const std::string& username)
+    {
+        const auto& request {turn->exchange->request ()};
+        const auto& trust {settings.config.trusted_proxy};
+        auto said {[&] (const std::string& header, size_t longest)
+                   {
+                       return header.empty ()
+                           ? std::string {}
+                           : header_said (request.header (header), longest)
+                                 .value_or (std::string {});
+                   }};
+        auto name {said (trust.name_header, 200)};
+        auto email {said (trust.email_header, 254)};
+        auto user_agent {request.header ("user-agent")};
+        std::string agent {user_agent ? *user_agent : std::string {}};
+        store.ask (
+            [username, name, email, agent, create = trust.create_users,
+             by = actor (turn, username, "proxy")] (Store& database)
+            { return database.sign_in_by_proxy (username, name, email, create, agent, by); },
+            [self = shared_from_this (), turn] (std::optional<Result<SignedIn>> in)
+            {
+                if (!in)
+                    return self->refuse (turn, 503, "server.unavailable",
+                                         "The server cannot answer right now.");
+                if (!*in)
+                {
+                    /* Nobody here, as far as the gateway goes: the proxy
+                     * let in one that has no user, or one that is shut
+                     * out. Not an entry of the log each time a page is
+                     * opened; a line where the server's own are. */
+                    gcse::http::log_event ({{"event", "sign-in"},
+                                            {"way", "proxy"},
+                                            {"outcome", in->error ().code},
+                                            {"request_id", turn->note.request_id}});
+                    auto response {problem (403, in->error ().code.c_str (),
+                                            in->error ().detail, "",
+                                            turn->note.request_id)};
+                    response.headers.emplace_back ("Set-Cookie",
+                                                   self->session_cookie (""));
+                    return self->answer (turn, std::move (response));
+                }
+                turn->note.user = (*in)->user.username;
+                const auto& made {(*in)->made};
+                Caller caller {(*in)->user, std::nullopt, made.session, made.token,
+                               false};
+                auto response {json_response (200, self->session_json (caller))};
+                response.headers.emplace_back ("Set-Cookie",
+                                               self->session_cookie (made.token));
+                self->answer (turn, std::move (response));
+            });
+    }
+
+    /* A session that the proxy began is good for as long as the proxy
+     * says that the same user is signed in. When it says another, or
+     * nobody, or the request is not the proxy's at all, the session is
+     * over: the cookie alone lets nobody in. */
+    void proxy_session_over (const TurnPtr& turn, const Caller& caller, bool begin_anew)
+    {
+        store.ask (
+            [cookie = caller.cookie,
+             by = actor (turn, caller.user.username, "proxy")] (Store& database)
+            { return database.end_session (cookie, by); },
+            [self = shared_from_this (), turn, begin_anew,
+             handle = caller.session->handle] (std::optional<bool> ended)
+            {
+                if (!ended)
+                    return self->refuse (turn, 503, "server.unavailable",
+                                         "The server cannot answer right now.");
+                self->end_streams ([&] (const Open& open)
+                                   { return open.listening.session == handle; });
+                if (begin_anew)
+                    if (auto user {self->proxy_user (turn)})
+                        return self->sign_in_by_proxy (turn, *user);
+                auto response {problem (401, "session.ended", "The session has ended.",
+                                        "", turn->note.request_id)};
+                response.headers.emplace_back ("Set-Cookie", self->session_cookie (""));
+                self->answer (turn, std::move (response));
+            });
     }
 
     /* Settle what is asked, by whom, and whether it is theirs to ask. For
@@ -651,8 +793,16 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                                "The request does not say who it is from.");
         }
         else if (!cookie)
+        {
+            /* Nothing of the caller's own says who it is. Where a proxy
+             * signs users in, the session is begun when it is first asked
+             * for; everything else then comes with its cookie. */
+            if (rest == "/session" && request.method == "GET")
+                if (auto user {proxy_user (turn)})
+                    return sign_in_by_proxy (turn, *user);
             return refuse (turn, 401, "auth.required",
                            "The request does not say who it is from.");
+        }
 
         bool list {rest == "/companies"};
         auto all {request.query.find ("all")};
@@ -717,6 +867,11 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                 if (!known)
                     return self->refuse (turn, 503, "server.unavailable",
                                          "The server cannot answer right now.");
+                bool asks_who {rest == "/session" &&
+                               turn->exchange->request ().method == "GET"};
+                if (known->session_ended && asks_who)
+                    if (auto user {self->proxy_user (turn)})
+                        return self->sign_in_by_proxy (turn, *user);
                 if (known->session_ended)
                 {
                     /* The browser is asked to forget what is no session. */
@@ -731,6 +886,13 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                     return self->refuse (turn, 401, "auth.required",
                                          "The request does not say who it is from.");
                 turn->note.user = known->caller->user.username;
+                if (known->caller->session && known->caller->session->via == "proxy")
+                    if (auto user {self->proxy_user (turn)};
+                        !user || *user != known->caller->user.username)
+                    {
+                        turn->note.user.clear ();
+                        return self->proxy_session_over (turn, *known->caller, asks_who);
+                    }
                 if (known->caller->session && !reads)
                 {
                     const auto& request {turn->exchange->request ()};
@@ -804,7 +966,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         /* Before anything is looked up or computed: a name that has been
          * guessed at too often waits, whether or not it is a user's. */
         int64_t wait {0};
-        if (!throttle.admit (name, wait))
+        if (!addresses.admit (counted_as (turn->client), wait) ||
+            !throttle.admit (name, wait))
             return refuse (turn, 429, "auth.throttled",
                            "Too many tries to log in have failed. Wait a while.",
                            static_cast<int> (wait));
@@ -878,6 +1041,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         auto shut_out_for {code ? codes.failed (name) : throttle.failed (name)};
         if (code)
             throttle.dropped (name);
+        addresses.failed (counted_as (turn->client));
         /* Answered when it is in the log, and whether or not it got
          * there. */
         store.ask (
@@ -1017,6 +1181,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                                                              {"name", service.name}});
                 if (!buttons.empty ())
                     ways.push_back ("oidc");
+                if (self->settings.config.trusted_proxy.signs_in ())
+                    ways.push_back ("proxy");
                 self->answer (
                     turn, json_response (
                               200, json::object {
@@ -1305,6 +1471,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             caller.key->role_cap.empty ();
         asker.role = reach ? effective_role (*reach, caller.key) : std::string {};
         asker.request_id = turn->note.request_id;
+        asker.ip = turn->client;
         return asker;
     }
 
