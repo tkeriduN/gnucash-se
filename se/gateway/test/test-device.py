@@ -112,7 +112,8 @@ class Terminator:
             except OSError:
                 pass
 
-        threading.Thread(target=onward, daemon=True).start()
+        other = threading.Thread(target=onward, daemon=True)
+        other.start()
         try:
             while True:
                 data = inner.recv(65536)
@@ -121,6 +122,15 @@ class Terminator:
                 secured.sendall(data)
         except (OSError, ssl.SSLError):
             pass
+        # Both are ended first and closed when nobody reads them any more: the
+        # number of a socket that is closed goes to the next one that is
+        # opened, and the other thread would read from that.
+        for one in (secured, inner):
+            try:
+                one.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        other.join()
         for one in (secured, inner):
             try:
                 one.close()
