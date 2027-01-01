@@ -408,6 +408,20 @@ load_config (const std::string& path)
                 return std::unexpected (wrong (path, number, name + " is yes or no"));
             proxy.create_users = *answer;
         }
+        else if (full == "trusted-proxy.organisation")
+        {
+            bool plain {value.size () >= 2 && value.size () <= 40 &&
+                        std::all_of (value.begin (), value.end (), [] (unsigned char c)
+                                     {
+                                         return (c >= 'a' && c <= 'z') ||
+                                                (c >= '0' && c <= '9') || c == '-';
+                                     }) &&
+                        value.front () != '-' && value.back () != '-'};
+            if (!plain)
+                return std::unexpected (wrong (
+                    path, number, name + " is the short name of an organisation"));
+            proxy.organisation = value;
+        }
         else if (full == "trusted-proxy.sign-out-url")
         {
             bool plain {std::all_of (value.begin (), value.end (), [] (unsigned char c)
@@ -440,12 +454,13 @@ load_config (const std::string& path)
                                "without them nothing is asked of the proxy"));
         if (proxy.user_header.empty () &&
             (!proxy.name_header.empty () || !proxy.email_header.empty () ||
-             proxy.create_users || !proxy.sign_out_url.empty ()))
+             proxy.create_users || !proxy.sign_out_url.empty () ||
+             !proxy.organisation.empty ()))
             return std::unexpected (wrong (
                 path, 0,
-                section_name + ": name-header, email-header, create-users and "
-                               "sign-out-url are for a proxy that signs users in, "
-                               "and need user-header"));
+                section_name + ": name-header, email-header, create-users, "
+                               "organisation and sign-out-url are for a proxy that "
+                               "signs users in, and need user-header"));
         if (proxy.secret_header.empty () != secret_file.empty ())
             return std::unexpected (wrong (
                 path, 0,

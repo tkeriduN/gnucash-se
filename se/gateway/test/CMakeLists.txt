@@ -120,6 +120,15 @@ if (Python3_Interpreter_FOUND)
       ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
       TIMEOUT 900)
 
+    # Several organisations on one server: what is one's is not reached
+    # from another, guests, the owner of the server, and one that is shut.
+    add_test (NAME test-gcse-gateway-organisations
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-organisations.py
+              $<TARGET_FILE:gcse-gateway> $<TARGET_FILE:gcse-server> $<TARGET_FILE:gcse>)
+    set_tests_properties (test-gcse-gateway-organisations PROPERTIES
+      ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
+      TIMEOUT 900)
+
     # Mail through the gateway: the accounts, sending with reports as PDFs,
     # the log, the limit per hour and invitations, against smtp-sink.py.
     # Skipped where openssl is missing.

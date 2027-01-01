@@ -88,6 +88,10 @@ struct TrustedProxy
     /** A user that the proxy names and that is not there is made, without
      *  a role in any company. */
     bool create_users = false;
+    /** The short name of the organisation that such a user is made in.
+     *  Empty: the only one there is; where there are several, nobody is
+     *  made (design 24, section 2.5). */
+    std::string organisation;
     /** Where a browser is sent to sign out at the proxy. */
     std::string sign_out_url;
 

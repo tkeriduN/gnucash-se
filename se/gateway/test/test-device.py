@@ -329,7 +329,7 @@ class AProgramIsLetIn(unittest.TestCase):
         token = got.json["token"]
         who = call("GET", "/session", token=token)
         self.assertEqual(who.status, 200, who)
-        self.assertEqual(set(who.json), {"user", "display_name", "login", "permissions"})
+        self.assertEqual(set(who.json), {"user", "display_name", "login", "permissions", "organisation"})
         self.assertEqual((who.json["user"], who.json["login"]), ("anna", "device"))
         listed = call("GET", "/companies", token=token)
         self.assertEqual([one["name"] for one in listed.json["items"]], ["Alfa AB"])

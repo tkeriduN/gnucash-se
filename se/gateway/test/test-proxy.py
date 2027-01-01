@@ -157,10 +157,17 @@ class WhoTheCallerIs(Served):
 
     def test_a_key_says_who_and_what_they_may_do_outside_the_companies(self):
         anna = self.call("GET", "/session").json
+        # The organisation that the request is in: the only one there is.
+        organisation = anna.pop("organisation")
         self.assertEqual(anna, {"user": "anna", "display_name": "Anna Berg", "login": "token",
                                 "permissions": ["users.manage", "companies.create", "audit.read", "mail.manage"]})
+        self.assertEqual(set(organisation), {"id", "short_name", "name", "administrator"})
+        self.assertEqual((organisation["short_name"], organisation["name"], organisation["administrator"]),
+                         ("testbyran-ab", "Testbyrån AB", True))
         bob = self.call("GET", "/session", key="bob").json
         self.assertEqual((bob["user"], bob["display_name"], bob["permissions"]), ("bob", "bob", []))
+        self.assertEqual((bob["organisation"]["id"], bob["organisation"]["administrator"]),
+                         (organisation["id"], False))
         # Nothing happens to a caller with a key that "signs out".
         self.assertEqual(self.call("DELETE", "/session", key="bob").status, 204)
         self.assertEqual(self.call("GET", "/session", key="bob").status, 200)
@@ -188,7 +195,10 @@ class WhoTheCallerIs(Served):
                          [("Alfa AB", "administrator", "ready", ALL), ("Beta AB", "administrator", "ready", ALL)])
         self.assertEqual(mine[0]["organisation_number"], "556000-0001")
         self.assertNotIn("organisation_number", mine[1])
-        self.assertEqual(set(mine[0]), {"id", "name", "organisation_number", "state", "role", "permissions"})
+        self.assertEqual(set(mine[0]),
+                         {"id", "name", "organisation_number", "state", "role", "permissions", "organisation"})
+        self.assertEqual(mine[0]["organisation"], mine[1]["organisation"])
+        self.assertEqual(set(mine[0]["organisation"]), {"id", "short_name", "name"})
         bobs = self.call("GET", "/companies", key="bob").json["items"]
         self.assertEqual([(one["id"], one["role"]) for one in bobs], [(self.a["id"], "reader")])
         self.assertNotIn("vouchers.write", bobs[0]["permissions"])

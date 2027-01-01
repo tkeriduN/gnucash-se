@@ -239,6 +239,7 @@ const char* usage_text {
     "  mail send --to ADDRESS[,ADDRESS...] --subject TEXT [--text TEXT]\n"
     "            [REPORT ...]\n"
     "  mail list [--limit N] [--all] [--server-account]\n"
+    "  organisation list | accept ORGANISATION | leave ORGANISATION\n"
     "  events [--count N]\n"
     "\n"
     "An ACCOUNT is an account's number or its id. An amount is positive for\n"
@@ -388,6 +389,13 @@ const char* usage_text {
     "server's certificate is checked against the system's authorities, or\n"
     "against --ca-file (GCSE_CA_FILE).\n"
     "\n"
+    "On a server with several organisations, what is asked is in the one\n"
+    "that your account belongs to, or in the one that --organisation\n"
+    "(GCSE_ORGANISATION) names by its short name; a company says by itself\n"
+    "which it belongs to. \"organisation list\" shows the ones that you are in\n"
+    "and the ones that have asked you in; \"accept\" says yes to one, and\n"
+    "\"leave\" says no, or leaves it.\n"
+    "\n"
     "\"gcse open\" opens the web client in a browser, logged in: it asks the\n"
     "server for a one-time code and opens the address with it. With --print,\n"
     "or where there is no screen, the address is written instead; it is good\n"
@@ -427,6 +435,9 @@ struct Target
     /* The authorities that the server's certificate is checked against,
      * if not the system's. */
     std::string ca_file;
+    /* The organisation that what is asked is in, when it is not the one
+     * that the caller's account belongs to: its short name or its id. */
+    std::string organisation;
 
     /* The address as it is written, in one form: what a session that is
      * kept is kept under. */
@@ -733,6 +744,8 @@ private:
             message.set ("X-GCSE-User", m_target.user);
             message.set ("X-GCSE-Role", m_target.role);
         }
+        if (!m_target.organisation.empty ())
+            message.set ("X-GCSE-Organisation", m_target.organisation);
         for (const auto& [name, value] : headers)
             message.set (name, value);
         if (!body.empty ())
@@ -1244,6 +1257,9 @@ public:
             {"mail test", &Program::mail_test},
             {"mail send", &Program::mail_send},
             {"mail list", &Program::mail_list},
+            {"organisation list", &Program::organisation_list},
+            {"organisation accept", &Program::organisation_accept},
+            {"organisation leave", &Program::organisation_leave},
         };
         const std::map<std::string, Command> single {
             {"login", &Program::login},
@@ -1346,6 +1362,19 @@ private:
                 target.ca_file = text (*kept, "ca_file");
         }
         target.token = token;
+        /* Which organisation, for one who is in several: what is named is
+         * a short name or an id, and nothing else goes into a header. */
+        if (!signs)
+        {
+            target.organisation = option ("organisation");
+            if (target.organisation.empty ())
+                target.organisation = environment ("GCSE_ORGANISATION");
+            if (target.organisation.size () > 64 ||
+                target.organisation.find_first_not_of (
+                    "abcdefghijklmnopqrstuvwxyz0123456789-") != std::string::npos)
+                wrong_use ("An organisation is named by its short name (a-z, 0-9 "
+                           "and -) or its id.");
+        }
         target.user = option ("user");
         if (target.user.empty ())
             target.user = environment ("USER");
@@ -6108,6 +6137,51 @@ private:
         return exit_ok;
     }
 
+    /* The organisations that the caller is in, and the ones that have
+     * asked them in. */
+    int organisation_list ()
+    {
+        no_more (0);
+        auto all {call ("GET", "/api/v1/account/organisations")};
+        if (raw (all))
+            return exit_ok;
+        std::vector<std::vector<std::string>> rows;
+        for (const auto& one : list (all.json, "items"))
+        {
+            std::string how {text (one, "pending") == "yes"
+                                 ? "asked in by " + text (one, "asked_by")
+                                 : text (one, "home") == "yes" ? "home" : "guest"};
+            if (text (one, "administrator") == "yes" && text (one, "pending") != "yes")
+                how += ", administrator";
+            if (text (one, "suspended") == "yes")
+                how += ", shut";
+            rows.push_back ({text (one, "short_name"), text (one, "name"), how});
+        }
+        table ({"Short name", "Name", "As"}, rows);
+        return exit_ok;
+    }
+
+    int organisation_accept ()
+    {
+        auto which {argument (0, "which organisation")};
+        no_more (1);
+        call ("POST", "/api/v1/account/organisations/" + encoded (which));
+        if (!m_json)
+            std::cout << "You are a member of " << shown (which) << ".\n";
+        return exit_ok;
+    }
+
+    /* Say no to one that asked, or leave one. */
+    int organisation_leave ()
+    {
+        auto which {argument (0, "which organisation")};
+        no_more (1);
+        call ("DELETE", "/api/v1/account/organisations/" + encoded (which));
+        if (!m_json)
+            std::cout << "You are no member of " << shown (which) << ".\n";
+        return exit_ok;
+    }
+
     int mail_test ()
     {
         auto to {argument (0, "the address to send the test to")};
@@ -6329,7 +6403,7 @@ main (int argc, char** argv)
     options.add_options ()
         ("help,h", "")("version", "")("json", "")("yes,y", "")
         ("server", value (), "")("connection-file", value (), "")
-        ("ca-file", value (), "")
+        ("ca-file", value (), "")("organisation", value (), "")
         ("company", value (), "")("user", value (), "")("role", value (), "")
         ("name", value (), "")("number", value (), "")("type", value (), "")
         ("currency", value (), "")("parent", value (), "")

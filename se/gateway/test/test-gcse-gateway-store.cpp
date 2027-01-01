@@ -59,7 +59,21 @@ const Actor cli {"cli:test", "cli", "", ""};
 
 /* Takes a database back to before the fourth version, as far as its
  * tables go. */
+/* Takes a database back to before the seventh version, when a server had
+ * one organisation. */
+#define WITHOUT_ORGANISATIONS                                                 \
+    "DROP INDEX organisations_slug;"                                          \
+    "ALTER TABLE organisations DROP COLUMN slug;"                             \
+    "ALTER TABLE organisations DROP COLUMN state;"                            \
+    "ALTER TABLE users DROP COLUMN home_organisation;"                        \
+    "ALTER TABLE users DROP COLUMN server_owner;"                             \
+    "ALTER TABLE organisation_members DROP COLUMN pending;"                   \
+    "ALTER TABLE organisation_members DROP COLUMN created_at;"                \
+    "ALTER TABLE organisation_members DROP COLUMN created_by;"                \
+    "ALTER TABLE api_keys DROP COLUMN organisation_id;"
+
 const char* without_sign_in {
+    WITHOUT_ORGANISATIONS
     "DROP TABLE device_requests;"
     "DROP TABLE identities;"
     "DROP TABLE sign_in_services;"
@@ -1526,7 +1540,7 @@ TEST_F (StoreTest, a_database_of_the_first_version_is_brought_to_the_latest)
     sqlite3_stmt* statement = nullptr;
     sqlite3_prepare_v2 (again, "PRAGMA user_version", -1, &statement, nullptr);
     ASSERT_EQ (sqlite3_step (statement), SQLITE_ROW);
-    EXPECT_EQ (sqlite3_column_int (statement, 0), 6);
+    EXPECT_EQ (sqlite3_column_int (statement, 0), 7);
     sqlite3_finalize (statement);
     sqlite3_close (again);
     /* Nobody had a second factor, and nobody is asked for one. */
@@ -3528,7 +3542,9 @@ TEST_F (StoreTest, a_database_of_the_fifth_version_gets_the_table_of_programs)
     m_store.reset ();
     sqlite3* db = nullptr;
     ASSERT_EQ (sqlite3_open (m_path.c_str (), &db), SQLITE_OK);
-    ASSERT_EQ (sqlite3_exec (db, "DROP TABLE device_requests; PRAGMA user_version = 5",
+    ASSERT_EQ (sqlite3_exec (db,
+                             WITHOUT_ORGANISATIONS
+                             "DROP TABLE device_requests; PRAGMA user_version = 5",
                              nullptr, nullptr, nullptr),
                SQLITE_OK) << sqlite3_errmsg (db);
     sqlite3_close (db);
@@ -3537,4 +3553,533 @@ TEST_F (StoreTest, a_database_of_the_fifth_version_gets_the_table_of_programs)
     auto asked {m_store->begin_device_request ("gcse", program)};
     ASSERT_TRUE (asked) << asked.error ().code;
     EXPECT_TRUE (m_store->device_request (asked->request.user_code));
+}
+
+/* --- Several organisations (design 24, section 2) ------------------------ */
+
+namespace
+{
+
+CompanyRecord
+a_company (char letter, const std::string& name)
+{
+    CompanyRecord company;
+    company.id = std::string (32, letter);
+    company.slug = std::string (12, letter);
+    company.name = name;
+    company.language = "sv";
+    company.timezone = "Europe/Stockholm";
+    company.storage_kind = "sqlite";
+    company.storage_name = "book.gnucash";
+    return company;
+}
+
+std::vector<std::string>
+names_of (const std::vector<User>& users)
+{
+    std::vector<std::string> names;
+    for (const auto& user : users)
+        names.push_back (user.username);
+    return names;
+}
+
+std::vector<std::string>
+actions_of (const std::vector<AuditEntry>& log)
+{
+    std::vector<std::string> actions;
+    for (const auto& entry : log)
+        actions.push_back (entry.action);
+    return actions;
+}
+
+bool
+has (const std::vector<std::string>& all, const std::string& one)
+{
+    return std::find (all.begin (), all.end (), one) != all.end ();
+}
+
+} // namespace
+
+TEST (Organisations, a_short_name_is_plain_and_made_out_of_the_name)
+{
+    for (const char* good : {"ab", "byran", "kund-7", "a-b-c", "0123456789abcdef0123456789abcdeg",
+                             "0123456789abcdef0123456789abcde"})
+        EXPECT_TRUE (valid_organisation_slug (good)) << good;
+    for (const char* bad : {"", "a", "Byran", "-byran", "byran-", "by ran", "by/ran", "byr\xc3\xa5n",
+                            "0123456789abcdef0123456789abcdef",
+                            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})
+        EXPECT_FALSE (valid_organisation_slug (bad)) << bad;
+    EXPECT_EQ (organisation_slug_of ("Testbyrån AB"), "testbyran-ab");
+    EXPECT_EQ (organisation_slug_of ("  Åke & Örjan  Ängström HB "), "ake-orjan-angstrom-hb");
+    EXPECT_EQ (organisation_slug_of ("Café Æther Straße"), "cafe-aether-strasse");
+    EXPECT_EQ (organisation_slug_of ("Kund/../../etc"), "kund-etc");
+    /* What has no plain letter in it still gets a short name. */
+    EXPECT_EQ (organisation_slug_of ("!!!"), "organisation");
+    EXPECT_EQ (organisation_slug_of ("Ж"), "organisation");
+    /* Never as long as an id, and never ending in a hyphen. */
+    auto longest {organisation_slug_of (std::string (60, 'a'))};
+    EXPECT_EQ (longest, std::string (31, 'a'));
+    EXPECT_EQ (organisation_slug_of (std::string (30, 'a') + " b"), std::string (30, 'a'));
+    EXPECT_TRUE (names_organisation ("testbyran-ab"));
+    EXPECT_TRUE (names_organisation (std::string (32, 'a')));
+    EXPECT_FALSE (names_organisation ("Testbyrån"));
+    EXPECT_FALSE (names_organisation (""));
+    EXPECT_FALSE (names_organisation (std::string (65, 'a')));
+}
+
+TEST_F (StoreTest, organisations_are_added_named_and_shut)
+{
+    auto first {m_store->this_organisation ()};
+    ASSERT_TRUE (first);
+    EXPECT_EQ (first->slug, "testbyran-ab");
+    EXPECT_EQ (first->state, "active");
+    EXPECT_EQ (first->id, m_store->organisation ());
+
+    auto second {m_store->add_organisation ("Kunden & Co", "", cli)};
+    ASSERT_TRUE (second) << second.error ().detail;
+    EXPECT_EQ (second->slug, "kunden-co");
+    EXPECT_EQ (second->users, 0);
+    EXPECT_EQ (second->companies, 0);
+    EXPECT_NE (second->id, first->id);
+    /* The same name again is another organisation, with another short name. */
+    auto third {m_store->add_organisation ("Kunden & Co", "", cli)};
+    ASSERT_TRUE (third);
+    EXPECT_EQ (third->slug, "kunden-co-2");
+    EXPECT_EQ (m_store->add_organisation ("Annan", "kunden-co", cli).error ().code,
+               "organisation.slug-taken");
+    EXPECT_EQ (m_store->add_organisation ("", "", cli).error ().code,
+               "organisation.name-invalid");
+    EXPECT_EQ (m_store->add_organisation (std::string (201, 'a'), "", cli).error ().code,
+               "organisation.name-invalid");
+    for (const char* bad : {"a", "Kunden", "-a-", "a b", "0123456789abcdef0123456789abcdef"})
+        EXPECT_EQ (m_store->add_organisation ("Annan", bad, cli).error ().code,
+                   "organisation.slug-invalid") << bad;
+    EXPECT_EQ (m_store->organisations ().size (), 3u);
+    /* Found by its id and by its short name, and by nothing else. */
+    EXPECT_EQ (m_store->organisation_by ("kunden-co")->id, second->id);
+    EXPECT_EQ (m_store->organisation_by (second->id)->slug, "kunden-co");
+    EXPECT_FALSE (m_store->organisation_by ("Kunden & Co"));
+    EXPECT_FALSE (m_store->organisation_by (""));
+    /* Adding one did not change which is asked in. */
+    EXPECT_EQ (m_store->organisation (), first->id);
+
+    auto changed {m_store->change_organisation (
+        second->id, {std::string {"Kunden AB"}, std::string {"kunden"}, true}, cli)};
+    ASSERT_TRUE (changed) << changed.error ().detail;
+    EXPECT_EQ (changed->name, "Kunden AB");
+    EXPECT_EQ (changed->slug, "kunden");
+    EXPECT_EQ (changed->state, "suspended");
+    EXPECT_FALSE (m_store->organisation_by ("kunden-co"));
+    EXPECT_EQ (m_store->change_organisation (third->id, {{}, std::string {"kunden"}, {}}, cli)
+                   .error ().code,
+               "organisation.slug-taken");
+    EXPECT_EQ (m_store->change_organisation (third->id, {{}, std::string {"K"}, {}}, cli)
+                   .error ().code,
+               "organisation.slug-invalid");
+    EXPECT_EQ (m_store->change_organisation (std::string (32, '0'), {{}, {}, true}, cli)
+                   .error ().code,
+               "organisation.not-found");
+    /* Its own short name again is no change. */
+    EXPECT_TRUE (m_store->change_organisation (second->id, {{}, std::string {"kunden"}, {}}, cli));
+    ASSERT_TRUE (m_store->change_organisation (second->id, {{}, {}, false}, cli));
+    EXPECT_EQ (m_store->organisation_by ("kunden")->state, "active");
+
+    /* In the server's log, and in the organisation's own. */
+    m_store->enter ("");
+    auto servers {actions_of (m_store->audit_log ())};
+    EXPECT_EQ (std::count (servers.begin (), servers.end (), "organisation.created"), 2);
+    EXPECT_EQ (std::count (servers.begin (), servers.end (), "organisation.changed"), 2);
+    m_store->enter (second->id);
+    auto theirs {actions_of (m_store->audit_log ())};
+    EXPECT_EQ (std::count (theirs.begin (), theirs.end (), "organisation.created"), 1);
+    EXPECT_EQ (std::count (theirs.begin (), theirs.end (), "organisation.changed"), 2);
+    m_store->enter (first->id);
+    EXPECT_FALSE (has (actions_of (m_store->audit_log ()), "organisation.changed"));
+
+    /* Its own administrators give it another name and nothing else. */
+    auto renamed {m_store->rename_organisation ("Testbyrån i Lund AB", cli)};
+    ASSERT_TRUE (renamed);
+    EXPECT_EQ (renamed->slug, "testbyran-ab");
+    EXPECT_EQ (m_store->organisation_name (), "Testbyrån i Lund AB");
+    EXPECT_EQ (m_store->rename_organisation ("", cli).error ().code,
+               "organisation.name-invalid");
+    m_store->enter ("");
+    EXPECT_EQ (m_store->rename_organisation ("Ingen", cli).error ().code,
+               "organisation.not-found");
+
+    /* With several, a database that is opened is in none. */
+    reopen ();
+    EXPECT_EQ (m_store->organisation (), "");
+    EXPECT_FALSE (m_store->this_organisation ());
+}
+
+TEST_F (StoreTest, what_is_one_organisations_is_not_found_in_another)
+{
+    auto first {m_store->organisation ()};
+    active_user ("anna", true);
+    active_user ("bob");
+    auto alfa {a_company ('a', "Alfa AB")};
+    ASSERT_TRUE (m_store->add_company (alfa, "", "anna", cli));
+    ASSERT_TRUE (m_store->set_member (alfa.id, "bob", "reader", cli));
+    auto annas {m_store->create_api_key ("anna", "Annas", "", "", 0, cli)};
+    ASSERT_TRUE (annas);
+    ASSERT_TRUE (m_store->add_sign_in_service (a_service ("byran"), cli));
+    MailAccountRecord account;
+    account.host = "mail.byran.test";
+    account.port = 587;
+    account.security = "starttls";
+    account.from_address = "info@byran.test";
+    account.sealed_password = "sealed";
+    ASSERT_TRUE (m_store->set_mail_account (account, false, cli));
+    m_store->set_two_factor_required (true, cli);
+
+    auto second {m_store->add_organisation ("Kunden AB", "kunden", cli)};
+    ASSERT_TRUE (second);
+    m_store->enter (second->id);
+    active_user ("cia", true);
+    active_user ("dan");
+    auto beta {a_company ('b', "Beta AB")};
+    ASSERT_TRUE (m_store->add_company (beta, "", "cia", cli));
+    auto cias {m_store->create_api_key ("cia", "Cias", "", "", 0, cli)};
+    ASSERT_TRUE (cias);
+
+    for (bool theirs : {false, true})
+    {
+        m_store->enter (theirs ? second->id : first);
+        SCOPED_TRACE (theirs ? "in the second" : "in the first");
+        const std::string mine {theirs ? "cia" : "anna"}, other {theirs ? "anna" : "cia"};
+        const auto& own {theirs ? beta : alfa};
+        const auto& foreign {theirs ? alfa : beta};
+
+        /* Users. */
+        EXPECT_EQ (names_of (m_store->users ()),
+                   (theirs ? std::vector<std::string> {"cia", "dan"}
+                           : std::vector<std::string> {"anna", "bob"}));
+        EXPECT_TRUE (m_store->user (mine));
+        EXPECT_FALSE (m_store->user (other));
+        EXPECT_EQ (m_store->update_user (other, {{}, true, {}}, cli).error ().code,
+                   "user.not-found");
+        EXPECT_EQ (m_store->update_user (other, {{}, {}, true}, cli).error ().code,
+                   "user.not-found");
+        EXPECT_EQ (m_store->create_password_link (other, cli).error ().code, "user.not-found");
+        EXPECT_FALSE (m_store->disable_second_factor (other, true, cli));
+        /* The name is taken, all the same. */
+        EXPECT_EQ (m_store->create_user (other, "", false, cli).error ().code, "user.exists");
+
+        /* Companies and who is in them. */
+        ASSERT_EQ (m_store->companies ().size (), 1u);
+        EXPECT_EQ (m_store->companies ()[0].id, own.id);
+        EXPECT_TRUE (m_store->company (own.id));
+        EXPECT_FALSE (m_store->company (foreign.id));
+        EXPECT_TRUE (m_store->members (foreign.id).empty ());
+        EXPECT_FALSE (m_store->member_role (other, foreign.id));
+        EXPECT_EQ (m_store->set_member (foreign.id, mine, "reader", cli).error ().code,
+                   "company.not-found");
+        EXPECT_EQ (m_store->set_member (own.id, other, "reader", cli).error ().code,
+                   "user.not-found");
+        EXPECT_EQ (m_store->remove_member (foreign.id, other, cli).error ().code,
+                   "company.not-found");
+        EXPECT_EQ (m_store->remove_company (foreign.id, cli).error ().code,
+                   "company.not-found");
+        EXPECT_EQ (m_store->organisation_of_company (foreign.id), theirs ? first : second->id);
+
+        /* Keys. */
+        EXPECT_TRUE (m_store->api_keys (other).empty ());
+        EXPECT_EQ (m_store->create_api_key (other, "Smyg", "", "", 0, cli).error ().code,
+                   "user.not-found");
+        EXPECT_EQ (m_store->create_api_key (mine, "Fel", foreign.id, "", 0, cli).error ().code,
+                   "company.not-found");
+        EXPECT_FALSE (m_store->revoke_api_key (other, (theirs ? annas : cias)->key.id, cli));
+
+        /* Sign-in services, the mail account and what is asked of all. */
+        EXPECT_EQ (m_store->sign_in_services ().size (), theirs ? 0u : 1u);
+        EXPECT_EQ (m_store->sign_in_service ("byran").has_value (), !theirs);
+        EXPECT_EQ (m_store->mail_account ("").has_value (), !theirs);
+        EXPECT_FALSE (m_store->mail_account (foreign.id));
+        EXPECT_EQ (m_store->two_factor_required (), !theirs);
+
+        /* The log. */
+        for (const auto& entry : m_store->audit_log ({"", 1000, 0}))
+        {
+            EXPECT_NE (entry.target, other);
+            EXPECT_NE (entry.target, foreign.id);
+            EXPECT_NE (entry.company, foreign.id);
+        }
+        EXPECT_TRUE (m_store->audit_log ({foreign.id, 1000, 0}).empty ());
+    }
+    /* Nothing of that changed anything. */
+    m_store->enter (first);
+    EXPECT_EQ (m_store->members (alfa.id).size (), 2u);
+    EXPECT_EQ (m_store->user ("anna")->state, "active");
+    m_store->enter (second->id);
+    EXPECT_EQ (m_store->user ("cia")->state, "active");
+    EXPECT_TRUE (m_store->user ("cia")->administrator);
+
+    /* A key is of the organisation that it was made in. */
+    m_store->enter ("");
+    auto holder {m_store->api_key_holder (cias->token)};
+    ASSERT_TRUE (holder);
+    EXPECT_EQ (holder->key.organisation, second->id);
+    EXPECT_EQ (m_store->api_key_holder (annas->token)->key.organisation, first);
+
+    /* In no organisation nothing of any is found, and nothing is added. */
+    EXPECT_TRUE (m_store->users ().empty ());
+    EXPECT_TRUE (m_store->companies ().empty ());
+    EXPECT_FALSE (m_store->company (alfa.id));
+    EXPECT_FALSE (m_store->user ("anna"));
+    EXPECT_FALSE (m_store->create_user ("eve", "", false, cli));
+    EXPECT_FALSE (m_store->add_company (a_company ('c', "Gamma AB"), "", "", cli));
+    EXPECT_TRUE (m_store->sign_in_services ().empty ());
+    for (const auto& entry : m_store->audit_log ({"", 1000, 0}))
+        EXPECT_TRUE (entry.action.rfind ("organisation.", 0) == 0) << entry.action;
+    /* What the gateway runs book hosts for is every company. */
+    EXPECT_EQ (m_store->all_companies ().size (), 2u);
+    ASSERT_TRUE (m_store->change_organisation (second->id, {{}, {}, true}, cli));
+    for (const auto& hosted : m_store->all_companies ())
+        EXPECT_EQ (hosted.suspended, hosted.company.id == beta.id);
+    /* One that is shut gives its users no companies. */
+    EXPECT_TRUE (m_store->companies_of ("cia").empty ());
+    EXPECT_EQ (m_store->companies_of ("anna").size (), 1u);
+}
+
+TEST_F (StoreTest, a_guest_is_asked_in_says_yes_and_is_looked_after_at_home)
+{
+    auto first {m_store->organisation ()};
+    active_user ("anna", true);
+    auto alfa {a_company ('a', "Alfa AB")};
+    ASSERT_TRUE (m_store->add_company (alfa, "", "anna", cli));
+    auto second {m_store->add_organisation ("Kunden AB", "kunden", cli)};
+    ASSERT_TRUE (second);
+    m_store->enter (second->id);
+    ASSERT_TRUE (m_store->create_user ("cia", "Cia Ek", true, cli, "cia@kunden.test"));
+    auto link {m_store->create_password_link ("cia", cli)};
+    ASSERT_TRUE (m_store->use_password_link (link->token, *hash_password ("ett långt lösenord"),
+                                             {"", "link", "", ""}));
+    EXPECT_EQ (m_store->default_organisation ("cia"), second->id);
+    EXPECT_EQ (m_store->default_organisation ("anna"), first);
+    EXPECT_EQ (m_store->default_organisation ("nobody"), "");
+
+    m_store->enter (first);
+    const Actor anna {"anna", "browser", "r1", ""};
+    const Actor cia {"cia", "browser", "r2", ""};
+    EXPECT_EQ (m_store->invite_guest ("nobody", false, anna).error ().code, "user.not-found");
+    EXPECT_EQ (m_store->invite_guest ("Inte Ett Namn", false, anna).error ().code,
+               "user.not-found");
+    EXPECT_EQ (m_store->invite_guest ("anna", false, anna).error ().code, "user.exists");
+    auto asked {m_store->invite_guest ("cia", false, anna)};
+    ASSERT_TRUE (asked) << asked.error ().detail;
+    /* Of one who has not answered, nothing but the name is told. */
+    EXPECT_EQ (asked->username, "cia");
+    EXPECT_EQ (asked->display_name, "cia");
+    EXPECT_EQ (asked->email, "");
+    EXPECT_TRUE (asked->guest);
+    EXPECT_TRUE (asked->pending);
+    EXPECT_FALSE (asked->member);
+    EXPECT_EQ (asked->home, "");
+    EXPECT_EQ (m_store->invite_guest ("cia", false, anna).error ().code, "user.exists");
+    ASSERT_TRUE (m_store->user ("cia"));
+    EXPECT_EQ (m_store->user ("cia")->display_name, "cia");
+    EXPECT_TRUE (m_store->user ("cia")->pending);
+    ASSERT_EQ (m_store->users ().size (), 2u);
+    EXPECT_EQ (m_store->users ()[1].email, "");
+    /* They are no member: no role, no key, and nothing of their account is
+     * changed. What they are asked in as can be, and is still told of as
+     * little. */
+    EXPECT_EQ (m_store->set_member (alfa.id, "cia", "reader", anna).error ().code,
+               "user.not-found");
+    EXPECT_EQ (m_store->create_api_key ("cia", "Smyg", "", "", 0, anna).error ().code,
+               "user.not-found");
+    EXPECT_EQ (m_store->update_user ("cia", {"Hos oss", {}, {}}, anna).error ().code,
+               "user.guest");
+    EXPECT_EQ (m_store->update_user ("cia", {{}, true, {}}, anna).error ().code, "user.guest");
+    auto as_more {m_store->update_user ("cia", {{}, {}, true}, anna)};
+    ASSERT_TRUE (as_more) << as_more.error ().detail;
+    EXPECT_TRUE (as_more->pending);
+    EXPECT_EQ (as_more->display_name, "cia");
+    /* It is what they are asked in as, and nothing that they are: not to
+     * the organisation, and not to themselves. */
+    EXPECT_TRUE (as_more->asked_as_administrator);
+    EXPECT_FALSE (as_more->administrator);
+    EXPECT_TRUE (m_store->user ("cia")->asked_as_administrator);
+    EXPECT_FALSE (m_store->users ()[1].administrator);
+    EXPECT_FALSE (m_store->organisations_of ("cia")[1].administrator);
+    auto as_less {m_store->update_user ("cia", {{}, {}, false}, anna)};
+    ASSERT_TRUE (as_less) << as_less.error ().detail;
+    EXPECT_FALSE (as_less->asked_as_administrator);
+    EXPECT_EQ (m_store->this_organisation ()->users, 1);
+    EXPECT_EQ (m_store->default_organisation ("cia"), second->id);
+
+    auto hers {m_store->organisations_of ("cia")};
+    ASSERT_EQ (hers.size (), 2u);
+    EXPECT_TRUE (hers[0].home);
+    EXPECT_FALSE (hers[0].pending);
+    EXPECT_TRUE (hers[0].administrator);
+    EXPECT_EQ (hers[1].organisation.id, first);
+    EXPECT_TRUE (hers[1].pending);
+    EXPECT_EQ (hers[1].asked_by, "anna");
+    EXPECT_FALSE (hers[1].home);
+
+    /* Only one who was asked answers, and only the one that asked. */
+    EXPECT_EQ (m_store->answer_invitation ("anna", first, true, anna).error ().code,
+               "organisation.not-found");
+    EXPECT_EQ (m_store->answer_invitation ("cia", second->id, true, cia).error ().code,
+               "organisation.not-found");
+    EXPECT_EQ (m_store->answer_invitation ("cia", "", true, cia).error ().code,
+               "organisation.not-found");
+    ASSERT_TRUE (m_store->answer_invitation ("cia", first, true, cia));
+    EXPECT_EQ (m_store->answer_invitation ("cia", first, true, cia).error ().code,
+               "organisation.not-found");
+
+    /* Now she is seen as she is, and is a member. */
+    auto seen {m_store->user ("cia")};
+    ASSERT_TRUE (seen);
+    EXPECT_EQ (seen->display_name, "Cia Ek");
+    EXPECT_TRUE (seen->guest);
+    EXPECT_FALSE (seen->pending);
+    EXPECT_TRUE (seen->member);
+    EXPECT_FALSE (seen->administrator);
+    EXPECT_EQ (seen->home, second->id);
+    EXPECT_EQ (m_store->this_organisation ()->users, 2);
+    ASSERT_TRUE (m_store->set_member (alfa.id, "cia", "clerk", anna));
+    auto key {m_store->create_api_key ("cia", "Hos byrån", "", "", 0, cia)};
+    ASSERT_TRUE (key) << key.error ().detail;
+    EXPECT_EQ (key->key.organisation, first);
+    ASSERT_EQ (m_store->companies_of ("cia").size (), 1u);
+    EXPECT_EQ (m_store->companies_of ("cia")[0].company.organisation, first);
+    /* At home she is what she was. */
+    EXPECT_EQ (m_store->default_organisation ("cia"), second->id);
+
+    /* The account is its home's: here only whether she is an administrator. */
+    EXPECT_EQ (m_store->update_user ("cia", {std::string {"Cia Gäst"}, {}, {}}, anna).error ().code,
+               "user.guest");
+    EXPECT_EQ (m_store->update_user ("cia", {{}, true, {}}, anna).error ().code, "user.guest");
+    EXPECT_EQ (m_store->update_user ("cia", {.email = "cia@byran.test"}, anna).error ().code,
+               "user.guest");
+    EXPECT_EQ (m_store->create_password_link ("cia", anna).error ().code, "user.guest");
+    EXPECT_EQ (m_store->disable_second_factor ("cia", true, anna).error ().code, "user.guest");
+    ASSERT_TRUE (m_store->update_user ("cia", {{}, {}, true}, anna));
+    EXPECT_TRUE (m_store->user ("cia")->administrator);
+    ASSERT_TRUE (m_store->update_user ("cia", {{}, {}, false}, anna));
+    m_store->enter (second->id);
+    EXPECT_TRUE (m_store->user ("cia")->administrator);
+    EXPECT_EQ (m_store->user ("cia")->email, "cia@kunden.test");
+    EXPECT_FALSE (m_store->user ("cia")->guest);
+    /* Shut out at home, she is shut out everywhere. */
+    active_user ("dan", true);
+    ASSERT_TRUE (m_store->update_user ("cia", {{}, true, {}}, cli));
+    EXPECT_FALSE (m_store->api_key_holder (key->token));
+    ASSERT_TRUE (m_store->update_user ("cia", {{}, false, {}}, cli));
+    EXPECT_TRUE (m_store->api_key_holder (key->token));
+
+    /* The home is not left; the other is, and what she had there goes. */
+    EXPECT_EQ (m_store->end_membership ("cia", second->id, cia).error ().code, "user.home");
+    EXPECT_EQ (m_store->end_membership ("anna", first, anna).error ().code, "user.home");
+    EXPECT_EQ (m_store->end_membership ("nobody", first, anna).error ().code, "user.not-found");
+    auto left {m_store->end_membership ("cia", first, cia)};
+    ASSERT_TRUE (left) << left.error ().detail;
+    EXPECT_EQ (*left, std::vector<std::string> {alfa.id});
+    EXPECT_FALSE (m_store->api_key_holder (key->token));
+    EXPECT_TRUE (m_store->companies_of ("cia").empty ());
+    m_store->enter (first);
+    EXPECT_FALSE (m_store->user ("cia"));
+    EXPECT_FALSE (m_store->member_role ("cia", alfa.id));
+    EXPECT_EQ (m_store->organisations_of ("cia").size (), 1u);
+    EXPECT_EQ (m_store->end_membership ("cia", first, cia).error ().code, "user.not-found");
+
+    /* One who says no, and one who is asked no more. */
+    ASSERT_TRUE (m_store->invite_guest ("cia", true, anna));
+    ASSERT_TRUE (m_store->answer_invitation ("cia", first, false, cia));
+    EXPECT_FALSE (m_store->user ("cia"));
+    ASSERT_TRUE (m_store->invite_guest ("cia", true, anna));
+    ASSERT_TRUE (m_store->end_membership ("cia", first, anna));
+    EXPECT_EQ (m_store->answer_invitation ("cia", first, true, cia).error ().code,
+               "organisation.not-found");
+    /* The last administrator that can sign in does not leave. */
+    ASSERT_TRUE (m_store->invite_guest ("cia", true, anna));
+    ASSERT_TRUE (m_store->answer_invitation ("cia", first, true, cia));
+    ASSERT_TRUE (m_store->update_user ("anna", {{}, true, {}}, cli));
+    EXPECT_EQ (m_store->end_membership ("cia", first, cia).error ().code,
+               "user.last-administrator");
+
+    auto log {actions_of (m_store->audit_log ({"", 1000, 0}))};
+    for (const char* action : {"guest.asked", "guest.accepted", "guest.left", "guest.declined",
+                               "guest.withdrawn"})
+        EXPECT_TRUE (has (log, action)) << action;
+    /* What the other organisation did with her account is not in this log. */
+    m_store->enter (second->id);
+    auto theirs {actions_of (m_store->audit_log ({"", 1000, 0}))};
+    EXPECT_FALSE (has (theirs, "guest.asked"));
+    EXPECT_TRUE (has (theirs, "user.disabled") || has (theirs, "user.updated") ||
+                 has (theirs, "user.changed"));
+}
+
+TEST_F (StoreTest, the_owner_of_the_server_is_said_on_the_server_and_is_of_no_organisation)
+{
+    active_user ("anna", true);
+    EXPECT_FALSE (m_store->user ("anna")->server_owner);
+    EXPECT_EQ (m_store->set_server_owner ("nobody", true, cli).error ().code, "user.not-found");
+    ASSERT_TRUE (m_store->set_server_owner ("anna", true, cli));
+    ASSERT_TRUE (m_store->set_server_owner ("anna", true, cli));
+    EXPECT_TRUE (m_store->user ("anna")->server_owner);
+    EXPECT_TRUE (m_store->account ("anna")->server_owner);
+    /* In the server's log, once, and not in the organisation's. */
+    EXPECT_FALSE (has (actions_of (m_store->audit_log ()), "owner.set"));
+    auto home {m_store->organisation ()};
+    m_store->enter ("");
+    auto servers {actions_of (m_store->audit_log ())};
+    EXPECT_EQ (std::count (servers.begin (), servers.end (), "owner.set"), 1);
+    /* Set for the user, whatever organisation is asked in. */
+    ASSERT_TRUE (m_store->set_server_owner ("anna", false, cli));
+    m_store->enter (home);
+    EXPECT_FALSE (m_store->user ("anna")->server_owner);
+}
+
+TEST_F (StoreTest, a_database_of_the_sixth_version_gets_short_names_and_homes)
+{
+    active_user ("anna", true);
+    active_user ("bob");
+    auto alfa {a_company ('a', "Alfa AB")};
+    ASSERT_TRUE (m_store->add_company (alfa, "", "anna", cli));
+    auto whole {m_store->create_api_key ("bob", "Allt", "", "", 0, cli)};
+    auto bound {m_store->create_api_key ("anna", "Alfa", alfa.id, "reader", 0, cli)};
+    ASSERT_TRUE (whole && bound);
+    auto organisation {m_store->organisation ()};
+    m_store.reset ();
+    sqlite3* db = nullptr;
+    ASSERT_EQ (sqlite3_open (m_path.c_str (), &db), SQLITE_OK);
+    ASSERT_EQ (sqlite3_exec (db, WITHOUT_ORGANISATIONS "PRAGMA user_version = 6",
+                             nullptr, nullptr, nullptr),
+               SQLITE_OK) << sqlite3_errmsg (db);
+    sqlite3_close (db);
+    reopen ();
+    /* The one organisation is the one that is asked in, as before. */
+    EXPECT_EQ (m_store->organisation (), organisation);
+    auto found {m_store->this_organisation ()};
+    ASSERT_TRUE (found);
+    EXPECT_EQ (found->slug, "testbyran-ab");
+    EXPECT_EQ (found->state, "active");
+    EXPECT_EQ (found->users, 2);
+    EXPECT_EQ (found->companies, 1);
+    for (const char* name : {"anna", "bob"})
+    {
+        auto user {m_store->user (name)};
+        ASSERT_TRUE (user) << name;
+        EXPECT_EQ (user->home, organisation) << name;
+        EXPECT_FALSE (user->guest) << name;
+        EXPECT_FALSE (user->pending) << name;
+        EXPECT_TRUE (user->member) << name;
+        EXPECT_FALSE (user->server_owner) << name;
+        EXPECT_EQ (m_store->default_organisation (name), organisation) << name;
+    }
+    EXPECT_TRUE (m_store->user ("anna")->administrator);
+    /* The keys that there were are the organisation's, and good. */
+    for (const auto* key : {&*whole, &*bound})
+    {
+        auto holder {m_store->api_key_holder (key->token)};
+        ASSERT_TRUE (holder);
+        EXPECT_EQ (holder->key.organisation, organisation);
+    }
+    EXPECT_EQ (m_store->companies_of ("anna").size (), 1u);
+    /* Another organisation can be added to it now. */
+    EXPECT_TRUE (m_store->add_organisation ("Kunden AB", "", cli));
 }

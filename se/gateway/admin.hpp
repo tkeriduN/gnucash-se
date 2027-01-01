@@ -61,6 +61,12 @@ struct Asker
     {
         return user.administrator && (browser || whole_key);
     }
+    /** Asks as the one who looks after the server's organisations (design
+     *  24, section 2.6). Not with a key: a key is of one organisation. */
+    bool owner () const
+    {
+        return user.server_owner && (browser || device);
+    }
     Actor actor () const
     {
         return {user.username, browser ? "browser" : device ? "device" : "key",
@@ -105,6 +111,12 @@ struct Outcome
      *  again with Asker::issuer_read, or answers that it cannot be
      *  read. */
     std::string issuer_to_read;
+
+    /** An organisation was shut: the book hosts of these companies are
+     *  stopped, and nobody listens to them any more. */
+    std::vector<std::string> stopped;
+    /** An organisation is let in again: book hosts are run for these. */
+    std::vector<CompanyRecord> started;
 };
 
 /** Whether the address (below /api/v1) is one of those answered here. */

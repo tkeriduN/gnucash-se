@@ -105,7 +105,7 @@ class SigningIn(unittest.TestCase):
         self.assertEqual(browser.call("GET", "/server").json["sign_in"], ["password"])
         answer = browser.sign_in("anna", PASSWORDS["anna"])
         self.assertEqual(answer.status, 201, answer)
-        self.assertEqual(set(answer.json), {"user", "display_name", "login", "permissions", "csrf_token", "via"})
+        self.assertEqual(set(answer.json), {"user", "display_name", "login", "permissions", "csrf_token", "via", "organisation"})
         self.assertEqual((answer.json["user"], answer.json["display_name"], answer.json["login"]),
                          ("anna", "Anna Berg", "browser"))
         self.assertEqual(answer.json["permissions"], ["users.manage", "companies.create", "companies.remove", "audit.read", "mail.manage"])

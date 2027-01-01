@@ -169,6 +169,60 @@ yes_or_no (const po::variables_map& given, const char* name, std::string& proble
     return std::nullopt;
 }
 
+/* The control database, asked in the organisation that the command is
+ * about: the one that --organisation names by its short name or its id,
+ * the one that the company belongs to, or the only one of the server. A
+ * company that is not found leaves no organisation, and the command says
+ * that there is no such company. */
+Result<std::unique_ptr<Store>>
+open_in (const Config& config, const po::variables_map& given,
+         const std::string& company = {})
+{
+    auto opened {Store::open (config.control_database ())};
+    if (!opened)
+        return opened;
+    auto& store {**opened};
+    if (given.count ("organisation"))
+    {
+        auto named {store.organisation_by (given["organisation"].as<std::string> ())};
+        if (!named)
+            return std::unexpected (Failure {
+                "organisation.not-found",
+                "There is no organisation " + given["organisation"].as<std::string> () +
+                    ": gcse-gateway organisation list shows the ones there are.",
+                "organisation"});
+        store.enter (!company.empty () &&
+                             store.organisation_of_company (company) != named->id
+                         ? std::string {}
+                         : named->id);
+        return opened;
+    }
+    if (!store.organisation ().empty ())
+        return opened;
+    if (!company.empty ())
+    {
+        store.enter (store.organisation_of_company (company));
+        return opened;
+    }
+    return std::unexpected (Failure {
+        "organisation.unsaid",
+        "The server has several organisations: say which with --organisation "
+        "SHORT-NAME.",
+        "organisation"});
+}
+
+json::object
+organisation_json (const Organisation& organisation)
+{
+    return json::object {{"id", organisation.id},
+                         {"short_name", organisation.slug},
+                         {"name", organisation.name},
+                         {"suspended", organisation.state != "active"},
+                         {"created_at", gcse::http::rfc3339 (organisation.created_at)},
+                         {"companies", organisation.companies},
+                         {"users", organisation.users}};
+}
+
 } // namespace
 
 int
@@ -176,6 +230,7 @@ command_init (int argc, char** argv)
 {
     po::options_description options;
     options.add_options () ("organisation", po::value<std::string> (), "")
+        ("short-name", po::value<std::string> (), "")
         ("display-name", po::value<std::string> (), "");
     std::string problem;
     auto given {parse (argc, argv, options, {}, problem)};
@@ -199,7 +254,8 @@ command_init (int argc, char** argv)
     auto store {Store::create (config->control_database (),
                                given->count ("organisation")
                                    ? (*given)["organisation"].as<std::string> ()
-                                   : std::string {"GnuCash SE"})};
+                                   : std::string {"GnuCash SE"},
+                               nullptr, text_option (*given, "short-name"))};
     if (!store)
         return failed (store.error ());
     (*store)->audit (operator_of_the_server (), "gateway.initialised");
@@ -219,6 +275,7 @@ command_init (int argc, char** argv)
     if (given->count ("json"))
         std::cout << json::serialize (json::object {
                          {"organisation", (*store)->organisation ()},
+                         {"short_name", (*store)->this_organisation ()->slug},
                          {"name", (*store)->organisation_name ()},
                          {"data_dir", config->data_dir}})
                   << std::endl;
@@ -240,7 +297,9 @@ command_user (int argc, char** argv)
         ("email", po::value<std::string> (), "")
         ("admin", "")
         ("administrator", po::value<std::string> (), "")
-        ("disabled", po::value<std::string> (), "");
+        ("disabled", po::value<std::string> (), "")
+        ("server-owner", po::value<std::string> (), "")
+        ("organisation", po::value<std::string> (), "");
     std::string problem;
     auto given {parse (argc, argv, options, {"action", "username"}, problem)};
     if (!given)
@@ -253,7 +312,18 @@ command_user (int argc, char** argv)
     auto config {settings (*given)};
     if (!config)
         return failed (config.error ());
-    auto opened {Store::open (config->control_database ())};
+    if (given->count ("server-owner") && action != "set")
+        return wrong_use ("--server-owner is for user set.");
+    /* Who looks after the organisations of the server is a matter of no
+     * organisation: it is said of the user alone, without naming one. */
+    bool owner_alone {given->count ("server-owner") && !given->count ("display-name") &&
+                      !given->count ("email") && !given->count ("administrator") &&
+                      !given->count ("disabled")};
+    if (owner_alone && given->count ("organisation"))
+        return wrong_use ("--server-owner is about the server, not about an "
+                          "organisation.");
+    auto opened {owner_alone ? Store::open (config->control_database ())
+                             : open_in (*config, *given)};
     if (!opened)
         return failed (opened.error ());
     auto& store {**opened};
@@ -332,12 +402,36 @@ command_user (int argc, char** argv)
             change.email = (*given)["email"].as<std::string> ();
         change.administrator = yes_or_no (*given, "administrator", problem);
         change.disabled = yes_or_no (*given, "disabled", problem);
+        auto owner {yes_or_no (*given, "server-owner", problem)};
         if (!problem.empty ())
             return wrong_use (problem);
         if (!change.display_name && !change.administrator && !change.disabled &&
-            !change.email)
+            !change.email && !owner)
             return wrong_use ("user set changes --display-name, --administrator "
-                              "yes|no, --disabled yes|no or --email ADDRESS.");
+                              "yes|no, --disabled yes|no, --email ADDRESS or "
+                              "--server-owner yes|no.");
+        if (owner)
+        {
+            /* Set here and nowhere else: nothing that comes over the
+             * network makes anybody the owner of the server. */
+            auto set {store.set_server_owner (username, *owner, by)};
+            if (!set)
+                return failed (set.error ());
+            if (owner_alone)
+            {
+                if (as_json)
+                    std::cout << json::serialize (json::object {
+                                     {"username", username}, {"server_owner", *owner}})
+                              << std::endl;
+                else
+                    std::cout << username
+                              << (*owner ? " looks after the organisations of the "
+                                           "server.\n"
+                                         : " looks after the organisations of the "
+                                           "server no more.\n");
+                return exit_ok;
+            }
+        }
         auto user {store.update_user (username, change, by)};
         if (!user)
             return failed (user.error ());
@@ -370,7 +464,8 @@ command_company (int argc, char** argv)
         ("documents", po::value<std::string> (), "")
         ("company", po::value<std::string> (), "")
         ("to", po::value<std::string> (), "")
-        ("confirm", po::value<std::string> (), "");
+        ("confirm", po::value<std::string> (), "")
+        ("organisation", po::value<std::string> (), "");
     std::string problem;
     auto given {parse (argc, argv, options, {"action", "company"}, problem)};
     if (!given)
@@ -407,7 +502,10 @@ command_company (int argc, char** argv)
     auto config {settings (*given)};
     if (!config)
         return failed (config.error ());
-    auto opened {Store::open (config->control_database ())};
+    auto opened {open_in (*config, *given,
+                          action == "remove" || action == "backup"
+                              ? (*given)["company"].as<std::string> ()
+                              : std::string {})};
     if (!opened)
         return failed (opened.error ());
     auto& store {**opened};
@@ -577,7 +675,8 @@ command_member (int argc, char** argv)
         ("action", po::value<std::string> (), "")
         ("company", po::value<std::string> (), "")
         ("username", po::value<std::string> (), "")
-        ("role", po::value<std::string> (), "");
+        ("role", po::value<std::string> (), "")
+        ("organisation", po::value<std::string> (), "");
     std::string problem;
     auto given {parse (argc, argv, options, {"action", "company", "username", "role"},
                        problem)};
@@ -596,7 +695,7 @@ command_member (int argc, char** argv)
     auto config {settings (*given)};
     if (!config)
         return failed (config.error ());
-    auto opened {Store::open (config->control_database ())};
+    auto opened {open_in (*config, *given, company)};
     if (!opened)
         return failed (opened.error ());
     auto& store {**opened};
@@ -662,7 +761,8 @@ command_key (int argc, char** argv)
         ("key", po::value<std::string> (), "")
         ("name", po::value<std::string> (), "")
         ("company", po::value<std::string> (), "")
-        ("role", po::value<std::string> (), "");
+        ("role", po::value<std::string> (), "")
+        ("organisation", po::value<std::string> (), "");
     std::string problem;
     auto given {parse (argc, argv, options, {"action", "username", "key"}, problem)};
     if (!given)
@@ -680,7 +780,9 @@ command_key (int argc, char** argv)
     auto config {settings (*given)};
     if (!config)
         return failed (config.error ());
-    auto opened {Store::open (config->control_database ())};
+    /* A key is for one organisation: the one of the company that it is
+     * bound to, the one that is named, or the only one. */
+    auto opened {open_in (*config, *given, text_option (*given, "company"))};
     if (!opened)
         return failed (opened.error ());
     auto& store {**opened};
@@ -748,6 +850,120 @@ command_key (int argc, char** argv)
     for (const auto& key : all)
         std::printf ("%s  %-8s %s\n", key.id.c_str (),
                      key.revoked_at ? "revoked" : "", key.name.c_str ());
+    return exit_ok;
+}
+
+int
+command_organisation (int argc, char** argv)
+{
+    po::options_description options;
+    options.add_options ()
+        ("action", po::value<std::string> (), "")
+        ("organisation", po::value<std::string> (), "")
+        ("name", po::value<std::string> (), "")
+        ("short-name", po::value<std::string> (), "")
+        ("suspended", po::value<std::string> (), "");
+    std::string problem;
+    auto given {parse (argc, argv, options, {"action", "organisation"}, problem)};
+    if (!given)
+        return wrong_use (problem);
+    auto action {text_option (*given, "action")};
+    auto which {text_option (*given, "organisation")};
+    bool complete {(action == "list" && which.empty ()) ||
+                   (action == "add" && which.empty () && given->count ("name")) ||
+                   (action == "set" && !which.empty ())};
+    if (!complete)
+        return wrong_use ("organisation add --name NAME [--short-name TEXT], "
+                          "organisation set ORGANISATION [--name NAME] [--short-name "
+                          "TEXT] [--suspended yes|no] or organisation list.");
+    if (action != "set" && given->count ("suspended"))
+        return wrong_use ("--suspended is for organisation set.");
+    if (action == "list" && (given->count ("name") || given->count ("short-name")))
+        return wrong_use ("organisation list takes nothing.");
+    auto config {settings (*given)};
+    if (!config)
+        return failed (config.error ());
+    if (config->local)
+        return failed ({"organisation.local",
+                        "With profile = local there is one organisation, and no more "
+                        "are made.",
+                        ""});
+    auto opened {Store::open (config->control_database ())};
+    if (!opened)
+        return failed (opened.error ());
+    auto& store {**opened};
+    bool as_json {given->count ("json") != 0};
+    auto by {operator_of_the_server ()};
+
+    if (action == "list")
+    {
+        auto all {store.organisations ()};
+        if (as_json)
+        {
+            json::array items;
+            for (const auto& organisation : all)
+                items.push_back (organisation_json (organisation));
+            std::cout << json::serialize (json::object {{"items", items}}) << std::endl;
+            return exit_ok;
+        }
+        for (const auto& organisation : all)
+            std::printf ("%-24s %-10s %3lld companies %3lld users  %s\n",
+                         organisation.slug.c_str (),
+                         organisation.state == "active" ? "" : "suspended",
+                         static_cast<long long> (organisation.companies),
+                         static_cast<long long> (organisation.users),
+                         organisation.name.c_str ());
+        return exit_ok;
+    }
+    if (action == "add")
+    {
+        auto made {store.add_organisation ((*given)["name"].as<std::string> (),
+                                           text_option (*given, "short-name"), by)};
+        if (!made)
+            return failed (made.error ());
+        if (as_json)
+            std::cout << json::serialize (organisation_json (*made)) << std::endl;
+        else
+            std::cout << "Added the organisation " << made->name << " ("
+                      << made->slug << ").\n"
+                      << "Next: gcse-gateway user add NAME --admin --organisation "
+                      << made->slug << "\n";
+        return exit_ok;
+    }
+    auto found {store.organisation_by (which)};
+    if (!found)
+        return failed ({"organisation.not-found",
+                        "There is no organisation " + which + ".", ""});
+    OrganisationChange change;
+    if (given->count ("name"))
+        change.name = (*given)["name"].as<std::string> ();
+    if (given->count ("short-name"))
+        change.slug = (*given)["short-name"].as<std::string> ();
+    change.suspended = yes_or_no (*given, "suspended", problem);
+    if (!problem.empty ())
+        return wrong_use (problem);
+    if (!change.name && !change.slug && !change.suspended)
+        return wrong_use ("organisation set changes --name, --short-name or "
+                          "--suspended yes|no.");
+    auto changed {store.change_organisation (found->id, change, by)};
+    if (!changed)
+        return failed (changed.error ());
+    if (as_json)
+        std::cout << json::serialize (organisation_json (*changed)) << std::endl;
+    else
+    {
+        std::cout << changed->name << " (" << changed->slug << ") is "
+                  << (changed->state == "active" ? "open" : "suspended") << ".\n";
+        /* A gateway that runs looks at what an organisation is for every
+         * request, but starts and stops book hosts for what it is told
+         * through its own API. */
+        if (change.suspended)
+            std::cout << "A gateway that is running lets "
+                      << (*change.suspended ? "nobody" : "its users") << " in from now; "
+                      << "the book hosts of its companies are "
+                      << (*change.suspended ? "stopped" : "started")
+                      << " when the gateway is started again.\n";
+    }
     return exit_ok;
 }
 

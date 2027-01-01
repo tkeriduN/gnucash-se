@@ -116,7 +116,7 @@ two_factor_json (const Store& store, const std::string& username)
 {
     auto factor {store.second_factor (username)};
     json::object out {{"enabled", factor && factor->on},
-                      {"required", store.two_factor_required ()}};
+                      {"required", store.two_factor_asked_of (username)}};
     if (factor && factor->on)
     {
         out["since"] = gcse::http::rfc3339 (factor->since);

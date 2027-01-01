@@ -200,7 +200,7 @@ class TheProxySignsIn(unittest.TestCase):
         answer = bob.begin()
         self.assertEqual(answer.status, 200, answer)
         self.assertEqual(set(answer.json),
-                         {"user", "display_name", "login", "permissions", "csrf_token", "via", "sign_out_url"})
+                         {"user", "display_name", "login", "permissions", "csrf_token", "via", "sign_out_url", "organisation"})
         self.assertEqual((answer.json["user"], answer.json["login"], answer.json["via"]), ("bob", "browser", "proxy"))
         self.assertEqual(answer.json["sign_out_url"], SIGN_OUT)
         # What the proxy says of one who is here already changes nothing.

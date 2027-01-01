@@ -77,6 +77,9 @@ struct Caller
      *  alone is not for it. */
     std::optional<Session> device;
     std::string token;               ///< The value of that token.
+    /** The organisation that the request is in (design 24, section 2.3):
+     *  the user is as that organisation sees them. */
+    std::optional<Organisation> organisation;
 };
 
 /* Whether a session is one that has to turn a second factor on before
@@ -86,8 +89,10 @@ struct Caller
 bool
 limited_session (const Store& database, const User& user, const Session& session)
 {
+    /* Asked of the user by any organisation that they are a member of:
+     * the session is one, whichever of them it is used in. */
     return session.via == "password" && !user.two_factor &&
-        database.two_factor_required ();
+        database.two_factor_asked_of (user.username);
 }
 
 /* What the control database is asked about a request, in one go. */
@@ -104,7 +109,31 @@ struct Known
     /** The other companies there are; filled in when an administrator of
      *  the organisation asks for all of them. */
     std::vector<CompanyRecord> others;
+    /** The organisations that the caller is in; filled in with the
+     *  companies, which say which of them they belong to. */
+    std::vector<Belonging> organisations;
+    /** The request names an organisation that is not the caller's to ask
+     *  in, or is none. */
+    bool elsewhere = false;
 };
+
+/* Ask in the organisation that a request from nobody yet is about: the
+ * one that it names, or the only one there is. Nothing if there is no
+ * such organisation that lets anybody in; no organisation is then asked
+ * in. */
+std::optional<Organisation>
+enter_named (Store& database, const std::string& named)
+{
+    std::optional<Organisation> found;
+    if (!named.empty ())
+        found = database.organisation_by (named);
+    else if (auto all {database.organisations ()}; all.size () == 1)
+        found = all.front ();
+    if (found && found->state != "active")
+        found.reset ();
+    database.enter (found ? found->id : std::string {});
+    return found;
+}
 
 std::string
 lower (std::string text)
@@ -180,6 +209,15 @@ administrator (const Caller& caller)
         (!caller.key || (caller.key->company.empty () && caller.key->role_cap.empty ()));
 }
 
+/* Whether the caller asks as the one who looks after the server's
+ * organisations (design 24, section 2.6). A key is of one organisation and
+ * has nothing to do with the others. */
+bool
+server_owner (const Caller& caller)
+{
+    return caller.user.server_owner && !caller.key;
+}
+
 /* What the caller may do that belongs to no company. */
 json::array
 server_permissions (const Caller& caller)
@@ -193,6 +231,8 @@ server_permissions (const Caller& caller)
              * program that was let in with a code. */
             if ((!caller.key && !caller.device) || name != "companies.remove")
                 permissions.emplace_back (name);
+    if (server_owner (caller))
+        permissions.emplace_back ("organisations.manage");
     return permissions;
 }
 
@@ -216,7 +256,16 @@ company_permissions (const std::string& role)
 }
 
 json::object
-access_json (const CompanyRecord& company, const std::string& role, const char* state)
+organisation_json (const Organisation& organisation)
+{
+    return json::object {{"id", organisation.id},
+                         {"short_name", organisation.slug},
+                         {"name", organisation.name}};
+}
+
+json::object
+access_json (const CompanyRecord& company, const std::string& role, const char* state,
+             const std::vector<Belonging>& organisations = {})
 {
     json::object item {{"id", company.id},
                        {"name", company.name},
@@ -225,6 +274,9 @@ access_json (const CompanyRecord& company, const std::string& role, const char* 
     if (!company.organisation_number.empty ())
         item["organisation_number"] = company.organisation_number;
     item["permissions"] = company_permissions (role);
+    for (const auto& belonging : organisations)
+        if (belonging.organisation.id == company.organisation)
+            item["organisation"] = organisation_json (belonging.organisation);
     return item;
 }
 
@@ -312,6 +364,7 @@ struct LetIn
     NewSession made;
     User user;
     bool limited = false;
+    std::optional<Organisation> organisation; ///< Where the user is seen from.
 };
 
 /* How the password of a login was judged, off the network thread. */
@@ -376,6 +429,9 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
     std::string sign_in_cookie_name;
     json::object catalog;
     bool stopping = false;
+    /* The companies of organisations that were shut, as their book hosts
+     * were when they ended. */
+    std::map<std::string, HostSpec> shut_out;
 
     /* A stream of events that is open, and what it was opened with. */
     struct Open
@@ -421,6 +477,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         std::string verifier;
         std::string binding; ///< The checksum of the browser's cookie.
         Steady::time_point began;
+        std::string organisation; ///< Whose service it is: its id.
     };
     static constexpr size_t most_signing_in = 1000;
     static constexpr std::chrono::minutes signing_in_for {10};
@@ -455,8 +512,19 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         bool proxied = false;
         /** The address that it first came from, if that is known. */
         std::string client;
+        /** The id of the organisation that it is in, once that is settled;
+         *  empty before, and for what is in none. */
+        std::string organisation;
     };
     using TurnPtr = std::shared_ptr<Turn>;
+
+    /* Ask the control database in the organisation that the request is
+     * in. What is asked straight of the store is asked in none. */
+    template <typename Task, typename Then>
+    void ask (const TurnPtr& turn, Task task, Then then)
+    {
+        store.ask_in (turn->organisation, std::move (task), std::move (then));
+    }
 
     /* --- Answers ------------------------------------------------------- */
 
@@ -536,6 +604,12 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         }
         if (caller.limited)
             session["enrolment_required"] = true;
+        if (caller.organisation)
+        {
+            session["organisation"] = organisation_json (*caller.organisation);
+            session["organisation"].as_object ()["administrator"] =
+                administrator (caller);
+        }
         return session;
     }
 
@@ -621,8 +695,15 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         std::string agent {user_agent ? *user_agent : std::string {}};
         store.ask (
             [username, name, email, agent, create = trust.create_users,
+             organisation = trust.organisation,
              by = actor (turn, username, "proxy")] (Store& database)
-            { return database.sign_in_by_proxy (username, name, email, create, agent, by); },
+            {
+                /* A user that the proxy is the first to name is made in
+                 * the organisation that the settings say, or in the only
+                 * one there is; where there is neither, nobody is made. */
+                enter_named (database, organisation);
+                return database.sign_in_by_proxy (username, name, email, create, agent, by);
+            },
             [self = shared_from_this (), turn] (std::optional<Result<SignedIn>> in)
             {
                 if (!in)
@@ -649,6 +730,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                 const auto& made {(*in)->made};
                 Caller caller {(*in)->user, std::nullopt, made.session, made.token,
                                false};
+                caller.organisation = (*in)->organisation;
                 auto response {json_response (200, self->session_json (caller))};
                 response.headers.emplace_back ("Set-Cookie",
                                                self->session_cookie (made.token));
@@ -696,7 +778,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
          * tidied up. */
         for (const auto& [name, value] : request.headers)
             if (name.rfind ("x-gcse-", 0) == 0 && name != "x-gcse-csrf" &&
-                name != "x-gcse-client")
+                name != "x-gcse-client" && name != "x-gcse-organisation")
                 return refuse (turn, 400, "request.invalid",
                                "The header " + name + " is not for a caller to send.");
         if (request.header ("expect") && !turn->exchange->body_pending () &&
@@ -859,11 +941,22 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                            "The request does not say who it is from.");
         }
 
+        /* Which organisation it is asked in, where the address does not
+         * say (design 24, section 2.3). */
+        std::string named;
+        if (auto said {request.header ("x-gcse-organisation")})
+        {
+            if (!names_organisation (*said))
+                return refuse (turn, 404, "organisation.not-found",
+                               "There is no such organisation.");
+            named = *said;
+        }
+
         bool list {rest == "/companies"};
         auto all {request.query.find ("all")};
         bool every {list && all != request.query.end () && all->second == "true"};
         store.ask (
-            [token, cookie, company, list, every] (Store& database)
+            [token, cookie, company, list, every, named] (Store& database)
             {
                 Known known;
                 std::optional<ApiKey> key;
@@ -877,8 +970,6 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                     }
                     known.caller = Caller {holder->user, std::nullopt,
                                            holder->session, *cookie};
-                    known.caller->limited = limited_session (
-                        database, holder->user, holder->session);
                 }
                 else if (token.rfind (Store::device_prefix, 0) == 0)
                 {
@@ -899,21 +990,61 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                     known.caller = Caller {holder->user, holder->key, std::nullopt, ""};
                     key = holder->key;
                 }
-                const auto& username {known.caller->user.username};
+                const auto username {known.caller->user.username};
+                /* The organisation: the company's, the one that is named,
+                 * or the caller's own. A key is of one organisation and
+                 * asks in no other; a user asks in those that they are a
+                 * member of. What is not theirs to ask in is as if it were
+                 * not there. */
+                auto home {key ? key->organisation
+                               : database.default_organisation (username)};
+                auto where {home};
+                bool reached {true};
+                if (!company.empty ())
+                    where = database.organisation_of_company (company);
+                else if (!named.empty ())
+                {
+                    auto found {database.organisation_by (named)};
+                    where = found ? found->id : std::string {};
+                }
+                if (where != home)
+                {
+                    reached = !where.empty () && !key;
+                    if (reached)
+                    {
+                        database.enter (where);
+                        auto there {database.user (username)};
+                        reached = there && there->member;
+                    }
+                    known.elsewhere = !reached && company.empty ();
+                    if (!reached)
+                        where = home;
+                }
+                database.enter (where);
+                if (auto seen {database.user (username)}; seen && seen->member)
+                    known.caller->user = *seen;
+                known.caller->organisation = database.this_organisation ();
+                if (known.caller->session)
+                    known.caller->limited = limited_session (
+                        database, known.caller->user, *known.caller->session);
                 /* A key that is for one company reaches no other. */
                 auto within {[&key] (const std::string& id)
                              { return !key || key->company.empty () ||
                                    key->company == id; }};
-                if (!company.empty () && within (company))
+                if (!company.empty () && reached && within (company))
                     if (auto found {database.company (company)};
                         found && found->state == "active")
                         if (auto role {database.member_role (username, company)})
                             known.company = Reach {*found, *role};
                 if (list)
+                {
                     for (auto& reach : database.companies_of (username))
                         if (within (reach.company.id) &&
+                            (!key || reach.company.organisation == key->organisation) &&
                             reach.company.state == "active")
                             known.companies.push_back (std::move (reach));
+                    known.organisations = database.organisations_of (username);
+                }
                 /* Every company there is, for an administrator of the
                  * organisation who asks for them: the ones they have no
                  * role in come without one. */
@@ -952,6 +1083,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                     return self->refuse (turn, 401, "auth.required",
                                          "The request does not say who it is from.");
                 turn->note.user = known->caller->user.username;
+                if (known->caller->organisation)
+                    turn->organisation = known->caller->organisation->id;
                 if (known->caller->session && known->caller->session->via == "proxy")
                     if (auto user {self->proxy_user (turn)};
                         !user || *user != known->caller->user.username)
@@ -973,6 +1106,9 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                                              "X-GCSE-CSRF with the session's value "
                                              "is needed.");
                 }
+                if (known->elsewhere)
+                    return self->refuse (turn, 404, "organisation.not-found",
+                                         "There is no such organisation.");
                 self->known (turn, *known, rest, company, reads);
             });
     }
@@ -1166,7 +1302,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             {
                 if (stored_anew)
                     database.rehash_password (name, *stored_anew);
-                auto user {database.user (name)};
+                auto user {database.at_home (name)};
                 if (!user)
                     return std::unexpected (Failure {"auth.credentials-invalid", "", ""});
                 if (user->two_factor)
@@ -1185,7 +1321,9 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                 if (!made)
                     return std::unexpected (made.error ());
                 bool limited {limited_session (database, *user, made->session)};
-                return LetIn {std::move (*made), std::move (*user), limited};
+                return LetIn {std::move (*made), std::move (*user), limited,
+                              database.organisation_by (
+                                  database.default_organisation (name))};
             },
             [self = shared_from_this (), turn, name,
              counted] (std::optional<Result<LetIn>> in)
@@ -1230,6 +1368,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                 const auto& made {(*in)->made};
                 Caller caller {(*in)->user, std::nullopt, made.session, made.token,
                                (*in)->limited};
+                caller.organisation = (*in)->organisation;
                 auto response {json_response (201, self->session_json (caller))};
                 response.headers.emplace_back ("Set-Cookie",
                                                self->session_cookie (made.token));
@@ -1296,6 +1435,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                 const auto& made {(*in)->made};
                 Caller caller {(*in)->user, std::nullopt, made.session, made.token,
                                false};
+                caller.organisation = (*in)->organisation;
                 auto response {json_response (201, self->session_json (caller))};
                 response.headers.emplace_back ("Set-Cookie",
                                                self->session_cookie (made.token));
@@ -1568,11 +1708,40 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
      * that are on have a button each on the page where one does. */
     void about_server (const TurnPtr& turn)
     {
+        /* The services are an organisation's: the one whose page it is, or
+         * the only one there is. Where neither is so, there is the
+         * password, which is the same for all. */
+        std::string named;
+        if (auto asked {turn->exchange->request ().query.find ("organisation")};
+            asked != turn->exchange->request ().query.end ())
+        {
+            if (!names_organisation (asked->second))
+                return refuse (turn, 400, "request.invalid",
+                               "organisation is an organisation's short name.");
+            named = asked->second;
+        }
+        struct About
+        {
+            std::optional<Organisation> organisation;
+            std::vector<SignInService> services;
+        };
         store.ask (
-            [] (Store& database) { return database.sign_in_services (); },
-            [self = shared_from_this (),
-             turn] (std::optional<std::vector<SignInService>> found)
+            [named] (Store& database)
             {
+                About about;
+                about.organisation = enter_named (database, named);
+                if (about.organisation)
+                    about.services = database.sign_in_services ();
+                return about;
+            },
+            [self = shared_from_this (), turn, named] (std::optional<About> about)
+            {
+                if (about && !named.empty () && !about->organisation)
+                    return self->refuse (turn, 404, "organisation.not-found",
+                                         "There is no such organisation.");
+                std::optional<std::vector<SignInService>> found;
+                if (about)
+                    found = std::move (about->services);
                 bool local {self->settings.config.local};
                 json::array ways;
                 ways.push_back (local ? "code" : "password");
@@ -1586,9 +1755,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                     ways.push_back ("oidc");
                 if (self->settings.config.trusted_proxy.signs_in ())
                     ways.push_back ("proxy");
-                self->answer (
-                    turn, json_response (
-                              200, json::object {
+                json::object described {
                                        {"name", "GnuCash SE"},
                                        {"profile", local ? "local" : "server"},
                                        {"version", self->settings.version},
@@ -1598,7 +1765,13 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                                         self->settings.config.max_document},
                                        {"pdf", self->makes_pdfs ()},
                                        {"sign_in", std::move (ways)},
-                                       {"sign_in_services", std::move (buttons)}}));
+                                       {"sign_in_services", std::move (buttons)}};
+                /* Whose page it is, for one that named it. */
+                if (about && about->organisation && !named.empty ())
+                    described["organisation"] = json::object {
+                        {"short_name", about->organisation->slug},
+                        {"name", about->organisation->name}};
+                self->answer (turn, json_response (200, std::move (described)));
             });
     }
 
@@ -1641,7 +1814,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                                 {"request_id", turn->note.request_id}});
         auto response {sent_to (std::string {"/#sign-in-error="} + why)};
         response.headers.emplace_back ("Set-Cookie", sign_in_cookie (""));
-        store.ask (
+        ask (
+            turn,
             [service, code = std::string {why},
              by = actor (turn, "", "oidc")] (Store& database)
             {
@@ -1681,18 +1855,43 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
      * browser by when it does. */
     void to_service (const TurnPtr& turn, const std::string& id)
     {
+        /* A service is an organisation's, and two organisations may call
+         * theirs the same: the address says whose it is, unless there is
+         * only one. */
+        std::string named;
+        if (auto asked {turn->exchange->request ().query.find ("organisation")};
+            asked != turn->exchange->request ().query.end ())
+        {
+            if (!names_organisation (asked->second))
+                return refuse (turn, 404, "not-found", "There is nothing at this address.");
+            named = asked->second;
+        }
+        struct Asked
+        {
+            std::string organisation;
+            std::optional<SignInService> service;
+        };
         store.ask (
-            [id] (Store& database) { return database.sign_in_service (id); },
-            [self = shared_from_this (), turn,
-             id] (std::optional<std::optional<SignInService>> found)
+            [id, named] (Store& database)
+            {
+                Asked asked;
+                if (auto organisation {enter_named (database, named)})
+                {
+                    asked.organisation = organisation->id;
+                    asked.service = database.sign_in_service (id);
+                }
+                return asked;
+            },
+            [self = shared_from_this (), turn, id] (std::optional<Asked> found)
             {
                 if (!found)
                     return self->back_with (turn, id, "unavailable",
                                             "The control database did not answer.");
-                if (!*found || !(*found)->enabled)
+                if (!found->service || !found->service->enabled)
                     return self->refuse (turn, 404, "not-found",
                                          "There is nothing at this address.");
-                auto service {**found};
+                turn->organisation = found->organisation;
+                auto service {*found->service};
                 bool asked {self->fetchers.ask (
                     [services = self->services, issuer = service.issuer]
                     { return services->description (issuer); },
@@ -1723,7 +1922,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         }
         auto state {random_hex (32)}, binding {random_hex (32)};
         SigningIn begun {service.id, service.issuer, random_hex (32), random_hex (32),
-                         token_hash (binding), now};
+                         token_hash (binding), now, turn->organisation};
         auto response {sent_to (oidc::authorization_address (
             description, service.client_id, callback_of (service.id), state, begun.nonce,
             oidc::challenge_of (begun.verifier)))};
@@ -1765,6 +1964,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         /* The browser that began is the one that has the cookie: a link
          * to this address that somebody else made signs nobody in. */
         auto cookie {gcse::http::cookie_value (request, sign_in_cookie_name)};
+        if (begun)
+            turn->organisation = begun->organisation;
         if (!begun || Steady::now () - begun->began > signing_in_for ||
             begun->service != id || !cookie ||
             !same_secret (token_hash (*cookie), begun->binding))
@@ -1777,7 +1978,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
 
         auto user_agent {request.header ("user-agent")};
         std::string agent {user_agent ? *user_agent : std::string {}};
-        store.ask (
+        ask (
+            turn,
             [id, config = settings.config] (Store& database) -> std::optional<ServiceAsked>
             {
                 auto service {database.sign_in_service (id)};
@@ -1834,7 +2036,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
     {
         Identity identity {id, claims.subject, claims.email, claims.email_verified,
                            claims.name};
-        store.ask (
+        ask (
+            turn,
             [identity, agent, by = actor (turn, "", "oidc")] (Store& database)
             { return database.sign_in_through (identity, agent, by); },
             [self = shared_from_this (), turn, id] (std::optional<Result<SignedIn>> in)
@@ -1886,7 +2089,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
     {
         auto who {asker (turn, caller, reach)};
         who.issuer_read = issuer_read;
-        store.ask (
+        ask (
+            turn,
             [turn, rest, who, config = settings.config] (Store& database)
             { return admin_request (database, config, who, turn->exchange->request (),
                                     rest); },
@@ -1939,6 +2143,46 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                 for (const auto& session : outcome->ended_sessions)
                     self->end_streams ([&] (const Open& open)
                                        { return open.listening.session == session; });
+                /* An organisation was shut: its companies run no more,
+                 * and nobody listens to them. Or it is let in again. */
+                for (const auto& id : outcome->stopped)
+                {
+                    self->end_streams ([&id] (const Open& open)
+                                       { return open.listening.company == id; });
+                    self->supervisor.remove (
+                        id, [self, id] (std::optional<HostSpec> host)
+                        {
+                            if (host)
+                                self->shut_out.insert_or_assign (id, std::move (*host));
+                        });
+                }
+                /* One that is let in again while its book host is still on
+                 * its way down is started when that has ended, and with
+                 * what is known here of how it ended: the control database
+                 * may not have heard yet. */
+                for (const auto& company : outcome->started)
+                {
+                    if (self->stopping)
+                        break;
+                    HostSpec spec {company.id, company.slug, company.language,
+                                   company.timezone,
+                                   storage_uri (self->settings.config, company),
+                                   company.clean_stop};
+                    if (self->supervisor.status (company.id))
+                    {
+                        self->supervisor.remove (
+                            company.id, [self, spec] (std::optional<HostSpec> host)
+                            {
+                                self->shut_out.erase (spec.id);
+                                if (!self->stopping)
+                                    self->supervisor.add (host ? *host : spec);
+                            });
+                        continue;
+                    }
+                    if (auto was {self->shut_out.extract (company.id)})
+                        spec.clean_stop = was.mapped ().clean_stop;
+                    self->supervisor.add (std::move (spec));
+                }
                 if (outcome->own_session_ended)
                     outcome->response.headers.emplace_back ("Set-Cookie",
                                                             self->session_cookie (""));
@@ -2190,7 +2434,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         }
         /* Said before the code is looked at: a recovery code is not used
          * up for what cannot be done. */
-        if (what == "/removal" && database.two_factor_required ())
+        if (what == "/removal" && database.two_factor_asked_of (name))
         {
             change.answer = std::unexpected (Failure {
                 "two-factor.required",
@@ -2517,7 +2761,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
     void store_new_password (const TurnPtr& turn, const std::string& name,
                              const std::string& agent, const std::string& hash)
     {
-        store.ask (
+        ask (
+            turn,
             [name, agent, hash,
              by = actor (turn, name, "browser")] (Store& database) -> Result<LetIn>
             {
@@ -2533,7 +2778,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                 if (!user)
                     return std::unexpected (Failure {"user.not-found", "", ""});
                 bool limited {limited_session (database, *user, made->session)};
-                return LetIn {std::move (*made), std::move (*user), limited};
+                return LetIn {std::move (*made), std::move (*user), limited,
+                              database.this_organisation ()};
             },
             [self = shared_from_this (), turn, name] (std::optional<Result<LetIn>> in)
             {
@@ -2545,6 +2791,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                 const auto& made {(*in)->made};
                 Caller caller {(*in)->user, std::nullopt, made.session, made.token,
                                (*in)->limited};
+                caller.organisation = (*in)->organisation;
                 auto response {json_response (200, self->session_json (caller))};
                 response.headers.emplace_back ("Set-Cookie",
                                                self->session_cookie (made.token));
@@ -2646,7 +2893,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
          * thread of its own, with the database opened for it, one company
          * at a time. */
         bool asked {makers.ask (
-            [wanted, config = settings.config,
+            [wanted, config = settings.config, organisation = turn->organisation,
              by = actor (turn, caller.user.username,
                          caller.session ? "browser"
                          : caller.device ? "device" : "key")] () -> Result<CompanyRecord>
@@ -2659,6 +2906,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                     auto database {Store::open (config.control_database ())};
                     if (!database)
                         return std::unexpected (database.error ());
+                    (*database)->enter (organisation);
                     return create_company (config, **database, wanted, by);
                 }
                 catch (const std::exception& error)
@@ -2730,7 +2978,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             return refuse (turn, 400, "request.invalid",
                            "The name of the company is needed, and nothing else.");
         auto name {(*texts)["name"]};
-        store.ask (
+        ask (
+            turn,
             [company] (Store& database) { return database.company (company); },
             [self = shared_from_this (), turn, name,
              by = actor (turn, caller.user.username, "browser")] (
@@ -2787,7 +3036,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         if (host)
             clean = host->clean_stop;
         bool asked {makers.ask (
-            [id, name, by, clean, config = settings.config] () -> Removed
+            [id, name, by, clean, config = settings.config,
+             organisation = turn->organisation] () -> Removed
             {
                 Removed removed;
                 try
@@ -2797,6 +3047,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                         removed.company = std::unexpected (database.error ());
                     else
                     {
+                        (*database)->enter (organisation);
                         if (clean)
                             (*database)->set_clean_stop (id, *clean);
                         removed.company = gcse::gateway::remove_company (
@@ -2988,7 +3239,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                        std::function<void (MailAccountRecord)> go)
     {
         auto since {static_cast<int64_t> (std::time (nullptr)) - 3600};
-        store.ask (
+        ask (
+            turn,
             [owner = on_way->owner, key = on_way->key, since] (Store& database)
             {
                 MailPrepared prepared;
@@ -3081,7 +3333,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                 record.code = delivery.outcome.code;
                 record.reply = delivery.outcome.reply;
                 record.message_id = delivery.message_id;
-                self->store.ask (
+                self->ask (
+                    turn,
                     [record] (Store& database) { return database.record_mail (record); },
                     [self, turn, record, on_way,
                      answered] (std::optional<int64_t> id) mutable
@@ -3450,6 +3703,26 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         if (own_factor)
             return two_factor (turn, caller, rest);
 
+        /* An organisation that is shut lets nobody do anything in it. What
+         * is the user's own whatever organisation they are in stays: who
+         * they are, their organisations (where they may choose another)
+         * and, for the one who looks after the server, the organisations
+         * themselves. */
+        bool own {rest == "/session" || rest == "/account/organisations" ||
+                  rest.rfind ("/account/organisations/", 0) == 0};
+        bool servers {rest == "/organisations" || rest.rfind ("/organisations/", 0) == 0 ||
+                      rest == "/server/audit-log"};
+        if (!own && !servers)
+        {
+            if (!caller.organisation)
+                return refuse (turn, 404, "organisation.not-found",
+                               "There is no such organisation.");
+            if (caller.organisation->state != "active")
+                return refuse (turn, 403, "organisation.suspended",
+                               "The organisation is shut. Whoever looks after the "
+                               "server can say why.");
+        }
+
         /* Mail is the gateway's: it sends, with the accounts that it keeps.
          * What it only reads out of its database is among the rest. */
         const auto company_root {"/companies/" + company};
@@ -3569,12 +3842,14 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             for (const auto& reach : known.companies)
                 items.push_back (access_json (reach.company,
                                               effective_role (reach, caller.key),
-                                              state_of (reach.company.id)));
+                                              state_of (reach.company.id),
+                                              known.organisations));
             /* A company that the administrator has no role in: its books
              * are not theirs to open, its members are theirs to see to. */
             for (const auto& other : known.others)
             {
-                auto item {access_json (other, "", state_of (other.id))};
+                auto item {access_json (other, "", state_of (other.id),
+                                        known.organisations)};
                 item.erase ("role");
                 item["permissions"] = json::array {"members.manage"};
                 items.push_back (std::move (item));

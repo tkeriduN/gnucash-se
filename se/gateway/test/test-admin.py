@@ -330,7 +330,10 @@ class Users(unittest.TestCase):
             self.assertEqual(anna.call("POST", "/users", body).status, 400, body)
         self.assertEqual(anna.call("POST", "/users", {"username": "gun"}, csrf=False).status, 403)
         self.assertEqual(anna.call("GET", "/users/nobody").status, 404)
-        self.assertEqual(anna.call("DELETE", "/users/fia").status, 405)
+        # A user of the organisation's own is never taken away.
+        refused = anna.call("DELETE", "/users/fia")
+        self.assertEqual((refused.status, refused.code), (409, "user.home"))
+        self.assertEqual(anna.call("GET", "/users/fia").status, 200)
 
         # A new link for one who has forgotten: the password holds until
         # the link is used, and the link before it is good no more.

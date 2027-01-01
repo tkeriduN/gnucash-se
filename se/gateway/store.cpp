@@ -58,6 +58,69 @@ valid_service_id (const std::string& id)
                      [&] (char c) { return plain (c) || c == '-'; });
 }
 
+bool
+valid_organisation_slug (const std::string& slug)
+{
+    auto plain {[] (char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); }};
+    if (slug.size () < 2 || slug.size () > 40 || !plain (slug.front ()) ||
+        !plain (slug.back ()))
+        return false;
+    for (char c : slug)
+        if (!plain (c) && c != '-')
+            return false;
+    /* An id is 32 hexadecimal digits: a short name is never taken for one. */
+    return slug.size () != 32 ||
+        slug.find_first_not_of ("0123456789abcdef") != std::string::npos;
+}
+
+bool
+names_organisation (const std::string& text)
+{
+    return valid_organisation_slug (text) ||
+        (text.size () == 32 &&
+         text.find_first_not_of ("0123456789abcdef") == std::string::npos);
+}
+
+std::string
+organisation_slug_of (const std::string& name)
+{
+    /* The letters of Latin-1 that have a plain one to stand in for them,
+     * as the second byte of their two in UTF-8 (after 0xC3), capital and
+     * small alike: "Testbyrån" is "testbyran", not "testbyr-n". */
+    static const char* const plain[32] {
+        "a", "a", "a", "a", "a", "a", "ae", "c", "e", "e", "e", "e", "i", "i", "i", "i",
+        "d", "n", "o", "o", "o", "o", "o", "",  "o", "u", "u", "u", "u", "y", "th", "ss"};
+    std::string slug;
+    auto letters {[&slug] (const std::string& some)
+                  {
+                      if (some.empty () && !slug.empty () && slug.back () != '-')
+                          slug.push_back ('-');
+                      slug += some;
+                  }};
+    for (size_t i {0}; i < name.size () && slug.size () < 32; ++i)
+    {
+        auto c {static_cast<unsigned char> (name[i])};
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<unsigned char> (c - 'A' + 'a');
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+            letters (std::string (1, static_cast<char> (c)));
+        else if (c == 0xC3 && i + 1 < name.size () &&
+                 (static_cast<unsigned char> (name[i + 1]) & 0xC0) == 0x80)
+        {
+            auto second {static_cast<unsigned char> (name[++i])};
+            letters (second == 0xBF ? "y" : plain[second & 0x1F]);
+        }
+        else
+            letters ("");
+    }
+    /* Never 32 characters: that is what an id is. */
+    if (slug.size () > 31)
+        slug.resize (31);
+    while (!slug.empty () && slug.back () == '-')
+        slug.pop_back ();
+    return valid_organisation_slug (slug) ? slug : std::string {"organisation"};
+}
+
 namespace
 {
 
@@ -433,10 +496,39 @@ CREATE TABLE device_requests (
 CREATE INDEX device_requests_address ON device_requests (address);
 )sql"};
 
+/* Several organisations on one server (design 24, section 2). An
+ * organisation has a short name and can be suspended. A user has a home
+ * organisation, which looks after the account, and may be the server's
+ * owner. A member may be one who was asked in from elsewhere and has not
+ * said yes yet. A key is for one organisation. The short names of the
+ * organisations that there are already are set after this has run
+ * (Impl::migrate): they are made out of the names. */
+const char* schema_7 {R"sql(
+ALTER TABLE organisations ADD COLUMN slug TEXT NOT NULL DEFAULT '';
+ALTER TABLE organisations ADD COLUMN state TEXT NOT NULL DEFAULT 'active';
+CREATE UNIQUE INDEX organisations_slug ON organisations (slug) WHERE slug <> '';
+
+ALTER TABLE users ADD COLUMN home_organisation TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN server_owner INTEGER NOT NULL DEFAULT 0;
+UPDATE users SET home_organisation = COALESCE (
+  (SELECT m.organisation_id FROM organisation_members m
+    WHERE m.username = users.username ORDER BY m.rowid LIMIT 1), '');
+
+ALTER TABLE organisation_members ADD COLUMN pending INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE organisation_members ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE organisation_members ADD COLUMN created_by TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE api_keys ADD COLUMN organisation_id TEXT NOT NULL DEFAULT '';
+UPDATE api_keys SET organisation_id = COALESCE (
+  (SELECT c.organisation_id FROM companies c WHERE c.id = api_keys.company_id),
+  (SELECT u.home_organisation FROM users u WHERE u.username = api_keys.username),
+  '');
+)sql"};
+
 /* What takes a database from one version to the next, in order: the
  * entry at index N makes version N + 1. */
 const std::vector<const char*> migrations {schema_1, schema_2, schema_3, schema_4,
-                                           schema_5, schema_6};
+                                           schema_5, schema_6, schema_7};
 
 Failure
 refused (std::string code, std::string detail, std::string field = "")
@@ -466,6 +558,13 @@ read_user (const Statement& row)
         at = end + 1;
     }
     std::sort (user.sign_in_services.begin (), user.sign_in_services.end ());
+    user.home = row.column_text (10);
+    bool listed {row.column_integer (11) != 0};
+    user.pending = listed && row.column_integer (12) != 0;
+    user.member = listed && !user.pending;
+    user.asked_as_administrator = user.pending && row.column_integer (15) != 0;
+    user.guest = listed && user.home != row.column_text (14);
+    user.server_owner = row.column_integer (13) != 0;
     return user;
 }
 
@@ -488,13 +587,14 @@ read_company (const Statement& row)
     company.created_by = row.column_text (12);
     company.removed_at = row.column_integer (13);
     company.removed_by = row.column_text (14);
+    company.organisation = row.column_text (15);
     return company;
 }
 
 const char* select_company {
     "SELECT id, slug, name, organisation_number, language, timezone, storage_kind,"
     "       storage_name, state, clean_stop, COALESCE (last_load_ms, 0), created_at,"
-    "       created_by, COALESCE (removed_at, 0), removed_by"
+    "       created_by, COALESCE (removed_at, 0), removed_by, organisation_id"
     "  FROM companies"};
 
 ApiKey
@@ -510,13 +610,14 @@ read_key (const Statement& row)
     key.expires_at = row.column_integer (6);
     key.last_used_at = row.column_integer (7);
     key.revoked_at = row.column_integer (8);
+    key.organisation = row.column_text (9);
     return key;
 }
 
 const char* select_key {
     "SELECT key_id, username, name, COALESCE (company_id, ''),"
     "       COALESCE (role_cap, ''), created_at, COALESCE (expires_at, 0),"
-    "       COALESCE (last_used_at, 0), COALESCE (revoked_at, 0)"
+    "       COALESCE (last_used_at, 0), COALESCE (revoked_at, 0), organisation_id"
     "  FROM api_keys"};
 
 /* The parts of a key as it is written: "gcse_ID_SECRET". */
@@ -535,16 +636,38 @@ split_token (const std::string& token, std::string& id, std::string& secret)
         secret.find_first_not_of (digits) == std::string::npos;
 }
 
-/* A user with whether they are an administrator of the organisation. */
+/* A user as seen from an organisation (?1): whether they are a member of
+ * it, an administrator of it, a guest in it. One who is asked in and has
+ * not said yes is no administrator yet. */
 const char* select_user {
     "SELECT u.username, u.display_name, u.state, u.auth_version, u.created_at,"
-    "       COALESCE (u.last_login_at, 0), COALESCE (m.administrator, 0), u.email,"
+    "       COALESCE (u.last_login_at, 0),"
+    "       COALESCE (m.administrator = 1 AND m.pending = 0, 0), u.email,"
     "       u.totp_secret <> '',"
     "       COALESCE ((SELECT group_concat (DISTINCT i.service) FROM identities i"
-    "                   WHERE i.username = u.username AND i.organisation_id = ?1), '')"
+    "                   WHERE i.username = u.username AND i.organisation_id = ?1), ''),"
+    "       u.home_organisation, m.username IS NOT NULL, COALESCE (m.pending, 0),"
+    "       u.server_owner, ?1, COALESCE (m.administrator, 0)"
     "  FROM users u"
     "  LEFT JOIN organisation_members m"
     "         ON m.username = u.username AND m.organisation_id = ?1"};
+
+/* What an organisation is told of one whom it has asked in and who has not
+ * answered: the name that it typed and what it asked them in as, and nothing
+ * that it did not know. */
+User
+unanswered (const User& user)
+{
+    User shown;
+    shown.username = user.username;
+    shown.display_name = user.username;
+    shown.state = "active";
+    shown.home = "";
+    shown.guest = true;
+    shown.pending = true;
+    shown.asked_as_administrator = user.asked_as_administrator;
+    return shown;
+}
 
 } // namespace
 
@@ -598,10 +721,101 @@ struct Store::Impl
         {
             Transaction transaction {db};
             execute (db, migrations[next]);
+            /* The organisations that were there before they had short
+             * names get them now. */
+            if (migrations[next] == schema_7)
+                name_organisations ();
             execute (db, ("PRAGMA user_version = " + std::to_string (next + 1))
                              .c_str ());
             transaction.commit ();
         }
+    }
+
+    /* A short name that no organisation has: the one asked for, or that
+     * with a number after it. */
+    std::string free_slug (const std::string& wanted) const
+    {
+        for (int number = 1;; ++number)
+        {
+            auto slug {number == 1 ? wanted
+                                   : wanted.substr (0, 36) + "-" + std::to_string (number)};
+            Statement taken {db, "SELECT 1 FROM organisations WHERE slug = ?1"};
+            taken.text (slug);
+            if (!taken.step ())
+                return slug;
+        }
+    }
+
+    void name_organisations ()
+    {
+        std::vector<std::pair<std::string, std::string>> unnamed;
+        {
+            Statement statement {db, "SELECT id, name FROM organisations"
+                                     " WHERE slug = '' ORDER BY created_at, id"};
+            while (statement.step ())
+                unnamed.emplace_back (statement.column_text (0),
+                                      statement.column_text (1));
+        }
+        for (const auto& [id, name] : unnamed)
+            Statement {db, "UPDATE organisations SET slug = ?1 WHERE id = ?2"}
+                .text (free_slug (organisation_slug_of (name))).text (id).run ();
+    }
+
+    /* The organisation of a server that has one and no more; empty where
+     * there are several. */
+    std::string only_organisation () const
+    {
+        Statement statement {db, "SELECT id FROM organisations ORDER BY created_at, id "
+                                 "LIMIT 2"};
+        if (!statement.step ())
+            return {};
+        auto id {statement.column_text (0)};
+        return statement.step () ? std::string {} : id;
+    }
+
+    /* The organisation that looks after the user's account, in whose log
+     * what is about the account is written; empty (the server's log) for
+     * nobody. */
+    std::string home_of (const std::string& username) const
+    {
+        if (username.empty ())
+            return {};
+        Statement statement {db,
+                             "SELECT home_organisation FROM users WHERE username = ?1"};
+        statement.text (username);
+        return statement.step () ? statement.column_text (0) : std::string {};
+    }
+
+    /* The user if the organisation has them on its list: as a member, or
+     * as one who is asked in. Nobody else is anybody to an organisation. */
+    std::optional<User> listed (const std::string& organisation,
+                                const std::string& username) const
+    {
+        auto found {user (organisation, username)};
+        if (!found || (!found->member && !found->pending))
+            return std::nullopt;
+        return found;
+    }
+
+    /* A company wherever it is, with whether its organisation lets anybody
+     * in. */
+    std::optional<CompanyRecord> company_anywhere (const std::string& id,
+                                                   bool* suspended = nullptr) const
+    {
+        Statement statement {
+            db, "SELECT c.id, c.slug, c.name, c.organisation_number, c.language,"
+                "       c.timezone, c.storage_kind, c.storage_name, c.state,"
+                "       c.clean_stop, COALESCE (c.last_load_ms, 0), c.created_at,"
+                "       c.created_by, COALESCE (c.removed_at, 0), c.removed_by,"
+                "       c.organisation_id, o.state"
+                "  FROM companies c JOIN organisations o ON o.id = c.organisation_id"
+                " WHERE c.id = ?1 AND c.removed_at IS NULL"};
+        statement.text (id);
+        if (!statement.step ())
+            return std::nullopt;
+        if (suspended)
+            *suspended = statement.column_text (16) != "active";
+        return read_company (statement);
     }
 
     std::string meta (const std::string& key) const
@@ -636,7 +850,7 @@ struct Store::Impl
             db, "SELECT COUNT (*) FROM organisation_members m"
                 "  JOIN users u ON u.username = m.username"
                 " WHERE m.organisation_id = ?1 AND m.administrator = 1"
-                "   AND u.state <> 'disabled'"};
+                "   AND m.pending = 0 AND u.state <> 'disabled'"};
         statement.text (organisation);
         return statement.step () ? statement.column_integer (0) : 0;
     }
@@ -699,11 +913,17 @@ system_clock_or (Clock clock)
 
 Result<std::unique_ptr<Store>>
 Store::create (const std::string& path, const std::string& organisation,
-               Clock clock)
+               Clock clock, const std::string& slug)
 {
     if (organisation.empty () || organisation.size () > 200)
         return std::unexpected (refused ("organisation.name-invalid",
                                          "The organisation needs a name.", "name"));
+    if (!slug.empty () && !valid_organisation_slug (slug))
+        return std::unexpected (refused (
+            "organisation.slug-invalid",
+            "A short name is 2 to 40 of a-z, 0-9 and '-', and begins and ends with a "
+            "letter or a digit.",
+            "slug"));
     struct stat status {};
     if (::lstat (path.c_str (), &status) == 0)
         return std::unexpected (
@@ -717,10 +937,11 @@ Store::create (const std::string& path, const std::string& organisation,
         Transaction transaction {store->m_impl->db};
         store->m_organisation = random_hex (16);
         Statement {store->m_impl->db,
-                   "INSERT INTO organisations (id, name, created_at) "
-                   "VALUES (?1, ?2, ?3)"}
+                   "INSERT INTO organisations (id, name, created_at, slug) "
+                   "VALUES (?1, ?2, ?3, ?4)"}
             .text (store->m_organisation).text (organisation)
-            .integer (store->m_impl->now ()).run ();
+            .integer (store->m_impl->now ())
+            .text (slug.empty () ? organisation_slug_of (organisation) : slug).run ();
         store->m_impl->set_meta ("secret.csrf", random_hex (32));
         transaction.commit ();
     }
@@ -744,13 +965,17 @@ Store::open (const std::string& path, Clock clock)
     {
         store->m_impl->connect (path, false);
         store->m_impl->migrate ();
+        /* With one organisation it is the one that is asked in; with more,
+         * whoever asks says which. */
         Statement statement {store->m_impl->db,
                              "SELECT id FROM organisations ORDER BY created_at, id "
-                             "LIMIT 1"};
+                             "LIMIT 2"};
         if (!statement.step ())
             return std::unexpected (refused (
                 "store.failed", "The database at " + path + " has no organisation."));
         store->m_organisation = statement.column_text (0);
+        if (statement.step ())
+            store->m_organisation.clear ();
     }
     catch (const StoreError& error)
     {
@@ -779,6 +1004,399 @@ Store::now () const
     return m_impl->now ();
 }
 
+/* --- Organisations ------------------------------------------------------ */
+
+namespace
+{
+
+const char* select_organisation {
+    "SELECT o.id, o.slug, o.name, o.state, o.created_at, o.two_factor_required,"
+    "       (SELECT COUNT (*) FROM companies c"
+    "         WHERE c.organisation_id = o.id AND c.removed_at IS NULL),"
+    "       (SELECT COUNT (*) FROM organisation_members m"
+    "         WHERE m.organisation_id = o.id AND m.pending = 0)"
+    "  FROM organisations o"};
+
+Organisation
+read_organisation (const Statement& row)
+{
+    Organisation organisation;
+    organisation.id = row.column_text (0);
+    organisation.slug = row.column_text (1);
+    organisation.name = row.column_text (2);
+    organisation.state = row.column_text (3);
+    organisation.created_at = row.column_integer (4);
+    organisation.two_factor_required = row.column_integer (5) != 0;
+    organisation.companies = row.column_integer (6);
+    organisation.users = row.column_integer (7);
+    return organisation;
+}
+
+Failure
+bad_slug ()
+{
+    return refused ("organisation.slug-invalid",
+                    "A short name is 2 to 40 of a-z, 0-9 and '-', and begins and ends "
+                    "with a letter or a digit.",
+                    "slug");
+}
+
+bool
+good_organisation_name (const std::string& name)
+{
+    return !name.empty () && name.size () <= 200 && mail::valid_utf8 (name) &&
+        std::none_of (name.begin (), name.end (),
+                      [] (unsigned char c) { return c < ' ' || c == 127; });
+}
+
+} // namespace
+
+std::vector<Organisation>
+Store::organisations () const
+{
+    std::vector<Organisation> all;
+    Statement statement {
+        m_impl->db, (std::string {select_organisation} + " ORDER BY o.name, o.id").c_str ()};
+    while (statement.step ())
+        all.push_back (read_organisation (statement));
+    return all;
+}
+
+std::optional<Organisation>
+Store::organisation_by (const std::string& id_or_slug) const
+{
+    if (id_or_slug.empty ())
+        return std::nullopt;
+    Statement statement {
+        m_impl->db,
+        (std::string {select_organisation} + " WHERE o.id = ?1 OR o.slug = ?1").c_str ()};
+    statement.text (id_or_slug);
+    if (!statement.step ())
+        return std::nullopt;
+    return read_organisation (statement);
+}
+
+std::optional<Organisation>
+Store::this_organisation () const
+{
+    Statement statement {
+        m_impl->db, (std::string {select_organisation} + " WHERE o.id = ?1").c_str ()};
+    statement.text (m_organisation);
+    if (m_organisation.empty () || !statement.step ())
+        return std::nullopt;
+    return read_organisation (statement);
+}
+
+Result<Organisation>
+Store::add_organisation (const std::string& name, const std::string& slug,
+                         const Actor& actor)
+{
+    if (!good_organisation_name (name))
+        return std::unexpected (refused ("organisation.name-invalid",
+                                         "The organisation needs a name, of at most 200 "
+                                         "characters.",
+                                         "name"));
+    if (!slug.empty () && !valid_organisation_slug (slug))
+        return std::unexpected (bad_slug ());
+    Transaction transaction {m_impl->db};
+    if (!slug.empty () && organisation_by (slug))
+        return std::unexpected (refused (
+            "organisation.slug-taken",
+            "Another organisation has that short name.", "slug"));
+    auto id {random_hex (16)};
+    auto short_name {slug.empty () ? m_impl->free_slug (organisation_slug_of (name))
+                                   : slug};
+    Statement {m_impl->db, "INSERT INTO organisations (id, name, created_at, slug)"
+                           " VALUES (?1, ?2, ?3, ?4)"}
+        .text (id).text (name).integer (m_impl->now ()).text (short_name).run ();
+    auto detail {json::serialize (json::object {{"name", name}, {"slug", short_name}})};
+    m_impl->audit ("", actor, "organisation.created", "organisation", id, "", detail);
+    m_impl->audit (id, actor, "organisation.created", "organisation", id, "", detail);
+    transaction.commit ();
+    return *organisation_by (id);
+}
+
+Result<Organisation>
+Store::change_organisation (const std::string& id, const OrganisationChange& change,
+                            const Actor& actor)
+{
+    if (change.name && !good_organisation_name (*change.name))
+        return std::unexpected (refused ("organisation.name-invalid",
+                                         "The organisation needs a name, of at most 200 "
+                                         "characters.",
+                                         "name"));
+    if (change.slug && !valid_organisation_slug (*change.slug))
+        return std::unexpected (bad_slug ());
+    Transaction transaction {m_impl->db};
+    std::optional<Organisation> before;
+    {
+        Statement statement {
+            m_impl->db, (std::string {select_organisation} + " WHERE o.id = ?1").c_str ()};
+        statement.text (id);
+        if (id.empty () || !statement.step ())
+            return std::unexpected (refused ("organisation.not-found",
+                                             "There is no such organisation."));
+        before = read_organisation (statement);
+    }
+    json::object detail;
+    if (change.slug && *change.slug != before->slug)
+    {
+        if (organisation_by (*change.slug))
+            return std::unexpected (refused (
+                "organisation.slug-taken",
+                "Another organisation has that short name.", "slug"));
+        Statement {m_impl->db, "UPDATE organisations SET slug = ?1 WHERE id = ?2"}
+            .text (*change.slug).text (id).run ();
+        detail["slug"] = *change.slug;
+    }
+    if (change.name && *change.name != before->name)
+    {
+        Statement {m_impl->db, "UPDATE organisations SET name = ?1 WHERE id = ?2"}
+            .text (*change.name).text (id).run ();
+        detail["name"] = *change.name;
+    }
+    if (change.suspended && *change.suspended != (before->state == "suspended"))
+    {
+        Statement {m_impl->db, "UPDATE organisations SET state = ?1 WHERE id = ?2"}
+            .text (*change.suspended ? "suspended" : "active").text (id).run ();
+        detail["suspended"] = *change.suspended;
+    }
+    if (!detail.empty ())
+    {
+        /* Which one it was, for whoever reads the log of the server: the
+         * name that it has from here on. */
+        detail["organisation"] = change.name.value_or (before->name);
+        auto text {json::serialize (detail)};
+        m_impl->audit ("", actor, "organisation.changed", "organisation", id, "", text);
+        m_impl->audit (id, actor, "organisation.changed", "organisation", id, "", text);
+    }
+    transaction.commit ();
+    return *organisation_by (id);
+}
+
+Result<Organisation>
+Store::rename_organisation (const std::string& name, const Actor& actor)
+{
+    if (!good_organisation_name (name))
+        return std::unexpected (refused ("organisation.name-invalid",
+                                         "The organisation needs a name, of at most 200 "
+                                         "characters.",
+                                         "name"));
+    Transaction transaction {m_impl->db};
+    auto before {this_organisation ()};
+    if (!before)
+        return std::unexpected (refused ("organisation.not-found",
+                                         "There is no such organisation."));
+    if (name != before->name)
+    {
+        Statement {m_impl->db, "UPDATE organisations SET name = ?1 WHERE id = ?2"}
+            .text (name).text (m_organisation).run ();
+        m_impl->audit (m_organisation, actor, "organisation.changed", "organisation",
+                       m_organisation, "",
+                       json::serialize (json::object {{"name", name}}));
+    }
+    transaction.commit ();
+    return *this_organisation ();
+}
+
+std::vector<Belonging>
+Store::organisations_of (const std::string& username) const
+{
+    std::vector<Belonging> all;
+    Statement statement {
+        m_impl->db,
+        (std::string {select_organisation} +
+         "  JOIN organisation_members b ON b.organisation_id = o.id"
+         "  JOIN users u ON u.username = b.username"
+         " WHERE b.username = ?1"
+         " ORDER BY u.home_organisation = o.id DESC, o.name, o.id").c_str ()};
+    statement.text (username);
+    while (statement.step ())
+        all.push_back ({read_organisation (statement), false, false, false, ""});
+    for (auto& belonging : all)
+    {
+        Statement more {m_impl->db,
+                        "SELECT b.administrator, b.pending, b.created_by,"
+                        "       u.home_organisation = b.organisation_id"
+                        "  FROM organisation_members b"
+                        "  JOIN users u ON u.username = b.username"
+                        " WHERE b.organisation_id = ?1 AND b.username = ?2"};
+        more.text (belonging.organisation.id).text (username);
+        if (!more.step ())
+            continue;
+        belonging.pending = more.column_integer (1) != 0;
+        belonging.administrator = more.column_integer (0) != 0 && !belonging.pending;
+        belonging.home = more.column_integer (3) != 0;
+        if (!belonging.home)
+            belonging.asked_by = more.column_text (2);
+    }
+    return all;
+}
+
+std::string
+Store::default_organisation (const std::string& username) const
+{
+    for (const auto& belonging : organisations_of (username))
+        if (!belonging.pending)
+            return belonging.organisation.id;
+    return {};
+}
+
+std::string
+Store::organisation_of_company (const std::string& company) const
+{
+    auto found {m_impl->company_anywhere (company)};
+    return found ? found->organisation : std::string {};
+}
+
+std::vector<Store::Hosted>
+Store::all_companies () const
+{
+    std::vector<Hosted> all;
+    Statement statement {
+        m_impl->db,
+        "SELECT c.id, c.slug, c.name, c.organisation_number, c.language, c.timezone,"
+        "       c.storage_kind, c.storage_name, c.state, c.clean_stop,"
+        "       COALESCE (c.last_load_ms, 0), c.created_at, c.created_by,"
+        "       COALESCE (c.removed_at, 0), c.removed_by, c.organisation_id, o.state"
+        "  FROM companies c JOIN organisations o ON o.id = c.organisation_id"
+        " WHERE c.removed_at IS NULL ORDER BY c.name, c.id"};
+    while (statement.step ())
+        all.push_back ({read_company (statement), statement.column_text (16) != "active"});
+    return all;
+}
+
+Result<User>
+Store::invite_guest (const std::string& username, bool administrator,
+                     const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    if (m_organisation.empty ())
+        return std::unexpected (refused ("organisation.not-found",
+                                         "There is no such organisation."));
+    auto found {m_impl->user (m_organisation, username)};
+    if (!valid_username (username) || !found)
+        return std::unexpected (
+            refused ("user.not-found", "There is no such user.", "username"));
+    if (found->member || found->pending)
+        return std::unexpected (refused (
+            "user.exists",
+            "The user is a member here already, or has been asked.", "username"));
+    Statement {m_impl->db, "INSERT INTO organisation_members (organisation_id, "
+                           "username, administrator, pending, created_at, created_by) "
+                           "VALUES (?1, ?2, ?3, 1, ?4, ?5)"}
+        .text (m_organisation).text (username).integer (administrator ? 1 : 0)
+        .integer (m_impl->now ()).text (actor.name).run ();
+    m_impl->audit (m_organisation, actor, "guest.asked", "user", username, "",
+                   json::serialize (json::object {{"administrator", administrator}}));
+    transaction.commit ();
+    return unanswered (*m_impl->user (m_organisation, username));
+}
+
+Result<void>
+Store::answer_invitation (const std::string& username,
+                          const std::string& organisation, bool yes,
+                          const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    auto found {m_impl->user (organisation, username)};
+    if (organisation.empty () || !found || !found->pending)
+        return std::unexpected (refused (
+            "organisation.not-found", "No such organisation has asked you in."));
+    if (yes)
+        Statement {m_impl->db, "UPDATE organisation_members SET pending = 0"
+                               " WHERE organisation_id = ?1 AND username = ?2"}
+            .text (organisation).text (username).run ();
+    else
+        Statement {m_impl->db, "DELETE FROM organisation_members"
+                               " WHERE organisation_id = ?1 AND username = ?2"}
+            .text (organisation).text (username).run ();
+    m_impl->audit (organisation, actor, yes ? "guest.accepted" : "guest.declined",
+                   "user", username, "", "{}");
+    transaction.commit ();
+    return {};
+}
+
+Result<std::vector<std::string>>
+Store::end_membership (const std::string& username, const std::string& organisation,
+                       const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    auto found {m_impl->listed (organisation, username)};
+    if (organisation.empty () || !found)
+        return std::unexpected (
+            refused ("user.not-found", "There is no such user."));
+    if (!found->guest)
+        return std::unexpected (refused (
+            "user.home",
+            "The user belongs to this organisation and is never removed from it. "
+            "One who is to be let in no more is disabled."));
+    if (found->administrator && found->state != "disabled" &&
+        m_impl->active_administrators (organisation) <= 1)
+        return std::unexpected (refused (
+            "user.last-administrator",
+            "The last administrator cannot leave the organisation."));
+    std::vector<std::string> companies;
+    {
+        Statement statement {m_impl->db,
+                             "SELECT r.company_id FROM memberships r"
+                             "  JOIN companies c ON c.id = r.company_id"
+                             " WHERE r.username = ?1 AND c.organisation_id = ?2"};
+        statement.text (username).text (organisation);
+        while (statement.step ())
+            companies.push_back (statement.column_text (0));
+    }
+    Statement {m_impl->db, "DELETE FROM memberships WHERE username = ?1"
+                           " AND company_id IN (SELECT id FROM companies"
+                           "                     WHERE organisation_id = ?2)"}
+        .text (username).text (organisation).run ();
+    Statement {m_impl->db, "UPDATE api_keys SET revoked_at = ?1"
+                           " WHERE username = ?2 AND organisation_id = ?3"
+                           "   AND revoked_at IS NULL"}
+        .integer (m_impl->now ()).text (username).text (organisation).run ();
+    Statement {m_impl->db, "DELETE FROM organisation_members"
+                           " WHERE organisation_id = ?1 AND username = ?2"}
+        .text (organisation).text (username).run ();
+    m_impl->audit (organisation, actor,
+                   found->pending ? "guest.withdrawn"
+                                  : actor.name == username ? "guest.left" : "guest.removed",
+                   "user", username, "", "{}");
+    transaction.commit ();
+    return companies;
+}
+
+Result<void>
+Store::set_server_owner (const std::string& username, bool owner, const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    Statement found {m_impl->db, "SELECT server_owner FROM users WHERE username = ?1"};
+    found.text (username);
+    if (!found.step ())
+        return std::unexpected (
+            refused ("user.not-found", "There is no such user."));
+    if ((found.column_integer (0) != 0) != owner)
+    {
+        Statement {m_impl->db, "UPDATE users SET server_owner = ?1 WHERE username = ?2"}
+            .integer (owner ? 1 : 0).text (username).run ();
+        m_impl->audit ("", actor, owner ? "owner.set" : "owner.unset", "user", username,
+                       "", "{}");
+    }
+    transaction.commit ();
+    return {};
+}
+
+bool
+Store::two_factor_asked_of (const std::string& username) const
+{
+    Statement statement {m_impl->db,
+                         "SELECT 1 FROM organisation_members m"
+                         "  JOIN organisations o ON o.id = m.organisation_id"
+                         " WHERE m.username = ?1 AND m.pending = 0"
+                         "   AND o.two_factor_required = 1 LIMIT 1"};
+    statement.text (username);
+    return statement.step ();
+}
+
 /* --- Users ------------------------------------------------------------ */
 
 Result<User>
@@ -798,6 +1416,10 @@ Store::create_user (const std::string& username, const std::string& display_name
     if (!email.empty () && !mail::valid_address (email))
         return std::unexpected (refused (
             "user.email-invalid", "The e-mail address is not one: local@domain.", "email"));
+    /* A user is made in an organisation, which is their home. */
+    if (m_organisation.empty ())
+        return std::unexpected (refused ("organisation.not-found",
+                                         "There is no such organisation."));
     Transaction transaction {m_impl->db};
     if (m_impl->user (m_organisation, username))
         return std::unexpected (refused (
@@ -806,11 +1428,15 @@ Store::create_user (const std::string& username, const std::string& display_name
             "to someone else.",
             "username"));
     Statement {m_impl->db, "INSERT INTO users (username, display_name, state, "
-                           "created_at, email) VALUES (?1, ?2, 'invited', ?3, ?4)"}
-        .text (username).text (shown).integer (m_impl->now ()).text (email).run ();
+                           "created_at, email, home_organisation) "
+                           "VALUES (?1, ?2, 'invited', ?3, ?4, ?5)"}
+        .text (username).text (shown).integer (m_impl->now ()).text (email)
+        .text (m_organisation).run ();
     Statement {m_impl->db, "INSERT INTO organisation_members (organisation_id, "
-                           "username, administrator) VALUES (?1, ?2, ?3)"}
-        .text (m_organisation).text (username).integer (administrator ? 1 : 0).run ();
+                           "username, administrator, created_at, created_by) "
+                           "VALUES (?1, ?2, ?3, ?4, ?5)"}
+        .text (m_organisation).text (username).integer (administrator ? 1 : 0)
+        .integer (m_impl->now ()).text (actor.name).run ();
     m_impl->audit (m_organisation, actor, "user.created", "user", username, "",
                    json::serialize (json::object {{"administrator", administrator}}));
     transaction.commit ();
@@ -820,7 +1446,22 @@ Store::create_user (const std::string& username, const std::string& display_name
 std::optional<User>
 Store::user (const std::string& username) const
 {
+    auto found {m_impl->listed (m_organisation, username)};
+    if (found && found->pending)
+        return unanswered (*found);
+    return found;
+}
+
+std::optional<User>
+Store::account (const std::string& username) const
+{
     return m_impl->user (m_organisation, username);
+}
+
+std::optional<User>
+Store::at_home (const std::string& username) const
+{
+    return m_impl->user (default_organisation (username), username);
 }
 
 std::vector<User>
@@ -828,10 +1469,14 @@ Store::users () const
 {
     std::vector<User> all;
     Statement statement {
-        m_impl->db, (std::string {select_user} + " ORDER BY u.username").c_str ()};
+        m_impl->db, (std::string {select_user} +
+                     " WHERE m.username IS NOT NULL ORDER BY u.username").c_str ()};
     statement.text (m_organisation);
     while (statement.step ())
-        all.push_back (read_user (statement));
+    {
+        auto user {read_user (statement)};
+        all.push_back (user.pending ? unanswered (user) : std::move (user));
+    }
     return all;
 }
 
@@ -848,10 +1493,37 @@ Store::update_user (const std::string& username, const UserChange& change,
         return std::unexpected (refused (
             "user.email-invalid", "The e-mail address is not one: local@domain.", "email"));
     Transaction transaction {m_impl->db};
-    auto before {m_impl->user (m_organisation, username)};
+    auto before {m_impl->listed (m_organisation, username)};
     if (!before)
         return std::unexpected (
             refused ("user.not-found", "There is no such user."));
+    /* The account is its home organisation's to look after. What another
+     * organisation says of a guest is whether they are one of its
+     * administrators. */
+    if (before->guest && (change.display_name || change.email || change.disabled))
+        return std::unexpected (refused (
+            "user.guest",
+            "The user is a guest here: their account is looked after by the "
+            "organisation that they belong to.",
+            change.disabled ? "disabled" : change.email ? "email" : "display_name"));
+    if (before->pending)
+    {
+        /* Asked in and not there yet: what they are asked in as can be
+         * changed, and nothing counts until they have said yes. */
+        if (change.administrator && *change.administrator != before->asked_as_administrator)
+        {
+            Statement {m_impl->db,
+                       "UPDATE organisation_members SET administrator = ?1 "
+                       "WHERE organisation_id = ?2 AND username = ?3"}
+                .integer (*change.administrator ? 1 : 0).text (m_organisation)
+                .text (username).run ();
+            m_impl->audit (m_organisation, actor, "user.changed", "user", username, "",
+                           json::serialize (json::object {
+                               {"administrator", *change.administrator}}));
+        }
+        transaction.commit ();
+        return unanswered (*m_impl->user (m_organisation, username));
+    }
 
     bool was_disabled {before->state == "disabled"};
     bool disabled {change.disabled.value_or (was_disabled)};
@@ -933,8 +1605,8 @@ Store::set_password (const std::string& username, const std::string& hash,
                            "auth_version = auth_version + 1 WHERE username = ?2"}
         .text (hash).text (username).run ();
     m_impl->end_access (username);
-    m_impl->audit (m_organisation, actor, "password.changed", "user", username, "",
-                   "{}");
+    m_impl->audit (m_impl->home_of (username), actor, "password.changed", "user",
+                   username, "", "{}");
     transaction.commit ();
     return {};
 }
@@ -960,10 +1632,17 @@ Result<PasswordLink>
 Store::create_password_link (const std::string& username, const Actor& actor)
 {
     Transaction transaction {m_impl->db};
-    auto found {m_impl->user (m_organisation, username)};
-    if (!found)
+    auto found {m_impl->listed (m_organisation, username)};
+    if (!found || found->pending)
         return std::unexpected (
             refused ("user.not-found", "There is no such user."));
+    /* Whoever holds the link chooses the password: it is for the
+     * organisation that looks after the account to give, and no other. */
+    if (found->guest)
+        return std::unexpected (refused (
+            "user.guest",
+            "The user is a guest here: their account is looked after by the "
+            "organisation that they belong to."));
     if (found->state == "disabled")
         return std::unexpected (refused (
             "user.disabled", "The user is disabled and cannot choose a password."));
@@ -1016,8 +1695,8 @@ Store::use_password_link (const std::string& token, const std::string& hash,
     m_impl->end_access (*username);
     Actor by {actor};
     by.name = *username;
-    m_impl->audit (m_organisation, by, "password.chosen", "user", *username, "",
-                   "{}");
+    m_impl->audit (m_impl->home_of (*username), by, "password.chosen", "user",
+                   *username, "", "{}");
     transaction.commit ();
     return *username;
 }
@@ -1028,11 +1707,16 @@ Result<CompanyRecord>
 Store::add_company (const CompanyRecord& company, const std::string& key,
                     const std::string& administrator, const Actor& actor)
 {
+    /* A company is an organisation's. */
+    if (m_organisation.empty ())
+        return std::unexpected (refused ("organisation.not-found",
+                                         "There is no such organisation."));
     Transaction transaction {m_impl->db};
     if (this->company (company.id))
         return std::unexpected (refused (
             "company.exists", "The company is in the register already."));
-    if (!administrator.empty () && !m_impl->user (m_organisation, administrator))
+    if (auto member {m_impl->listed (m_organisation, administrator)};
+        !administrator.empty () && (!member || member->pending))
         return std::unexpected (
             refused ("user.not-found", "There is no such user.", "administrator"));
     /* The books of a company that was removed can be taken in again: they
@@ -1197,8 +1881,8 @@ Store::set_member (const std::string& company, const std::string& username,
     if (!this->company (company))
         return std::unexpected (
             refused ("company.not-found", "There is no such company."));
-    auto found {m_impl->user (m_organisation, username)};
-    if (!found)
+    auto found {m_impl->listed (m_organisation, username)};
+    if (!found || found->pending)
         return std::unexpected (
             refused ("user.not-found", "There is no such user.", "username"));
     auto before {member_role (username, company)};
@@ -1229,6 +1913,9 @@ Store::remove_member (const std::string& company, const std::string& username,
                       const Actor& actor)
 {
     Transaction transaction {m_impl->db};
+    if (!this->company (company))
+        return std::unexpected (
+            refused ("company.not-found", "There is no such company."));
     auto before {member_role (username, company)};
     if (!before)
         return std::unexpected (refused (
@@ -1250,8 +1937,10 @@ Store::members (const std::string& company) const
         m_impl->db, "SELECT m.username, u.display_name, m.company_id, m.role,"
                     "       m.created_at"
                     "  FROM memberships m JOIN users u ON u.username = m.username"
-                    " WHERE m.company_id = ?1 ORDER BY m.username"};
-    statement.text (company);
+                    "  JOIN companies c ON c.id = m.company_id"
+                    " WHERE m.company_id = ?1 AND c.organisation_id = ?2"
+                    " ORDER BY m.username"};
+    statement.text (company).text (m_organisation);
     while (statement.step ())
         all.push_back ({statement.column_text (0), statement.column_text (1),
                         statement.column_text (2), statement.column_text (3),
@@ -1262,10 +1951,13 @@ Store::members (const std::string& company) const
 std::optional<std::string>
 Store::member_role (const std::string& username, const std::string& company) const
 {
+    /* A role in a company of the organisation that is asked in: a company
+     * of another one is none, here. */
     Statement statement {
         m_impl->db,
-        "SELECT role FROM memberships WHERE username = ?1 AND company_id = ?2"};
-    statement.text (username).text (company);
+        "SELECT m.role FROM memberships m JOIN companies c ON c.id = m.company_id"
+        " WHERE m.username = ?1 AND m.company_id = ?2 AND c.organisation_id = ?3"};
+    statement.text (username).text (company).text (m_organisation);
     if (!statement.step ())
         return std::nullopt;
     return statement.column_text (0);
@@ -1275,9 +1967,23 @@ std::vector<Reach>
 Store::companies_of (const std::string& username) const
 {
     std::vector<Reach> all;
-    for (const auto& company : companies ())
-        if (auto role {member_role (username, company.id)})
-            all.push_back ({company, *role});
+    Statement statement {
+        m_impl->db,
+        "SELECT c.id, c.slug, c.name, c.organisation_number, c.language, c.timezone,"
+        "       c.storage_kind, c.storage_name, c.state, c.clean_stop,"
+        "       COALESCE (c.last_load_ms, 0), c.created_at, c.created_by,"
+        "       COALESCE (c.removed_at, 0), c.removed_by, c.organisation_id, r.role"
+        "  FROM memberships r"
+        "  JOIN companies c ON c.id = r.company_id"
+        "  JOIN organisations o ON o.id = c.organisation_id"
+        "  JOIN organisation_members m"
+        "    ON m.organisation_id = c.organisation_id AND m.username = r.username"
+        " WHERE r.username = ?1 AND c.removed_at IS NULL AND o.state = 'active'"
+        "   AND m.pending = 0"
+        " ORDER BY c.name, c.id"};
+    statement.text (username);
+    while (statement.step ())
+        all.push_back ({read_company (statement), statement.column_text (16)});
     return all;
 }
 
@@ -1300,8 +2006,8 @@ Store::create_api_key (const std::string& username, const std::string& name,
         return std::unexpected (refused (
             "key.expiry-invalid", "The key would be too old already.", "expires_at"));
     Transaction transaction {m_impl->db};
-    auto owner {m_impl->user (m_organisation, username)};
-    if (!owner || owner->state == "disabled")
+    auto owner {m_impl->listed (m_organisation, username)};
+    if (!owner || owner->pending || owner->state == "disabled")
         return std::unexpected (
             refused ("user.not-found", "There is no such user.", "username"));
     if (!company.empty () && !this->company (company))
@@ -1313,15 +2019,15 @@ Store::create_api_key (const std::string& username, const std::string& name,
     made.token = "gcse_" + made.key.id + "_" + secret;
     Statement insert {m_impl->db,
                       "INSERT INTO api_keys (key_id, username, name, secret_hash,"
-                      " company_id, role_cap, created_at, expires_at)"
-                      " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"};
+                      " company_id, role_cap, created_at, expires_at, organisation_id)"
+                      " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"};
     insert.text (made.key.id).text (username).text (name).text (token_hash (secret))
         .text_or_null (company).text_or_null (role_cap).integer (m_impl->now ());
     if (expires_at)
         insert.integer (expires_at);
     else
         insert.null ();
-    insert.run ();
+    insert.text (m_organisation).run ();
     json::object detail {{"name", name}};
     if (!role_cap.empty ())
         detail["role"] = role_cap;
@@ -1340,8 +2046,9 @@ Store::api_keys (const std::string& username) const
     std::vector<ApiKey> all;
     Statement statement {
         m_impl->db, (std::string {select_key} +
-                     " WHERE username = ?1 ORDER BY rowid").c_str ()};
-    statement.text (username);
+                     " WHERE username = ?1 AND organisation_id = ?2"
+                     " ORDER BY rowid").c_str ()};
+    statement.text (username).text (m_organisation);
     while (statement.step ())
         all.push_back (read_key (statement));
     return all;
@@ -1354,8 +2061,8 @@ Store::revoke_api_key (const std::string& username, const std::string& key_id,
     Transaction transaction {m_impl->db};
     Statement found {m_impl->db,
                      "SELECT 1 FROM api_keys WHERE key_id = ?1 AND username = ?2"
-                     " AND revoked_at IS NULL"};
-    found.text (key_id).text (username);
+                     " AND organisation_id = ?3 AND revoked_at IS NULL"};
+    found.text (key_id).text (username).text (m_organisation);
     if (!found.step ())
         return std::unexpected (refused ("key.not-found", "There is no such key."));
     Statement {m_impl->db, "UPDATE api_keys SET revoked_at = ?1 WHERE key_id = ?2"}
@@ -1378,7 +2085,8 @@ Store::api_key_holder (const std::string& token)
             m_impl->db,
             "SELECT key_id, username, name, COALESCE (company_id, ''),"
             "       COALESCE (role_cap, ''), created_at, COALESCE (expires_at, 0),"
-            "       COALESCE (last_used_at, 0), COALESCE (revoked_at, 0), secret_hash"
+            "       COALESCE (last_used_at, 0), COALESCE (revoked_at, 0),"
+            "       organisation_id, secret_hash"
             "  FROM api_keys WHERE key_id = ?1"};
         statement.text (id);
         if (!statement.step ())
@@ -1389,7 +2097,7 @@ Store::api_key_holder (const std::string& token)
             return std::nullopt;
         }
         holder.key = read_key (statement);
-        stored = statement.column_text (9);
+        stored = statement.column_text (10);
     }
     if (!same_secret (token_hash (secret), stored))
         return std::nullopt;
@@ -1398,9 +2106,11 @@ Store::api_key_holder (const std::string& token)
         (holder.key.expires_at != 0 && holder.key.expires_at <= now))
         return std::nullopt;
     /* A key lets its owner in whether or not they have chosen a password
-     * (a program has none to choose), but never one who is shut out. */
-    auto owner {m_impl->user (m_organisation, holder.key.username)};
-    if (!owner || owner->state == "disabled")
+     * (a program has none to choose), but never one who is shut out, and
+     * only into the organisation that it is for, for as long as they are
+     * a member of it. */
+    auto owner {m_impl->user (holder.key.organisation, holder.key.username)};
+    if (!owner || !owner->member || owner->state == "disabled")
         return std::nullopt;
     holder.user = *owner;
     /* When it was last used is for its owner to see; to the minute is
@@ -1452,12 +2162,9 @@ Store::Credentials
 Store::credentials (const std::string& username) const
 {
     Credentials found;
-    Statement statement {m_impl->db, "SELECT state, password_hash FROM users u"
-                                     " JOIN organisation_members m"
-                                     "   ON m.username = u.username"
-                                     " WHERE u.username = ?1"
-                                     "   AND m.organisation_id = ?2"};
-    statement.text (username).text (m_organisation);
+    Statement statement {m_impl->db, "SELECT state, password_hash FROM users"
+                                     " WHERE username = ?1"};
+    statement.text (username);
     if (!statement.step ())
         return found;
     found.exists = true;
@@ -1529,7 +2236,7 @@ Store::Impl::begin_session (const std::string& organisation,
         Statement {db,
                    "UPDATE users SET last_login_at = ?1 WHERE username = ?2"}
             .integer (moment).text (username).run ();
-        audit (organisation, actor, "login.succeeded", "user", username, "",
+        audit (home_of (username), actor, "login.succeeded", "user", username, "",
                        service.empty ()
                            ? std::string {"{}"}
                            : json::serialize (json::object {{"service", service}}));
@@ -1605,7 +2312,8 @@ Store::end_session (const std::string& token, const Actor& actor)
         .text (token_hash (token)).run ();
     if (sqlite3_changes (m_impl->db) == 0)
         return false;
-    m_impl->audit (m_organisation, actor, "logout", "user", actor.name, "", "{}");
+    m_impl->audit (m_impl->home_of (actor.name), actor, "logout", "user", actor.name,
+                   "", "{}");
     transaction.commit ();
     return true;
 }
@@ -1620,8 +2328,8 @@ Store::end_session_by_handle (const std::string& username, const std::string& ha
     if (sqlite3_changes (m_impl->db) == 0)
         return std::unexpected (
             refused ("session.not-found", "There is no such session."));
-    m_impl->audit (m_organisation, actor, "session.ended", "user", username, "",
-                   "{}");
+    m_impl->audit (m_impl->home_of (username), actor, "session.ended", "user",
+                   username, "", "{}");
     transaction.commit ();
     return {};
 }
@@ -1790,7 +2498,7 @@ Store::settle_device_request (const std::string& user_code,
     json::object detail {{"name", request->name}};
     if (!request->address.empty ())
         detail["address"] = request->address;
-    m_impl->audit (m_organisation, actor,
+    m_impl->audit (m_impl->home_of (username), actor,
                    approved ? "device.approved" : "device.denied", "user", username,
                    "", json::serialize (detail));
     transaction.commit ();
@@ -1897,7 +2605,8 @@ Store::end_device_session (const std::string& token, const Actor& actor)
         .text (token_hash (plain)).run ();
     if (sqlite3_changes (m_impl->db) == 0)
         return false;
-    m_impl->audit (m_organisation, actor, "logout", "user", actor.name, "", "{}");
+    m_impl->audit (m_impl->home_of (actor.name), actor, "logout", "user", actor.name,
+                   "", "{}");
     transaction.commit ();
     return true;
 }
@@ -1923,6 +2632,7 @@ Store::still_listens (const Listening& listener) const
     if (!user || user->state == "disabled")
         return false;
     auto now {m_impl->now ()};
+    std::string key_for;
     if (!listener.session.empty ())
     {
         Statement statement {m_impl->db,
@@ -1936,22 +2646,37 @@ Store::still_listens (const Listening& listener) const
         /* A session that has to turn a second factor on first listens to
          * nothing until it has. */
         if (statement.column_text (0) == "password" && !user->two_factor &&
-            two_factor_required ())
+            two_factor_asked_of (listener.username))
             return false;
     }
     else
     {
         Statement statement {m_impl->db,
-                             "SELECT 1 FROM api_keys WHERE key_id = ?1"
+                             "SELECT organisation_id FROM api_keys WHERE key_id = ?1"
                              " AND username = ?2 AND revoked_at IS NULL"
                              " AND (expires_at IS NULL OR expires_at > ?3)"};
         statement.text (listener.key).text (listener.username).integer (now);
         if (!statement.step ())
             return false;
+        key_for = statement.column_text (0);
     }
-    auto found {company (listener.company)};
-    return found && found->state == "active" &&
-        member_role (listener.username, listener.company).has_value ();
+    /* The company is there, its organisation lets people in, the user is a
+     * member of that organisation still and has a role in the company; a
+     * key is for that organisation. */
+    bool suspended {false};
+    auto found {m_impl->company_anywhere (listener.company, &suspended)};
+    if (!found || found->state != "active" || suspended ||
+        (!listener.session.empty () ? false : key_for != found->organisation))
+        return false;
+    auto there {m_impl->user (found->organisation, listener.username)};
+    if (!there || !there->member)
+        return false;
+    /* Asked of the stream whichever organisation is entered: the company
+     * was found by its id, and its organisation looked at above. */
+    Statement role {m_impl->db,
+                    "SELECT 1 FROM memberships WHERE username = ?1 AND company_id = ?2"};
+    role.text (listener.username).text (listener.company);
+    return role.step ();
 }
 
 void
@@ -1965,8 +2690,16 @@ Store::login_failed (const std::string& username, int64_t shut_out_for,
         detail["second_factor"] = true;
     Actor by {actor};
     by.name = username;
-    m_impl->audit (m_organisation, by, "login.failed", username.empty () ? "" : "user",
-                   username, "", json::serialize (detail));
+    /* In the log of the organisation that looks after the account. A name
+     * that is nobody's is no organisation's: it is in the server's log,
+     * or, where the server has one organisation, in that one's, whose
+     * administrators are the ones who look after the server. */
+    auto whose {m_impl->home_of (username)};
+    if (whose.empty ())
+        whose = m_impl->only_organisation ();
+    m_impl->audit (whose, by, "login.failed",
+                   username.empty () ? "" : "user", username, "",
+                   json::serialize (detail));
 }
 
 /* --- The second factor ------------------------------------------------- */
@@ -2075,8 +2808,8 @@ Store::enable_second_factor (const std::string& username, int64_t step,
     /* What was signed in before the factor was asked for is signed in no
      * more, but for the browser that turned it on. */
     auto ended {end_sessions (m_impl->db, username, keep_session)};
-    m_impl->audit (m_organisation, actor, "two-factor.enabled", "user", username, "",
-                   "{}");
+    m_impl->audit (m_impl->home_of (username), actor, "two-factor.enabled", "user",
+                   username, "", "{}");
     transaction.commit ();
     return ended;
 }
@@ -2105,8 +2838,8 @@ Store::use_recovery_code (const std::string& username, const std::string& code_h
     auto left {second_factor (username)->recovery_left};
     Actor by {actor};
     by.name = username;
-    m_impl->audit (m_organisation, by, "two-factor.recovery-used", "user", username,
-                   "", json::serialize (json::object {{"left", left}}));
+    m_impl->audit (m_impl->home_of (username), by, "two-factor.recovery-used", "user",
+                   username, "", json::serialize (json::object {{"left", left}}));
     transaction.commit ();
     return left;
 }
@@ -2122,8 +2855,8 @@ Store::replace_recovery_codes (const std::string& username,
         return std::unexpected (refused (
             "two-factor.not-on", "The second factor is not on."));
     store_recovery_codes (m_impl->db, username, code_hashes);
-    m_impl->audit (m_organisation, actor, "two-factor.recovery-codes", "user",
-                   username, "", "{}");
+    m_impl->audit (m_impl->home_of (username), actor, "two-factor.recovery-codes",
+                   "user", username, "", "{}");
     transaction.commit ();
     return {};
 }
@@ -2133,6 +2866,20 @@ Store::disable_second_factor (const std::string& username, bool reset,
                               const Actor& actor)
 {
     Transaction transaction {m_impl->db};
+    /* Taking the factor off somebody else is for the organisation that
+     * looks after their account. */
+    if (reset)
+    {
+        auto whose {m_impl->listed (m_organisation, username)};
+        if (!whose || whose->pending)
+            return std::unexpected (
+                refused ("user.not-found", "There is no such user."));
+        if (whose->guest)
+            return std::unexpected (refused (
+                "user.guest",
+                "The user is a guest here: their account is looked after by the "
+                "organisation that they belong to."));
+    }
     auto factor {second_factor (username)};
     if (!factor)
         return std::unexpected (refused ("user.not-found", "There is no such user."));
@@ -2147,7 +2894,7 @@ Store::disable_second_factor (const std::string& username, bool reset,
     std::vector<std::string> ended;
     if (reset)
         ended = end_sessions (m_impl->db, username, "");
-    m_impl->audit (m_organisation, actor,
+    m_impl->audit (m_impl->home_of (username), actor,
                    reset ? "two-factor.reset" : "two-factor.disabled", "user", username,
                    "", "{}");
     transaction.commit ();
@@ -2256,8 +3003,11 @@ end_service_sessions (sqlite3* db, const std::string& organisation,
     const char* which {
         " FROM sessions WHERE via = 'oidc' AND service = ?1"
         "  AND (?2 = '' OR username = ?2)"
-        "  AND username IN (SELECT username FROM organisation_members"
-        "                    WHERE organisation_id = ?3)"};
+        /* A service signs in the organisation's own users and no others:
+         * what has the same name in another organisation is another
+         * service. */
+        "  AND username IN (SELECT username FROM users"
+        "                    WHERE home_organisation = ?3)"};
     std::vector<std::string> ended;
     {
         Statement statement {db, (std::string {"SELECT handle"} + which).c_str ()};
@@ -2450,7 +3200,8 @@ Store::unlink_identity (const std::string& username, const std::string& service,
                         const Actor& actor)
 {
     Transaction transaction {m_impl->db};
-    if (!m_impl->user (m_organisation, username))
+    if (auto whose {m_impl->listed (m_organisation, username)};
+        !whose || whose->pending)
         return std::unexpected (refused ("user.not-found", "There is no such user."));
     Statement {m_impl->db, "DELETE FROM identities WHERE organisation_id = ?1"
                            " AND service = ?2 AND username = ?3"}
@@ -2494,9 +3245,13 @@ Store::sign_in_through (const Identity& identity, const std::string& user_agent,
     if (username.empty () && service->trust_email && address)
     {
         Statement statement {m_impl->db,
+                             /* Among the organisation's own users: a
+                              * service of one organisation never says who
+                              * an account of another is. */
                              "SELECT u.username FROM users u"
                              "  JOIN organisation_members m ON m.username = u.username"
                              " WHERE m.organisation_id = ?1 AND u.email <> ''"
+                             "   AND u.home_organisation = ?1"
                              "   AND lower (u.email) = lower (?2) LIMIT 2"};
         statement.text (m_organisation).text (identity.email);
         if (statement.step ())
@@ -2538,13 +3293,16 @@ Store::sign_in_through (const Identity& identity, const std::string& user_agent,
          * service that is believed. Neither is one that is another user's
          * here. */
         Statement {m_impl->db, "INSERT INTO users (username, display_name, state,"
-                               " created_at, email) VALUES (?1, ?2, 'active', ?3, ?4)"}
+                               " created_at, email, home_organisation)"
+                               " VALUES (?1, ?2, 'active', ?3, ?4, ?5)"}
             .text (username).text (shown.empty () ? username : shown)
             .integer (m_impl->now ()).text (address ? identity.email : std::string {})
-            .run ();
+            .text (m_organisation).run ();
         Statement {m_impl->db, "INSERT INTO organisation_members (organisation_id,"
-                               " username, administrator) VALUES (?1, ?2, 0)"}
-            .text (m_organisation).text (username).run ();
+                               " username, administrator, created_at, created_by)"
+                               " VALUES (?1, ?2, 0, ?3, ?4)"}
+            .text (m_organisation).text (username).integer (m_impl->now ())
+            .text (username).run ();
         Actor by {actor};
         by.name = username;
         m_impl->audit (m_organisation, by, "sign-in.user-created", "user", username, "",
@@ -2555,8 +3313,13 @@ Store::sign_in_through (const Identity& identity, const std::string& user_agent,
         return std::unexpected (refused (
             "sign-in.no-user", "Nobody here is the one that the service names."));
 
+    /* Who the service names is one of the organisation's own: a link that
+     * was made before the user's home was another one lets nobody in. */
     auto user {m_impl->user (m_organisation, username)};
-    if (!user || user->state == "disabled")
+    if (!user || !user->member || user->guest)
+        return std::unexpected (refused (
+            "sign-in.no-user", "Nobody here is the one that the service names."));
+    if (user->state == "disabled")
         return std::unexpected (refused ("sign-in.disabled", "The user is shut out."));
     Actor by {actor};
     by.name = username;
@@ -2582,7 +3345,8 @@ Store::sign_in_through (const Identity& identity, const std::string& user_agent,
     if (!made)
         return std::unexpected (made.error ());
     transaction.commit ();
-    return SignedIn {std::move (*made), *m_impl->user (m_organisation, username)};
+    return SignedIn {std::move (*made), *at_home (username),
+                     organisation_by (default_organisation (username))};
 }
 
 Result<SignedIn>
@@ -2600,7 +3364,7 @@ Store::sign_in_by_proxy (const std::string& username, const std::string& display
     auto user {m_impl->user (m_organisation, username)};
     if (!user)
     {
-        if (!create)
+        if (!create || m_organisation.empty ())
             return std::unexpected (nobody);
         /* A name is never given to someone else: not one that is somebody's
          * elsewhere either. */
@@ -2617,13 +3381,17 @@ Store::sign_in_by_proxy (const std::string& username, const std::string& display
         if (!mail::valid_utf8 (shown))
             shown.clear ();
         Statement {m_impl->db, "INSERT INTO users (username, display_name, state,"
-                               " created_at, email) VALUES (?1, ?2, 'active', ?3, ?4)"}
+                               " created_at, email, home_organisation)"
+                               " VALUES (?1, ?2, 'active', ?3, ?4, ?5)"}
             .text (username).text (shown.empty () ? username : shown)
             .integer (m_impl->now ())
-            .text (mail::valid_address (email) ? email : std::string {}).run ();
+            .text (mail::valid_address (email) ? email : std::string {})
+            .text (m_organisation).run ();
         Statement {m_impl->db, "INSERT INTO organisation_members (organisation_id,"
-                               " username, administrator) VALUES (?1, ?2, 0)"}
-            .text (m_organisation).text (username).run ();
+                               " username, administrator, created_at, created_by)"
+                               " VALUES (?1, ?2, 0, ?3, ?4)"}
+            .text (m_organisation).text (username).integer (m_impl->now ())
+            .text (username).run ();
         m_impl->audit (m_organisation, by, "sign-in.user-created", "user", username, "",
                        json::serialize (json::object {{"proxy", true}}));
         user = m_impl->user (m_organisation, username);
@@ -2640,7 +3408,8 @@ Store::sign_in_by_proxy (const std::string& username, const std::string& display
     if (!made)
         return std::unexpected (made.error ());
     transaction.commit ();
-    return SignedIn {std::move (*made), *m_impl->user (m_organisation, username)};
+    return SignedIn {std::move (*made), *at_home (username),
+                     organisation_by (default_organisation (username))};
 }
 
 Result<SignedIn>
@@ -2665,7 +3434,8 @@ Store::sign_in_locally (const std::string& username, const std::string& user_age
     if (!made)
         return std::unexpected (made.error ());
     transaction.commit ();
-    return SignedIn {std::move (*made), *m_impl->user (m_organisation, username)};
+    return SignedIn {std::move (*made), *at_home (username),
+                     organisation_by (default_organisation (username))};
 }
 
 /* --- Mail ------------------------------------------------------------- */

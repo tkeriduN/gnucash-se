@@ -32,6 +32,14 @@ info:
       letters, digits, `-` and `_`, made up by the window itself. What its
       requests change is told to those who listen with that name, so that the
       window can tell its own changes from those of others.
+    - **An organisation** has its own companies, users and log, and a server
+      that is run for several holds them apart. A request that is about a
+      company is in that company's organisation. Any other is in the caller's
+      home organisation, unless `X-GCSE-Organisation` names another that the
+      caller is a member of, by its short name or its id; a key is of the
+      organisation that it was made in and of no other. An organisation that
+      the caller is no member of is answered 404 `organisation.not-found`, and
+      one that is shut 403 `organisation.suspended`.
     - **Lists** come in pages: `limit`, and `after` with the `next` of the
       page before.
     - A request body with a field that is not described here is refused.
@@ -84,12 +92,24 @@ paths:
       operationId: getServer
       summary: The program, its version and where its source code is
       security: []
+      parameters:
+        - name: organisation
+          in: query
+          x-gcse-served-by: [gateway]
+          description: >
+            The short name of an organisation: the answer then says how a
+            browser signs in to that one, with its sign-in services, and
+            names it. 404 `organisation.not-found` if there is none. Without
+            it, on a server with one organisation, that one's; with several,
+            the services are left out.
+          schema: { type: string, minLength: 2, maxLength: 40 }
       responses:
         "200":
           description: About the program.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ServerInfo" }
+        default: { $ref: "#/components/responses/Problem" }
 
   /openapi.yaml:
     get:
@@ -615,6 +635,14 @@ paths:
         answer only if it could not be sent. A user name is 3 to 64 of a-z, 0-9 and
         `. _ @ -`; it is the signature in the books, so it is never changed
         and never given to anyone else.
+
+        With `guest`, nobody is added: a user who has an account at another
+        organisation of the server is asked in, by the name of that
+        account, and the answer has no link. They are no member until they
+        have said yes themselves (`POST /account/organisations/{organisation}`);
+        until then nothing of their account is shown here but the name.
+        404 `user.not-found` if there is no such account, 409 `user.exists`
+        for one who is a member or is asked already.
       parameters:
         - $ref: "#/components/parameters/csrf"
       requestBody:
@@ -624,7 +652,7 @@ paths:
             schema: { $ref: "#/components/schemas/NewUser" }
       responses:
         "201":
-          description: The user, and the link to choose a password with.
+          description: The user, and the link to choose a password with; a guest has none.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/CreatedUser" }
@@ -657,6 +685,9 @@ paths:
         is disabled is signed out at once and none of their keys is good.
         The last administrator that is not disabled stays one. `email` is
         changed only in a browser session, since links are sent to it.
+        The account of a guest is looked after by the organisation that it
+        belongs to: here only `administrator` is changed, and anything else
+        is answered 403 `user.guest`.
       parameters:
         - $ref: "#/components/parameters/csrf"
       requestBody:
@@ -670,6 +701,23 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/User" }
+        default: { $ref: "#/components/responses/Problem" }
+
+    delete:
+      tags: [administration]
+      operationId: removeGuest
+      summary: A guest is a member no more
+      x-gcse-served-by: [gateway]
+      description: >
+        For an administrator of the organisation. A guest, or one who was
+        asked in and has not answered, has nothing in the organisation any
+        more: their roles in its companies go, and their keys for it open
+        nothing. Their account is untouched. A user whose home the
+        organisation is, is never taken away, only disabled: 409 `user.home`.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      responses:
+        "204": { description: They are a member no more. }
         default: { $ref: "#/components/responses/Problem" }
 
   /users/{username}/password-link:
@@ -720,6 +768,207 @@ paths:
         - $ref: "#/components/parameters/csrf"
       responses:
         "204": { description: The factor is off. }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /account/organisations:
+    get:
+      tags: [account]
+      operationId: listOwnOrganisations
+      summary: The organisations that the caller is in or is asked into
+      x-gcse-served-by: [gateway]
+      description: >
+        The home organisation first. One that is `pending` has asked the
+        caller in: nothing of it is reached until the caller has said yes.
+      responses:
+        "200":
+          description: The organisations.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OwnOrganisationList" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /account/organisations/{organisation}:
+    parameters:
+      - $ref: "#/components/parameters/organisation"
+    post:
+      tags: [account]
+      operationId: acceptOrganisation
+      summary: Say yes to an organisation that asked the caller in
+      x-gcse-served-by: [gateway]
+      description: >
+        For a person (a browser session or a program that they let in): a
+        key neither takes its owner into an organisation nor out of one.
+        409 `organisation.member` for one that the caller is in already.
+        An organisation that never asked does not exist, as far as the
+        caller is told.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      responses:
+        "204": { description: The caller is a member. }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [account]
+      operationId: leaveOrganisation
+      summary: Say no to an organisation, or leave it
+      x-gcse-served-by: [gateway]
+      description: >
+        For a person. The caller's roles in the organisation's companies
+        go, and their keys for it open nothing. The home organisation is
+        not left (409 `user.home`), and neither is one whose last
+        administrator the caller is.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      responses:
+        "204": { description: The caller is no member. }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /organisation:
+    get:
+      tags: [administration]
+      operationId: getOrganisation
+      summary: The organisation of the request
+      x-gcse-served-by: [gateway]
+      description: For an administrator of the organisation.
+      responses:
+        "200":
+          description: The organisation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Organisation" }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      tags: [administration]
+      operationId: renameOrganisation
+      summary: Give the organisation another name
+      x-gcse-served-by: [gateway]
+      description: >
+        For an administrator of the organisation. Its short name, which is
+        in the address of its sign-in page, is changed by whoever looks
+        after the server.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OrganisationName" }
+      responses:
+        "200":
+          description: The organisation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Organisation" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /organisations:
+    get:
+      tags: [administration]
+      operationId: listOrganisations
+      summary: The organisations of the server
+      x-gcse-served-by: [gateway]
+      description: >
+        For the owner of the server (`organisations.manage` among the
+        permissions of the session), as a person: no key does what the
+        owner does. The owner looks after the organisations and reads
+        nothing in them: no company, no user, no log of theirs. Who the
+        owner is, is set on the server itself
+        (`gcse-gateway user set NAME --server-owner yes`), never here.
+      responses:
+        "200":
+          description: The organisations, by name.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganisationList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [administration]
+      operationId: createOrganisation
+      summary: Add an organisation
+      x-gcse-served-by: [gateway]
+      description: >
+        For the owner of the server. The organisation gets its first
+        administrator with it: a new user, for whom the answer carries a
+        link to choose a password with, once; or one who has an account on
+        the server already, who is asked in by name and is its
+        administrator when they have said yes. 409
+        `organisation.slug-taken` if the short name is another's.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewOrganisation" }
+      responses:
+        "201":
+          description: The organisation and its first administrator.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedOrganisation" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /organisations/{organisation}:
+    parameters:
+      - $ref: "#/components/parameters/organisation"
+    get:
+      tags: [administration]
+      operationId: getAnOrganisation
+      summary: An organisation of the server
+      x-gcse-served-by: [gateway]
+      description: For the owner of the server.
+      responses:
+        "200":
+          description: The organisation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Organisation" }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      tags: [administration]
+      operationId: updateOrganisation
+      summary: Change an organisation, or shut it
+      x-gcse-served-by: [gateway]
+      description: >
+        For the owner of the server. One that is `suspended` lets nobody
+        in: every request in it is answered 403 `organisation.suspended`,
+        and its companies are not run. Nothing of it is removed, and it is
+        opened again the same way. An organisation is never deleted.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OrganisationChange" }
+      responses:
+        "200":
+          description: The organisation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Organisation" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /server/audit-log:
+    get:
+      tags: [administration]
+      operationId: listServerAuditLog
+      summary: What was done to the server as a whole
+      x-gcse-served-by: [gateway]
+      description: >
+        For the owner of the server. What belongs to no organisation, the
+        latest first: organisations that were added, changed and shut, and
+        who was made the owner. What is done in an organisation is in that
+        organisation's log (`GET /audit-log`), which the owner does not
+        read.
+      parameters:
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/after"
+      responses:
+        "200":
+          description: A page of the log.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditPage" }
         default: { $ref: "#/components/responses/Problem" }
 
   /sign-in-settings:
@@ -5070,6 +5319,12 @@ components:
       in: path
       required: true
       schema: { type: string, minLength: 1, maxLength: 64 }
+    organisation:
+      name: organisation
+      in: path
+      required: true
+      description: The id of an organisation, or its short name.
+      schema: { type: string, minLength: 2, maxLength: 64 }
     sign_in_service:
       name: service
       in: path
@@ -5542,10 +5797,27 @@ components:
 
     User:
       type: object
-      required: [username, display_name, state, administrator, two_factor, sign_in_services, created_at]
+      required: [username, display_name, state, administrator, two_factor, sign_in_services, created_at, guest]
       additionalProperties: false
       properties:
         username: { type: string, description: The name that the user signs in with and signs what they do with. }
+        guest:
+          type: boolean
+          description: >
+            Their account belongs to another organisation of the server,
+            which looks after it: its name, its e-mail address, its
+            password and whether it is disabled.
+        pending:
+          type: boolean
+          description: >
+            A guest who is asked in and has not said yes. They are no
+            member, and nothing of their account is shown but the name.
+        asked_as_administrator:
+          type: boolean
+          description: >
+            Of a guest who has not said yes: whether they are asked in as an
+            administrator. Until they say yes they are none, and
+            `administrator` is false.
         display_name: { type: string }
         state:
           enum: [invited, active, disabled]
@@ -5583,6 +5855,11 @@ components:
           description: >
             Send the link to `email` from the server's mail account, and do
             not give it in the answer unless it could not be sent.
+        guest:
+          type: boolean
+          description: >
+            Ask in a user who has an account at another organisation of the
+            server. Only `username` and `administrator` go with it.
 
     UserChange:
       type: object
@@ -5731,11 +6008,137 @@ components:
 
     CreatedUser:
       type: object
-      required: [user, link]
+      required: [user]
       additionalProperties: false
       properties:
         user: { $ref: "#/components/schemas/User" }
-        link: { $ref: "#/components/schemas/PasswordLink" }
+        link:
+          $ref: "#/components/schemas/PasswordLink"
+          description: Not for a guest, who has a password where their account belongs.
+
+    OrganisationRef:
+      type: object
+      description: An organisation, as one who is in it is told of it.
+      required: [id, short_name, name]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        short_name: { type: string, description: "In the address of its sign-in page: 2 to 40 of a-z, 0-9 and `-`." }
+        name: { type: string }
+
+    SessionOrganisation:
+      type: object
+      description: The organisation that the request is in.
+      required: [id, short_name, name, administrator]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        short_name: { type: string }
+        name: { type: string }
+        administrator: { type: boolean, description: Whether the caller is an administrator of it. }
+
+    Organisation:
+      type: object
+      required: [id, short_name, name, suspended, created_at, companies, users]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        short_name: { type: string, description: "In the address of its sign-in page: 2 to 40 of a-z, 0-9 and `-`." }
+        name: { type: string }
+        suspended: { type: boolean, description: It lets nobody in. }
+        created_at: { $ref: "#/components/schemas/Time" }
+        companies: { type: integer, minimum: 0, description: The companies that are not removed. }
+        users: { type: integer, minimum: 0, description: "Its members, the guests that have said yes among them." }
+
+    OrganisationList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Organisation" }
+
+    OrganisationName:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+
+    OrganisationChange:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        short_name: { type: string, minLength: 2, maxLength: 40 }
+        suspended: { type: boolean }
+
+    NewOrganisation:
+      type: object
+      required: [name, administrator]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        short_name:
+          type: string
+          minLength: 2
+          maxLength: 40
+          description: Made out of the name if it is not said.
+        administrator:
+          type: object
+          description: >
+            The first administrator. With a name that is nobody's, a user
+            is made; with the name of an account that is there, that user
+            is asked in, and then nothing else is said of them.
+          required: [username]
+          additionalProperties: false
+          properties:
+            username: { type: string, minLength: 1, maxLength: 200 }
+            display_name: { type: string, maxLength: 200 }
+            email: { type: string, maxLength: 254 }
+
+    CreatedOrganisation:
+      type: object
+      required: [organisation, administrator]
+      additionalProperties: false
+      properties:
+        organisation: { $ref: "#/components/schemas/Organisation" }
+        administrator:
+          type: object
+          required: [username, pending]
+          additionalProperties: false
+          properties:
+            username: { type: string }
+            pending: { type: boolean, description: They had an account and are asked in; they have a say first. }
+        link:
+          $ref: "#/components/schemas/PasswordLink"
+          description: For a new user, to choose a password with; it is shown this once.
+
+    OwnOrganisation:
+      type: object
+      description: An organisation as one of its members, or one who is asked into it, is told of it.
+      required: [id, short_name, name, home, administrator, pending, suspended, current]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        short_name: { type: string }
+        name: { type: string }
+        home: { type: boolean, description: The one that the caller's account belongs to. }
+        administrator: { type: boolean }
+        pending: { type: boolean, description: "It has asked the caller in, and waits for the answer." }
+        suspended: { type: boolean }
+        current: { type: boolean, description: The one that this request is in. }
+        asked_by: { type: string, description: "Who asked the caller in, by user name." }
+
+    OwnOrganisationList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/OwnOrganisation" }
 
     Member:
       type: object
@@ -5836,11 +6239,18 @@ components:
           type: array
           description: >
             What the caller may do that belongs to no company: `mail.manage`, `users.manage`,
-            `companies.create`, `companies.remove`, `audit.read`. Nothing, on a book host that is
+            `companies.create`, `companies.remove`, `audit.read`, in the organisation of the
+            request; and `organisations.manage` for the owner of the server, who has signed in
+            as a person. Nothing, on a book host that is
             run on its own. `companies.remove` is only for one who has signed in with a browser.
             For a client to show the right things; the server
             decides for itself with every request.
           items: { type: string }
+        organisation:
+          $ref: "#/components/schemas/SessionOrganisation"
+          description: >
+            Only from the gateway: the organisation that the request is in.
+            Absent for a user who is a member of none.
         csrf_token:
           type: string
           description: >
@@ -5905,7 +6315,10 @@ components:
             by opening `/sign-in/{id}` (outside the API): it is sent to the
             service and comes back signed in, or to `/#sign-in-error=CODE`
             with one of `unavailable`, `denied`, `expired`, `invalid`,
-            `no-user`, `disabled` and `busy`.
+            `no-user`, `disabled` and `busy`. A service belongs to an
+            organisation: on a server with several, the services are those
+            of the one that `organisation` names, and the browser opens
+            `/sign-in/{id}?organisation=SHORT-NAME`.
           items:
             type: object
             required: [id, name]
@@ -5913,6 +6326,14 @@ components:
             properties:
               id: { type: string }
               name: { type: string, description: What the button says. }
+        organisation:
+          type: object
+          description: "Only with `organisation` in the request: whose sign-in page it is."
+          required: [short_name, name]
+          additionalProperties: false
+          properties:
+            short_name: { type: string }
+            name: { type: string }
 
     CompanyList:
       type: object
@@ -6028,6 +6449,9 @@ components:
         role:
           enum: [administrator, accountant, clerk, reader]
           description: The caller's role in the company. Absent for one who reaches it without being a member.
+        organisation:
+          $ref: "#/components/schemas/OrganisationRef"
+          description: Only from the gateway. The organisation that the company belongs to.
         permissions:
           type: array
           description: >

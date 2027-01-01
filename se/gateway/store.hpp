@@ -64,7 +64,22 @@ struct User
     std::string username;
     std::string display_name;
     std::string state;      ///< "invited" (no password yet), "active", "disabled".
-    bool administrator = false; ///< Of the organisation.
+    bool administrator = false; ///< Of the organisation that is asked in.
+    /** The organisation that looks after the account: its id. */
+    std::string home;
+    /** Seen from the organisation that is asked in: one that it has let
+     *  in from another organisation, */
+    bool guest = false;
+    /** who has not said yes yet. Of such a one the organisation is told
+     *  nothing but the name. */
+    bool pending = false;
+    /** What such a one is asked in as. It is nothing that they are: only
+     *  @a administrator says who is an administrator. */
+    bool asked_as_administrator = false;
+    /** Whether the user is a member of the organisation that is asked in
+     *  at all (a guest who has not said yes is not). */
+    bool member = false;
+    bool server_owner = false;  ///< Looks after the organisations of the server.
     int64_t auth_version = 1;   ///< Raised when the password or the state changes.
     int64_t created_at = 0;
     int64_t last_login_at = 0;  ///< 0: never.
@@ -98,6 +113,50 @@ struct UserChange
     std::optional<bool> administrator;
     std::optional<std::string> email; ///< Empty takes the address away.
 };
+
+/** An organisation: those who share companies, users and a log. Design 24,
+ *  section 2. */
+struct Organisation
+{
+    std::string id;
+    /** Its short name, in the address of its sign-in page: 2 to 40 of a-z,
+     *  0-9 and '-'. */
+    std::string slug;
+    std::string name;
+    std::string state = "active"; ///< "active" or "suspended".
+    int64_t created_at = 0;
+    bool two_factor_required = false;
+    int64_t companies = 0;      ///< That are not removed.
+    int64_t users = 0;          ///< Members, the guests that said yes among them.
+};
+
+struct OrganisationChange
+{
+    std::optional<std::string> name;
+    std::optional<std::string> slug;
+    std::optional<bool> suspended;
+};
+
+/** An organisation as a user belongs to it. */
+struct Belonging
+{
+    Organisation organisation;
+    bool administrator = false;
+    bool home = false;      ///< It is the one that looks after the account.
+    bool pending = false;   ///< The user is asked in and has not answered.
+    std::string asked_by;   ///< Who asked them in, if somebody did.
+};
+
+/** Whether @a slug can be an organisation's short name: 2 to 40 of a-z,
+ *  0-9 and '-', beginning and ending with a letter or a digit, and not
+ *  something that could be taken for an id (32 hexadecimal digits). */
+bool valid_organisation_slug (const std::string& slug);
+/** Whether @a text can name an organisation in a request: its short name
+ *  or its id. */
+bool names_organisation (const std::string& text);
+/** A short name made out of a name: what of it is letters and digits, in
+ *  lower case, with '-' between; "organisation" if nothing is. */
+std::string organisation_slug_of (const std::string& name);
 
 /** A link to choose a password with. The token is given once, here; what
  *  is stored is its checksum. */
@@ -135,6 +194,7 @@ struct AuditQuery
 struct CompanyRecord
 {
     std::string id;           ///< The id of the books, as the book host says it.
+    std::string organisation; ///< The id of the organisation that it belongs to.
     std::string slug;         ///< Its name on disk: directory, socket. Random.
     std::string name;
     std::string organisation_number;
@@ -175,6 +235,7 @@ struct ApiKey
     std::string id;         ///< The public part: names the key.
     std::string username;
     std::string name;       ///< What its owner calls it.
+    std::string organisation; ///< The organisation that it is for: its id.
     std::string company;    ///< The only company it reaches; empty for all of the owner's.
     std::string role_cap;   ///< The most it may do there; empty for what the owner may.
     int64_t created_at = 0;
@@ -308,7 +369,9 @@ struct Identity
 struct SignedIn
 {
     NewSession made;
-    User user;
+    User user;  ///< As Store::at_home() gives them.
+    /** The organisation that they are in when a request does not say. */
+    std::optional<Organisation> organisation;
 };
 
 /** Whether @a id can name a sign-in service: 2 to 32 of a-z, 0-9 and
@@ -390,11 +453,13 @@ public:
     /** How long a link to choose a password is good for. */
     static constexpr int64_t link_lifetime = 72 * 3600;
 
-    /** Make a new database at @a path, with one organisation. Refused if
-     *  there is something at the path already. */
+    /** Make a new database at @a path, with one organisation, whose short
+     *  name is @a slug or is made out of its name. Refused if there is
+     *  something at the path already. */
     static Result<std::unique_ptr<Store>> create (const std::string& path,
                                                   const std::string& organisation,
-                                                  Clock clock = nullptr);
+                                                  Clock clock = nullptr,
+                                                  const std::string& slug = "");
     /** Open the database at @a path, and bring it to the version of this
      *  program if it is of an older one. */
     static Result<std::unique_ptr<Store>> open (const std::string& path,
@@ -403,9 +468,89 @@ public:
     Store (const Store&) = delete;
     Store& operator= (const Store&) = delete;
 
-    /** The one organisation of this step: its id and its name. */
+    /* --- Organisations ------------------------------------------------- */
+
+    /** The organisation that is asked in: its id, or empty for none. What
+     *  belongs to an organisation (companies, members, sign-in services,
+     *  the log) is answered for this one alone; in none, nothing of any
+     *  organisation is found, and nothing can be added to one. open()
+     *  enters the organisation if there is one and no more. Design 24,
+     *  section 2.3. */
     const std::string& organisation () const { return m_organisation; }
     std::string organisation_name () const;
+    /** Ask in @a id from now, or in none with an empty id. That it is an
+     *  organisation, and one that the caller may ask in, is for whoever
+     *  calls to have seen to. */
+    void enter (const std::string& id) { m_organisation = id; }
+
+    /** Every organisation of the server, by name. */
+    std::vector<Organisation> organisations () const;
+    /** By its id or its short name; nothing if there is none. */
+    std::optional<Organisation> organisation_by (const std::string& id_or_slug) const;
+    /** The one that is asked in. */
+    std::optional<Organisation> this_organisation () const;
+    /** A new organisation, without members. With an empty @a slug the
+     *  short name is made out of the name. Written in the server's log. */
+    Result<Organisation> add_organisation (const std::string& name,
+                                           const std::string& slug,
+                                           const Actor& actor);
+    /** Change an organisation by its id, as the server's owner does:
+     *  written in the server's log and in the organisation's. One that is
+     *  suspended lets nobody in: the sessions of its users are not
+     *  touched, since they may be guests elsewhere. */
+    Result<Organisation> change_organisation (const std::string& id,
+                                              const OrganisationChange& change,
+                                              const Actor& actor);
+    /** The organisation that is asked in gets another name, from one of
+     *  its administrators. */
+    Result<Organisation> rename_organisation (const std::string& name,
+                                              const Actor& actor);
+    /** The organisations that the user is a member of or is asked into,
+     *  the home organisation first. */
+    std::vector<Belonging> organisations_of (const std::string& username) const;
+    /** The organisation that a request of the user's is in when nothing
+     *  says which: the home organisation if they are a member of it, else
+     *  the first that they are a member of; empty for none. */
+    std::string default_organisation (const std::string& username) const;
+    /** The organisation that the company belongs to; empty if there is no
+     *  such company (any more). Asks in no organisation. */
+    std::string organisation_of_company (const std::string& company) const;
+    /** Every company of the server that is not removed, with whether its
+     *  organisation lets anybody in: what the gateway runs book hosts
+     *  for. */
+    struct Hosted
+    {
+        CompanyRecord company;
+        bool suspended = false;
+    };
+    std::vector<Hosted> all_companies () const;
+
+    /** Ask a user of another organisation into the one that is asked in.
+     *  They are no member until they have said yes. Refused with
+     *  "user.not-found", or "user.exists" for one who is a member or is
+     *  asked already. */
+    Result<User> invite_guest (const std::string& username, bool administrator,
+                               const Actor& actor);
+    /** The user answers the organisation that asked them in. */
+    Result<void> answer_invitation (const std::string& username,
+                                    const std::string& organisation, bool yes,
+                                    const Actor& actor);
+    /** A guest is a member of the organisation no more: their roles in its
+     *  companies go, and their keys for it open nothing. Refused for a
+     *  user whose home it is ("user.home"), and for the last administrator.
+     *  @a organisation is its id; whoever calls has seen to that the actor
+     *  is the guest or an administrator of it. The companies that the user
+     *  had a role in are given back. */
+    Result<std::vector<std::string>> end_membership (const std::string& username,
+                                                     const std::string& organisation,
+                                                     const Actor& actor);
+    /** Whether the user looks after the organisations of the server. Set
+     *  on the server itself, never through the API. */
+    Result<void> set_server_owner (const std::string& username, bool owner,
+                                   const Actor& actor);
+    /** Whether any organisation that the user is a member of asks for a
+     *  second factor. */
+    bool two_factor_asked_of (const std::string& username) const;
 
     /** A secret of the gateway's own, made when the database was: by
      *  name, 64 hexadecimal digits. "csrf" is the key that the values
@@ -417,15 +562,29 @@ public:
 
     /* --- Users --------------------------------------------------------- */
 
-    /** A new user, without a password: they choose one with a link. */
+    /** A new user, without a password: they choose one with a link. The
+     *  organisation that is asked in is their home. */
     Result<User> create_user (const std::string& username,
                               const std::string& display_name, bool administrator,
                               const Actor& actor, const std::string& email = "");
+    /** A member of the organisation that is asked in, or one who is asked
+     *  into it; nothing for anybody else, whoever they are elsewhere. */
     std::optional<User> user (const std::string& username) const;
+    /** The members of the organisation that is asked in, and those who
+     *  are asked into it. */
     std::vector<User> users () const;
+    /** The account by its name, whatever organisation is asked in: for
+     *  finding out who somebody is, never for showing them to an
+     *  organisation. */
+    std::optional<User> account (const std::string& username) const;
+    /** The user as the organisation that default_organisation() gives
+     *  sees them: who a session is when no request has said where yet. */
+    std::optional<User> at_home (const std::string& username) const;
     /** Change the name, the state or whether the user is an
      *  administrator of the organisation. The last administrator that is
-     *  active cannot be disabled or made an ordinary user. */
+     *  active cannot be disabled or made an ordinary user. The name, the
+     *  address and the state are the account's, and the home organisation's
+     *  alone to change ("user.guest"). */
     Result<User> update_user (const std::string& username, const UserChange& change,
                               const Actor& actor);
 
@@ -495,7 +654,8 @@ public:
     /** The user's role in the company; nothing if they have none. */
     std::optional<std::string> member_role (const std::string& username,
                                             const std::string& company) const;
-    /** The companies that the user has a role in, by name. */
+    /** The companies that the user has a role in, by name, in every
+     *  organisation that they are a member of and that is not suspended. */
     std::vector<Reach> companies_of (const std::string& username) const;
 
     /* --- Keys to the API ----------------------------------------------- */
@@ -742,7 +902,8 @@ public:
     void audit (const Actor& actor, const std::string& action,
                 const std::string& target_type = "", const std::string& target = "",
                 const std::string& company = "", const std::string& detail = "{}");
-    /** The latest entries first. */
+    /** The latest entries first: of the organisation that is asked in,
+     *  or of the server's own log in none. */
     std::vector<AuditEntry> audit_log (const AuditQuery& query = {}) const;
 
     struct Impl; ///< Known to store.cpp alone.

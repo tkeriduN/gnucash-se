@@ -299,6 +299,134 @@ def programs(client, browser):
     post(token, {"device_code": other.json["device_code"]}, expect=403, login=False)
 
 
+def organisations(client, gateway, browser, origin):
+    """The organisations. The one of the request, for its administrators;
+    all of them, for the owner of the server, who is named on the server
+    itself and acts as a person; and a guest, who is asked in, says yes,
+    leaves, and is taken away. The browser is berit's, whose home is the
+    first organisation and who is an administrator of it."""
+    get, post, call = client.get, client.post, client.call
+    one, all_of_them = "/api/v1/organisation", "/api/v1/organisations"
+
+    # The one that the request is in.
+    mine = get(one).json
+    assert mine["short_name"] == "testbyran-ab" and mine["suspended"] is False, mine
+    renamed = call("PATCH", one, {"name": "Testbyrån i Ekshärad AB"}, expect=200)
+    assert renamed.json["name"] == "Testbyrån i Ekshärad AB" and renamed.json["short_name"] == "testbyran-ab"
+    call("PATCH", one, {"short_name": "annat"}, expect=400)
+    # Its page to sign in at is asked for by its short name.
+    page = get("/api/v1/server?organisation=testbyran-ab", login=False).json
+    assert page["organisation"]["short_name"] == "testbyran-ab", page
+    get("/api/v1/server?organisation=nowhere", expect=404, login=False)
+    get("/api/v1/server?organisation=Not%20One", expect=400, login=False)
+
+    # Nobody looks after the server through the API until somebody is
+    # named on the server itself; and then as a person, never with a key.
+    get(all_of_them, headers=browser, expect=403, login=False)
+    get("/api/v1/server/audit-log", headers=browser, expect=403, login=False)
+    gateway.json("user", "set", "berit", "--server-owner", "yes")
+    assert "organisations.manage" in get("/api/v1/session", headers=browser, login=False).json["permissions"]
+    get(all_of_them, expect=403)
+    assert [each["short_name"] for each in get(all_of_them, headers=browser, login=False).json["items"]] == [
+        "testbyran-ab"]
+
+    # Another organisation, with a new user as its first administrator.
+    wanted = {"name": "Andra Byrån AB", "short_name": "andra",
+              "administrator": {"username": "carl", "display_name": "Carl Ek"}}
+    post(all_of_them, wanted, expect=403)
+    post(all_of_them, {**wanted, "administrator": {"username": "berit", "display_name": "Berit"}}, headers=browser,
+         expect=400, login=False)
+    made = post(all_of_them, wanted, headers=browser, login=False)
+    assert made.json["organisation"]["short_name"] == "andra", made
+    assert made.json["administrator"] == {"username": "carl", "pending": False}, made
+    post(all_of_them, {**wanted, "administrator": {"username": "carl"}}, headers=browser, expect=409, login=False)
+    # And one whose first administrator has an account already: asked in.
+    third = post(all_of_them, {"name": "Tredje Byrån", "administrator": {"username": "anna"}}, headers=browser,
+                 login=False)
+    assert third.json["administrator"] == {"username": "anna", "pending": True} and "link" not in third.json, third
+    assert third.json["organisation"]["short_name"] == "tredje-byran", third
+    assert len(get(all_of_them, headers=browser, login=False).json["items"]) == 3
+    assert get(all_of_them + "/andra", headers=browser, login=False).json["name"] == "Andra Byrån AB"
+    get(all_of_them + "/nowhere", headers=browser, expect=404, login=False)
+    changed = call("PATCH", all_of_them + "/andra", {"name": "Andra Byrån", "short_name": "andra-byran"},
+                   headers=browser, expect=200, login=False)
+    assert changed.json["short_name"] == "andra-byran", changed
+    call("PATCH", all_of_them + "/andra-byran", {"short_name": "testbyran-ab"}, headers=browser, expect=409,
+         login=False)
+    call("PATCH", all_of_them + "/andra-byran", {"suspended": False}, expect=403)
+
+    # Its administrator chooses a password and signs in: what he asks is
+    # asked in his own organisation, where nothing of the first one is.
+    call("POST", "/api/v1/password-link", {"token": token_of(made.json["link"]["url"]), "password": PASSWORD},
+         headers=origin, expect=204, login=False)
+    opened = post("/api/v1/session", {"username": "carl", "password": PASSWORD}, headers=origin, login=False)
+    assert opened.json["organisation"]["short_name"] == "andra-byran", opened
+    carl = {**origin, "Cookie": opened.headers["set-cookie"].split(";")[0], "X-GCSE-CSRF": opened.json["csrf_token"]}
+    assert [user["username"] for user in get("/api/v1/users", headers=carl, login=False).json["items"]] == ["carl"]
+    assert get("/api/v1/companies?all=true", headers=carl, login=False).json["items"] == []
+    get("/api/v1/users/anna", headers=carl, expect=404, login=False)
+    get(all_of_them, headers=carl, expect=403, login=False)
+
+    # He asks berit in as a guest. Until she has said yes she has nothing
+    # there, and the organisation is none of hers to ask in.
+    there = {**browser, "X-GCSE-Organisation": "andra-byran"}
+    get("/api/v1/session", headers=there, expect=404, login=False)
+    asked = post("/api/v1/users", {"username": "berit", "guest": True}, headers=carl, login=False)
+    assert asked.json["user"]["guest"] is True and asked.json["user"]["pending"] is True, asked
+    assert "link" not in asked.json, asked
+    own = get("/api/v1/account/organisations", headers=browser, login=False).json["items"]
+    assert [(each["short_name"], each["home"], each["pending"], each["current"]) for each in own] == [
+        ("testbyran-ab", True, False, True), ("andra-byran", False, True, False)], own
+    assert own[1]["asked_by"] == "carl", own
+    get("/api/v1/session", headers=there, expect=404, login=False)
+    # A key says neither yes nor no.
+    call("POST", "/api/v1/account/organisations/tredje-byran", expect=403)
+    call("POST", "/api/v1/account/organisations/andra-byran", headers=browser, expect=204, login=False)
+    call("POST", "/api/v1/account/organisations/andra-byran", headers=browser, expect=409, login=False)
+    call("POST", "/api/v1/account/organisations/tredje-byran", headers=browser, expect=404, login=False)
+    # A guest there, she is seen as that organisation sees her.
+    session = get("/api/v1/session", headers=there, login=False).json
+    assert session["organisation"]["short_name"] == "andra-byran", session
+    assert session["organisation"]["administrator"] is False, session
+    get("/api/v1/users", headers=there, expect=403, login=False)
+    # Her account is her home's to change.
+    call("PATCH", "/api/v1/users/berit", {"display_name": "Berit hos Carl"}, headers=carl, expect=403, login=False)
+
+    # Shut, the organisation lets nobody do anything in it; its members
+    # are still told who they are and which organisations they have.
+    shut = call("PATCH", all_of_them + "/andra-byran", {"suspended": True}, headers=browser, expect=200, login=False)
+    assert shut.json["suspended"] is True, shut
+    get("/api/v1/users", headers=carl, expect=403, login=False)
+    assert get("/api/v1/session", headers=carl, login=False).json["organisation"]["short_name"] == "andra-byran"
+    assert [each["suspended"] for each in get("/api/v1/account/organisations", headers=carl,
+                                                login=False).json["items"]] == [True]
+    call("PATCH", all_of_them + "/andra-byran", {"suspended": False}, headers=browser, expect=200, login=False)
+    get("/api/v1/users", headers=carl, login=False)
+
+    # She leaves, is asked in again, and is taken away. Her home is not
+    # left, and nobody is taken away from their home.
+    call("DELETE", "/api/v1/account/organisations/testbyran-ab", headers=browser, expect=409, login=False)
+    call("DELETE", "/api/v1/account/organisations/andra-byran", headers=browser, expect=204, login=False)
+    get("/api/v1/session", headers=there, expect=404, login=False)
+    post("/api/v1/users", {"username": "berit", "guest": True}, headers=carl, login=False)
+    call("DELETE", "/api/v1/users/berit", headers=carl, expect=204, login=False)
+    call("DELETE", "/api/v1/users/berit", headers=carl, expect=404, login=False)
+    call("DELETE", "/api/v1/users/carl", headers=carl, expect=409, login=False)
+    call("DELETE", "/api/v1/users/berit", expect=409)
+    assert len(get("/api/v1/account/organisations", headers=browser, login=False).json["items"]) == 1
+
+    # What was done to the server as a whole, a page at a time; what was
+    # done in an organisation is not there.
+    page = get("/api/v1/server/audit-log?limit=2", headers=browser, login=False)
+    assert len(page.json["items"]) == 2 and "next" in page.json, page
+    rest = get(f"/api/v1/server/audit-log?limit=100&after={page.json['next']}", headers=browser, login=False)
+    actions = {entry["action"] for entry in page.json["items"] + rest.json["items"]}
+    assert {"owner.set", "organisation.created", "organisation.changed"} <= actions, actions
+    assert not {"user.created", "guest.asked", "session.opened"} & actions, actions
+    get("/api/v1/server/audit-log", expect=403)
+    call("DELETE", "/api/v1/session", headers=carl, expect=204, login=False)
+
+
 def own(host, client, gateway, other_company, sink=None, service=None):
     """What the gateway answers itself, each operation at least once."""
     get, post, call = client.get, client.post, client.call
@@ -416,6 +544,9 @@ def own(host, client, gateway, other_company, sink=None, service=None):
     # The sign-in services, with the same browser.
     if service:
         sign_in_services(client, service, browser)
+
+    # The organisations of the server; from here on it has three.
+    organisations(client, gateway, browser, origin)
 
     # Shut out, she is signed out; and signing out is the end of a session.
     third = post("/api/v1/session", {"username": "berit", "password": PASSWORD + "-2"}, headers=origin, login=False)
@@ -544,9 +675,10 @@ def main():
             # What the gateway answers itself.
             own(host, client, gateway, second["id"], sink, service)
             # One who may only read: the refusal is as described too.
-            gateway.json("user", "add", "rut")
+            gateway.json("user", "add", "rut", "--organisation", "testbyran-ab")
             gateway.json("member", "set", first["id"], "rut", "reader")
-            reader = Through(gateway, port, first["id"], gateway.json("key", "add", "rut")["token"])
+            reader = Through(gateway, port, first["id"],
+                             gateway.json("key", "add", "rut", "--organisation", "testbyran-ab")["token"])
             reading = server_contract.Client(reader, contract)
             reading.get("/accounts")
             reading.post("/accounts", {"name": "Kassa", "type": "cash"}, expect=403)

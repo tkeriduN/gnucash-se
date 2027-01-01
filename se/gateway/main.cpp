@@ -34,13 +34,18 @@ namespace
 const char* usage_text {
     "gcse-gateway, the gateway of GnuCash SE: users, companies and their book hosts.\n"
     "\n"
-    "  gcse-gateway init --organisation NAME\n"
+    "  gcse-gateway init --organisation NAME [--short-name TEXT]\n"
     "  gcse-gateway user add NAME [--display-name TEXT] [--admin] [--email ADDRESS]\n"
     "  gcse-gateway user link NAME\n"
     "  gcse-gateway user reset-two-factor NAME\n"
     "  gcse-gateway user set NAME [--display-name TEXT] [--administrator yes|no]\n"
     "                             [--disabled yes|no] [--email ADDRESS]\n"
     "  gcse-gateway user list\n"
+    "  gcse-gateway user set NAME --server-owner yes|no\n"
+    "  gcse-gateway organisation add --name NAME [--short-name TEXT]\n"
+    "  gcse-gateway organisation set ORGANISATION [--name NAME] [--short-name TEXT]\n"
+    "                                             [--suspended yes|no]\n"
+    "  gcse-gateway organisation list\n"
     "  gcse-gateway company add --name NAME [--organisation-number NUMBER]\n"
     "                           [--chart ID] [--currency SEK] [--fiscal-year-start MM-DD]\n"
     "                           [--language sv] [--timezone Europe/Stockholm]\n"
@@ -82,6 +87,12 @@ const char* usage_text {
     "--documents; without it, from FILE.documents if that is there.\n"
     "\"company remove\" takes a company away from everyone who had a role in it\n"
     "and puts its books in the directory trash; nothing is deleted.\n"
+    "\n"
+    "A server has one organisation or several, each with its own companies,\n"
+    "users and log. With several, user, company, member and key take\n"
+    "--organisation SHORT-NAME; a company says by itself which it belongs to.\n"
+    "The owner of the server looks after the organisations, and sees no books:\n"
+    "who that is, is set here with --server-owner and nowhere else.\n"
     "\n"
     "A role is administrator, accountant, clerk or reader. A key is what a\n"
     "program shows in place of a password (Authorization: Bearer KEY); it is\n"
@@ -184,7 +195,8 @@ main (int argc, char** argv)
     if (command == "--version")
         return version (more);
     if (command != "init" && command != "user" && command != "company" &&
-        command != "member" && command != "key" && command != "serve")
+        command != "member" && command != "key" && command != "organisation" &&
+        command != "serve")
         return wrong_use (command.empty () ? "No command is given."
                                            : "There is no command " + command + ".");
     /* The gateway is what the network reaches. It has no use for the
@@ -221,6 +233,8 @@ main (int argc, char** argv)
             return command_member (argc - 1, argv + 1);
         if (command == "key")
             return command_key (argc - 1, argv + 1);
+        if (command == "organisation")
+            return command_organisation (argc - 1, argv + 1);
         return command_serve (argc - 1, argv + 1);
     }
     catch (const std::exception& error)

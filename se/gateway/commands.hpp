@@ -36,6 +36,9 @@ int command_user (int argc, char** argv);
  *  exist. */
 int command_company (int argc, char** argv);
 
+/** "organisation add|set|list": the organisations of the server. */
+int command_organisation (int argc, char** argv);
+
 /** "member set|remove|list": who has which role in a company. */
 int command_member (int argc, char** argv);
 

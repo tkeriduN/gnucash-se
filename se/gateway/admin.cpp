@@ -39,6 +39,10 @@ status_of (const std::string& code)
         {"user.exists", 409},
         {"user.last-administrator", 409},
         {"user.disabled", 409},
+        {"user.guest", 403},
+        {"user.home", 409},
+        {"organisation.not-found", 404},
+        {"organisation.slug-taken", 409},
         {"company.not-found", 404},
         {"member.not-found", 404},
         {"key.not-found", 404},
@@ -432,15 +436,34 @@ users (Asked& asked, const std::vector<std::string>& parts)
         if (method != "POST")
             return asked.not_allowed ();
         auto body {asked.body ({"username", "display_name", "administrator", "email",
-                                 "send_link"})};
+                                 "send_link", "guest"})};
         std::optional<std::string> username, display_name, email;
-        std::optional<bool> administrator, send_link;
+        std::optional<bool> administrator, send_link, guest;
         if (!body || !text_member (*body, "username", username) ||
             !text_member (*body, "display_name", display_name) ||
             !text_member (*body, "email", email, 1000) ||
             !bool_member (*body, "administrator", administrator) ||
-            !bool_member (*body, "send_link", send_link) || !username)
+            !bool_member (*body, "send_link", send_link) ||
+            !bool_member (*body, "guest", guest) || !username)
             return asked.unreadable ();
+        if (guest.value_or (false))
+        {
+            /* One who has an account at another organisation of the
+             * server is asked in, by the name of that account. Nothing
+             * else is said of them: the account is not this
+             * organisation's to describe, and they are nobody here until
+             * they have said yes (design 24, section 2.2). */
+            if (display_name || email || send_link)
+                return asked.refuse (400, "request.invalid",
+                                     "A guest is asked in by name; the account is "
+                                     "looked after where it belongs.");
+            auto asked_in {store.invite_guest (lower (*username),
+                                               administrator.value_or (false),
+                                               asker.actor ())};
+            if (!asked_in)
+                return asked.refuse (asked_in.error ());
+            return asked.give (201, json::object {{"user", user_json (*asked_in)}});
+        }
         /* Whether the link can be sent is known before the user is made:
          * a user is never taken away again. */
         std::optional<MailAccountRecord> account;
@@ -567,6 +590,18 @@ users (Asked& asked, const std::vector<std::string>& parts)
         if (!user)
             return asked.refuse (404, "user.not-found", "There is no such user.");
         return asked.give (200, user_json (*user));
+    }
+    if (method == "DELETE")
+    {
+        /* A guest is a member no more, or is asked in no more. A user of
+         * the organisation's own is never taken away: they are shut out. */
+        auto left {store.end_membership (username, store.organisation (),
+                                         asker.actor ())};
+        if (!left)
+            return asked.refuse (left.error ());
+        for (const auto& company : *left)
+            asked.outcome.left.push_back ({username, company});
+        return asked.done ();
     }
     if (method != "PATCH")
         return asked.not_allowed ();
@@ -832,7 +867,7 @@ members (Asked& asked, const std::vector<std::string>& parts)
 /* --- The log ------------------------------------------------------------ */
 
 Outcome
-audit_log (Asked& asked)
+audit_log (Asked& asked, bool servers = false)
 {
     const auto& asker {asked.asker};
     const auto& query {asked.request.query};
@@ -841,9 +876,21 @@ audit_log (Asked& asked)
     AuditQuery wanted;
     if (auto company {query.find ("company")}; company != query.end ())
         wanted.company = company->second;
+    if (servers)
+    {
+        /* The server's own log: what was done to its organisations, and
+         * what is about nobody. For the one who looks after the server;
+         * nothing of any organisation's is in it. */
+        if (!asker.owner ())
+            return asked.forbidden ();
+        if (!wanted.company.empty ())
+            return asked.refuse (400, "request.invalid",
+                                 "The server's log is about no company.", "company");
+        asked.store.enter ("");
+    }
     /* All of it is for an administrator of the organisation. What is
      * about one company is also for that company's administrator. */
-    if (!asker.administrator ())
+    else if (!asker.administrator ())
     {
         /* A key that is for one company or one role reads no log. */
         if (wanted.company.empty () || (!asker.browser && !asker.whole_key))
@@ -892,6 +939,261 @@ audit_log (Asked& asked)
     if (more)
         page["next"] = std::to_string (entries.back ().id);
     return asked.give (200, page);
+}
+
+/* --- Organisations (design 24, section 2) -------------------------------- */
+
+json::object
+organisation_json (const Organisation& organisation)
+{
+    return json::object {{"id", organisation.id},
+                         {"short_name", organisation.slug},
+                         {"name", organisation.name},
+                         {"suspended", organisation.state != "active"},
+                         {"created_at", rfc3339 (organisation.created_at)},
+                         {"companies", organisation.companies},
+                         {"users", organisation.users}};
+}
+
+/* The organisations that the asker is in, and the ones that ask them in:
+ * what they say yes or no to, and leave. */
+Outcome
+own_organisations (Asked& asked, const std::vector<std::string>& parts)
+{
+    const auto& asker {asked.asker};
+    const auto& method {asked.request.method};
+    auto& store {asked.store};
+    const auto& name {asker.user.username};
+    auto mine {store.organisations_of (name)};
+    if (parts.size () == 2)
+    {
+        if (method != "GET" && method != "HEAD")
+            return asked.not_allowed ();
+        json::array items;
+        for (const auto& belonging : mine)
+        {
+            json::object item {{"id", belonging.organisation.id},
+                               {"short_name", belonging.organisation.slug},
+                               {"name", belonging.organisation.name},
+                               {"home", belonging.home},
+                               {"administrator", belonging.administrator},
+                               {"pending", belonging.pending},
+                               {"suspended", belonging.organisation.state != "active"},
+                               {"current", belonging.organisation.id ==
+                                               store.organisation ()}};
+            if (!belonging.asked_by.empty ())
+                item["asked_by"] = belonging.asked_by;
+            items.push_back (std::move (item));
+        }
+        return asked.give (200, json::object {{"items", items}});
+    }
+    /* One that is not theirs does not exist, as far as they are told. */
+    auto found {std::find_if (mine.begin (), mine.end (),
+                              [&parts] (const Belonging& belonging)
+                              {
+                                  return belonging.organisation.id == parts[2] ||
+                                      belonging.organisation.slug == parts[2];
+                              })};
+    if (!names_organisation (parts[2]) || found == mine.end ())
+        return asked.refuse (404, "organisation.not-found",
+                             "There is no such organisation.");
+    if (method != "POST" && method != "DELETE")
+        return asked.not_allowed ();
+    /* A key is of one organisation: it neither takes its owner into
+     * another nor out of one. */
+    if (!asker.browser && !asker.device)
+        return asked.forbidden ();
+    if (!asked.request.body.empty ())
+        return asked.unreadable ();
+    const auto& id {found->organisation.id};
+    if (method == "POST")
+    {
+        if (!found->pending)
+            return asked.refuse (409, "organisation.member",
+                                 "You are a member of the organisation already.");
+        auto answered {store.answer_invitation (name, id, true, asker.actor ())};
+        if (!answered)
+            return asked.refuse (answered.error ());
+        return asked.done ();
+    }
+    if (found->pending)
+    {
+        auto answered {store.answer_invitation (name, id, false, asker.actor ())};
+        if (!answered)
+            return asked.refuse (answered.error ());
+        return asked.done ();
+    }
+    auto left {store.end_membership (name, id, asker.actor ())};
+    if (!left)
+        return asked.refuse (left.error ());
+    for (const auto& company : *left)
+        asked.outcome.left.push_back ({name, company});
+    return asked.done ();
+}
+
+/* The organisation that is asked in: its name, for its administrators. */
+Outcome
+own_organisation (Asked& asked)
+{
+    const auto& asker {asked.asker};
+    const auto& method {asked.request.method};
+    auto& store {asked.store};
+    if (!asker.administrator ())
+        return asked.forbidden ();
+    if (method == "GET" || method == "HEAD")
+    {
+        auto found {store.this_organisation ()};
+        if (!found)
+            return asked.refuse (404, "organisation.not-found",
+                                 "There is no such organisation.");
+        return asked.give (200, organisation_json (*found));
+    }
+    if (method != "PATCH")
+        return asked.not_allowed ();
+    auto body {asked.body ({"name"})};
+    std::optional<std::string> name;
+    if (!body || !text_member (*body, "name", name, 1000) || !name)
+        return asked.unreadable ();
+    auto changed {store.rename_organisation (*name, asker.actor ())};
+    if (!changed)
+        return asked.refuse (changed.error ());
+    return asked.give (200, organisation_json (*changed));
+}
+
+/* The organisations of the server, for the one who looks after it. They
+ * are listed, added, renamed and shut; nothing in them is read. */
+Outcome
+organisations (Asked& asked, const std::vector<std::string>& parts)
+{
+    const auto& asker {asked.asker};
+    const auto& method {asked.request.method};
+    auto& store {asked.store};
+    if (!asker.owner ())
+        return asked.forbidden ();
+    /* What is done here is done in no organisation; the one that is made
+     * or shut is entered for what has to be done in it, and left again. */
+    store.enter ("");
+    if (parts.size () == 1)
+    {
+        if (method == "GET" || method == "HEAD")
+        {
+            json::array items;
+            for (const auto& organisation : store.organisations ())
+                items.push_back (organisation_json (organisation));
+            return asked.give (200, json::object {{"items", items}});
+        }
+        if (method != "POST")
+            return asked.not_allowed ();
+        /* A change of what the whole server holds comes from a person. */
+        if (!asker.browser && !asker.device)
+            return asked.forbidden ();
+        auto body {asked.body ({"name", "short_name", "administrator"})};
+        std::optional<std::string> name, short_name;
+        if (!body || !text_member (*body, "name", name, 1000) ||
+            !text_member (*body, "short_name", short_name) || !name)
+            return asked.unreadable ();
+        /* Its first administrator: a new user, who gets a link to choose
+         * a password with, or one who has an account already, who is asked
+         * in. Everything about them is looked at before anything is made:
+         * an organisation without an administrator is nobody's. */
+        auto first {body->if_contains ("administrator")};
+        if (!first || !first->is_object ())
+            return asked.unreadable ();
+        std::optional<std::string> username, display_name, email;
+        for (const auto& member : first->as_object ())
+            if (member.key () != "username" && member.key () != "display_name" &&
+                member.key () != "email")
+                return asked.unreadable ();
+        if (!text_member (first->as_object (), "username", username) ||
+            !text_member (first->as_object (), "display_name", display_name) ||
+            !text_member (first->as_object (), "email", email, 1000) || !username)
+            return asked.unreadable ();
+        auto named {lower (*username)};
+        if (!valid_username (named))
+            return asked.refuse (400, "user.name-invalid",
+                                 "A user name is 3 to 64 of a-z, 0-9, '.', '_', '@' "
+                                 "and '-', and begins with a letter or a digit.",
+                                 "administrator.username");
+        bool there {store.account (named).has_value ()};
+        if (there && (display_name || email))
+            return asked.refuse (400, "user.exists",
+                                 "The user has an account already, and is asked in "
+                                 "by name alone.",
+                                 "administrator.username");
+        if (display_name && display_name->size () > 200)
+            return asked.refuse (400, "user.name-invalid", "The name is too long.",
+                                 "administrator.display_name");
+        if (email && !email->empty () && !mail::valid_address (*email))
+            return asked.refuse (400, "user.email-invalid",
+                                 "That is not an e-mail address.",
+                                 "administrator.email");
+        auto made {store.add_organisation (*name, short_name.value_or (""),
+                                           asker.actor ())};
+        if (!made)
+            return asked.refuse (made.error ());
+        store.enter (made->id);
+        json::object answer {{"organisation", json::value {}}};
+        if (there)
+        {
+            auto asked_in {store.invite_guest (named, true, asker.actor ())};
+            if (!asked_in)
+                return asked.refuse (asked_in.error ());
+            answer["administrator"] = json::object {{"username", named},
+                                                    {"pending", true}};
+        }
+        else
+        {
+            auto user {store.create_user (named, display_name.value_or (""), true,
+                                          asker.actor (), email.value_or (""))};
+            if (!user)
+                return asked.refuse (user.error ());
+            auto link {store.create_password_link (named, asker.actor ())};
+            if (!link)
+                return asked.refuse (link.error ());
+            answer["administrator"] = json::object {{"username", named},
+                                                    {"pending", false}};
+            answer["link"] = link_json (asked.config, *link);
+        }
+        store.enter ("");
+        answer["organisation"] = organisation_json (*store.organisation_by (made->id));
+        return asked.give (201, answer);
+    }
+    auto found {names_organisation (parts[1]) ? store.organisation_by (parts[1])
+                                              : std::nullopt};
+    if (!found)
+        return asked.refuse (404, "organisation.not-found",
+                             "There is no such organisation.");
+    if (method == "GET" || method == "HEAD")
+        return asked.give (200, organisation_json (*found));
+    if (method != "PATCH")
+        return asked.not_allowed ();
+    if (!asker.browser && !asker.device)
+        return asked.forbidden ();
+    auto body {asked.body ({"name", "short_name", "suspended"})};
+    OrganisationChange change;
+    if (!body || !text_member (*body, "name", change.name, 1000) ||
+        !text_member (*body, "short_name", change.slug) ||
+        !bool_member (*body, "suspended", change.suspended))
+        return asked.unreadable ();
+    auto changed {store.change_organisation (found->id, change, asker.actor ())};
+    if (!changed)
+        return asked.refuse (changed.error ());
+    /* Shut, its companies run no more; let in again, they do. */
+    bool shut {changed->state != "active"};
+    if (shut != (found->state != "active"))
+    {
+        store.enter (found->id);
+        for (auto& company : store.companies ())
+            if (company.state == "active")
+            {
+                if (shut)
+                    asked.outcome.stopped.push_back (company.id);
+                else
+                    asked.outcome.started.push_back (std::move (company));
+            }
+        store.enter ("");
+    }
+    return asked.give (200, organisation_json (*changed));
 }
 
 /* --- Mail accounts, and what was sent ----------------------------------- */
@@ -1044,6 +1346,14 @@ user_json (const User& user)
         out["last_login_at"] = rfc3339 (user.last_login_at);
     if (!user.email.empty ())
         out["email"] = user.email;
+    /* One whose account another organisation looks after, and whether
+     * they have said yes to being let in here. */
+    out["guest"] = user.guest;
+    if (user.pending)
+    {
+        out["pending"] = true;
+        out["asked_as_administrator"] = user.asked_as_administrator;
+    }
     return out;
 }
 
@@ -1086,7 +1396,14 @@ admin_address (const std::string& rest)
         return false;
     if (parts[0] == "account")
         return parts.size () >= 2 && parts.size () <= 3 &&
-            (parts[1] == "sessions" || parts[1] == "api-keys");
+            (parts[1] == "sessions" || parts[1] == "api-keys" ||
+             parts[1] == "organisations");
+    if (parts[0] == "organisation")
+        return parts.size () == 1;
+    if (parts[0] == "organisations")
+        return parts.size () <= 2;
+    if (parts[0] == "server")
+        return parts.size () == 2 && parts[1] == "audit-log";
     if (parts[0] == "users")
         return parts.size () <= 3 || (parts.size () == 4 && parts[2] == "identities");
     if (parts[0] == "sign-in-services")
@@ -1114,7 +1431,14 @@ admin_request (Store& store, const Config& config, const Asker& asker,
             return asked.nothing ();
     if (parts[0] == "account")
         return parts[1] == "sessions" ? own_sessions (asked, parts)
-                                      : own_keys (asked, parts);
+            : parts[1] == "api-keys" ? own_keys (asked, parts)
+                                     : own_organisations (asked, parts);
+    if (parts[0] == "organisation")
+        return own_organisation (asked);
+    if (parts[0] == "organisations")
+        return organisations (asked, parts);
+    if (parts[0] == "server")
+        return audit_log (asked, true);
     if (parts[0] == "users")
         return users (asked, parts);
     if (parts[0] == "audit-log")
