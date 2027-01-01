@@ -8,6 +8,7 @@ SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow, live } from '#lib/live/live.svelte.js';
 	import type { LayoutProps } from './$types';
 
 	let { children, params }: LayoutProps = $props();
@@ -24,7 +25,26 @@ SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 			void company.aboutServer();
 		});
 	});
-	onDestroy(() => company.close());
+	/* What others do in the company is listened for once it is open. */
+	$effect(() => {
+		const id = params.company;
+		const ready = company.state === 'ready';
+		untrack(() => {
+			if (ready) live.open(id);
+			else if (company.state !== 'loading') live.close();
+		});
+	});
+	/* The lock date, the fiscal years and the settings are part of what the
+	 * company says of itself, and many pages show them. */
+	follow(
+		() => ['company'],
+		() => company.refresh(),
+		true
+	);
+	onDestroy(() => {
+		live.close();
+		company.close();
+	});
 </script>
 
 <svelte:head>

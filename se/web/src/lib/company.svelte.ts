@@ -67,6 +67,24 @@ class Company {
 		}
 	}
 
+	/**
+	 * Read again what the company says of itself: somebody else has changed
+	 * it. Nothing is said when that fails; what is shown stays.
+	 */
+	async refresh() {
+		const id = this.info?.id;
+		if (!id || this.state !== 'ready') return;
+		try {
+			const info = await unwrap(
+				api.GET('/companies/{company}', { params: { path: { company: id } } })
+			);
+			if (this.info?.id === id && this.state === 'ready' && info.etag !== this.info.etag)
+				this.info = info;
+		} catch {
+			// The next request that fails says what is wrong.
+		}
+	}
+
 	/** About the program, for the link to its source code. */
 	async aboutServer() {
 		if (this.server) return;

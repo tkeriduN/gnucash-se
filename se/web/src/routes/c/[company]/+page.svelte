@@ -6,6 +6,7 @@ The overview of a company: what it is, how far it is posted, what is
 waiting past its time limit or in the inbox, and the ways to what is done most.
 -->
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
@@ -13,6 +14,7 @@ waiting past its time limit or in the inbox, and the ways to what is done most.
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow } from '#lib/live/live.svelte.js';
 	import { nextPeriod, periodName, type VatPeriod } from '#lib/vat/periods.js';
 	import type { PageProps } from './$types';
 
@@ -35,30 +37,23 @@ waiting past its time limit or in the inbox, and the ways to what is done most.
 	let toPay = $state('');
 	const overdue = $derived(status ? status.overdue.cash + status.overdue.other : 0);
 
-	/* Read once for the company shown; without it the page is still whole. */
-	let readFor = '';
-	$effect(() => {
-		const id = params.company;
-		if (!company.info || readFor === id) return;
-		readFor = id;
+	/* Read for the company shown, and again when somebody else has changed
+	 * what it counts; without it the page is still whole. */
+	function read(id: string) {
+		const info = company.info;
+		if (!info) return;
+		const still = () => params.company === id;
 		unwrap(api.GET('/companies/{company}/lock', { params: { path: { company: id } } })).then(
-			(read) => (status = read),
-			() => (status = null)
+			(read) => still() && (status = read),
+			() => still() && (status = null)
 		);
-		vatPeriod = undefined;
-		if (
-			company.can('reports.read') &&
-			company.info.vat_period &&
-			company.info.vat_period !== 'none'
-		)
+		if (company.can('reports.read') && info.vat_period && info.vat_period !== 'none')
 			unwrap(
 				api.GET('/companies/{company}/vat/periods', { params: { path: { company: id } } })
 			).then(
-				(read) => (vatPeriod = nextPeriod(read.items)),
+				(read) => still() && (vatPeriod = nextPeriod(read.items)),
 				() => {}
 			);
-		late = '';
-		toPay = '';
 		if (company.can('invoices.read')) {
 			const asked = { params: { path: { company: id }, query: { overdue: true, limit: 100 } } };
 			const count = (read: { items: { credit: boolean }[]; next?: string }) => {
@@ -66,23 +61,21 @@ waiting past its time limit or in the inbox, and the ways to what is done most.
 				return many > 0 ? `${many}${read.next ? '+' : ''}` : '';
 			};
 			unwrap(api.GET('/companies/{company}/invoices', asked)).then(
-				(read) => (late = count(read)),
+				(read) => still() && (late = count(read)),
 				() => {}
 			);
 			unwrap(api.GET('/companies/{company}/supplier-invoices', asked)).then(
-				(read) => (toPay = count(read)),
+				(read) => still() && (toPay = count(read)),
 				() => {}
 			);
 		}
-		waiting = '';
-		empty = false;
 		if (company.can('posting.lock') && company.can('accounts.write'))
 			unwrap(
 				api.GET('/companies/{company}/vouchers', {
 					params: { path: { company: id }, query: { limit: 1 } }
 				})
 			).then(
-				(read) => (empty = read.items.length === 0),
+				(read) => still() && (empty = read.items.length === 0),
 				() => {}
 			);
 		if (company.can('vouchers.read'))
@@ -91,12 +84,30 @@ waiting past its time limit or in the inbox, and the ways to what is done most.
 					params: { path: { company: id }, query: { inbox: true, limit: 100 } }
 				})
 			).then(
-				(read) => {
-					if (read.items.length > 0) waiting = `${read.items.length}${read.next ? '+' : ''}`;
-				},
+				(read) =>
+					still() &&
+					(waiting = read.items.length > 0 ? `${read.items.length}${read.next ? '+' : ''}` : ''),
 				() => {}
 			);
+	}
+
+	let readFor = '';
+	$effect(() => {
+		const id = params.company;
+		if (!company.info || readFor === id) return;
+		readFor = id;
+		vatPeriod = undefined;
+		late = '';
+		toPay = '';
+		waiting = '';
+		empty = false;
+		untrack(() => read(id));
 	});
+
+	follow(
+		() => ['vouchers', 'lock', 'vat', 'invoices', 'supplier-invoices', 'payments', 'documents'],
+		() => read(params.company)
+	);
 </script>
 
 {#if info}

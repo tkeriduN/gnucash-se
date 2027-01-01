@@ -25,6 +25,7 @@ stands on each account so far this fiscal year.
 	import { company } from '#lib/company.svelte.js';
 	import { fiscalYearStart, today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow } from '#lib/live/live.svelte.js';
 	import { formatApi } from '#lib/money.js';
 	import { reportingCodeText } from '#lib/sie/import.js';
 	import type { PageProps } from './$types';
@@ -364,6 +365,12 @@ stands on each account so far this fiscal year.
 			saving = false;
 		}
 	}
+
+	/* Read again when somebody else has changed what it shows. */
+	follow(
+		() => ['accounts', 'vouchers', 'vat'],
+		() => load()
+	);
 </script>
 
 <svelte:head><title>{a.title} – {company.info?.name ?? t.app.name}</title></svelte:head>

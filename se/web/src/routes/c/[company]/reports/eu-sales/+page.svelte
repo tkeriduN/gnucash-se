@@ -16,6 +16,7 @@ the recapitulative statement to Skatteverket is filled in from.
 	import { company } from '#lib/company.svelte.js';
 	import { isDate, today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow } from '#lib/live/live.svelte.js';
 	import { formatApi } from '#lib/money.js';
 	import { monthBefore } from '#lib/reports/period.js';
 	import type { PageProps } from './$types';
@@ -69,6 +70,12 @@ the recapitulative statement to Skatteverket is filled in from.
 	});
 
 	const show = (text: string) => formatApi(text, { language: i18n.language });
+
+	/* Read again when somebody else has changed what it shows. */
+	follow(
+		() => ['invoices', 'vouchers'],
+		() => load()
+	);
 </script>
 
 <svelte:head><title>{e.title} – {company.info?.name ?? t.app.name}</title></svelte:head>

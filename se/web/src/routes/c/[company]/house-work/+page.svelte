@@ -26,6 +26,7 @@ from here: the file is handed in at the agency by somebody signed in there.
 	import { company } from '#lib/company.svelte.js';
 	import { today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow } from '#lib/live/live.svelte.js';
 	import { loadInvoicing, type Invoicing } from '#lib/invoices/books.js';
 	import { claimFile, claimGroups, lastDay, type ClaimGroup } from '#lib/invoices/house-work.js';
 	import { formatAmount, formatApi, fromApi, sum } from '#lib/money.js';
@@ -147,6 +148,12 @@ from here: the file is handed in at the agency by somebody signed in there.
 		toast.success(h.removed);
 		await load();
 	}
+
+	/* Read again when somebody else has changed what it shows. */
+	follow(
+		() => ['house-work', 'invoices', 'payments'],
+		() => load()
+	);
 </script>
 
 <svelte:head><title>{h.title} – {company.info?.name ?? t.app.name}</title></svelte:head>

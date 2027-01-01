@@ -14,6 +14,7 @@ comes to. A period is opened to see its report and to report it.
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow } from '#lib/live/live.svelte.js';
 	import { formatApi } from '#lib/money.js';
 	import { periodName, type VatPeriod } from '#lib/vat/periods.js';
 	import type { PageProps } from './$types';
@@ -55,6 +56,12 @@ comes to. A period is opened to see its report and to report it.
 		void [params.company, company.info?.etag];
 		if (company.info) untrack(() => void load());
 	});
+
+	/* Read again when somebody else has changed what it shows. */
+	follow(
+		() => ['vat', 'vouchers', 'accounts'],
+		() => load()
+	);
 </script>
 
 <svelte:head><title>{v.title} – {company.info?.name ?? t.app.name}</title></svelte:head>

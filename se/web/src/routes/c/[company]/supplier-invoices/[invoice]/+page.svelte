@@ -13,6 +13,8 @@ one that is being entered; `document` in it names papers from the inbox.
 	import { page } from '$app/state';
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
+	import ChangedElsewhere from '#lib/components/app/changed-elsewhere.svelte';
+	import PresenceNote from '#lib/components/app/presence-note.svelte';
 	import DocumentsPanel from '#lib/components/app/documents-panel.svelte';
 	import SupplierInvoiceEditor from '#lib/components/app/supplier-invoice-editor.svelte';
 	import SupplierInvoiceView from '#lib/components/app/supplier-invoice-view.svelte';
@@ -23,6 +25,7 @@ one that is being entered; `document` in it names papers from the inbox.
 	import { sameFiles, type SameFile } from '#lib/documents/same-file.js';
 	import { Uploads } from '#lib/documents/uploads.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow, live } from '#lib/live/live.svelte.js';
 	import { loadInvoicing, type Invoicing } from '#lib/invoices/books.js';
 	import type { PageProps } from './$types';
 
@@ -101,6 +104,7 @@ one that is being entered; `document` in it names papers from the inbox.
 			same = {};
 			correcting = false;
 			failure = '';
+			elsewhere = '';
 			edition++;
 		} catch (error) {
 			if (mine !== asked) return;
@@ -150,6 +154,24 @@ one that is being entered; `document` in it names papers from the inbox.
 		);
 
 	const editing = $derived(!bill || correcting);
+
+	/* Somebody else saved what is being written here: who. */
+	let elsewhere = $state('');
+
+	follow(
+		() => (bill ? [`supplier-invoices/${bill.id}`] : []),
+		async (by) => {
+			const at = bill;
+			if (!at) return;
+			if (!editing) return again();
+			try {
+				const now = await read(at.id);
+				if (bill?.id === at.id && now.etag !== bill.etag) elsewhere = live.who(by);
+			} catch {
+				if (bill?.id === at.id) elsewhere = live.who(by);
+			}
+		}
+	);
 	const title = $derived(
 		bill
 			? correcting
@@ -172,6 +194,14 @@ one that is being entered; `document` in it names papers from the inbox.
 {#if !loaded}
 	<p class="text-sm text-muted-foreground" role="status">{t.app.loading}</p>
 {:else if invoicing && !failure}
+	{#if bill}
+		<div class="mx-auto mb-4 flex max-w-6xl flex-col gap-2 empty:hidden">
+			<PresenceNote resource={`supplier-invoices/${bill.id}`} {editing} />
+			{#if elsewhere}
+				<ChangedElsewhere who={elsewhere} onread={() => void load(params.invoice)} />
+			{/if}
+		</div>
+	{/if}
 	{#if !bill && !company.can('invoices.write')}
 		<p class="text-sm text-muted-foreground">{i18n.error('auth.forbidden')}</p>
 	{:else}

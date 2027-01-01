@@ -14,6 +14,7 @@ it, or all the accounts one after the other, as the bound book was.
 	import { page } from '$app/state';
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
+	import ListChanged from '#lib/components/app/list-changed.svelte';
 	import AccountCombobox from '#lib/components/app/account-combobox.svelte';
 	import LedgerTable from '#lib/components/app/ledger-table.svelte';
 	import NativeSelect from '#lib/components/app/native-select.svelte';
@@ -24,6 +25,7 @@ it, or all the accounts one after the other, as the bound book was.
 	import { company } from '#lib/company.svelte.js';
 	import { today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { followPaged } from '#lib/live/live.svelte.js';
 	import { fiscalYearOf, postedParameter, readQuery, writeQuery } from '#lib/reports/period.js';
 	import { pdfAddress } from '#lib/reports/pdf.js';
 	import { loadBooks, type Books } from '#lib/vouchers/books.js';
@@ -87,6 +89,7 @@ it, or all the accounts one after the other, as the bound book was.
 	let asked = 0;
 
 	async function load(further: boolean) {
+		paged.reading(further);
 		const mine = ++asked;
 		if (!all && !accountId) {
 			sections = [];
@@ -185,6 +188,12 @@ it, or all the accounts one after the other, as the bound book was.
 		event.preventDefault();
 		go({ account: to.id });
 	}
+
+	/* Read again when somebody else has changed what it shows. */
+	const paged = followPaged(
+		() => ['vouchers', 'accounts'],
+		() => load(false)
+	);
 </script>
 
 <svelte:window {onkeydown} />
@@ -270,6 +279,7 @@ it, or all the accounts one after the other, as the bound book was.
 		{/if}
 	</ReportControls>
 
+	<ListChanged {paged} />
 	{#if failure}
 		<Alert.Root variant="destructive">
 			<Alert.Title>{t.showcase.errorTitle}</Alert.Title>

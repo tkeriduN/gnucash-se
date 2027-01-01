@@ -15,6 +15,7 @@ overdue or to the invoices of one customer.
 	import { page } from '$app/state';
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
+	import ListChanged from '#lib/components/app/list-changed.svelte';
 	import ExistingInvoiceDialog from '#lib/components/app/existing-invoice-dialog.svelte';
 	import InvoiceState from '#lib/components/app/invoice-state.svelte';
 	import NativeSelect from '#lib/components/app/native-select.svelte';
@@ -26,6 +27,7 @@ overdue or to the invoices of one customer.
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { followPaged } from '#lib/live/live.svelte.js';
 	import { listParties, partyChoice, readParty, type Choice } from '#lib/invoices/registers.js';
 	import { formatApi } from '#lib/money.js';
 	import type { PageProps } from './$types';
@@ -82,6 +84,7 @@ overdue or to the invoices of one customer.
 	let asked = 0;
 
 	async function load(more: boolean) {
+		paged.reading(more);
 		if (more && loading) return;
 		const mine = ++asked;
 		loading = true;
@@ -130,6 +133,12 @@ overdue or to the invoices of one customer.
 	const called = (row: Row) => row.number ?? (row.credit ? v.creditDraft : v.states.draft);
 
 	let existing = $state<{ openWith: () => void }>();
+
+	/* Read again when somebody else has changed what it shows. */
+	const paged = followPaged(
+		() => ['invoices'],
+		() => load(false)
+	);
 </script>
 
 <svelte:head><title>{v.title} – {company.info?.name ?? t.app.name}</title></svelte:head>
@@ -213,6 +222,7 @@ overdue or to the invoices of one customer.
 		</p>
 	</search>
 
+	<ListChanged {paged} />
 	{#if failure}
 		<Alert.Root variant="destructive">
 			<Alert.Title>{t.showcase.errorTitle}</Alert.Title>

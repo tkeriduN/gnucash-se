@@ -16,6 +16,7 @@ one is shown. All documents can be looked up here too.
 	import { resolve } from '$app/paths';
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
+	import ListChanged from '#lib/components/app/list-changed.svelte';
 	import DocumentDialog from '#lib/components/app/document-dialog.svelte';
 	import DocumentsPanel from '#lib/components/app/documents-panel.svelte';
 	import NativeSelect from '#lib/components/app/native-select.svelte';
@@ -35,6 +36,7 @@ one is shown. All documents can be looked up here too.
 	import { sameFiles, type SameFile } from '#lib/documents/same-file.js';
 	import { Uploads } from '#lib/documents/uploads.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { followPaged } from '#lib/live/live.svelte.js';
 	import { loadInvoicing, type Invoicing } from '#lib/invoices/books.js';
 	import { loadBooks, type Books } from '#lib/vouchers/books.js';
 	import type { PageProps } from './$types';
@@ -66,6 +68,7 @@ one is shown. All documents can be looked up here too.
 	let asked = 0;
 
 	async function load(more = false) {
+		paged.reading(more);
 		const mine = ++asked;
 		try {
 			const page = await unwrap(
@@ -202,6 +205,12 @@ one is shown. All documents can be looked up here too.
 
 	const of = (listed: Listed) => documents.find((one) => one.id === listed.id);
 	const mayRemove = (document: Document) => !document.vouchers.some((one) => one.posted);
+
+	/* Read again when somebody else has changed what it shows. */
+	const paged = followPaged(
+		() => ['documents'],
+		() => load()
+	);
 </script>
 
 <svelte:head><title>{d.title} – {company.info?.name ?? t.app.name}</title></svelte:head>
@@ -210,6 +219,7 @@ one is shown. All documents can be looked up here too.
 	<h1 class="text-xl font-semibold">{d.title}</h1>
 	{#if mayWrite}<p class="max-w-prose text-sm text-muted-foreground">{d.intro}</p>{/if}
 
+	<ListChanged {paged} />
 	{#if failure}
 		<Alert.Root variant="destructive">
 			<Alert.Title>{t.showcase.errorTitle}</Alert.Title>

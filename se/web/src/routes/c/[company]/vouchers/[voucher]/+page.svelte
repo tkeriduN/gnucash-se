@@ -15,11 +15,13 @@ they can be added to a posted voucher too, but not taken from it.
 	import { toast } from 'svelte-sonner';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { api, unwrap, type Schemas } from '#lib/api/client.js';
+	import { api, ApiError, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
 	import CorrectionDialog from '#lib/components/app/correction-dialog.svelte';
 	import DocumentsPanel from '#lib/components/app/documents-panel.svelte';
+	import PresenceNote from '#lib/components/app/presence-note.svelte';
 	import StrikeDialog from '#lib/components/app/strike-dialog.svelte';
+	import VoucherCollision from '#lib/components/app/voucher-collision.svelte';
 	import VoucherEditor from '#lib/components/app/voucher-editor.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -32,9 +34,11 @@ they can be added to a posted voucher too, but not taken from it.
 	import { sameFiles, type SameFile } from '#lib/documents/same-file.js';
 	import { Uploads } from '#lib/documents/uploads.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow, live } from '#lib/live/live.svelte.js';
 	import { formatAmount, fromApi, zero } from '#lib/money.js';
 	import { periodName } from '#lib/vat/periods.js';
 	import { loadBooks, type Books } from '#lib/vouchers/books.js';
+	import { collision, onTop, type Collision } from '#lib/vouchers/collision.js';
 	import { emptyDraft, fromVoucher, objectText, type Draft } from '#lib/vouchers/draft.js';
 	import type { PageProps } from './$types';
 
@@ -45,6 +49,7 @@ they can be added to a posted voucher too, but not taken from it.
 	const list = $derived(resolve('/c/[company]/vouchers', { company: params.company }));
 	const mayWrite = $derived(company.can('vouchers.write'));
 	const mayCorrect = $derived(company.can('posting.correct'));
+	const l = $derived(t.live);
 
 	type Voucher = Schemas['Voucher'];
 	let voucher = $state<Voucher | null>(null);
@@ -53,6 +58,9 @@ they can be added to a posted voucher too, but not taken from it.
 	let related = $state<Record<string, Voucher>>({});
 	let books = $state<Books | null>(null);
 	let draft = $state<Draft>(emptyDraft('', ''));
+	/* What the form was opened with: what is changed here is what differs
+	 * from it. */
+	let base: Draft = emptyDraft('', '');
 	let failure = $state('');
 	let loadedFor = '';
 
@@ -81,6 +89,8 @@ they can be added to a posted voucher too, but not taken from it.
 			);
 			related = Object.fromEntries((await Promise.all(others.map(read))).map((v) => [v.id, v]));
 			draft = fromVoucher(found);
+			base = fromVoucher(found);
+			clash = null;
 			books = loaded;
 			voucher = found;
 			failure = '';
@@ -94,12 +104,112 @@ they can be added to a posted voucher too, but not taken from it.
 	$effect(() => {
 		if (company.info && loadedFor !== params.voucher) {
 			loadedFor = params.voucher;
+			gone = null;
+			clash = null;
 			same = {};
 			selected = '';
 			uploads = uploadsTo(params.company, params.voucher);
 			void load(params.voucher);
 		}
 	});
+
+	/* --- What others do to it meanwhile -------------------------------- */
+
+	/* It can be changed here: what is written may be lost to somebody else. */
+	const changing = $derived(!!voucher && !voucher.posted && !voucher.of && mayWrite);
+
+	/* Somebody else saved it while it was being changed here, and both
+	 * changed something: shown until one of the two is chosen. */
+	let clash = $state<{ who: string; theirs: Draft; now: Voucher; found: Collision } | null>(null);
+	/* It was removed or posted while it was being changed here. */
+	let gone = $state<{ what: 'removed' | 'posted'; who: string; asNew?: boolean } | null>(null);
+
+	const whoOf = (by: readonly string[]) => live.who(by);
+
+	follow(
+		() => (voucher && !gone ? [`vouchers/${voucher.id}`, 'lock'] : []),
+		(by) => check(by)
+	);
+
+	/**
+	 * Something has happened to the voucher: hold what is stored now against
+	 * what is here. True if what the form says can be saved as it is.
+	 */
+	async function check(by: readonly string[]): Promise<boolean> {
+		const at = voucher;
+		if (!at || gone) return false;
+		const was = changing;
+		let now: Voucher;
+		try {
+			now = await read(at.id);
+		} catch (error) {
+			if (voucher?.id !== at.id) return false;
+			if (error instanceof ApiError && error.status === 404) {
+				clash = null;
+				if (was) gone = { what: 'removed', who: whoOf(by) };
+				else failure = describeFailure(error).message;
+			}
+			return false;
+		}
+		if (voucher?.id !== at.id) return false;
+		if (!was) {
+			// Nothing is written here: what is stored now is shown.
+			if (now.etag !== at.etag) await load(at.id);
+			return false;
+		}
+		if (now.posted || now.of) {
+			clash = null;
+			gone = { what: 'posted', who: whoOf(by) };
+			await load(at.id);
+			return false;
+		}
+		const theirs = fromVoucher(now);
+		const found = collision(base, draft, theirs);
+		if (found.theirs.length === 0) {
+			// Its documents, at most: the form is as good as it was.
+			draft.etag = now.etag;
+			base.etag = now.etag;
+			voucher = now;
+			if (clash) clash = clash.found.mine.length > 0 ? { ...clash, now, theirs, found } : null;
+			return !clash;
+		}
+		if (found.mine.length === 0) {
+			draft = theirs;
+			base = fromVoucher(now);
+			voucher = now;
+			clash = null;
+			toast.info(l.collision.taken(whoOf(by)));
+			return false;
+		}
+		clash = { who: by.length > 0 || !clash ? whoOf(by) : clash.who, theirs, now, found };
+		return false;
+	}
+
+	/* The two ways out of a clash. Neither saves anything. */
+	function takeTheirs() {
+		if (!clash) return;
+		draft = clash.theirs;
+		base = fromVoucher(clash.now);
+		voucher = clash.now;
+		clash = null;
+	}
+
+	function keepMine() {
+		if (!clash) return;
+		draft = onTop(base, draft, clash.theirs);
+		base = fromVoucher(clash.now);
+		voucher = clash.now;
+		clash = null;
+		toast.info(l.collision.kept);
+	}
+
+	/* What was written of a voucher that is no more is saved as a new one. */
+	function keepAsNew() {
+		if (!gone) return;
+		draft.id = undefined;
+		draft.etag = undefined;
+		gone = { ...gone, asNew: true };
+	}
 
 	/* --- Its supporting documents -------------------------------------- */
 
@@ -141,7 +251,10 @@ they can be added to a posted voucher too, but not taken from it.
 	function takeDocuments(now: Voucher) {
 		if (!voucher || now.id !== voucher.id) return;
 		const onlyDocuments = written(now) === written(voucher);
-		if (onlyDocuments) draft.etag = now.etag;
+		if (onlyDocuments) {
+			draft.etag = now.etag;
+			base.etag = now.etag;
+		}
 		voucher = onlyDocuments ? now : { ...voucher, documents: now.documents };
 	}
 
@@ -261,6 +374,16 @@ they can be added to a posted voucher too, but not taken from it.
 		{/if}
 	</div>
 
+	{#if voucher && !failure && !gone}
+		<PresenceNote resource={`vouchers/${voucher.id}`} editing={changing} />
+	{/if}
+	{#if gone?.what === 'posted'}
+		<Alert.Root role="alert" data-gone="posted">
+			<Alert.Title>{l.collision.postedTitle}</Alert.Title>
+			<Alert.Description>{l.collision.posted(gone.who)}</Alert.Description>
+		</Alert.Root>
+	{/if}
+
 	{#if failure}
 		<Alert.Root variant="destructive">
 			<Alert.Title>{t.showcase.errorTitle}</Alert.Title>
@@ -280,7 +403,7 @@ they can be added to a posted voucher too, but not taken from it.
 				<div class="flex min-w-0 flex-col gap-4">
 					{@render whole(voucher, books)}
 				</div>
-				{#if !voucher.voided}{@render papers(voucher)}{/if}
+				{#if !voucher.voided && gone?.what !== 'removed'}{@render papers(voucher)}{/if}
 			</div>
 		</div>
 	{/if}
@@ -323,7 +446,7 @@ they can be added to a posted voucher too, but not taken from it.
 {/snippet}
 
 {#snippet whole(voucher: Voucher, books: Books)}
-	{#if voucher.posted || voucher.of || !mayWrite}
+	{#if (voucher.posted || voucher.of || !mayWrite) && gone?.what !== 'removed'}
 		{#if voucher.of}
 			<p class="text-sm text-muted-foreground">{v.ofNote[voucher.of.kind]}</p>
 		{:else if voucher.posted}
@@ -361,6 +484,34 @@ they can be added to a posted voucher too, but not taken from it.
 				{@render pointing()}
 			</dl>
 		{/if}
+		{#if gone?.what === 'removed' && gone.asNew}
+			<p class="text-sm text-muted-foreground" role="status">{l.collision.asNew}</p>
+		{:else if gone?.what === 'removed'}
+			<Alert.Root role="alert" data-gone="removed">
+				<Alert.Title>{l.collision.removedTitle}</Alert.Title>
+				<Alert.Description class="flex flex-col gap-3">
+					<p>{l.collision.removed(gone.who)}</p>
+					<div class="flex flex-wrap gap-3">
+						<Button type="button" variant="outline" onclick={keepAsNew}>
+							{l.collision.keepAsNew}
+						</Button>
+						<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above -->
+						<Button variant="outline" href={list}>{l.collision.leave}</Button>
+					</div>
+				</Alert.Description>
+			</Alert.Root>
+		{:else if clash}
+			<VoucherCollision
+				who={clash.who}
+				found={clash.found}
+				mine={draft}
+				theirs={clash.theirs}
+				context={books.context}
+				vatPeriods={books.vatPeriods}
+				ontheirs={takeTheirs}
+				onmine={keepMine}
+			/>
+		{/if}
 		<VoucherEditor
 			companyId={params.company}
 			bind:draft
@@ -368,19 +519,22 @@ they can be added to a posted voucher too, but not taken from it.
 			series={books.series}
 			vatPeriods={books.vatPeriods}
 			onsaved={saved}
+			onconflict={() => check([])}
 		>
 			{#snippet actions()}
-				<Button
-					type="button"
-					variant="destructive"
-					onclick={() => {
-						removeFailure = '';
-						removeOpen = true;
-					}}
-				>
-					<Trash2Icon aria-hidden="true" />
-					{v.remove}
-				</Button>
+				{#if draft.id && !gone}
+					<Button
+						type="button"
+						variant="destructive"
+						onclick={() => {
+							removeFailure = '';
+							removeOpen = true;
+						}}
+					>
+						<Trash2Icon aria-hidden="true" />
+						{v.remove}
+					</Button>
+				{/if}
 			{/snippet}
 		</VoucherEditor>
 	{/if}

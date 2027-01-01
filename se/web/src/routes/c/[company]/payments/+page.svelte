@@ -10,6 +10,7 @@ What has settled the invoices, the latest first. Each can be taken back.
 	import { resolve } from '$app/paths';
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
+	import ListChanged from '#lib/components/app/list-changed.svelte';
 	import DateField from '#lib/components/app/date-field.svelte';
 	import NativeSelect from '#lib/components/app/native-select.svelte';
 	import RegisterCombobox from '#lib/components/app/register-combobox.svelte';
@@ -21,6 +22,7 @@ What has settled the invoices, the latest first. Each can be taken back.
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { followPaged } from '#lib/live/live.svelte.js';
 	import {
 		listParties,
 		partyChoice,
@@ -56,6 +58,7 @@ What has settled the invoices, the latest first. Each can be taken back.
 	let asked = 0;
 
 	async function load(more: boolean) {
+		paged.reading(more);
 		if (more && loading) return;
 		const mine = ++asked;
 		loading = true;
@@ -94,6 +97,12 @@ What has settled the invoices, the latest first. Each can be taken back.
 
 	const show = (text: string, currency: string) =>
 		formatApi(text, { language: i18n.language }) + (currency !== own ? `\u00a0${currency}` : '');
+
+	/* Read again when somebody else has changed what it shows. */
+	const paged = followPaged(
+		() => ['payments'],
+		() => load(false)
+	);
 </script>
 
 <svelte:head><title>{y.title} – {company.info?.name ?? t.app.name}</title></svelte:head>
@@ -155,6 +164,7 @@ What has settled the invoices, the latest first. Each can be taken back.
 		</p>
 	</search>
 
+	<ListChanged {paged} />
 	{#if failure}
 		<Alert.Root variant="destructive">
 			<Alert.Title>{t.showcase.errorTitle}</Alert.Title>

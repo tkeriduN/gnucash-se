@@ -11,6 +11,7 @@ The vouchers, the latest first, a page at a time.
 	import { resolve } from '$app/paths';
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
+	import ListChanged from '#lib/components/app/list-changed.svelte';
 	import AccountCombobox from '#lib/components/app/account-combobox.svelte';
 	import NativeSelect from '#lib/components/app/native-select.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
@@ -22,6 +23,7 @@ The vouchers, the latest first, a page at a time.
 	import { company } from '#lib/company.svelte.js';
 	import { parseDateInput, today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { followPaged } from '#lib/live/live.svelte.js';
 	import { formatAmount, formatApi, fromApi, sum, zero } from '#lib/money.js';
 	import { loadBooks, type Books } from '#lib/vouchers/books.js';
 	import { parseSearch } from '#lib/vouchers/search.js';
@@ -99,6 +101,7 @@ The vouchers, the latest first, a page at a time.
 
 	/** One more page; from the start when the selection has changed. */
 	async function load(more: boolean) {
+		paged.reading(more);
 		if (more && loading) return;
 		const mine = ++asked;
 		loading = true;
@@ -156,6 +159,12 @@ The vouchers, the latest first, a page at a time.
 	 * text that the link shows, so that the two say the same. */
 	const label = (voucher: Voucher) =>
 		`${voucher.voucher ?? voucher.date} ${voucher.text || '–'}`.trim();
+
+	/* Read again when somebody else has changed what it shows. */
+	const paged = followPaged(
+		() => ['vouchers'],
+		() => load(false)
+	);
 </script>
 
 <svelte:head><title>{v.title} – {company.info?.name ?? t.app.name}</title></svelte:head>
@@ -260,6 +269,7 @@ The vouchers, the latest first, a page at a time.
 		</p>
 	</search>
 
+	<ListChanged {paged} />
 	{#if failure}
 		<Alert.Root variant="destructive">
 			<Alert.Title>{t.showcase.errorTitle}</Alert.Title>

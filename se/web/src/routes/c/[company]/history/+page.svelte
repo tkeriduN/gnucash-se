@@ -12,11 +12,13 @@ changed and that the numbering is unbroken.
 	import { resolve } from '$app/paths';
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
+	import ListChanged from '#lib/components/app/list-changed.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { localMoment } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { followPaged } from '#lib/live/live.svelte.js';
 	import type { PageProps } from './$types';
 
 	let { params }: PageProps = $props();
@@ -33,6 +35,7 @@ changed and that the numbering is unbroken.
 	let asked = 0;
 
 	async function load(further: boolean) {
+		paged.reading(further);
 		const mine = ++asked;
 		loading = true;
 		try {
@@ -104,6 +107,12 @@ changed and that the numbering is unbroken.
 			checking = false;
 		}
 	}
+
+	/* Read again when somebody else has changed what it shows. */
+	const paged = followPaged(
+		() => ['history'],
+		() => load(false)
+	);
 </script>
 
 <svelte:head><title>{h.title} – {company.info?.name ?? t.app.name}</title></svelte:head>
@@ -164,6 +173,7 @@ changed and that the numbering is unbroken.
 		</section>
 	{/if}
 
+	<ListChanged {paged} />
 	{#if failure}
 		<Alert.Root variant="destructive">
 			<Alert.Title>{t.showcase.errorTitle}</Alert.Title>

@@ -61,6 +61,82 @@ export const en: Messages = {
 		components: 'Components',
 		toggleSidebar: 'Show or hide the sidebar'
 	},
+	live: {
+		label: 'Working at the same time',
+		state: {
+			off: 'No company is open',
+			connecting: 'Connecting …',
+			live: 'What others do is shown at once',
+			away: 'The connection was lost. Connecting again …',
+			refused: 'What others do is not shown at once right now. Load the page again to see it.'
+		},
+		others: (count: number) => (count === 1 ? '1 other is here' : `${count} others are here`),
+		alone: 'Nobody else has the company open right now.',
+		hereNow: 'In the company now',
+		and: (names: string[]) =>
+			names.length <= 1
+				? (names[0] ?? '')
+				: `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`,
+		viewing: {
+			voucher: 'Looking at a voucher',
+			invoice: 'Looking at a customer invoice',
+			supplierInvoice: 'Looking at a supplier invoice',
+			settings: 'Looking at the settings'
+		},
+		editing: {
+			voucher: 'Changing a voucher',
+			invoice: 'Changing a customer invoice',
+			supplierInvoice: 'Changing a supplier invoice',
+			settings: 'Changing the settings'
+		},
+		goThere: (name: string) => `Go to where ${name} is`,
+		alsoOpen: (names: string) => `${names} also has this open.`,
+		alsoEditing: (names: string) =>
+			`${names} is changing this right now. If you both save, the one who saves last chooses how the changes go together.`,
+		ownOther: 'You have this open in another window too.',
+		ownOtherEditing: 'You are changing this in another window too.',
+		somebody: 'Somebody else',
+		you: 'You (in another window)',
+		changedElsewhere: (who: string) =>
+			`${who} changed this after you opened it. What is here is no longer what is saved. If you read it again, what you have changed is lost.`,
+		keptOnTop: (who: string) =>
+			`${who} changed the company's details. What you have changed here is still on top.`,
+		changedList: 'The list has changed since it was read.',
+		readAgain: 'Read again',
+		collision: {
+			title: (who: string) => `${who} changed the voucher`,
+			taken: (who: string) => `${who} changed the voucher. The new version is shown.`,
+			intro:
+				'What is saved is no longer what you started from. Choose what is to hold before you save.',
+			part: 'Part',
+			theirs: 'Saved now',
+			mine: 'With you',
+			parts: {
+				date: 'Date',
+				series: 'Series',
+				text: 'Text',
+				vatPeriod: 'VAT period',
+				lines: 'Lines'
+			},
+			untouched: 'Not changed here',
+			noLines: 'No lines',
+			takeTheirs: 'Use what is saved',
+			takeTheirsHelp: 'What you have changed here is lost.',
+			keepMine: 'Put my changes on top',
+			keepMineHelp:
+				'What only the other one changed is kept. Where you both changed the same thing, your version holds. Nothing is saved until you press Save.',
+			kept: 'Your changes are on top of the saved version. Check it and save.',
+			removedTitle: 'The voucher has been removed',
+			removed: (who: string) =>
+				`${who} removed the voucher while you had it open. What you have written is still here.`,
+			asNew: 'This is saved as a new voucher.',
+			keepAsNew: 'Save as a new voucher',
+			leave: 'Leave the page',
+			postedTitle: 'The voucher has been posted',
+			posted: (who: string) =>
+				`${who} posted the voucher while you had it open. It can no longer be changed, only corrected.`
+		}
+	},
 	session: {
 		signIn: 'Sign in',
 		username: 'User name',

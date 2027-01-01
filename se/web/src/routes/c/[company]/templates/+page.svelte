@@ -20,6 +20,7 @@ them here.
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow } from '#lib/live/live.svelte.js';
 	import { formatAmount } from '#lib/money.js';
 	import { loadBooks, type Books } from '#lib/vouchers/books.js';
 	import { loadTemplates, shareText, type Template } from '#lib/vouchers/templates.js';
@@ -101,6 +102,12 @@ them here.
 			busy = false;
 		}
 	}
+
+	/* Read again when somebody else has changed what it shows. */
+	follow(
+		() => ['voucher-templates'],
+		() => load()
+	);
 </script>
 
 <svelte:head><title>{m.title} – {company.info?.name ?? t.app.name}</title></svelte:head>

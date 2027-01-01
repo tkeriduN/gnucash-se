@@ -62,6 +62,82 @@ export const sv = {
 		components: 'Komponenter',
 		toggleSidebar: 'Visa eller dölj sidofältet'
 	},
+	live: {
+		label: 'Samtidigt arbete',
+		state: {
+			off: 'Inget företag är öppet',
+			connecting: 'Ansluter …',
+			live: 'Det andra gör visas direkt',
+			away: 'Förbindelsen bröts. Ansluter igen …',
+			refused: 'Det andra gör visas inte direkt just nu. Läs om sidan för att se det.'
+		},
+		others: (count: number) => (count === 1 ? '1 annan är inne' : `${count} andra är inne`),
+		alone: 'Ingen annan är inne i företaget just nu.',
+		hereNow: 'Inne i företaget nu',
+		and: (names: string[]) =>
+			names.length <= 1
+				? (names[0] ?? '')
+				: `${names.slice(0, -1).join(', ')} och ${names[names.length - 1]}`,
+		viewing: {
+			voucher: 'Tittar på en verifikation',
+			invoice: 'Tittar på en kundfaktura',
+			supplierInvoice: 'Tittar på en leverantörsfaktura',
+			settings: 'Tittar på inställningarna'
+		},
+		editing: {
+			voucher: 'Ändrar en verifikation',
+			invoice: 'Ändrar en kundfaktura',
+			supplierInvoice: 'Ändrar en leverantörsfaktura',
+			settings: 'Ändrar inställningarna'
+		},
+		goThere: (name: string) => `Gå dit där ${name} är`,
+		alsoOpen: (names: string) => `${names} har också det här öppet.`,
+		alsoEditing: (names: string) =>
+			`${names} ändrar det här just nu. Sparar ni båda får den som sparar sist välja hur ändringarna ska gå ihop.`,
+		ownOther: 'Du har det här öppet i ett annat fönster också.',
+		ownOtherEditing: 'Du ändrar det här i ett annat fönster också.',
+		somebody: 'Någon annan',
+		you: 'Du (i ett annat fönster)',
+		changedElsewhere: (who: string) =>
+			`${who} har ändrat det här sedan du öppnade det. Det som står här är inte längre det som är sparat. Läser du om försvinner det du har ändrat.`,
+		keptOnTop: (who: string) =>
+			`${who} ändrade företagets uppgifter. Det du har ändrat här ligger kvar ovanpå.`,
+		changedList: 'Listan har ändrats sedan den lästes.',
+		readAgain: 'Läs om',
+		collision: {
+			title: (who: string) => `${who} har ändrat verifikationen`,
+			taken: (who: string) => `${who} ändrade verifikationen. Den nya versionen visas.`,
+			intro:
+				'Det som är sparat är inte längre det du började från. Välj vad som ska gälla innan du sparar.',
+			part: 'Del',
+			theirs: 'Sparat nu',
+			mine: 'Hos dig',
+			parts: {
+				date: 'Datum',
+				series: 'Serie',
+				text: 'Text',
+				vatPeriod: 'Momsperiod',
+				lines: 'Rader'
+			},
+			untouched: 'Inte ändrat här',
+			noLines: 'Inga rader',
+			takeTheirs: 'Använd det som är sparat',
+			takeTheirsHelp: 'Det du har ändrat här försvinner.',
+			keepMine: 'Lägg mina ändringar ovanpå',
+			keepMineHelp:
+				'Det som bara den andra har ändrat behålls. Där ni har ändrat samma sak gäller din version. Inget sparas förrän du trycker på Spara.',
+			kept: 'Dina ändringar ligger ovanpå den sparade versionen. Kontrollera och spara.',
+			removedTitle: 'Verifikationen har tagits bort',
+			removed: (who: string) =>
+				`${who} tog bort verifikationen medan du hade den öppen. Det du har skrivit finns kvar här.`,
+			asNew: 'Det här sparas som en ny verifikation.',
+			keepAsNew: 'Spara som en ny verifikation',
+			leave: 'Lämna sidan',
+			postedTitle: 'Verifikationen har bokförts',
+			posted: (who: string) =>
+				`${who} bokförde verifikationen medan du hade den öppen. Den kan inte längre ändras, bara rättas.`
+		}
+	},
 	session: {
 		signIn: 'Logga in',
 		username: 'Användarnamn',

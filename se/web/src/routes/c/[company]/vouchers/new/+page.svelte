@@ -23,6 +23,7 @@ put on it.
 	import { sameFiles, type SameFile } from '#lib/documents/same-file.js';
 	import { Uploads } from '#lib/documents/uploads.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow } from '#lib/live/live.svelte.js';
 	import { loadBooks, type Books } from '#lib/vouchers/books.js';
 	import type { PageProps } from './$types';
 
@@ -50,6 +51,20 @@ put on it.
 	$effect(() => {
 		if (company.info && !books && !failure) void load();
 	});
+
+	/* What there is to choose among, when somebody else has changed it;
+	 * what is written stays as it is. */
+	follow(
+		() => ['accounts', 'series'],
+		async () => {
+			if (!company.info || !books) return;
+			try {
+				books = await loadBooks(company.info);
+			} catch {
+				// What was read before is still there to choose among.
+			}
+		}
+	);
 
 	/* --- Supporting documents ------------------------------------------ */
 

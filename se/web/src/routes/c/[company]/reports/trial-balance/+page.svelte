@@ -17,6 +17,7 @@ An account leads to its page of the ledger for the same period.
 	import { company } from '#lib/company.svelte.js';
 	import { today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow } from '#lib/live/live.svelte.js';
 	import { formatAmount, fromApi, sum } from '#lib/money.js';
 	import { fiscalYearOf, postedParameter, readQuery, writeQuery } from '#lib/reports/period.js';
 	import { pdfAddress } from '#lib/reports/pdf.js';
@@ -65,6 +66,12 @@ An account leads to its page of the ledger for the same period.
 	const ledgerOf = (account: string) =>
 		resolve('/c/[company]/reports/ledger', { company: params.company }) +
 		writeQuery(query, { account });
+
+	/* Read again when somebody else has changed what it shows. */
+	follow(
+		() => ['vouchers', 'accounts'],
+		() => load()
+	);
 </script>
 
 <svelte:head><title>{b.title} – {company.info?.name ?? t.app.name}</title></svelte:head>

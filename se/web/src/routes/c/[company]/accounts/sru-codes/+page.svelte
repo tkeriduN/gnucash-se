@@ -19,6 +19,7 @@ does not settle where it belongs says why, and is not chosen beforehand.
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow } from '#lib/live/live.svelte.js';
 	import { reportingCodeText } from '#lib/sie/import.js';
 	import { plainSuggestions } from '#lib/sru/statement.js';
 	import type { PageProps } from './$types';
@@ -89,6 +90,12 @@ does not settle where it belongs says why, and is not chosen beforehand.
 			accepting = false;
 		}
 	}
+
+	/* Read again when somebody else has changed what it shows. */
+	follow(
+		() => ['accounts', 'sru'],
+		() => load()
+	);
 </script>
 
 <svelte:head><title>{s.title} – {company.info?.name ?? t.app.name}</title></svelte:head>

@@ -11,6 +11,7 @@ removed as long as nothing goes with them.
 	import { untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { describeFailure } from '#lib/api/errors.js';
+	import ListChanged from './list-changed.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -19,6 +20,7 @@ removed as long as nothing goes with them.
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { followPaged } from '#lib/live/live.svelte.js';
 	import { listParties, removeParty, type Party, type PartyKind } from '#lib/invoices/registers.js';
 	import { loadBooks, type Books } from '#lib/vouchers/books.js';
 	import ConfirmDialog from './confirm-dialog.svelte';
@@ -44,6 +46,7 @@ removed as long as nothing goes with them.
 	let asked = 0;
 
 	async function load(more: boolean) {
+		paged.reading(more);
 		if (more && loading) return;
 		const mine = ++asked;
 		loading = true;
@@ -85,6 +88,12 @@ removed as long as nothing goes with them.
 		toast.success(p.removed(party.name));
 		await load(false);
 	}
+
+	/* Read again when somebody else has changed what it shows. */
+	const paged = followPaged(
+		() => [kind === 'customer' ? 'customers' : 'suppliers'],
+		() => load(false)
+	);
 </script>
 
 <svelte:head><title>{k.title} – {company.info?.name ?? t.app.name}</title></svelte:head>
@@ -129,6 +138,7 @@ removed as long as nothing goes with them.
 		</p>
 	</search>
 
+	<ListChanged {paged} />
 	{#if failure}
 		<Alert.Root variant="destructive">
 			<Alert.Title>{t.showcase.errorTitle}</Alert.Title>

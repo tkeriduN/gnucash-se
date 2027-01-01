@@ -13,6 +13,8 @@ written, and which accounts are posted on.
 	import { resolve } from '$app/paths';
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
+	import ChangedElsewhere from '#lib/components/app/changed-elsewhere.svelte';
+	import PresenceNote from '#lib/components/app/presence-note.svelte';
 	import AccountCombobox from '#lib/components/app/account-combobox.svelte';
 	import DateField from '#lib/components/app/date-field.svelte';
 	import InvoiceLogo from '#lib/components/app/invoice-logo.svelte';
@@ -25,6 +27,7 @@ written, and which accounts are posted on.
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow, live } from '#lib/live/live.svelte.js';
 	import { fiscalYearStart, today } from '#lib/dates.js';
 	import { choosable, loadInvoicing, type Invoicing } from '#lib/invoices/books.js';
 	import { formatApi } from '#lib/money.js';
@@ -64,11 +67,30 @@ written, and which accounts are posted on.
 			form = settingsForm(read.settings, keysOf(read), i18n.language);
 			failure = '';
 			conflict = false;
+			elsewhere = '';
 			wrong = { field: '', message: '' };
 		} catch (error) {
 			failure = describeFailure(error).message;
 		}
 	}
+
+	/* Somebody else saved the settings while they were being changed here:
+	 * who. One who has changed nothing is shown what is saved now. */
+	let elsewhere = $state('');
+	const untouched = $derived(
+		!!form &&
+			!!settings &&
+			!!invoicing &&
+			JSON.stringify(form) ===
+				JSON.stringify(settingsForm(settings, keysOf(invoicing), i18n.language))
+	);
+	follow(
+		() => ['invoice-settings'],
+		(by) => {
+			if (untouched) return load();
+			elsewhere = live.who(by);
+		}
+	);
 	$effect(() => {
 		if (company.info) untrack(() => void (settings === null && load()));
 	});
@@ -191,6 +213,11 @@ written, and which accounts are posted on.
 			{t.settings.title}
 		</a>
 	</p>
+
+	<PresenceNote resource="invoice-settings" editing={mayWrite && !untouched} />
+	{#if elsewhere}
+		<ChangedElsewhere who={elsewhere} onread={() => void load()} />
+	{/if}
 
 	{#if failure}
 		<Alert.Root variant="destructive" role="alert">

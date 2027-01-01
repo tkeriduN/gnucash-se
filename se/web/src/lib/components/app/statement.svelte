@@ -17,6 +17,7 @@ to. The server lays the report out; this shows it.
 	import { company } from '#lib/company.svelte.js';
 	import { today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow } from '#lib/live/live.svelte.js';
 	import { formatAmount, fromApi, zero } from '#lib/money.js';
 	import { fiscalYearOf, postedParameter, readQuery, writeQuery } from '#lib/reports/period.js';
 	import { pdfAddress } from '#lib/reports/pdf.js';
@@ -96,6 +97,12 @@ to. The server lays the report out; this shows it.
 	const ledgerOf = (account: string) =>
 		resolve('/c/[company]/reports/ledger', { company: companyId }) + writeQuery(query, { account });
 	const indent = ['pl-2', 'pl-6', 'pl-10', 'pl-14', 'pl-16'];
+
+	/* Read again when somebody else has changed what it shows. */
+	follow(
+		() => ['vouchers', 'accounts'],
+		() => load()
+	);
 </script>
 
 <svelte:head><title>{title} – {company.info?.name ?? t.app.name}</title></svelte:head>

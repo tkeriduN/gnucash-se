@@ -41,7 +41,17 @@ export function setCsrfToken(token: string) {
 /** The header that a request which changes something has to have when the
  *  browser is let in by a cookie; for what is not sent through `api`. */
 export function csrfHeader(): Record<string, string> {
-	return csrfToken ? { 'X-GCSE-CSRF': csrfToken } : {};
+	return {
+		...(csrfToken ? { 'X-GCSE-CSRF': csrfToken } : {}),
+		...(windowName ? { 'X-GCSE-Client': windowName } : {})
+	};
+}
+
+/** What this window calls itself (src/lib/live): sent with every request,
+ *  so that what the request changes is told with it. */
+let windowName = '';
+export function setWindowName(name: string) {
+	windowName = name;
 }
 
 /** Called when the server says that the session is over. */
@@ -56,6 +66,7 @@ const middleware: Middleware = {
 		// page, which shows it by sending back the value it was given.
 		if (request.method !== 'GET' && request.method !== 'HEAD' && csrfToken)
 			request.headers.set('X-GCSE-CSRF', csrfToken);
+		if (windowName) request.headers.set('X-GCSE-Client', windowName);
 		return request;
 	}
 };

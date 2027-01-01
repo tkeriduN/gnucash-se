@@ -366,7 +366,10 @@ test('a voucher that is not posted is changed and removed', async ({ signedIn: p
 	expect(response.status).toBe(200);
 	await page.getByLabel('Text', { exact: true }).fill('Min ändring');
 	await page.keyboard.press('Control+Enter');
-	await expect(page.getByRole('alert')).toContainText('Någon annan har ändrat detta');
+	// Who it was is said when the server has told: here it is the same user,
+	// through the API.
+	await expect(page.getByRole('alert')).toContainText('har ändrat verifikationen');
+	await expect(page.getByRole('alert')).toContainText('Min ändring');
 	expect((await vouchersOf(host)).find((voucher) => voucher.id === made.id)?.text).toBe(
 		'Någon annans'
 	);

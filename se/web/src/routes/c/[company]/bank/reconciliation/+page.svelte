@@ -27,6 +27,7 @@ are not at the bank, and what was there before the first line
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow } from '#lib/live/live.svelte.js';
 	import { formatAmount, formatApi, fromApi, zero } from '#lib/money.js';
 	import { pdfAddress } from '#lib/reports/pdf.js';
 	import type { PageProps } from './$types';
@@ -121,6 +122,12 @@ are not at the bank, and what was there before the first line
 			rows.push({ what: r.unexplained, amount: fromApi(told.unexplained ?? '0') });
 		return rows;
 	});
+
+	/* Read again when somebody else has changed what it shows. */
+	follow(
+		() => ['bank-accounts', 'bank-lines', 'bank-matches', 'bank-statements', 'vouchers'],
+		() => load()
+	);
 </script>
 
 <svelte:head><title>{r.title} – {company.info?.name ?? t.app.name}</title></svelte:head>

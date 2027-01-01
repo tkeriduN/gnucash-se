@@ -19,6 +19,7 @@ and sent.
 	import { company } from '#lib/company.svelte.js';
 	import { today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow } from '#lib/live/live.svelte.js';
 	import { daysLate } from '#lib/invoices/reminder.js';
 	import { formatApi } from '#lib/money.js';
 	import type { PageProps } from './$types';
@@ -86,6 +87,12 @@ and sent.
 			failure = describeFailure(error).message;
 		}
 	}
+
+	/* Read again when somebody else has changed what it shows. */
+	follow(
+		() => ['invoices', 'payments'],
+		() => load()
+	);
 </script>
 
 <svelte:head><title>{r.many} – {company.info?.name ?? t.app.name}</title></svelte:head>

@@ -12,6 +12,7 @@ and its lines.
 	import { page } from '$app/state';
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
+	import ListChanged from '#lib/components/app/list-changed.svelte';
 	import ReportControls from '#lib/components/app/report-controls.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -19,6 +20,7 @@ and its lines.
 	import { company } from '#lib/company.svelte.js';
 	import { today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { followPaged } from '#lib/live/live.svelte.js';
 	import { formatAmount, fromApi, zero } from '#lib/money.js';
 	import { fiscalYearOf, postedParameter, readQuery } from '#lib/reports/period.js';
 	import { pdfAddress } from '#lib/reports/pdf.js';
@@ -43,6 +45,7 @@ and its lines.
 	let asked = 0;
 
 	async function load(further: boolean) {
+		paged.reading(further);
 		const mine = ++asked;
 		loading = true;
 		try {
@@ -91,6 +94,12 @@ and its lines.
 		const two = (value: number) => String(value).padStart(2, '0');
 		return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
 	};
+
+	/* Read again when somebody else has changed what it shows. */
+	const paged = followPaged(
+		() => ['vouchers'],
+		() => load(false)
+	);
 </script>
 
 <svelte:head><title>{j.title} – {company.info?.name ?? t.app.name}</title></svelte:head>
@@ -115,6 +124,7 @@ and its lines.
 		}}
 	/>
 
+	<ListChanged {paged} />
 	{#if failure}
 		<Alert.Root variant="destructive">
 			<Alert.Title>{t.showcase.errorTitle}</Alert.Title>

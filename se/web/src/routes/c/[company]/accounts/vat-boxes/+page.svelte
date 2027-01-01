@@ -17,6 +17,7 @@ or some of them; nothing is changed without that.
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow } from '#lib/live/live.svelte.js';
 	import type { PageProps } from './$types';
 
 	let { params }: PageProps = $props();
@@ -86,6 +87,12 @@ or some of them; nothing is changed without that.
 			accepting = false;
 		}
 	}
+
+	/* Read again when somebody else has changed what it shows. */
+	follow(
+		() => ['accounts', 'vat'],
+		() => load()
+	);
 </script>
 
 <svelte:head><title>{s.title} – {company.info?.name ?? t.app.name}</title></svelte:head>

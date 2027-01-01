@@ -27,6 +27,7 @@ is filled in and signed. Design 18.
 	import { company } from '#lib/company.svelte.js';
 	import { localMoment, today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow } from '#lib/live/live.svelte.js';
 	import { formatApi } from '#lib/money.js';
 	import { pdfAddress } from '#lib/reports/pdf.js';
 	import { writeQuery } from '#lib/reports/period.js';
@@ -149,6 +150,12 @@ is filled in and signed. Design 18.
 			making = false;
 		}
 	}
+
+	/* Read again when somebody else has changed what it shows. */
+	follow(
+		() => ['sru', 'accounts', 'vouchers'],
+		() => load()
+	);
 </script>
 
 <svelte:head><title>{title} – {company.info?.name ?? t.app.name}</title></svelte:head>

@@ -16,6 +16,7 @@ see its rows and to make the files.
 	import { company } from '#lib/company.svelte.js';
 	import { localMoment, today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow } from '#lib/live/live.svelte.js';
 	import { blockName } from '#lib/sru/statement.js';
 	import type { PageProps } from './$types';
 
@@ -57,6 +58,12 @@ see its rows and to make the files.
 		void [params.company, company.info?.etag];
 		if (company.info) untrack(() => void load());
 	});
+
+	/* Read again when somebody else has changed what it shows. */
+	follow(
+		() => ['sru', 'accounts', 'vouchers', 'fiscal-years'],
+		() => load()
+	);
 </script>
 
 <svelte:head><title>{s.title} – {company.info?.name ?? t.app.name}</title></svelte:head>

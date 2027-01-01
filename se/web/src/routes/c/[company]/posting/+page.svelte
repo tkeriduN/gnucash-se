@@ -20,6 +20,7 @@ with the plan that was shown; it cannot be undone.
 	import { company } from '#lib/company.svelte.js';
 	import { isDate, parseDateInput, today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow } from '#lib/live/live.svelte.js';
 	import { monthBefore } from '#lib/reports/period.js';
 	import type { PageProps } from './$types';
 
@@ -117,6 +118,12 @@ with the plan that was shown; it cannot be undone.
 			posting = false;
 		}
 	}
+
+	/* Read again when somebody else has changed what it shows. */
+	follow(
+		() => ['lock', 'vouchers'],
+		() => readStatus()
+	);
 </script>
 
 <svelte:head><title>{p.title} – {company.info?.name ?? t.app.name}</title></svelte:head>

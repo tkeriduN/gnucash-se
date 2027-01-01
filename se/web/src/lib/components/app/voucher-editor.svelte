@@ -56,6 +56,7 @@ writing: every cell is always written in.
 		series,
 		vatPeriods = [],
 		onsaved,
+		onconflict,
 		send,
 		actions
 	}: {
@@ -67,6 +68,10 @@ writing: every cell is always written in.
 		vatPeriods?: readonly VatPeriod[];
 		/** Called with the voucher as the server has it, once it is saved. */
 		onsaved: (voucher: Schemas['Voucher']) => void | Promise<void>;
+		/** Called when the voucher is not saved because somebody else changed
+		 *  it first, in place of showing that as an error. True if what the
+		 *  form says can be sent again as it is: it is, once. */
+		onconflict?: () => boolean | Promise<boolean>;
 		/** Sends a new voucher in another way than as a voucher alone: as what
 		 *  a line of a bank statement is, say. It gives the voucher that was
 		 *  made, and fails as the server's answer does. */
@@ -174,7 +179,11 @@ writing: every cell is always written in.
 
 	/** Save the voucher, as the button does. True if it was saved; false if
 	 *  something is wrong with it, or if one is being saved already. */
-	export async function save(): Promise<boolean> {
+	export function save(): Promise<boolean> {
+		return attempt(true);
+	}
+
+	async function attempt(again: boolean): Promise<boolean> {
 		if (saving) return false;
 		commitDate();
 		failure = '';
@@ -215,6 +224,10 @@ writing: every cell is always written in.
 			return true;
 		} catch (error) {
 			const problem = describeFailure(error);
+			if (problem.conflict && draft.id && onconflict) {
+				saving = false;
+				return (await onconflict()) && again ? attempt(false) : false;
+			}
 			if (problem.field) {
 				// The server's word about one of the fields: shown on that field.
 				const field = fieldOfServer(problem.field, draft, keys);

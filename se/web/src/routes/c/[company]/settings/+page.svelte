@@ -12,6 +12,7 @@ language, the start of the fiscal year) is shown and cannot be changed.
 	import { resolve } from '$app/paths';
 	import { api, idempotencyKey, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
+	import PresenceNote from '#lib/components/app/presence-note.svelte';
 	import AccountCombobox from '#lib/components/app/account-combobox.svelte';
 	import MailAccount from '#lib/components/app/mail-account.svelte';
 	import NativeSelect from '#lib/components/app/native-select.svelte';
@@ -24,6 +25,7 @@ language, the start of the fiscal year) is shown and cannot be changed.
 	import { company } from '#lib/company.svelte.js';
 	import { isDate, parseDateInput, today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow, live } from '#lib/live/live.svelte.js';
 	import type { PageProps } from './$types';
 
 	let { params }: PageProps = $props();
@@ -84,33 +86,97 @@ language, the start of the fiscal year) is shown and cannot be changed.
 	let detailsFailure = $state('');
 	let saving = $state(false);
 
+	/* What the form says, as it is filled from a company. */
+	const valuesOf = (from: Schemas['Company']) => ({
+		name: from.name,
+		organisationNumber: from.organisation_number ?? '',
+		legalForm: from.legal_form ?? '',
+		defaultSeries: from.default_series,
+		deferral: from.deferral as string,
+		layout: from.report_layout ?? '',
+		vatPeriod: from.vat_period ?? '',
+		vatStart: from.vat_start ?? '',
+		vatAbove: from.vat_above_40_million ?? false,
+		vatSettlement: from.vat_settlement_account ?? '',
+		vatRounding: from.vat_rounding_account ?? ''
+	});
+	type Values = ReturnType<typeof valuesOf>;
+	const written = (): Values => ({
+		name,
+		organisationNumber,
+		legalForm,
+		defaultSeries,
+		deferral,
+		layout,
+		vatPeriod,
+		vatStart,
+		vatAbove,
+		vatSettlement,
+		vatRounding
+	});
+
+	function put(values: Values) {
+		({
+			name,
+			organisationNumber,
+			legalForm,
+			defaultSeries,
+			deferral,
+			layout,
+			vatPeriod,
+			vatStart,
+			vatAbove,
+			vatSettlement,
+			vatRounding
+		} = values);
+	}
+
 	function fill(from: Schemas['Company']) {
-		name = from.name;
-		organisationNumber = from.organisation_number ?? '';
-		legalForm = from.legal_form ?? '';
-		defaultSeries = from.default_series;
-		deferral = from.deferral;
-		layout = from.report_layout ?? '';
+		put(valuesOf(from));
 		nameProblem = '';
-		vatPeriod = from.vat_period ?? '';
-		vatStart = from.vat_start ?? '';
-		vatAbove = from.vat_above_40_million ?? false;
-		vatSettlement = from.vat_settlement_account ?? '';
-		vatRounding = from.vat_rounding_account ?? '';
 		vatProblems = {};
 	}
 
 	/* The form shows the company as it was read; it is filled again when
 	 * the company is read anew (after a save, here or by someone else).
-	 * What was said about the last try to save stays until the next one:
-	 * that someone else changed the company is told beside what they
-	 * changed it to. */
+	 * What was changed here and is not saved stays on top of what somebody
+	 * else saved meanwhile. What was said about the last try to save stays
+	 * until the next one: that someone else changed the company is told
+	 * beside what they changed it to. */
+	const same = (one: string | boolean, other: string | boolean) =>
+		typeof one === 'string' && typeof other === 'string'
+			? one.trim() === other.trim()
+			: one === other;
 	let filledFor = '';
+	let filledFrom: Schemas['Company'] | null = null;
+	/* Who changed the company while it was being changed here. */
+	let onTopOf = $state('');
+	let changedBy: readonly string[] = [];
+	follow(
+		() => ['company'],
+		(by) => void (changedBy = by),
+		true
+	);
 	$effect(() => {
 		const etag = company.info?.etag ?? '';
 		if (!company.info || etag === filledFor) return;
-		filledFor = etag;
-		untrack(() => fill(company.info!));
+		untrack(() => {
+			const now = company.info!;
+			const before = filledFor !== '' && filledFrom?.id === now.id ? valuesOf(filledFrom) : null;
+			const typed = written();
+			filledFor = etag;
+			filledFrom = now;
+			fill(now);
+			onTopOf = '';
+			if (!before) return;
+			const filled = valuesOf(now);
+			const kept = (Object.keys(typed) as (keyof Values)[]).filter(
+				(key) => !same(typed[key], before[key]) && !same(typed[key], filled[key])
+			);
+			if (kept.length === 0) return;
+			put({ ...filled, ...Object.fromEntries(kept.map((key) => [key, typed[key]])) });
+			onTopOf = live.who(changedBy);
+		});
 	});
 
 	const change = $derived.by((): Schemas['CompanyChange'] => {
@@ -268,6 +334,12 @@ language, the start of the fiscal year) is shown and cannot be changed.
 			saving = false;
 		}
 	}
+
+	/* Read again when somebody else has changed what it shows. */
+	follow(
+		() => ['series', 'accounts'],
+		() => load()
+	);
 </script>
 
 <svelte:head><title>{s.title} – {info?.name ?? t.app.name}</title></svelte:head>
@@ -276,6 +348,12 @@ language, the start of the fiscal year) is shown and cannot be changed.
 	<div class="mx-auto flex max-w-3xl flex-col gap-8">
 		<h1 class="text-xl font-semibold">{s.title}</h1>
 
+		<PresenceNote resource="company" editing={mayWrite && changed} />
+		{#if onTopOf}
+			<Alert.Root role="status" class="border-amber-600/50" data-kept-on-top>
+				<Alert.Description>{t.live.keptOnTop(onTopOf)}</Alert.Description>
+			</Alert.Root>
+		{/if}
 		{#if failure}
 			<Alert.Root variant="destructive">
 				<Alert.Title>{t.showcase.errorTitle}</Alert.Title>

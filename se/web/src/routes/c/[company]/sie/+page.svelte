@@ -30,6 +30,7 @@ before.
 	import { localMoment, parseDateInput, today } from '#lib/dates.js';
 	import { contentAddress, formatSize } from '#lib/documents/files.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow } from '#lib/live/live.svelte.js';
 	import { formatApi } from '#lib/money.js';
 	import {
 		checkSie,
@@ -353,6 +354,12 @@ before.
 	}
 
 	const link = 'text-primary underline underline-offset-4';
+
+	/* Read again when somebody else has changed what it shows. */
+	follow(
+		() => ['sie'],
+		() => loadImports(params.company)
+	);
 </script>
 
 <svelte:window

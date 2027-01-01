@@ -23,6 +23,7 @@ go. Each becomes a payment of its own, as each is a line on the account.
 	import { company } from '#lib/company.svelte.js';
 	import { today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow } from '#lib/live/live.svelte.js';
 	import { choosable, loadInvoicing, type Invoicing } from '#lib/invoices/books.js';
 	import type { Way } from '#lib/invoices/payment.js';
 	import { isPayable, payTo } from '#lib/invoices/supplier-invoice.js';
@@ -149,6 +150,12 @@ go. Each becomes a payment of its own, as each is a line on the account.
 		await load();
 		paying = false;
 	}
+
+	/* Read again when somebody else has changed what it shows. */
+	follow(
+		() => ['supplier-invoices', 'payments'],
+		() => load()
+	);
 </script>
 
 <svelte:head><title>{s.toPay} – {company.info?.name ?? t.app.name}</title></svelte:head>

@@ -27,6 +27,7 @@ Nothing is sent to Skatteverket: the file is uploaded and signed there.
 	import { company } from '#lib/company.svelte.js';
 	import { localMoment } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow } from '#lib/live/live.svelte.js';
 	import { formatAmount, formatApi, fromApi, zero } from '#lib/money.js';
 	import { pdfAddress } from '#lib/reports/pdf.js';
 	import { fileAddress, lastReturn, periodName, type VatReport } from '#lib/vat/periods.js';
@@ -171,6 +172,12 @@ Nothing is sent to Skatteverket: the file is uploaded and signed there.
 			reporting = false;
 		}
 	}
+
+	/* Read again when somebody else has changed what it shows. */
+	follow(
+		() => ['vat', 'vouchers', 'accounts'],
+		() => load()
+	);
 </script>
 
 <svelte:head><title>{title} – {company.info?.name ?? t.app.name}</title></svelte:head>

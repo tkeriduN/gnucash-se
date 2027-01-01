@@ -23,6 +23,7 @@ header with search, and who is logged in.
 	import { session } from '#lib/session.svelte.js';
 	import CommandPalette from './command-palette.svelte';
 	import { deskPages } from './desk-nav.js';
+	import LiveStatus from './live-status.svelte';
 	import { destinations as allDestinations, groups } from './nav.js';
 	import PreferencesMenu from './preferences-menu.svelte';
 	import ShortcutsDialog from './shortcuts-dialog.svelte';
@@ -234,6 +235,7 @@ header with search, and who is logged in.
 				<Kbd class="ml-auto max-sm:hidden">Ctrl K</Kbd>
 			</Button>
 			<div class="ml-auto flex items-center gap-1">
+				<LiveStatus {companyId} />
 				<PreferencesMenu />
 				<DropdownMenu.Root>
 					<DropdownMenu.Trigger>

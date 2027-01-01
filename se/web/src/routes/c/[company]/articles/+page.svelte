@@ -10,6 +10,7 @@ The articles: what is sold again and again, with its price and its VAT.
 	import { untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { describeFailure } from '#lib/api/errors.js';
+	import ListChanged from '#lib/components/app/list-changed.svelte';
 	import ArticleDialog from '#lib/components/app/article-dialog.svelte';
 	import ConfirmDialog from '#lib/components/app/confirm-dialog.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
@@ -20,6 +21,7 @@ The articles: what is sold again and again, with its price and its VAT.
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { followPaged } from '#lib/live/live.svelte.js';
 	import { loadInvoicing, type Invoicing } from '#lib/invoices/books.js';
 	import { listArticles, removeArticle, type Article } from '#lib/invoices/registers.js';
 	import { formatApi } from '#lib/money.js';
@@ -46,6 +48,7 @@ The articles: what is sold again and again, with its price and its VAT.
 	let asked = 0;
 
 	async function load(more: boolean) {
+		paged.reading(more);
 		if (more && loading) return;
 		const mine = ++asked;
 		loading = true;
@@ -89,6 +92,12 @@ The articles: what is sold again and again, with its price and its VAT.
 		toast.success(p.removed(article.name));
 		await load(false);
 	}
+
+	/* Read again when somebody else has changed what it shows. */
+	const paged = followPaged(
+		() => ['articles'],
+		() => load(false)
+	);
 </script>
 
 <svelte:head><title>{a.title} – {company.info?.name ?? t.app.name}</title></svelte:head>
@@ -133,6 +142,7 @@ The articles: what is sold again and again, with its price and its VAT.
 		</p>
 	</search>
 
+	<ListChanged {paged} />
 	{#if failure}
 		<Alert.Root variant="destructive">
 			<Alert.Title>{t.showcase.errorTitle}</Alert.Title>

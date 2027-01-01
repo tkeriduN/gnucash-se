@@ -48,6 +48,7 @@ invoices, or struck out. Nothing is entered until somebody says so.
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { company } from '#lib/company.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow } from '#lib/live/live.svelte.js';
 	import { formatAmount, formatApi, fromApi, toApi, zero } from '#lib/money.js';
 	import { loadBooks, type Books } from '#lib/vouchers/books.js';
 	import type { Draft } from '#lib/vouchers/draft.js';
@@ -299,6 +300,12 @@ invoices, or struck out. Nothing is entered until somebody says so.
 
 	const stateBadge = (state: BankLine['state']) =>
 		state === 'done' ? 'secondary' : state === 'struck' ? 'outline' : 'default';
+
+	/* Read again when somebody else has changed what it shows. */
+	follow(
+		() => ['bank-accounts', 'bank-lines', 'bank-matches', 'bank-statements'],
+		() => Promise.all([load('again'), readAccounts()])
+	);
 </script>
 
 <svelte:head><title>{b.title} – {company.info?.name ?? t.app.name}</title></svelte:head>

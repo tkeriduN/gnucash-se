@@ -19,6 +19,7 @@ and held against the accounts in the books.
 	import { company } from '#lib/company.svelte.js';
 	import { isDate, today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow } from '#lib/live/live.svelte.js';
 	import { pdfAddress } from '#lib/reports/pdf.js';
 	import type { PageProps } from './$types';
 
@@ -56,6 +57,12 @@ and held against the accounts in the books.
 		void [date, params.company];
 		untrack(() => void load());
 	});
+
+	/* Read again when somebody else has changed what it shows. */
+	follow(
+		() => ['invoices', 'payments', 'vouchers'],
+		() => load()
+	);
 </script>
 
 <svelte:head><title>{o.receivables} – {company.info?.name ?? t.app.name}</title></svelte:head>

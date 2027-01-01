@@ -23,6 +23,7 @@ year's result, and the closing of a year.
 	import { company } from '#lib/company.svelte.js';
 	import { addDays, fiscalYearStart, isDate, isoDate, parseDateInput, today } from '#lib/dates.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { follow } from '#lib/live/live.svelte.js';
 	import type { PageProps } from './$types';
 
 	let { params }: PageProps = $props();
@@ -258,6 +259,12 @@ year's result, and the closing of a year.
 			saving = false;
 		}
 	}
+
+	/* Read again when somebody else has changed what it shows. */
+	follow(
+		() => ['fiscal-years', 'lock', 'vouchers'],
+		() => load()
+	);
 </script>
 
 <svelte:head><title>{f.title} – {company.info?.name ?? t.app.name}</title></svelte:head>
