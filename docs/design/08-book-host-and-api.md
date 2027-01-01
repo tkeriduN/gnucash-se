@@ -87,7 +87,8 @@ changed in the period since the plan was read, the server answers 412 and nothin
 changed (`{"resources": ["vouchers/…", "lock"]}`); the client reads them again itself. The event's `id` is an
 epoch (new every time the book host starts) and a sequence number. A client that comes back with a
 `Last-Event-ID` that the server no longer has gets `reset` and reads again everything it shows. Heartbeat
-every 25 seconds. The web client's use (presence, showing of conflicts) is built in step 13.
+every 25 seconds. Who made a change, which window it came from and who is here were added in step 13:
+[design 21](21-real-time.md).
 
 ## 3. Additions to the command layer (built)
 
