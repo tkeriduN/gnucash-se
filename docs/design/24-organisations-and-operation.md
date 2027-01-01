@@ -374,13 +374,135 @@ the numbers in the design's measurements are all with the control database in SQ
 
 ## 5. Backup and container
 
-*(Branch `feat/backup-and-container`; written out when the branch begins.)*
+### 5.1 A backup of the whole server
 
-- `gcse-gateway backup` and `restore` for the whole server or one company, while the server runs.
-- A role of its own for each company's PostgreSQL database, and processes that cannot read each other
-  (the debt in design 11).
-- A container image with everything in it, and an example with PostgreSQL and Caddy. Built in CI, not
-  published.
+```sh
+gcse-gateway backup --to /var/backups/gnucash-se [--with-key]
+gcse-gateway restore /var/backups/gnucash-se/gcse-backup-20270105T031500Z
+```
+
+- **While the server runs.** `backup` takes nothing from the gateway but a read of the control database at
+  one moment (the copy of section 4.3, into a file). Each company's books are copied as they are at one
+  moment (SQLite's own backup, `pg_dump` for a database), and a supporting document is a file that never
+  changes once it is written. Nobody waits for it.
+- **What it makes** is a new directory, `gcse-backup-` and the moment in UTC, with:
+  - `manifest.json`: the kind and the version of the format, when and by which version of the program it
+    was made, the companies, and every file in the directory with its size and SHA-256;
+  - `control.sqlite`: the control database, **as a file of SQLite wherever it is kept**, so a backup of a
+    server on PostgreSQL is read in on one without, and the other way round;
+  - `companies/ID.gcse-backup` for every company that the copy of the control database lists: the file of
+    design 23, section 3.8, which can also be read in by itself (`company restore`);
+  - `mail.key`, only with `--with-key`.
+- The file of a company has its books as `book.sqlite` or, for a company in PostgreSQL, as `book.pgdump`
+  (the custom format of `pg_dump`, without owners and privileges). **A company in PostgreSQL could not be
+  backed up as a file before**; `backup.not-a-file` is gone. Such a file is read in only where there is a
+  database server (`backup.needs-postgres`), into a new database with a role of its own (5.2).
+- The directory is written under the name `….partial` and gets its name when all of it is there and
+  synced: what has the name of a backup is a whole one. Nothing is written into a directory that is there.
+- **The key of the server is left out unless it is asked for.** Secrets in the control database (the
+  passwords of mail accounts, the secrets of sign-in services, second factors) are sealed with `mail.key`.
+  A backup without it gives them to nobody; with it, whoever has the backup reads them. The command says
+  which it made, and the operations document says to keep one copy of the key with the settings.
+- **Not in it:** the settings file (it has the password of the database server), the trash, and what the
+  gateway writes to standard error.
+- Sessions are in the control database and come along. A session that was ended after the backup was made
+  is alive again in a server that is read in from it; they grow old as they would have.
+
+**Restoring** is for a server that has nothing: no control database where the settings say that it is
+kept, no company in the data directory, and no gateway that runs (the command holds the gateway's lock).
+
+1. The manifest is read, and **every file is measured against it before anything is put anywhere**. Only
+   the names that such a backup has are accepted: nothing with a path of its own.
+2. Every company's file is read as far as its own manifest, and must be the company that its name says.
+3. The key is put in place, if it came along and there is none here.
+4. The copy of the control database says where each company's books are to be: the directory, the name of
+   the file, or the database and its role. Each file is unpacked there, with every member checked as in
+   design 23; a dump is read into a database that is made for it (`pg_restore --single-transaction`), and
+   never into one that is there.
+5. Last, the control database is copied to where the settings say. That is what makes the server one that
+   is set up.
+
+A restore that fails **takes away what it made**, the directories, the databases and their roles, and a key
+that it put there; the server is as empty as it was. (The draft said that it would leave what it made to be
+looked at. All or nothing is what the move of section 4.3 does, and what can be asked of again.)
+
+`pg_dump` and `pg_restore` are found in `PATH` (the package `postgresql-client`); they must be at least as
+new as the server. The password is handed to them in `PGPASSWORD`, never as an argument, and of what they
+say on failure the last line is passed on: it names the database and the role, and never the password.
+Without them: `backup.tool-missing`.
+
+### 5.2 A role for each company's database
+
+Until now every book host connected to PostgreSQL as the gateway's own role, which reads every company's
+database and the control database. From here on:
+
+- A company that is made in PostgreSQL gets **a role of its own**, named as its database (`gcse_` and
+  twelve digits). The role may log in and nothing more, owns the database, and `CONNECT` and `TEMPORARY` on
+  the database are taken from `PUBLIC`: no other company's role gets in.
+- The book host is given that role and nothing else. What it is started with no longer opens another
+  company's books or the gateway's own database.
+- **The password is stored nowhere.** It is `keyed_hash(the key of the server, "postgres-role:" + role)`,
+  worked out when it is needed. The register has the name of the role (`companies.storage_role`, schema 9);
+  an empty one is the old way. (The draft had a secret of its own in the control database. The key that
+  there is already is kept outside the database, which is the point: a dump of the control database then
+  opens no company.)
+- The password is sent to the server as the verifier that the server stores (`PQencryptPasswordConn`), so
+  it is in no statement that a log keeps.
+- The gateway's role needs `CREATEROLE` as well as `CREATEDB`. It is made a member of each company's role,
+  so that it can still measure, dump and drop the database (from PostgreSQL 16, with `INHERIT` and `SET`
+  said outright).
+- `[postgres] company-roles = no` keeps the old way, for a server whose role may not make roles.
+- Companies that were there before keep connecting as the gateway's role.
+- A database that is taken in with `company adopt` and is owned by a role of this kind is reached as that
+  role, which is given this server's password for it then. `gcse-gateway database roles` gives every
+  company's role the password that the key of this server makes: after the key was lost or replaced.
+
+**Processes that cannot be read.** The gateway and every book host mark themselves as not dumpable
+(`PR_SET_DUMPABLE`, first in `main`): another process of the same user can then neither attach to them nor
+read their memory or their environment through `/proc`, and they leave no core file. That is the debt of
+design 11, section 12. A program that is built to be watched by a sanitizer is left as it is.
+
+**What this does not give.** All book hosts still run as the same user of the system, and the files are
+that user's: a book host that somebody has taken over can read the settings file, the key and the books of
+companies in SQLite. Separating them fully takes a user of the system for each company, or a sandbox
+around each book host; neither is built.
+
+### 5.3 The container
+
+- **The image is made from the package** of design 23, section 4, not from the source tree (the draft had
+  two stages that built the program). What is tried as a package is then what runs in the container, and
+  the image is built in a minute. `util/se/container` builds it from the package that `util/se/package`
+  made; by hand, `--build-context package=DIR`.
+- Besides the package: the driver and the tools of PostgreSQL, the Swedish locale, certificates, and `tini`
+  as the first process. The gateway runs as the user `gcse` (980), with the settings in `/etc/gnucash-se`
+  and the data in `/var/lib/gnucash-se`, both volumes.
+- `gcse-container` is what the image runs. `serve` writes the settings from the environment if there are
+  none (`GCSE_PUBLIC_URL`, `GCSE_LISTEN`, `GCSE_ORGANISATION_NAME`, `GCSE_POSTGRES_*`, `GCSE_CONTROL_DATABASE`,
+  `GCSE_ON_DEMAND`), sets the gateway up if it is not, and runs it; `settings` writes the settings and
+  stops, for a restore; anything else is that command of `gcse-gateway`.
+- **Nobody is made an administrator by the container.** That gives a link that is a secret, and what a
+  container says ends up in logs.
+- `se/container/compose.yaml` is an example with PostgreSQL 18 and Caddy: the companies and the control
+  database on the server, a role for the gateway that is no superuser, HTTPS in front.
+- **It is not published anywhere.**
+
+### 5.4 As built (`feat/backup-and-container`)
+
+| Matter | As built |
+|---|---|
+| The commands | `gcse-gateway backup --to DIR [--with-key]`, `restore DIR`, `database roles`, all with `--json`; `company backup` and `company restore` also for a company in PostgreSQL |
+| The code | `back_up_server()`, `restore_server()`, `dump_books()`, `load_books()` in `se/gateway/backup.cpp`; the roles in `se/gateway/companies.cpp` (`make_company_database()`, `database_login()`, `set_company_roles()`); `control_database_set_up()`; `keep_to_itself()` in `se/common/process.cpp` |
+| The log | `gateway.backed-up` (how many companies, whether the key is in it) and `gateway.restored` |
+| Exit codes | 4 when a gateway runs (`gateway.running`), 2 for what is asked wrong, 1 for the rest |
+| The settings | `[postgres] company-roles = yes` |
+| The container | `se/container/` (`Containerfile`, `entrypoint.sh`, `compose.yaml`, `example.env`, `Caddyfile`, `postgres/10-gcse-role.sh`), `util/se/container`, `util/se/container-test` |
+| Checked by | `test-gcse-gateway-backup`: a server with two companies is backed up while it runs and read in elsewhere, where the same password and key open the same books and the check of the books finds nothing; fourteen backups that are not what they say are refused and leave nothing; the key comes along only when asked for; with a database server, each company's role is let into its own database and no other, the book hosts are on the server as those roles, a lost key is made up for with `database roles`, a server with databases is backed up and read in, and one company moves between two servers. The store's test of schema 9. `util/se/pg-env` asks every role but its own two for a password |
+
+**Not built, and known:** no backup of one organisation by itself; no schedule and no thinning of old
+backups (a timer and the tools that there are); a backup is not encrypted (the directory is the user's
+alone, and the tools that carry it away encrypt); a company's role is not taken away from a database that
+is adopted without one; the compose example is tried in CI and not on the machine that this was built on,
+which has no compose.
 
 ## 6. Measured
 

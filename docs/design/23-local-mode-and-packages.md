@@ -304,7 +304,9 @@ every file), `book.sqlite`, and `documents/<2 hex>/<64 hex>`. The file is
   another installation that has the row is read in all the same, with the row taken out.
 - Refusals: `422 backup.invalid` (not an archive of ours, a name that the manifest does not list, a path, a
   link, a size or a sum that is wrong), `422 backup.newer` (a format that this program does not know),
-  `404 backup.missing`, `422 backup.not-a-file`, `422 backup.directory`, `409 company.exists` (the company
+  `404 backup.missing`, `422 backup.needs-postgres` (books that were in PostgreSQL, read in where there is
+  no database server; from design 24, section 5, a company in PostgreSQL is backed up as a dump),
+  `422 backup.directory`, `409 company.exists` (the company
   is here already, also in the trash; the answer says which), `503 backup.failed`. A file that is refused
   leaves nothing behind.
 - `gcse-gateway company backup ID [--to DIR]` and `gcse-gateway company restore FILE [--administrator U]`

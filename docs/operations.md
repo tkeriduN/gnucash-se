@@ -147,6 +147,11 @@ Books and supporting documents are accounting records. They are to be kept throu
 end of the calendar year in which the fiscal year ended, and the backup is to be kept apart from what it is a
 copy of (BFL ch. 7 § 2, BFNAR 8.2; see [the requirements](swedish-requirements.md), A5).
 
+**With the command for it**, while the server runs: `gcse-gateway backup --to DIRECTORY` writes the control
+database, every company's books and every supporting document into a new directory, and `gcse-gateway
+restore` reads such a directory into a server that has nothing. Section 21 has it. What follows here is how
+the same is done by hand.
+
 **Simplest and always correct: stop, copy, start.**
 
 ```sh
@@ -966,3 +971,181 @@ to move is refused while the gateway runs, and never copies onto a control datab
 **Backing up.** With the control database on the server, a dump of the server (`pg_dumpall`, or the server's
 own backups) has both the companies and who may do what in them. The supporting documents are still files in
 the data directory.
+
+## 21. Backing up the whole server
+
+```sh
+gcse-gateway backup --to /var/backups/gnucash-se
+```
+
+makes a new directory there, `gcse-backup-20270105T031500Z` (the moment, in UTC), **while the server runs**.
+Nobody is kept waiting: the gateway's own database is read at one moment, each company's books are copied as
+they are at one moment (SQLite's own backup, or `pg_dump` for a company in PostgreSQL), and a supporting
+document never changes once it is written. In the directory:
+
+| File | What it is |
+|---|---|
+| `manifest.json` | What the backup is, when and by which version it was made, the companies in it, and every file with its size and SHA-256 |
+| `control.sqlite` | The gateway's own database: users, roles, the register of companies, keys, sessions, the logs. Always a file of SQLite, also when the server keeps it in PostgreSQL (section 20) |
+| `companies/ID.gcse-backup` | One for each company: its books and its supporting documents. The same file as `gcse-gateway company backup` writes (section 16), and it can be read in by itself with `company restore` |
+| `mail.key` | Only with `--with-key`: see below |
+
+The directory is the user's alone (0700), and it has its name only when all of it is there: a backup that
+was interrupted is left as `….partial` and is none. Nothing is ever written into a directory that is there,
+so every run makes a new one. Which ones to keep, and copying them to another machine, is for the tools that
+do that already (`rsync`, `restic`, the backup of the hosting): **the law asks that the copy is kept apart
+from what it is a copy of** (section 4).
+
+A timer is enough to run it every night:
+
+```ini
+# /etc/systemd/system/gcse-backup.service
+[Service]
+Type=oneshot
+User=gcse
+ExecStart=/usr/bin/gcse-gateway backup --to /var/backups/gnucash-se --config /etc/gnucash-se/gateway.conf
+```
+
+**What is not in it**
+
+- **The settings file.** It has the password of the database server, and is the administrator's to keep.
+- **The key of the server**, `mail.key` in the data directory, unless `--with-key` is given. The passwords of
+  mail accounts, the secrets of sign-in services and the users' second factors are sealed with it, and with
+  PostgreSQL the passwords of the companies' roles are made from it (section 22). A backup without the key
+  gives those secrets to nobody who gets hold of it; a backup with the key is to be kept as the key itself.
+  Keep one copy of `mail.key` with the settings, somewhere else than the backups.
+- **The trash** (companies that were removed) and what the gateway writes to its log on standard error.
+
+**Reading it in** is for a server that has nothing: settings, and a data directory with no control database
+and no company. No gateway may run on it.
+
+```sh
+# the settings file is in place; mail.key is put in the data directory first, if it was kept apart
+gcse-gateway restore /var/backups/gnucash-se/gcse-backup-20270105T031500Z
+gcse-gateway serve            # or: systemctl start gcse-gateway
+```
+
+- Every file is compared with the manifest **before anything is put anywhere**. A backup in which a file is
+  missing, has been changed or does not belong is refused.
+- It is all or nothing. A restore that fails takes away what it made, the databases too, and says why.
+- The control database goes to where the settings say that it is kept, so a backup of a server on the file
+  is read in on one with the database on PostgreSQL, and the other way round.
+- A company's books go back to the kind of storage they were in. A backup with companies in PostgreSQL needs
+  `[postgres]` in the settings, and a database server that has neither their databases nor their roles: it
+  never writes over a database that is there. `pg_dump` and `pg_restore` are the programs of PostgreSQL
+  (`postgresql-client`), at least as new as the server.
+- Afterwards the server is what it was at the moment of the backup: the same users with the same passwords
+  and keys, the same companies. What was entered after that moment is not in it.
+- Without the key, neither in the backup nor in the data directory, the command says so: mail accounts'
+  passwords and sign-in services' secrets are then entered again (sections 11 and 12), and users' second
+  factors reset (section 8).
+
+That a backup was made, and that one was read in, is in the log of the server (`gateway.backed-up`,
+`gateway.restored`).
+
+**Try it.** A backup that nobody has read in is a hope. Read one in on another machine now and then, start
+the gateway there and run *Processing history → Check the books* in a company.
+
+## 22. A role for each company's database
+
+With `[postgres]` in the settings, every company that is made gets **a role of its own** on the database
+server, with the same name as its database (`gcse_` and twelve digits). The role owns the database, may log
+in and nothing more, and nobody else is let into the database: `CONNECT` is taken from `PUBLIC`. The book
+host of a company is started with that role, so what it holds does not open another company's books or the
+gateway's own database.
+
+- **The gateway's role needs `CREATEROLE`** besides `CREATEDB`:
+
+  ```sql
+  CREATE ROLE gcse LOGIN CREATEDB CREATEROLE PASSWORD '…';
+  -- or, for a role that is there:
+  ALTER ROLE gcse CREATEROLE;
+  ```
+
+- **The passwords of the companies' roles are stored nowhere.** Each is made from the key of the server
+  (`mail.key`) and the name of the role. If the key is lost or replaced, the book hosts are refused by the
+  database server; `gcse-gateway database roles` gives every company's role the password that the key of
+  this server makes, and they get in again.
+- `company-roles = no` under `[postgres]` keeps the old way, where every book host connects as the gateway's
+  role, for a server whose role may not make roles.
+- Companies that were there before keep connecting as the gateway's role; nothing is changed for them.
+- A database that is taken in with `company adopt` and is owned by such a role (one that another server of
+  GnuCash SE made) is reached as that role, which gets the password that this server makes for it. The
+  server that it came from no longer gets in.
+- `pg_hba.conf` has to ask these roles for their password (`scram-sha-256`), as it does the gateway's. With
+  `trust` for the whole network, the roles separate nothing.
+
+The gateway and the book hosts also mark themselves as not to be read by other processes: another process
+of the same user can neither attach to them nor read their memory or their environment. **What this does
+not give:** all book hosts still run as one user of the system, and the files are that user's. Separating
+them fully takes a user of the system for each company, or a sandbox around each book host; neither is
+built.
+
+## 23. In a container
+
+The image is the package for Ubuntu (section 17) with what a server needs besides: the driver and the
+tools of PostgreSQL, the Swedish locale, and `tini` as the first process. **It is not published anywhere**:
+it is built where it is used.
+
+```sh
+util/se/package               # the package, in .build/package
+util/se/container             # the image: localhost/gnucash-se:VERSION and :latest
+util/se/container-test        # run it, use it, back it up, read the backup in
+```
+
+By hand, with the package in `DIR`: `podman build -f se/container/Containerfile --build-context
+package=DIR -t gnucash-se se/container` (`docker buildx build` takes the same arguments).
+
+**What it runs.** The gateway, as the user `gcse` (980), which starts the book hosts. Two volumes:
+
+| Volume | What is in it |
+|---|---|
+| `/etc/gnucash-se` | The settings, `gateway.conf` |
+| `/var/lib/gnucash-se` | The data directory: the control database, the companies, `mail.key` |
+
+A settings file that is there is used as it is. Without one, it is written the first time from the
+environment, and is the file to change from then on:
+
+| Variable | What it says |
+|---|---|
+| `GCSE_PUBLIC_URL` | The address that users open. Needed |
+| `GCSE_LISTEN` | Where the gateway listens: `0.0.0.0:8743`, on the network of the container |
+| `GCSE_ORGANISATION_NAME` | What the first organisation is called |
+| `GCSE_POSTGRES_HOST`, `GCSE_POSTGRES_PORT`, `GCSE_POSTGRES_USER` | With a host, companies are kept in databases on that server. The role (`gcse`) needs `CREATEDB` and `CREATEROLE` |
+| `GCSE_POSTGRES_PASSWORD_FILE` | The file that holds the role's password (a secret of the container), or `GCSE_POSTGRES_PASSWORD` with the password itself |
+| `GCSE_CONTROL_DATABASE` | With it, the gateway's own database is on that server too, by this name (section 20) |
+| `GCSE_ON_DEMAND` | `yes`: books are read in when they are asked for (section 15) |
+
+```sh
+podman run -d --name gcse -p 127.0.0.1:8743:8743 \
+    -e GCSE_PUBLIC_URL=https://bokforing.example.se \
+    -v gcse-settings:/etc/gnucash-se -v gcse-data:/var/lib/gnucash-se \
+    --stop-timeout 90 localhost/gnucash-se
+podman exec -it gcse gcse-container user add anna --admin
+```
+
+- **The gateway speaks HTTP.** Put a proxy with TLS in front, and publish the port to that proxy only: the
+  example binds it to 127.0.0.1.
+- **Nobody is made an administrator by the container**, since that gives a link that is a secret, and what
+  a container says ends up in logs. `gcse-container` followed by anything is that command of `gcse-gateway`
+  with the settings of the container.
+- **Stopping** takes as long as the book hosts take to save: give it time (`--stop-timeout 90`,
+  `stop_grace_period` in compose).
+- **Backing up:** `podman exec gcse gcse-container backup --to /backups` with a third volume there (section
+  21). **Reading one in** is done in a container that is not the running one, on empty volumes:
+
+  ```sh
+  podman run --rm -e GCSE_PUBLIC_URL=… -v new-settings:/etc/gnucash-se -v new-data:/var/lib/gnucash-se \
+      localhost/gnucash-se settings
+  podman run --rm -v new-settings:/etc/gnucash-se -v new-data:/var/lib/gnucash-se -v backups:/backups:ro \
+      localhost/gnucash-se restore /backups/gcse-backup-20270105T031500Z
+  ```
+
+- **A new version** is a new image on the same volumes. The control database is brought to the version of
+  the program when the gateway starts; take a backup first (section 5).
+
+**With PostgreSQL and Caddy.** `se/container/compose.yaml` is an example of the three together: the
+database server with a role for the gateway (`postgres/10-gcse-role.sh` makes it the first time), the
+gateway with the companies and its own database there, and Caddy in front with a certificate. Copy
+`example.env` to `.env`, write the password of the database into the file that it names, set the address in
+`Caddyfile`, and `podman compose up -d` (or `docker compose`).
