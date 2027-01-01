@@ -16,8 +16,11 @@ SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 	let { children }: LayoutProps = $props();
 
-	/* The pages under /dev show the design system and need no books. */
-	const open = $derived(page.route.id?.startsWith('/dev') ?? false);
+	/* The pages under /dev show the design system and need no books; the
+	 * page to register at is for one who is nobody here yet. */
+	const open = $derived(
+		(page.route.id?.startsWith('/dev') ?? false) || page.route.id === '/register'
+	);
 
 	onMount(() => {
 		void session.start();

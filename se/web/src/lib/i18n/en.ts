@@ -2259,6 +2259,10 @@ export const en: Messages = {
 			'guest.withdrawn': 'Withdrew an invitation',
 			'organisation.created': 'Added an organisation',
 			'organisation.changed': 'Changed an organisation',
+			'registration.asked': 'Registered',
+			'registration.confirmed': 'Confirmed the e-mail address of a registration',
+			'registration.approved': 'Approved a registration',
+			'registration.refused': 'Refused a registration',
 			'owner.set': 'Made the one who looks after the server',
 			'owner.unset': 'No longer looks after the server'
 		}
@@ -2342,7 +2346,7 @@ export const en: Messages = {
 		state: 'State',
 		active: 'Active',
 		created: 'Added',
-		edit: 'Change name and short name',
+		edit: 'Change name, short name and limits',
 		editTitle: (name: string) => `Change ${name}`,
 		shortNameWarning:
 			'A new short name changes the address of the sign-in page. The old address stops working.',
@@ -2359,7 +2363,78 @@ export const en: Messages = {
 		serverLogTitle: 'The log of the server',
 		serverLogHelp:
 			'What belongs to the server as a whole: organisations that were added, changed and shut, and who looks after the server. What is done in an organisation is in the log of that organisation.',
+		usageTitle: 'Usage',
+		usageHelp:
+			"What the organisation has of what it may have. The limits are set by the server's owner. A limit never stops the bookkeeping: what is refused is new companies, new users, new files and e-mail.",
+		usageWhat: 'What',
+		usageUsed: 'Used',
+		usageLimit: 'Limit',
+		usageUsers: 'Users and invited',
+		usageStorage: 'Storage',
+		usageMail: 'E-mail in the last hour',
+		usageFull: 'Full',
+		usageNoLimit: 'No limit',
+		usageMeasured: (time: string) => `The storage was measured ${time}.`,
+		quotasTitle: 'Limits',
+		quotasHelp:
+			'Leave a field empty for no limit. A lower limit never takes away what is there already.',
+		quotaStorage: 'Storage (MB)',
+		quotaMail: 'E-mail an hour',
 		companiesOf: (name: string) => `Companies in ${name}`
+	},
+	registration: {
+		title: 'Register an organisation',
+		sentTitle: 'Confirm your e-mail address',
+		waitingTitle: 'Waiting for approval',
+		linkInvalidTitle: 'The link is not good',
+		introApproval:
+			"You get an organisation of your own on the server and become its administrator. First you confirm your e-mail address, then the registration is approved by the server's owner.",
+		introOpen:
+			'You get an organisation of your own on the server and become its administrator, as soon as you have confirmed your e-mail address.',
+		sent: (email: string) =>
+			`A message has been sent to ${email}. Open the link in it to confirm the address.`,
+		sentUntil: (time: string) => `The link is good until ${time}.`,
+		waiting:
+			"The e-mail address is confirmed. You get a message when the server's owner has answered.",
+		toSignIn: 'To the sign-in',
+		linkInvalid: 'The link has been used already, is too old or is wrong.',
+		again: 'Begin again',
+		closed: 'The server takes no registrations.',
+		organisation: 'Name of the organisation',
+		organisationHelp: 'The name of the company or the firm, for example. It can be changed later.',
+		name: 'Your name',
+		username: 'User name',
+		email: 'E-mail address',
+		emailHelp: 'The link that confirms the address is sent here.',
+		submit: 'Register',
+		noAccount: 'No account?',
+		link: 'Register an organisation',
+		listTitle: 'Registrations',
+		listHelpApproval:
+			"Those who have confirmed their e-mail address wait for your answer. An approval makes the organisation with the server's default limits and sends a link to choose a password with.",
+		listHelpOpen:
+			'Anyone may register: whoever confirms an e-mail address gets an organisation at once. Those who have registered are listed here.',
+		listHelpClosed:
+			'The server takes no registrations. Those who registered while it did are listed here.',
+		listNone: 'Nobody has registered.',
+		asked: 'Confirmed',
+		approve: 'Approve',
+		refuse: 'Refuse',
+		approveOne: (name: string) => `Approve ${name}`,
+		refuseOne: (name: string) => `Refuse ${name}`,
+		approved: 'Approved',
+		refused: 'Refused',
+		approveTitle: (name: string) => `Approve ${name}?`,
+		refuseTitle: (name: string) => `Refuse ${name}?`,
+		approveBody: (username: string) =>
+			`The organisation is made, and ${username} becomes its administrator and gets a link to choose a password with.`,
+		refuseBody: (email: string) =>
+			`Nothing is made. A message about the refusal is sent to ${email}.`,
+		approvedTitle: (name: string) => `${name} has been made`,
+		refusedTitle: (name: string) => `${name} has been refused`,
+		told: (email: string) => `A message has been sent to ${email}.`,
+		notTold:
+			'The message could not be sent. Tell the person some other way; with an approval, the link to choose a password with is here.'
 	},
 	local: {
 		title: 'Companies',
@@ -3518,6 +3593,19 @@ export const en: Messages = {
 		'organisation.slug-invalid':
 			'The short name is 2–40 characters: a–z, 0–9 and hyphen, beginning and ending with a letter or a digit.',
 		'organisation.slug-taken': 'The short name is used by another organisation.',
+		'quota.companies':
+			"The organisation has as many companies as it may have. The server's owner can raise the limit.",
+		'quota.users':
+			"The organisation has as many users and invited as it may have. The server's owner can raise the limit.",
+		'quota.storage': "The organisation's storage is full. The server's owner can raise the limit.",
+		'quota.mail': 'The organisation has sent as much e-mail as it may in an hour. Try again later.',
+		'quota.invalid': 'A limit is a whole number from 0, or empty for no limit.',
+		'registration.limit': 'Too many registrations right now. Try again in a while.',
+		'registration.invalid': 'The link has been used already, is too old or is wrong.',
+		'registration.not-found': 'There is no such registration.',
+		'registration.decided': 'The registration has been answered already.',
+		'registration.mail-failed':
+			"The message with the link could not be sent. Try again later, or get in touch with the server's owner.",
 		'member.role-unknown': 'There is no such role.',
 		'key.not-found': 'There is no such key.',
 		'key.name-invalid': 'The key needs a name of at most 100 characters.',

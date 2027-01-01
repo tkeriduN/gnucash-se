@@ -4,9 +4,11 @@ SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 The organisations on the server, for whoever looks after it: add one with
 its first administrator, change its name and short name, shut it and open
-it again, and read what was done to the server as a whole. Nothing in an
-organisation is shown here: no company, no user, no log of its own.
-Design: docs/design/24-organisations-and-operation.md, section 2.6.
+it again, say what it may have, answer those who ask for an organisation
+of their own, and read what was done to the server as a whole. Nothing in
+an organisation is shown here: no company, no user, no log of its own;
+only how much it has of what it may have.
+Design: docs/design/24-organisations-and-operation.md, sections 2.6 and 3.
 -->
 <script lang="ts">
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
@@ -24,14 +26,30 @@ Design: docs/design/24-organisations-and-operation.md, section 2.6.
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { localMoment } from '#lib/dates.js';
+	import { formatSize } from '#lib/documents/files.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import {
+		atLimit,
+		quotaChange,
+		quotaFields,
+		type QuotaFields
+	} from '#lib/organisations/registration.js';
 	import { session } from '#lib/session.svelte.js';
 
 	type Organisation = Schemas['Organisation'];
+	type Registration = Schemas['Registration'];
 
 	const t = $derived(i18n.t);
 	const d = $derived(t.desk);
 	const o = $derived(t.organisations);
+	const r = $derived(t.registration);
+
+	/** "3 / 10", or "3" where there is no limit. */
+	function usedOf(used: number, limit: number | null, write: (value: number) => string) {
+		return limit === null ? write(used) : `${write(used)} / ${write(limit)}`;
+	}
+	const plain = (value: number) => new Intl.NumberFormat(i18n.language).format(value);
+	const size = (value: number) => formatSize(value, i18n.language);
 
 	let organisations = $state<Organisation[] | null>(null);
 	let failure = $state('');
@@ -66,6 +84,48 @@ Design: docs/design/24-organisations-and-operation.md, section 2.6.
 		}
 	}
 
+	/* --- Those who ask for an organisation of their own ---------------------- */
+
+	let registrations = $state<Registration[]>([]);
+	/** The one that is being answered, and with what. */
+	let deciding = $state<{ registration: Registration; approve: boolean } | null>(null);
+	/** How the last answer went: whether the person was told, and the link
+	 *  to hand over if they were not. */
+	let decided = $state<Schemas['DecidedRegistration'] | null>(null);
+	const waiting = $derived(registrations.filter((one) => one.state === 'waiting'));
+	const answered = $derived(registrations.filter((one) => one.state !== 'waiting'));
+
+	async function loadRegistrations() {
+		try {
+			registrations = (
+				await unwrap(api.GET('/registrations', { params: { query: { all: true } } }))
+			).items;
+		} catch {
+			// The organisations are shown without them, then.
+		}
+	}
+
+	async function decide() {
+		if (!deciding || busy) return;
+		busy = true;
+		const { registration, approve } = deciding;
+		try {
+			decided = await unwrap(
+				api.POST('/registrations/{registration}/decision', {
+					params: { path: { registration: registration.id } },
+					body: { approve }
+				})
+			);
+		} catch (error) {
+			toast.error(describeFailure(error).message);
+		} finally {
+			busy = false;
+			deciding = null;
+		}
+		await loadRegistrations();
+		await reload();
+	}
+
 	async function reload() {
 		await load();
 		await loadLog();
@@ -76,6 +136,7 @@ Design: docs/design/24-organisations-and-operation.md, section 2.6.
 	onMount(() => {
 		void load();
 		void loadLog();
+		void loadRegistrations();
 	});
 
 	/* --- A new organisation, with its first administrator ------------------ */
@@ -136,24 +197,33 @@ Design: docs/design/24-organisations-and-operation.md, section 2.6.
 	let newName = $state('');
 	let newShortName = $state('');
 	let editFailure = $state('');
+	/** What it may have, as it is typed: nothing is no limit. */
+	let limits = $state<QuotaFields>({ companies: '', users: '', storage: '', mail: '' });
 
 	function openEdit(organisation: Organisation) {
 		edited = organisation;
 		newName = organisation.name;
 		newShortName = organisation.short_name;
+		limits = quotaFields(organisation.quotas);
 		editFailure = '';
 	}
 
 	async function edit(event: SubmitEvent) {
 		event.preventDefault();
 		if (!edited || busy) return;
+		const quotas = quotaChange(limits, edited.quotas);
+		if (quotas === null) {
+			editFailure = i18n.error('quota.invalid');
+			return;
+		}
 		busy = true;
 		editFailure = '';
 		const body: Schemas['OrganisationChange'] = {
 			...(newName.trim() !== edited.name ? { name: newName.trim() } : {}),
 			...(newShortName.trim().toLowerCase() !== edited.short_name
 				? { short_name: newShortName.trim().toLowerCase() }
-				: {})
+				: {}),
+			...(Object.keys(quotas).length > 0 ? { quotas } : {})
 		};
 		try {
 			if (Object.keys(body).length > 0) {
@@ -229,12 +299,16 @@ Design: docs/design/24-organisations-and-operation.md, section 2.6.
 						<th scope="col" class="px-3 py-2 font-medium">{o.state}</th>
 						<th scope="col" class="px-3 py-2 text-right font-medium">{o.companiesCount}</th>
 						<th scope="col" class="px-3 py-2 text-right font-medium">{o.usersCount}</th>
+						<th scope="col" class="px-3 py-2 text-right font-medium">{o.usageStorage}</th>
+						<th scope="col" class="px-3 py-2 text-right font-medium">{o.usageMail}</th>
 						<th scope="col" class="px-3 py-2 font-medium">{o.created}</th>
 						<th scope="col" class="w-12 px-3 py-2"><span class="sr-only">{d.actions}</span></th>
 					</tr>
 				</thead>
 				<tbody>
 					{#each organisations as organisation (organisation.id)}
+						{@const usage = organisation.usage}
+						{@const quotas = organisation.quotas}
 						<tr class="border-b last:border-b-0">
 							<th scope="row" class="px-3 py-2 text-left font-medium">{organisation.name}</th>
 							<td class="px-3 py-2 font-mono text-xs">{organisation.short_name}</td>
@@ -245,8 +319,30 @@ Design: docs/design/24-organisations-and-operation.md, section 2.6.
 									{o.active}
 								{/if}
 							</td>
-							<td class="px-3 py-2 text-right tabular-nums">{organisation.companies}</td>
-							<td class="px-3 py-2 text-right tabular-nums">{organisation.users}</td>
+							<td
+								class="px-3 py-2 text-right whitespace-nowrap tabular-nums"
+								class:text-destructive={atLimit(usage.companies, quotas.companies)}
+							>
+								{usedOf(usage.companies, quotas.companies, plain)}
+							</td>
+							<td
+								class="px-3 py-2 text-right whitespace-nowrap tabular-nums"
+								class:text-destructive={atLimit(usage.users, quotas.users)}
+							>
+								{usedOf(usage.users, quotas.users, plain)}
+							</td>
+							<td
+								class="px-3 py-2 text-right whitespace-nowrap tabular-nums"
+								class:text-destructive={atLimit(usage.storage, quotas.storage)}
+							>
+								{usedOf(usage.storage, quotas.storage, size)}
+							</td>
+							<td
+								class="px-3 py-2 text-right whitespace-nowrap tabular-nums"
+								class:text-destructive={atLimit(usage.mail_last_hour, quotas.mail_per_hour)}
+							>
+								{usedOf(usage.mail_last_hour, quotas.mail_per_hour, plain)}
+							</td>
 							<td class="px-3 py-2 font-mono text-xs whitespace-nowrap">
 								{localMoment(organisation.created_at)}
 							</td>
@@ -289,6 +385,88 @@ Design: docs/design/24-organisations-and-operation.md, section 2.6.
 		</div>
 	{/if}
 
+	{#if session.registration !== 'closed' || registrations.length > 0}
+		<section class="flex flex-col gap-3" aria-labelledby="server-registrations">
+			<h2 id="server-registrations" class="text-base font-semibold">{r.listTitle}</h2>
+			<p class="max-w-3xl text-sm text-muted-foreground">
+				{session.registration === 'approval'
+					? r.listHelpApproval
+					: session.registration === 'open'
+						? r.listHelpOpen
+						: r.listHelpClosed}
+			</p>
+			{#if registrations.length === 0}
+				<p class="text-sm text-muted-foreground">{r.listNone}</p>
+			{:else}
+				<!-- A row that has been answered has no button: the table is then
+				     reached with the keyboard by itself, to be scrolled sideways. -->
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+				<div
+					class="relative overflow-x-auto rounded-lg border"
+					role="group"
+					aria-label={r.listTitle}
+					tabindex="0"
+				>
+					<table class="w-full text-sm" data-testid="registrations">
+						<caption class="sr-only">{r.listTitle}</caption>
+						<thead class="bg-muted/50 text-left text-xs text-muted-foreground">
+							<tr class="border-b">
+								<th scope="col" class="px-3 py-2 font-medium">{r.organisation}</th>
+								<th scope="col" class="px-3 py-2 font-medium">{d.username}</th>
+								<th scope="col" class="px-3 py-2 font-medium">{d.displayName}</th>
+								<th scope="col" class="px-3 py-2 font-medium">{d.email}</th>
+								<th scope="col" class="px-3 py-2 font-medium">{r.asked}</th>
+								<th scope="col" class="px-3 py-2 font-medium">{o.state}</th>
+							</tr>
+						</thead>
+						<tbody>
+							{#each [...waiting, ...answered] as registration (registration.id)}
+								<tr class="border-b last:border-b-0">
+									<th scope="row" class="px-3 py-2 text-left font-medium">
+										{registration.organisation}
+									</th>
+									<td class="px-3 py-2 font-mono text-xs">{registration.username}</td>
+									<td class="px-3 py-2">{registration.display_name}</td>
+									<td class="px-3 py-2 break-all">{registration.email}</td>
+									<td class="px-3 py-2 font-mono text-xs whitespace-nowrap">
+										{localMoment(registration.confirmed_at ?? registration.created_at)}
+									</td>
+									<td class="px-3 py-1.5">
+										{#if registration.state === 'waiting'}
+											<div class="flex flex-wrap gap-2">
+												<Button
+													type="button"
+													size="sm"
+													aria-label={r.approveOne(registration.organisation)}
+													onclick={() => (deciding = { registration, approve: true })}
+												>
+													{r.approve}
+												</Button>
+												<Button
+													type="button"
+													size="sm"
+													variant="outline"
+													aria-label={r.refuseOne(registration.organisation)}
+													onclick={() => (deciding = { registration, approve: false })}
+												>
+													{r.refuse}
+												</Button>
+											</div>
+										{:else if registration.state === 'approved'}
+											{r.approved}
+										{:else}
+											<Badge variant="outline">{r.refused}</Badge>
+										{/if}
+									</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			{/if}
+		</section>
+	{/if}
+
 	{#if entries}
 		<section class="flex flex-col gap-3" aria-labelledby="server-log">
 			<h2 id="server-log" class="text-base font-semibold">{o.serverLogTitle}</h2>
@@ -329,6 +507,78 @@ Design: docs/design/24-organisations-and-operation.md, section 2.6.
 				{o.suspend}
 			</Button>
 		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>
+
+<Dialog.Root
+	open={deciding !== null}
+	onOpenChange={(open: boolean) => {
+		if (!open) deciding = null;
+	}}
+>
+	<Dialog.Content class="sm:max-w-md">
+		{#if deciding}
+			<Dialog.Header>
+				<Dialog.Title>
+					{deciding.approve
+						? r.approveTitle(deciding.registration.organisation)
+						: r.refuseTitle(deciding.registration.organisation)}
+				</Dialog.Title>
+				<Dialog.Description>
+					{deciding.approve
+						? r.approveBody(deciding.registration.username)
+						: r.refuseBody(deciding.registration.email)}
+				</Dialog.Description>
+			</Dialog.Header>
+			<Dialog.Footer>
+				<Button type="button" variant="outline" onclick={() => (deciding = null)}>
+					{t.common.cancel}
+				</Button>
+				<Button
+					type="button"
+					variant={deciding.approve ? 'default' : 'destructive'}
+					disabled={busy}
+					onclick={decide}
+				>
+					{deciding.approve ? r.approve : r.refuse}
+				</Button>
+			</Dialog.Footer>
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>
+
+<Dialog.Root
+	open={decided !== null}
+	onOpenChange={(open: boolean) => {
+		if (!open) decided = null;
+	}}
+>
+	<Dialog.Content class="sm:max-w-lg">
+		{#if decided}
+			<Dialog.Header>
+				<Dialog.Title>
+					{decided.registration.state === 'approved'
+						? r.approvedTitle(decided.registration.organisation)
+						: r.refusedTitle(decided.registration.organisation)}
+				</Dialog.Title>
+				<Dialog.Description>
+					{decided.told ? r.told(decided.registration.email) : r.notTold}
+				</Dialog.Description>
+			</Dialog.Header>
+			{#if decided.link?.url}
+				<SecretOnce
+					id="registration-link"
+					label={d.linkTitle(decided.registration.username)}
+					value={decided.link.url}
+				/>
+				<p class="text-sm text-muted-foreground">
+					{d.linkExpires(localMoment(decided.link.expires_at))}
+				</p>
+			{/if}
+			<Dialog.Footer>
+				<Button type="button" onclick={() => (decided = null)}>{d.done}</Button>
+			</Dialog.Footer>
+		{/if}
 	</Dialog.Content>
 </Dialog.Root>
 
@@ -506,6 +756,29 @@ Design: docs/design/24-organisations-and-operation.md, section 2.6.
 						bind:value={newShortName}
 					/>
 				</div>
+				<fieldset class="flex flex-col gap-3 rounded-lg border p-3">
+					<legend class="px-1 text-sm font-medium">{o.quotasTitle}</legend>
+					<p id="edit-organisation-quotas-help" class="text-xs text-muted-foreground">
+						{o.quotasHelp}
+					</p>
+					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+						{#each [{ key: 'companies', label: o.companiesCount }, { key: 'users', label: o.usageUsers }, { key: 'storage', label: o.quotaStorage }, { key: 'mail', label: o.quotaMail }] as const as one (one.key)}
+							<div class="flex flex-col gap-1.5">
+								<Label for="edit-organisation-quota-{one.key}">{one.label}</Label>
+								<Input
+									id="edit-organisation-quota-{one.key}"
+									name="edit-organisation-quota-{one.key}"
+									inputmode="numeric"
+									maxlength={9}
+									autocomplete="off"
+									placeholder={o.usageNoLimit}
+									aria-describedby="edit-organisation-quotas-help"
+									bind:value={limits[one.key]}
+								/>
+							</div>
+						{/each}
+					</div>
+				</fieldset>
 				{#if editFailure}
 					<Alert.Root variant="destructive" role="alert">
 						<Alert.Description>{editFailure}</Alert.Description>

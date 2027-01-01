@@ -13,10 +13,14 @@ Design: docs/design/24-organisations-and-operation.md, section 2.
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
+	import { localMoment } from '#lib/dates.js';
+	import { formatSize } from '#lib/documents/files.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { atLimit } from '#lib/organisations/registration.js';
 	import { session } from '#lib/session.svelte.js';
 
 	const t = $derived(i18n.t);
@@ -28,6 +32,39 @@ Design: docs/design/24-organisations-and-operation.md, section 2.
 	let saveFailure = $state('');
 	let busy = $state(false);
 	const address = $derived(organisation ? `${location.origin}/o/${organisation.short_name}` : '');
+
+	/** What the organisation has of what it may have: a row for each
+	 *  quota, with the numbers as they are read. */
+	const rows = $derived.by(() => {
+		if (!organisation) return [];
+		const { usage, quotas } = organisation;
+		const plain = (value: number) => new Intl.NumberFormat(i18n.language).format(value);
+		const size = (value: number) => formatSize(value, i18n.language);
+		return [
+			{
+				id: 'companies',
+				label: o.companiesCount,
+				used: usage.companies,
+				limit: quotas.companies,
+				write: plain
+			},
+			{ id: 'users', label: o.usageUsers, used: usage.users, limit: quotas.users, write: plain },
+			{
+				id: 'storage',
+				label: o.usageStorage,
+				used: usage.storage,
+				limit: quotas.storage,
+				write: size
+			},
+			{
+				id: 'mail',
+				label: o.usageMail,
+				used: usage.mail_last_hour,
+				limit: quotas.mail_per_hour,
+				write: plain
+			}
+		];
+	});
 
 	onMount(async () => {
 		try {
@@ -107,10 +144,44 @@ Design: docs/design/24-organisations-and-operation.md, section 2.
 			<dd class="font-mono text-xs break-all select-all" data-testid="sign-in-address">
 				{address}
 			</dd>
-			<dt class="text-muted-foreground">{o.companiesCount}</dt>
-			<dd class="tabular-nums">{organisation.companies}</dd>
-			<dt class="text-muted-foreground">{o.usersCount}</dt>
-			<dd class="tabular-nums">{organisation.users}</dd>
 		</dl>
+
+		<section class="flex flex-col gap-3" aria-labelledby="organisation-usage">
+			<h2 id="organisation-usage" class="text-base font-semibold">{o.usageTitle}</h2>
+			<p class="max-w-3xl text-sm text-muted-foreground">{o.usageHelp}</p>
+			<div class="relative max-w-2xl overflow-x-auto rounded-lg border">
+				<table class="w-full text-sm" data-testid="usage">
+					<caption class="sr-only">{o.usageTitle}</caption>
+					<thead class="bg-muted/50 text-left text-xs text-muted-foreground">
+						<tr class="border-b">
+							<th scope="col" class="px-3 py-2 font-medium">{o.usageWhat}</th>
+							<th scope="col" class="px-3 py-2 text-right font-medium">{o.usageUsed}</th>
+							<th scope="col" class="px-3 py-2 text-right font-medium">{o.usageLimit}</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each rows as row (row.id)}
+							<tr class="border-b last:border-b-0">
+								<th scope="row" class="px-3 py-2 text-left font-normal">{row.label}</th>
+								<td class="px-3 py-2 text-right tabular-nums">
+									{row.write(row.used)}
+									{#if atLimit(row.used, row.limit)}
+										<Badge variant="destructive" class="ml-2">{o.usageFull}</Badge>
+									{/if}
+								</td>
+								<td class="px-3 py-2 text-right tabular-nums">
+									{row.limit === null ? o.usageNoLimit : row.write(row.limit)}
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+			{#if organisation.usage.storage_measured_at}
+				<p class="text-xs text-muted-foreground">
+					{o.usageMeasured(localMoment(organisation.usage.storage_measured_at))}
+				</p>
+			{/if}
+		</section>
 	{/if}
 </div>

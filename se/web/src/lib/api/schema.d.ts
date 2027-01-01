@@ -558,7 +558,7 @@ export interface paths {
         };
         /**
          * The organisation of the request
-         * @description For an administrator of the organisation.
+         * @description For an administrator of the organisation: its name, what it may have (`quotas`) and what it has of that (`usage`).
          */
         get: operations["getOrganisation"];
         put?: never;
@@ -588,7 +588,7 @@ export interface paths {
         put?: never;
         /**
          * Add an organisation
-         * @description For the owner of the server. The organisation gets its first administrator with it: a new user, for whom the answer carries a link to choose a password with, once; or one who has an account on the server already, who is asked in by name and is its administrator when they have said yes. 409 `organisation.slug-taken` if the short name is another's.
+         * @description For the owner of the server. The organisation gets its first administrator with it: a new user, for whom the answer carries a link to choose a password with, once; or one who has an account on the server already, who is asked in by name and is its administrator when they have said yes. 409 `organisation.slug-taken` if the short name is another's. It may have what the settings of the server say a new organisation may (`[quotas]`), and what `quotas` says in their place.
          */
         post: operations["createOrganisation"];
         delete?: never;
@@ -619,7 +619,7 @@ export interface paths {
         head?: never;
         /**
          * Change an organisation, or shut it
-         * @description For the owner of the server. One that is `suspended` lets nobody in: every request in it is answered 403 `organisation.suspended`, and its companies are not run. Nothing of it is removed, and it is opened again the same way. An organisation is never deleted.
+         * @description For the owner of the server. One that is `suspended` lets nobody in: every request in it is answered 403 `organisation.suspended`, and its companies are not run. Nothing of it is removed, and it is opened again the same way. An organisation is never deleted. `quotas` sets what it may have: each that is named, to a number or to `null` for no limit. One that has more than it may keeps what it has, and gets no more.
          */
         patch: operations["updateOrganisation"];
         trace?: never;
@@ -638,6 +638,96 @@ export interface paths {
         get: operations["listServerAuditLog"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/registrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Those who ask for an organisation of their own
+         * @description For the owner of the server. The ones that have shown their address to be theirs and wait for an answer, the oldest first; with `all` also the ones that were answered, the latest first. One that has not followed its link is nobody's, and is not listed.
+         */
+        get: operations["listRegistrations"];
+        put?: never;
+        /**
+         * Ask for an organisation of one's own
+         * @description For anyone, where the server takes registrations (`registration` of `GET /server` is `approval` or `open`; elsewhere this is not there). The request is kept for a day, and a link is sent to the address. Nothing is made until the link has been followed (`POST /registrations/confirmation`). 409 `user.exists` for a user name that is somebody's; 429 `registration.limit` when too many have asked (on the whole server in an hour, from one address in an hour, or to one e-mail address in a day); 503 `registration.mail-failed` when the link could not be sent. From a page of the server's own: a browser says where its request comes from.
+         */
+        post: operations["register"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/registrations/confirmation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Show that the address of a registration is one's own
+         * @description With the token of the link that was sent, the part after `#confirm=`. Where anyone may register (`open`), the organisation is made now, with the one who registered as its administrator, and the answer has a link to choose a password with, once. Where the server's owner decides (`approval`), the request waits, and the person is told by mail what was decided. 404 `registration.invalid` for a token that is none, has been used or is too old; 409 `user.exists` if the user name has become somebody's since.
+         */
+        post: operations["confirmRegistration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/registrations/{registration}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of a registration. */
+                registration: components["parameters"]["registration"];
+            };
+            cookie?: never;
+        };
+        /**
+         * One who asks for an organisation of their own
+         * @description For the owner of the server.
+         */
+        get: operations["getRegistration"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/registrations/{registration}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of a registration. */
+                registration: components["parameters"]["registration"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say yes or no to a registration
+         * @description For the owner of the server, as a person. With a yes the organisation is made, with the quotas that a new organisation gets, and the one who registered as its administrator. The person is told by mail, and with a yes the message has the link to choose a password with; `told` says whether it could be sent, and if a yes could not, the answer has the link, to be handed over in another way. 409 `registration.decided` for one that has been answered.
+         */
+        post: operations["decideRegistration"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3851,6 +3941,85 @@ export interface components {
             companies: number;
             /** @description Its members, the guests that have said yes among them. */
             users: number;
+            quotas: components["schemas"]["Quotas"];
+            /** @description What the organisation has of what its quotas are about. */
+            usage: {
+                /** @description The companies that are not removed. */
+                companies: number;
+                /** @description Those on its list: its own users, its guests, and those it has asked in who have not answered. */
+                users: number;
+                /** @description Bytes: the books and the supporting documents of its companies as they were last measured. What is in the trash is not counted. */
+                storage: number;
+                /** @description When the company that was measured longest ago was. Absent while one of them never was. */
+                storage_measured_at?: components["schemas"]["Time"];
+                /** @description The messages that its accounts tried to send in the last hour. */
+                mail_last_hour: number;
+            };
+        };
+        /** @description What an organisation may have; `null` is no limit. At the limit a new company, user, file or message is refused (403 `quota.companies`, `quota.users`, `quota.storage`; 429 `quota.mail`). Bookkeeping is never refused. */
+        Quotas: {
+            companies: number | null;
+            users: number | null;
+            /** @description Bytes. */
+            storage: number | null;
+            mail_per_hour: number | null;
+        };
+        /** @description Each quota that is named is set: to a number, or to `null` for no limit. */
+        QuotaChange: {
+            companies?: number | null;
+            users?: number | null;
+            /** @description Bytes. */
+            storage?: number | null;
+            mail_per_hour?: number | null;
+        };
+        NewRegistration: {
+            /** @description The name that the organisation is to have. */
+            organisation: string;
+            username: string;
+            /** @description The person's own name; the user name if it is not said. */
+            display_name?: string;
+            email: string;
+        };
+        Registration: {
+            id: components["schemas"]["Id"];
+            /** @description The name that the organisation is to have. */
+            organisation: string;
+            username: string;
+            display_name: string;
+            email: string;
+            /**
+             * @description `waiting`: for the server's owner.
+             * @enum {unknown}
+             */
+            state: "waiting" | "approved" | "refused";
+            created_at: components["schemas"]["Time"];
+            confirmed_at?: components["schemas"]["Time"];
+            decided_at?: components["schemas"]["Time"];
+            /** @description Who said yes or no. Where anyone may register, the one who registered. */
+            decided_by?: string;
+            /** @description The organisation that was made. */
+            organisation_id?: string;
+        };
+        RegistrationList: {
+            items: components["schemas"]["Registration"][];
+        };
+        DecidedRegistration: {
+            registration: components["schemas"]["Registration"];
+            /** @description Whether the message to the person could be sent. */
+            told: boolean;
+            /** @description With a yes that the person could not be told of. */
+            link?: components["schemas"]["PasswordLink"];
+        };
+        ConfirmedRegistration: {
+            /**
+             * @description `waiting`: the server's owner decides, and the person is told by mail.
+             * @enum {unknown}
+             */
+            state: "waiting" | "approved";
+            organisation: string;
+            username: string;
+            /** @description With `approved`: where the password is chosen. */
+            link?: components["schemas"]["PasswordLink"];
         };
         OrganisationList: {
             items: components["schemas"]["Organisation"][];
@@ -3862,6 +4031,7 @@ export interface components {
             name?: string;
             short_name?: string;
             suspended?: boolean;
+            quotas?: components["schemas"]["QuotaChange"];
         };
         NewOrganisation: {
             name: string;
@@ -3873,6 +4043,7 @@ export interface components {
                 display_name?: string;
                 email?: string;
             };
+            quotas?: components["schemas"]["QuotaChange"];
         };
         CreatedOrganisation: {
             organisation: components["schemas"]["Organisation"];
@@ -4012,6 +4183,11 @@ export interface components {
                 /** @description What the button says. */
                 name: string;
             }[];
+            /**
+             * @description Only from the gateway. Whether somebody can ask for an organisation of their own (`POST /registrations`): not at all, with the server's owner saying yes to each, or freely.
+             * @enum {unknown}
+             */
+            registration?: "closed" | "approval" | "open";
             /** @description Only with `organisation` in the request: whose sign-in page it is. */
             organisation?: {
                 short_name: string;
@@ -7407,6 +7583,8 @@ export interface components {
         username: string;
         /** @description The id of an organisation, or its short name. */
         organisation: string;
+        /** @description The id of a registration. */
+        registration: components["schemas"]["Id"];
         /** @description The id of a sign-in service. */
         sign_in_service: string;
         /** @description A key of the client's choosing, new for each thing it creates. */
@@ -8433,6 +8611,142 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listRegistrations: {
+        parameters: {
+            query?: {
+                /** @description Also the ones that have been answered. */
+                all?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The registrations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistrationList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    register: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewRegistration"];
+            };
+        };
+        responses: {
+            /** @description The link is on its way to the address. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description Until when the link is good. */
+                        expires_at: components["schemas"]["Time"];
+                    };
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    confirmRegistration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description What became of the registration. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfirmedRegistration"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getRegistration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of a registration. */
+                registration: components["parameters"]["registration"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The registration. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Registration"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    decideRegistration: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path: {
+                /** @description The id of a registration. */
+                registration: components["parameters"]["registration"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    approve: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The registration, as it was decided. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecidedRegistration"];
                 };
             };
             default: components["responses"]["Problem"];

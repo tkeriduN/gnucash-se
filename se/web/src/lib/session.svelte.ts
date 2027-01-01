@@ -116,6 +116,9 @@ class Session {
 	local = $state(false);
 	/** The sign-in services that a browser can go through. */
 	services = $state<SignInService[]>([]);
+	/** Whether somebody can ask for an organisation of their own here: not
+	 *  at all, with the server's owner saying yes to each, or freely. */
+	registration = $state<'closed' | 'approval' | 'open'>('closed');
 	/** The organisation whose page to sign in at this is, where the address
 	 *  names one that there is. */
 	page = $state<{ short_name: string; name: string } | null>(null);
@@ -208,6 +211,7 @@ class Session {
 			this.way = server.sign_in.includes('password') ? 'password' : 'code';
 			this.local = server.profile === 'local';
 			this.services = server.sign_in_services ?? [];
+			this.registration = server.registration ?? 'closed';
 			this.#proxy = server.sign_in.includes('proxy');
 			this.page = server.organisation ?? null;
 		} catch (error) {

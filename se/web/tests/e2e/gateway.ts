@@ -4,12 +4,13 @@
 import { expect, type Page } from '@playwright/test';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import {
+	appendFileSync,
 	chmodSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
-	readdirSync,
 	readFileSync,
+	readdirSync,
 	renameSync,
 	rmSync,
 	writeFileSync
@@ -275,6 +276,31 @@ export class Gateway {
 		this.run('init', '--organisation', 'Testbyrån AB');
 	}
 
+	/** Let people register here (design 24, section 3.2): the server's own
+	 *  mail goes to the SMTP server of the tests, which is started now, since
+	 *  the settings name its port; an organisation that is made from here on
+	 *  may have two companies and three users. */
+	async takeRegistrations(mode: 'approval' | 'open') {
+		await this.mail.start('nej@exempel.se');
+		appendFileSync(
+			this.config,
+			[
+				'[quotas]',
+				'companies = 2',
+				'users = 3',
+				'[registration]',
+				`mode = ${mode}`,
+				'[server-mail]',
+				'host = 127.0.0.1',
+				`port = ${this.mail.port}`,
+				'security = starttls',
+				'from-name = Servern',
+				'from-address = server@exempel.se',
+				''
+			].join('\n')
+		);
+	}
+
 	/** Add a user; gives the token of the link that they choose a password
 	 *  with. */
 	addUser(username: string, displayName: string, administrator = false): string {
@@ -309,7 +335,7 @@ export class Gateway {
 
 	/** Start serving, and wait until every company can be worked with. */
 	async start(administrator: string, withService = false) {
-		await this.mail.start('nej@exempel.se');
+		if (this.mail.port === 0) await this.mail.start('nej@exempel.se');
 		if (withService) await this.service.start();
 		this.#key = this.run<{ token: string }>('key', 'add', administrator).token;
 		const child = spawn(Gateway.binary(), ['serve', '--config', this.config, '--quiet'], {
@@ -409,15 +435,23 @@ export type Stage = {
 	ciasLink: string;
 };
 
+/** Who may register on the gateway of a test file. */
+export type Registering = 'closed' | 'approval' | 'open';
+
 class Stages {
 	#file = '';
 	#stage: Stage | undefined;
 
-	async for(file: string, signInService = false): Promise<Stage> {
+	async for(
+		file: string,
+		signInService = false,
+		registration: Registering = 'closed'
+	): Promise<Stage> {
 		if (file !== this.#file || !this.#stage) {
 			await this.stop();
 			const gateway = new Gateway();
 			gateway.init(signInService);
+			if (registration !== 'closed') await gateway.takeRegistrations(registration);
 			const links = {
 				anna: gateway.addUser('anna', 'Anna Berg', true),
 				bob: gateway.addUser('bob', 'Bob Ek'),
@@ -444,11 +478,19 @@ class Stages {
 	}
 }
 
-export const test = base.extend<{ stage: Stage; signInService: boolean }, { stages: Stages }>({
+export const test = base.extend<
+	{ stage: Stage; signInService: boolean; registration: Registering },
+	{ stages: Stages }
+>({
 	/** Whether the gateway of the file has an address of its own and a
 	 *  sign-in service beside it (gateway.service): test.use() says so for
 	 *  a whole file. */
 	signInService: [false, { option: true }],
+
+	/** Whether people may register on the gateway of the file, and the
+	 *  server has mail of its own to tell them with: test.use() says so for
+	 *  a whole file. */
+	registration: ['closed', { option: true }],
 
 	stages: [
 		// eslint-disable-next-line no-empty-pattern -- Playwright reads the pattern for what to give
@@ -460,8 +502,8 @@ export const test = base.extend<{ stage: Stage; signInService: boolean }, { stag
 		{ scope: 'worker' }
 	],
 
-	stage: async ({ stages, signInService }, use, testInfo) => {
-		await use(await stages.for(testInfo.file, signInService));
+	stage: async ({ stages, signInService, registration }, use, testInfo) => {
+		await use(await stages.for(testInfo.file, signInService, registration));
 	},
 
 	/* The pages are the gateway's, not a book host's. */

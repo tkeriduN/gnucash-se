@@ -48,7 +48,10 @@ companies, and when.
 {#if entries.length === 0}
 	<p class="text-sm text-muted-foreground">{d.noEntries}</p>
 {:else}
-	<div class="overflow-x-auto rounded-lg border">
+	<!-- On a narrow screen the table scrolls sideways, and has to be
+	     reached with the keyboard to be scrolled. -->
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+	<div class="overflow-x-auto rounded-lg border" role="region" aria-label={caption} tabindex="0">
 		<table class="w-full text-sm">
 			<caption class="sr-only">{caption}</caption>
 			<thead class="bg-muted/50 text-left text-xs text-muted-foreground">

@@ -126,6 +126,8 @@ function serverCodes(): string[] {
 		'sign-in-service',
 		'identity',
 		'organisation',
+		'quota',
+		'registration',
 		'user',
 		'key',
 		'member',
@@ -235,6 +237,10 @@ function serverCodes(): string[] {
 		'sign-in-service.removed',
 		'organisation.created',
 		'organisation.changed',
+		'registration.asked',
+		'registration.confirmed',
+		'registration.approved',
+		'registration.refused',
 		// In the log of the book host, when the PDF of an invoice has to wait.
 		'invoice.logo-unreadable',
 		'document.file-unwritable'

@@ -237,7 +237,7 @@ test('whoever looks after the server adds, changes and shuts organisations', asy
 
 	// The short name that another has is not given twice.
 	await third.getByRole('button', { name: 'Åtgärder för Tredje Byrån AB' }).click();
-	await page.getByRole('menuitem', { name: 'Ändra namn och kortnamn' }).click();
+	await page.getByRole('menuitem', { name: 'Ändra namn, kortnamn och gränser' }).click();
 	await dialog.getByLabel('Kortnamn').fill('kund');
 	await dialog.getByRole('button', { name: 'Spara' }).click();
 	await expect(dialog.getByRole('alert')).toContainText(

@@ -2235,6 +2235,10 @@ export const sv = {
 			'guest.withdrawn': 'Drog tillbaka inbjudan',
 			'organisation.created': 'Lade upp organisation',
 			'organisation.changed': 'Ändrade organisation',
+			'registration.asked': 'Registrerade sig',
+			'registration.confirmed': 'Bekräftade e-postadress vid registrering',
+			'registration.approved': 'Godkände registrering',
+			'registration.refused': 'Avslog registrering',
 			'owner.set': 'Gjorde till den som sköter servern',
 			'owner.unset': 'Sköter inte längre servern'
 		} as Record<string, string>
@@ -2318,7 +2322,7 @@ export const sv = {
 		state: 'Läge',
 		active: 'Aktiv',
 		created: 'Upplagd',
-		edit: 'Ändra namn och kortnamn',
+		edit: 'Ändra namn, kortnamn och gränser',
 		editTitle: (name: string) => `Ändra ${name}`,
 		shortNameWarning:
 			'Ett nytt kortnamn ändrar adressen till inloggningssidan. Den gamla adressen slutar gälla.',
@@ -2335,7 +2339,77 @@ export const sv = {
 		serverLogTitle: 'Serverns logg',
 		serverLogHelp:
 			'Det som hör till servern som helhet: organisationer som har lagts upp, ändrats och stängts av, och vem som sköter servern. Det som görs i en organisation står i den organisationens logg.',
+		usageTitle: 'Förbrukning',
+		usageHelp:
+			'Vad organisationen har av det den får ha. Gränserna sätts av den som sköter servern. En gräns stoppar aldrig bokföringen: det som nekas är nya företag, nya användare, nya filer och e-post.',
+		usageWhat: 'Vad',
+		usageUsed: 'Använt',
+		usageLimit: 'Gräns',
+		usageUsers: 'Användare och inbjudna',
+		usageStorage: 'Lagring',
+		usageMail: 'E-post senaste timmen',
+		usageFull: 'Fullt',
+		usageNoLimit: 'Ingen gräns',
+		usageMeasured: (time: string) => `Lagringen mättes ${time}.`,
+		quotasTitle: 'Gränser',
+		quotasHelp:
+			'Lämna ett fält tomt för ingen gräns. En lägre gräns tar aldrig bort något som redan finns.',
+		quotaStorage: 'Lagring (MB)',
+		quotaMail: 'E-post per timme',
 		companiesOf: (name: string) => `Företag i ${name}`
+	},
+	registration: {
+		title: 'Registrera en organisation',
+		sentTitle: 'Bekräfta din e-postadress',
+		waitingTitle: 'Väntar på godkännande',
+		linkInvalidTitle: 'Länken gäller inte',
+		introApproval:
+			'Du får en egen organisation på servern och blir dess administratör. Först bekräftar du din e-postadress, sedan godkänns registreringen av den som sköter servern.',
+		introOpen:
+			'Du får en egen organisation på servern och blir dess administratör, så snart du har bekräftat din e-postadress.',
+		sent: (email: string) =>
+			`Ett brev är skickat till ${email}. Öppna länken i brevet för att bekräfta adressen.`,
+		sentUntil: (time: string) => `Länken gäller till ${time}.`,
+		waiting: 'E-postadressen är bekräftad. Du får ett brev när den som sköter servern har svarat.',
+		toSignIn: 'Till inloggningen',
+		linkInvalid: 'Länken är redan använd, för gammal eller felaktig.',
+		again: 'Börja om',
+		closed: 'Servern tar inte emot registreringar.',
+		organisation: 'Organisationens namn',
+		organisationHelp: 'Till exempel företagets eller byråns namn. Kan ändras senare.',
+		name: 'Ditt namn',
+		username: 'Användarnamn',
+		email: 'E-postadress',
+		emailHelp: 'Hit skickas länken som bekräftar adressen.',
+		submit: 'Registrera',
+		noAccount: 'Inget konto?',
+		link: 'Registrera en organisation',
+		listTitle: 'Registreringar',
+		listHelpApproval:
+			'De som har bekräftat sin e-postadress väntar på ditt svar. Ett godkännande lägger upp organisationen med serverns förvalda gränser och skickar en länk för att välja lösenord.',
+		listHelpOpen:
+			'Registreringen är öppen: den som bekräftar sin e-postadress får sin organisation direkt. Här står de som har registrerat sig.',
+		listHelpClosed:
+			'Registreringen är stängd. Här står de som registrerade sig medan den var öppen.',
+		listNone: 'Ingen har registrerat sig.',
+		asked: 'Bekräftad',
+		approve: 'Godkänn',
+		refuse: 'Avslå',
+		approveOne: (name: string) => `Godkänn ${name}`,
+		refuseOne: (name: string) => `Avslå ${name}`,
+		approved: 'Godkänd',
+		refused: 'Avslagen',
+		approveTitle: (name: string) => `Godkänn ${name}?`,
+		refuseTitle: (name: string) => `Avslå ${name}?`,
+		approveBody: (username: string) =>
+			`Organisationen läggs upp, och ${username} blir dess administratör och får en länk för att välja lösenord.`,
+		refuseBody: (email: string) =>
+			`Ingenting läggs upp. Ett brev om avslaget skickas till ${email}.`,
+		approvedTitle: (name: string) => `${name} är upplagd`,
+		refusedTitle: (name: string) => `${name} är avslagen`,
+		told: (email: string) => `Ett brev är skickat till ${email}.`,
+		notTold:
+			'Brevet kunde inte skickas. Lämna beskedet på annat sätt; vid ett godkännande står länken för att välja lösenord här.'
 	},
 	local: {
 		title: 'Företag',
@@ -3490,6 +3564,20 @@ export const sv = {
 		'organisation.slug-invalid':
 			'Kortnamnet ska vara 2–40 tecken: a–z, 0–9 och bindestreck, med bokstav eller siffra först och sist.',
 		'organisation.slug-taken': 'Kortnamnet används av en annan organisation.',
+		'quota.companies':
+			'Organisationen har så många företag som den får ha. Den som sköter servern kan höja gränsen.',
+		'quota.users':
+			'Organisationen har så många användare och inbjudna som den får ha. Den som sköter servern kan höja gränsen.',
+		'quota.storage': 'Organisationens lagring är full. Den som sköter servern kan höja gränsen.',
+		'quota.mail':
+			'Organisationen har skickat så mycket e-post som den får på en timme. Försök igen senare.',
+		'quota.invalid': 'En gräns är ett heltal från 0, eller tomt för ingen gräns.',
+		'registration.limit': 'För många registreringar just nu. Försök igen om en stund.',
+		'registration.invalid': 'Länken är redan använd, för gammal eller felaktig.',
+		'registration.not-found': 'Registreringen finns inte.',
+		'registration.decided': 'Registreringen är redan besvarad.',
+		'registration.mail-failed':
+			'Brevet med länken kunde inte skickas. Försök igen senare, eller kontakta den som sköter servern.',
 		'member.role-unknown': 'Rollen finns inte.',
 		'key.not-found': 'Nyckeln finns inte.',
 		'key.name-invalid': 'Nyckeln behöver ett namn på högst 100 tecken.',

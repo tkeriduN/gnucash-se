@@ -11,6 +11,7 @@ in with "gcse open", and this says so. On a person's own machine the
 program that they start opens the browser, and this says to start it.
 -->
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { tick } from 'svelte';
 	import { ApiError } from '#lib/api/client.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
@@ -203,6 +204,14 @@ program that they start opens the browser, and this says to start it.
 				<Card.Footer class="mt-4 flex flex-col items-stretch gap-3">
 					<Button type="submit" disabled={busy}>{t.session.signIn}</Button>
 					<p class="text-sm text-muted-foreground">{t.session.forgotten}</p>
+					{#if session.registration !== 'closed'}
+						<p class="text-sm text-muted-foreground">
+							{t.registration.noAccount}
+							<a class="underline underline-offset-2" href={resolve('/register')}>
+								{t.registration.link}
+							</a>
+						</p>
+					{/if}
 				</Card.Footer>
 			</form>
 			{#if session.services.length > 0}
