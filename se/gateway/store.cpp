@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <stdexcept>
 #include <utility>
 
@@ -43,6 +44,18 @@ valid_username (const std::string& name)
                             return plain (c) || c == '.' || c == '_' || c == '@' ||
                                    c == '-';
                         });
+}
+
+bool
+valid_service_id (const std::string& id)
+{
+    if (id.size () < 2 || id.size () > 32)
+        return false;
+    auto plain {[] (char c)
+                { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); }};
+    return plain (id.front ()) && plain (id.back ()) &&
+        std::all_of (id.begin (), id.end (),
+                     [&] (char c) { return plain (c) || c == '-'; });
 }
 
 namespace
@@ -361,9 +374,45 @@ ALTER TABLE organisations ADD COLUMN two_factor_required INTEGER NOT NULL DEFAUL
 ALTER TABLE sessions ADD COLUMN via TEXT NOT NULL DEFAULT 'password';
 )sql"};
 
+/* Sign-in services (design 22, section 3): the services of an
+ * organisation, with the client secret sealed, and who at a service is
+ * which user here. A session that was begun through a service names it,
+ * so that it ends when the service or the user's link is taken away. */
+const char* schema_5 {R"sql(
+CREATE TABLE sign_in_services (
+  organisation_id TEXT NOT NULL REFERENCES organisations (id),
+  id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  issuer TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  sealed_secret TEXT NOT NULL,
+  trust_email INTEGER NOT NULL DEFAULT 0 CHECK (trust_email IN (0, 1)),
+  create_users INTEGER NOT NULL DEFAULT 0 CHECK (create_users IN (0, 1)),
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  created_at INTEGER NOT NULL,
+  created_by TEXT NOT NULL,
+  PRIMARY KEY (organisation_id, id)
+) STRICT;
+
+CREATE TABLE identities (
+  organisation_id TEXT NOT NULL,
+  service TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  username TEXT NOT NULL REFERENCES users (username),
+  linked_at INTEGER NOT NULL,
+  PRIMARY KEY (organisation_id, service, subject),
+  FOREIGN KEY (organisation_id, service)
+    REFERENCES sign_in_services (organisation_id, id) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX identities_user ON identities (username);
+
+ALTER TABLE sessions ADD COLUMN service TEXT NOT NULL DEFAULT '';
+)sql"};
+
 /* What takes a database from one version to the next, in order: the
  * entry at index N makes version N + 1. */
-const std::vector<const char*> migrations {schema_1, schema_2, schema_3, schema_4};
+const std::vector<const char*> migrations {schema_1, schema_2, schema_3, schema_4,
+                                           schema_5};
 
 Failure
 refused (std::string code, std::string detail, std::string field = "")
@@ -384,6 +433,15 @@ read_user (const Statement& row)
     user.administrator = row.column_integer (6) != 0;
     user.email = row.column_text (7);
     user.two_factor = row.column_integer (8) != 0;
+    /* The ids have no comma in them. */
+    auto services {row.column_text (9)};
+    for (size_t at = 0; at < services.size ();)
+    {
+        auto end {std::min (services.find (',', at), services.size ())};
+        user.sign_in_services.push_back (services.substr (at, end - at));
+        at = end + 1;
+    }
+    std::sort (user.sign_in_services.begin (), user.sign_in_services.end ());
     return user;
 }
 
@@ -457,7 +515,9 @@ split_token (const std::string& token, std::string& id, std::string& secret)
 const char* select_user {
     "SELECT u.username, u.display_name, u.state, u.auth_version, u.created_at,"
     "       COALESCE (u.last_login_at, 0), COALESCE (m.administrator, 0), u.email,"
-    "       u.totp_secret <> ''"
+    "       u.totp_secret <> '',"
+    "       COALESCE ((SELECT group_concat (DISTINCT i.service) FROM identities i"
+    "                   WHERE i.username = u.username AND i.organisation_id = ?1), '')"
     "  FROM users u"
     "  LEFT JOIN organisation_members m"
     "         ON m.username = u.username AND m.organisation_id = ?1"};
@@ -580,6 +640,13 @@ struct Store::Impl
                        "AND used_at IS NULL"}
             .text (username).run ();
     }
+
+    Result<NewSession> begin_session (const std::string& organisation,
+                                      const std::string& username,
+                                      const std::string& user_agent,
+                                      const Actor& actor, bool logged_in,
+                                      const std::string& via,
+                                      const std::string& service);
 };
 
 Store::Store () : m_impl {std::make_unique<Impl> ()} {}
@@ -1378,48 +1445,65 @@ Store::create_session (const std::string& username, const std::string& user_agen
                        const Actor& actor, bool logged_in, const std::string& via)
 {
     Transaction transaction {m_impl->db};
-    auto user {m_impl->user (m_organisation, username)};
-    if (!user || user->state != "active")
+    auto made {m_impl->begin_session (m_organisation, username, user_agent, actor,
+                                      logged_in, via, "")};
+    if (made)
+        transaction.commit ();
+    return made;
+}
+
+/* Inside a transaction of the caller's. @a service is the sign-in service
+ * that the session was begun through, if it was. */
+Result<NewSession>
+Store::Impl::begin_session (const std::string& organisation,
+                            const std::string& username,
+                            const std::string& user_agent, const Actor& actor,
+                            bool logged_in, const std::string& via,
+                            const std::string& service)
+{
+    auto holder {user (organisation, username)};
+    if (!holder || holder->state != "active")
         return std::unexpected (refused (
             "auth.credentials-invalid", "The user cannot log in."));
-    auto now {m_impl->now ()};
+    auto moment {now ()};
     /* What has run out is of no use to anyone, and the user's oldest give
      * way to the new one. */
-    Statement {m_impl->db, "DELETE FROM sessions WHERE expires_at <= ?1"}
-        .integer (now).run ();
-    Statement {m_impl->db,
+    Statement {db, "DELETE FROM sessions WHERE expires_at <= ?1"}
+        .integer (moment).run ();
+    Statement {db,
                "DELETE FROM sessions WHERE username = ?1 AND id_hash NOT IN"
                " (SELECT id_hash FROM sessions WHERE username = ?1"
                "   ORDER BY created_at DESC, rowid DESC LIMIT ?2)"}
-        .text (username).integer (sessions_per_user - 1).run ();
+        .text (username).integer (Store::sessions_per_user - 1).run ();
     NewSession made;
     /* The id is made here and nowhere else: nothing that a browser sends
      * along when it signs in becomes a session. */
     made.token = random_hex (32);
     made.session.handle = random_hex (8);
     made.session.username = username;
-    made.session.created_at = now;
-    made.session.last_seen_at = now;
-    made.session.expires_at = now + session_idle;
+    made.session.created_at = moment;
+    made.session.last_seen_at = moment;
+    made.session.expires_at = moment + Store::session_idle;
     made.session.user_agent = user_agent.substr (0, 200);
     made.session.via = via;
-    Statement {m_impl->db,
+    Statement {db,
                "INSERT INTO sessions (id_hash, handle, username, auth_version,"
-               " created_at, last_seen_at, expires_at, user_agent, ip, via)"
-               " VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8, ?9)"}
+               " created_at, last_seen_at, expires_at, user_agent, ip, via, service)"
+               " VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8, ?9, ?10)"}
         .text (token_hash (made.token)).text (made.session.handle).text (username)
-        .integer (user->auth_version).integer (now)
+        .integer (holder->auth_version).integer (moment)
         .integer (made.session.expires_at).text (made.session.user_agent)
-        .text (actor.ip).text (via).run ();
+        .text (actor.ip).text (via).text (service).run ();
     if (logged_in)
     {
-        Statement {m_impl->db,
+        Statement {db,
                    "UPDATE users SET last_login_at = ?1 WHERE username = ?2"}
-            .integer (now).text (username).run ();
-        m_impl->audit (m_organisation, actor, "login.succeeded", "user", username, "",
-                       "{}");
+            .integer (moment).text (username).run ();
+        audit (organisation, actor, "login.succeeded", "user", username, "",
+                       service.empty ()
+                           ? std::string {"{}"}
+                           : json::serialize (json::object {{"service", service}}));
     }
-    transaction.commit ();
     return made;
 }
 
@@ -1771,6 +1855,412 @@ Store::set_two_factor_required (bool required, const Actor& actor)
                            json::object {{"two_factor_required", required}}));
     }
     transaction.commit ();
+}
+
+/* --- Sign-in services --------------------------------------------------- */
+
+namespace
+{
+
+const char* select_service {
+    "SELECT s.id, s.name, s.issuer, s.client_id, s.sealed_secret, s.trust_email,"
+    "       s.create_users, s.enabled, s.created_at,"
+    "       (SELECT COUNT (*) FROM identities i"
+    "         WHERE i.organisation_id = s.organisation_id AND i.service = s.id)"
+    "  FROM sign_in_services s WHERE s.organisation_id = ?1"};
+
+SignInService
+read_service (const Statement& row)
+{
+    SignInService service;
+    service.id = row.column_text (0);
+    service.name = row.column_text (1);
+    service.issuer = row.column_text (2);
+    service.client_id = row.column_text (3);
+    service.sealed_secret = row.column_text (4);
+    service.trust_email = row.column_integer (5) != 0;
+    service.create_users = row.column_integer (6) != 0;
+    service.enabled = row.column_integer (7) != 0;
+    service.created_at = row.column_integer (8);
+    service.users = row.column_integer (9);
+    return service;
+}
+
+/* What a service is entered with, apart from its id; nothing if it is as
+ * it should be. The issuer's form is the caller's to check: here it is
+ * only a text. */
+std::optional<Failure>
+service_wrong (const SignInService& service)
+{
+    auto printable {[] (const std::string& text)
+                    {
+                        return std::none_of (text.begin (), text.end (),
+                                             [] (unsigned char c)
+                                             { return c < ' ' || c == 127; });
+                    }};
+    if (service.name.empty () || service.name.size () > 60 || !printable (service.name))
+        return refused ("sign-in-service.invalid",
+                        "The name is 1 to 60 characters.", "name");
+    if (service.issuer.empty () || service.issuer.size () > 500 ||
+        !printable (service.issuer))
+        return refused ("sign-in-service.invalid",
+                        "The issuer is an https address.", "issuer");
+    if (service.client_id.empty () || service.client_id.size () > 255 ||
+        !printable (service.client_id))
+        return refused ("sign-in-service.invalid",
+                        "The client id is 1 to 255 characters.", "client_id");
+    if (service.sealed_secret.empty ())
+        return refused ("sign-in-service.invalid",
+                        "The client secret is needed.", "client_secret");
+    return std::nullopt;
+}
+
+json::object
+service_detail (const SignInService& service)
+{
+    return {{"name", service.name},
+            {"issuer", service.issuer},
+            {"trust_email", service.trust_email},
+            {"create_users", service.create_users},
+            {"enabled", service.enabled}};
+}
+
+/* End the sessions that were begun through the service, of one user or
+ * of all, and say which they were. */
+std::vector<std::string>
+end_service_sessions (sqlite3* db, const std::string& organisation,
+                      const std::string& service, const std::string& username)
+{
+    const char* which {
+        " FROM sessions WHERE via = 'oidc' AND service = ?1"
+        "  AND (?2 = '' OR username = ?2)"
+        "  AND username IN (SELECT username FROM organisation_members"
+        "                    WHERE organisation_id = ?3)"};
+    std::vector<std::string> ended;
+    {
+        Statement statement {db, (std::string {"SELECT handle"} + which).c_str ()};
+        statement.text (service).text (username).text (organisation);
+        while (statement.step ())
+            ended.push_back (statement.column_text (0));
+    }
+    Statement {db, (std::string {"DELETE"} + which).c_str ()}
+        .text (service).text (username).text (organisation).run ();
+    return ended;
+}
+
+/* A name for a user that a service made: the address if it can be a user
+ * name and is free, else something that says nothing. */
+std::string
+name_for_new_user (const std::string& email,
+                   const std::function<bool (const std::string&)>& taken)
+{
+    std::string wanted;
+    for (unsigned char c : email)
+        wanted.push_back (static_cast<char> (c >= 'A' && c <= 'Z' ? c + 32 : c));
+    if (valid_username (wanted) && !taken (wanted))
+        return wanted;
+    for (;;)
+    {
+        auto made {"user-" + random_hex (4)};
+        if (!taken (made))
+            return made;
+    }
+}
+
+} // namespace
+
+Result<SignInService>
+Store::add_sign_in_service (const SignInService& service, const Actor& actor)
+{
+    if (!valid_service_id (service.id))
+        return std::unexpected (refused (
+            "sign-in-service.invalid",
+            "An id is 2 to 32 of a-z, 0-9 and '-', and begins and ends with a letter "
+            "or a digit.",
+            "id"));
+    if (auto wrong {service_wrong (service)})
+        return std::unexpected (*wrong);
+    Transaction transaction {m_impl->db};
+    if (sign_in_service (service.id))
+        return std::unexpected (refused (
+            "sign-in-service.exists", "There is a sign-in service with that id already.",
+            "id"));
+    if (sign_in_services ().size () >= static_cast<size_t> (most_sign_in_services))
+        return std::unexpected (refused (
+            "sign-in-service.limit", "There are as many sign-in services as there can be."));
+    Statement {m_impl->db,
+               "INSERT INTO sign_in_services (organisation_id, id, name, issuer,"
+               " client_id, sealed_secret, trust_email, create_users, enabled,"
+               " created_at, created_by)"
+               " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"}
+        .text (m_organisation).text (service.id).text (service.name)
+        .text (service.issuer).text (service.client_id).text (service.sealed_secret)
+        .integer (service.trust_email ? 1 : 0).integer (service.create_users ? 1 : 0)
+        .integer (service.enabled ? 1 : 0).integer (m_impl->now ()).text (actor.name)
+        .run ();
+    m_impl->audit (m_organisation, actor, "sign-in-service.added", "sign-in-service",
+                   service.id, "", json::serialize (service_detail (service)));
+    transaction.commit ();
+    return *sign_in_service (service.id);
+}
+
+Result<SignInService>
+Store::change_sign_in_service (const std::string& id, const SignInServiceChange& change,
+                               const Actor& actor, std::vector<std::string>* ended)
+{
+    Transaction transaction {m_impl->db};
+    auto before {sign_in_service (id)};
+    if (!before)
+        return std::unexpected (refused (
+            "sign-in-service.not-found", "There is no such sign-in service."));
+    auto after {*before};
+    if (change.name)
+        after.name = *change.name;
+    if (change.issuer)
+        after.issuer = *change.issuer;
+    if (change.client_id)
+        after.client_id = *change.client_id;
+    if (change.sealed_secret)
+        after.sealed_secret = *change.sealed_secret;
+    if (change.trust_email)
+        after.trust_email = *change.trust_email;
+    if (change.create_users)
+        after.create_users = *change.create_users;
+    if (change.enabled)
+        after.enabled = *change.enabled;
+    if (auto wrong {service_wrong (after)})
+        return std::unexpected (*wrong);
+    /* The secret is the old issuer's to know, and nobody else's. */
+    if (after.issuer != before->issuer && !change.sealed_secret)
+        return std::unexpected (refused (
+            "sign-in-service.secret-required",
+            "With another issuer the client secret has to be given again.",
+            "client_secret"));
+    Statement {m_impl->db,
+               "UPDATE sign_in_services SET name = ?3, issuer = ?4, client_id = ?5,"
+               " sealed_secret = ?6, trust_email = ?7, create_users = ?8, enabled = ?9"
+               " WHERE organisation_id = ?1 AND id = ?2"}
+        .text (m_organisation).text (id).text (after.name).text (after.issuer)
+        .text (after.client_id).text (after.sealed_secret)
+        .integer (after.trust_email ? 1 : 0).integer (after.create_users ? 1 : 0)
+        .integer (after.enabled ? 1 : 0).run ();
+    /* Whoever came in through it did so on the word of a service that is
+     * not believed any more, or of another one than it is now. */
+    if ((before->enabled && !after.enabled) || after.issuer != before->issuer)
+    {
+        auto out {end_service_sessions (m_impl->db, m_organisation, id, "")};
+        if (ended)
+            *ended = std::move (out);
+    }
+    /* Who somebody is, is the issuer's word: another issuer's people are
+     * other people, also those that it happens to call the same. */
+    if (after.issuer != before->issuer)
+        Statement {m_impl->db, "DELETE FROM identities WHERE organisation_id = ?1"
+                               " AND service = ?2"}
+            .text (m_organisation).text (id).run ();
+    auto detail {service_detail (after)};
+    detail["secret_changed"] = change.sealed_secret.has_value ();
+    m_impl->audit (m_organisation, actor, "sign-in-service.changed", "sign-in-service",
+                   id, "", json::serialize (detail));
+    transaction.commit ();
+    return *sign_in_service (id);
+}
+
+Result<std::vector<std::string>>
+Store::remove_sign_in_service (const std::string& id, const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    if (!sign_in_service (id))
+        return std::unexpected (refused (
+            "sign-in-service.not-found", "There is no such sign-in service."));
+    auto ended {end_service_sessions (m_impl->db, m_organisation, id, "")};
+    Statement {m_impl->db, "DELETE FROM identities WHERE organisation_id = ?1"
+                           " AND service = ?2"}
+        .text (m_organisation).text (id).run ();
+    Statement {m_impl->db, "DELETE FROM sign_in_services WHERE organisation_id = ?1"
+                           " AND id = ?2"}
+        .text (m_organisation).text (id).run ();
+    m_impl->audit (m_organisation, actor, "sign-in-service.removed", "sign-in-service",
+                   id, "", "{}");
+    transaction.commit ();
+    return ended;
+}
+
+std::vector<SignInService>
+Store::sign_in_services () const
+{
+    std::vector<SignInService> all;
+    Statement statement {
+        m_impl->db, (std::string {select_service} + " ORDER BY s.name, s.id").c_str ()};
+    statement.text (m_organisation);
+    while (statement.step ())
+        all.push_back (read_service (statement));
+    return all;
+}
+
+std::optional<SignInService>
+Store::sign_in_service (const std::string& id) const
+{
+    Statement statement {
+        m_impl->db, (std::string {select_service} + " AND s.id = ?2").c_str ()};
+    statement.text (m_organisation).text (id);
+    if (!statement.step ())
+        return std::nullopt;
+    return read_service (statement);
+}
+
+std::vector<std::string>
+Store::identities_of (const std::string& username) const
+{
+    std::vector<std::string> services;
+    Statement statement {m_impl->db,
+                         "SELECT DISTINCT service FROM identities"
+                         " WHERE organisation_id = ?1 AND username = ?2"
+                         " ORDER BY service"};
+    statement.text (m_organisation).text (username);
+    while (statement.step ())
+        services.push_back (statement.column_text (0));
+    return services;
+}
+
+Result<std::vector<std::string>>
+Store::unlink_identity (const std::string& username, const std::string& service,
+                        const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    if (!m_impl->user (m_organisation, username))
+        return std::unexpected (refused ("user.not-found", "There is no such user."));
+    Statement {m_impl->db, "DELETE FROM identities WHERE organisation_id = ?1"
+                           " AND service = ?2 AND username = ?3"}
+        .text (m_organisation).text (service).text (username).run ();
+    if (sqlite3_changes (m_impl->db) == 0)
+        return std::unexpected (refused (
+            "identity.not-found", "The user is not linked to that sign-in service."));
+    auto ended {end_service_sessions (m_impl->db, m_organisation, service, username)};
+    m_impl->audit (m_organisation, actor, "sign-in.unlinked", "user", username, "",
+                   json::serialize (json::object {{"service", service}}));
+    transaction.commit ();
+    return ended;
+}
+
+Result<SignedIn>
+Store::sign_in_through (const Identity& identity, const std::string& user_agent,
+                        const Actor& actor)
+{
+    Transaction transaction {m_impl->db};
+    auto service {sign_in_service (identity.service)};
+    if (!service || !service->enabled)
+        return std::unexpected (refused (
+            "sign-in.unavailable", "The sign-in service is not one that is in use."));
+    if (identity.subject.empty () || identity.subject.size () > 255)
+        return std::unexpected (refused ("sign-in.no-user", "The service did not say who."));
+
+    std::string username;
+    bool linked {false}, created {false};
+    {
+        Statement statement {m_impl->db,
+                             "SELECT username FROM identities WHERE organisation_id = ?1"
+                             " AND service = ?2 AND subject = ?3"};
+        statement.text (m_organisation).text (identity.service).text (identity.subject);
+        if (statement.step ())
+            username = statement.column_text (0);
+    }
+    /* An address finds a user only if the service says that it is the
+     * person's own, the organisation has said that this service is to be
+     * believed about it, and it is one user's and no more. */
+    bool address {identity.email_verified && mail::valid_address (identity.email)};
+    if (username.empty () && service->trust_email && address)
+    {
+        Statement statement {m_impl->db,
+                             "SELECT u.username FROM users u"
+                             "  JOIN organisation_members m ON m.username = u.username"
+                             " WHERE m.organisation_id = ?1 AND u.email <> ''"
+                             "   AND lower (u.email) = lower (?2) LIMIT 2"};
+        statement.text (m_organisation).text (identity.email);
+        if (statement.step ())
+        {
+            username = statement.column_text (0);
+            if (statement.step ())
+                username.clear ();
+            else
+                linked = true;
+        }
+    }
+    if (username.empty () && service->create_users)
+    {
+        /* An address that a user here has already is that user's: the new
+         * one is neither named after it nor given it. */
+        if (address)
+        {
+            Statement taken {m_impl->db,
+                             "SELECT 1 FROM users"
+                             " WHERE email <> '' AND lower (email) = lower (?1)"};
+            taken.text (identity.email);
+            address = !taken.step ();
+        }
+        username = name_for_new_user (
+            address ? identity.email : std::string {},
+            [this] (const std::string& name)
+            {
+                Statement statement {m_impl->db,
+                                     "SELECT 1 FROM users WHERE username = ?1"};
+                statement.text (name);
+                return statement.step ();
+            });
+        std::string shown;
+        for (unsigned char c : identity.name.substr (0, 200))
+            if (c >= ' ' && c != 127)
+                shown.push_back (static_cast<char> (c));
+        /* An address that the service does not vouch for is not kept: it
+         * could be somebody else's, who would be taken for this user by a
+         * service that is believed. Neither is one that is another user's
+         * here. */
+        Statement {m_impl->db, "INSERT INTO users (username, display_name, state,"
+                               " created_at, email) VALUES (?1, ?2, 'active', ?3, ?4)"}
+            .text (username).text (shown.empty () ? username : shown)
+            .integer (m_impl->now ()).text (address ? identity.email : std::string {})
+            .run ();
+        Statement {m_impl->db, "INSERT INTO organisation_members (organisation_id,"
+                               " username, administrator) VALUES (?1, ?2, 0)"}
+            .text (m_organisation).text (username).run ();
+        Actor by {actor};
+        by.name = username;
+        m_impl->audit (m_organisation, by, "sign-in.user-created", "user", username, "",
+                       json::serialize (json::object {{"service", identity.service}}));
+        linked = created = true;
+    }
+    if (username.empty ())
+        return std::unexpected (refused (
+            "sign-in.no-user", "Nobody here is the one that the service names."));
+
+    auto user {m_impl->user (m_organisation, username)};
+    if (!user || user->state == "disabled")
+        return std::unexpected (refused ("sign-in.disabled", "The user is shut out."));
+    Actor by {actor};
+    by.name = username;
+    if (linked)
+    {
+        Statement {m_impl->db,
+                   "INSERT INTO identities (organisation_id, service, subject, username,"
+                   " linked_at) VALUES (?1, ?2, ?3, ?4, ?5)"}
+            .text (m_organisation).text (identity.service).text (identity.subject)
+            .text (username).integer (m_impl->now ()).run ();
+        if (!created)
+            m_impl->audit (m_organisation, by, "sign-in.linked", "user", username, "",
+                           json::serialize (
+                               json::object {{"service", identity.service}}));
+    }
+    /* One who was invited and never chose a password signs in this way
+     * from now. */
+    if (user->state == "invited")
+        Statement {m_impl->db, "UPDATE users SET state = 'active' WHERE username = ?1"}
+            .text (username).run ();
+    auto made {m_impl->begin_session (m_organisation, username, user_agent, by, true,
+                                      "oidc", identity.service)};
+    if (!made)
+        return std::unexpected (made.error ());
+    transaction.commit ();
+    return SignedIn {std::move (*made), *m_impl->user (m_organisation, username)};
 }
 
 /* --- Mail ------------------------------------------------------------- */

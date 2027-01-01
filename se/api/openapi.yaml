@@ -625,6 +625,134 @@ paths:
               schema: { $ref: "#/components/schemas/SignInSettings" }
         default: { $ref: "#/components/responses/Problem" }
 
+  /sign-in-services:
+    get:
+      tags: [administration]
+      operationId: listSignInServices
+      summary: The sign-in services of the organisation
+      x-gcse-served-by: [gateway]
+      description: >
+        For an administrator of the organisation. A sign-in service is an
+        OpenID Connect provider that the organisation's users can sign in
+        through: the sign-in page has a button for each one that is on, which
+        opens `/sign-in/{id}` (outside the API). The service says who the
+        person is; what they may do is decided here. The client secret is
+        never given.
+      responses:
+        "200":
+          description: The services, by name.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignInServiceList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [administration]
+      operationId: addSignInService
+      summary: Add a sign-in service
+      x-gcse-served-by: [gateway]
+      description: >
+        For an administrator of the organisation, in a browser session. The
+        service's own description is read at
+        `{issuer}/.well-known/openid-configuration` before it is added:
+        `422 sign-in-service.unreachable` if it cannot be, with why. At the
+        service, the address to register for this client is
+        `{public address}/sign-in/{id}/callback`. `409 sign-in-service.exists`
+        for an id that is taken, `409 sign-in-service.limit` when there are
+        ten.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewSignInService" }
+      responses:
+        "201":
+          description: The service as it was added.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignInService" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /sign-in-services/{service}:
+    parameters:
+      - $ref: "#/components/parameters/sign_in_service"
+    get:
+      tags: [administration]
+      operationId: getSignInService
+      summary: One sign-in service
+      x-gcse-served-by: [gateway]
+      description: For an administrator of the organisation.
+      responses:
+        "200":
+          description: The service.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignInService" }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      tags: [administration]
+      operationId: changeSignInService
+      summary: Change a sign-in service
+      x-gcse-served-by: [gateway]
+      description: >
+        For an administrator of the organisation, in a browser session. What
+        is given is changed. Another issuer is read first, as when a service
+        is added, and takes the client secret again
+        (`422 sign-in-service.secret-required`): the secret is never sent to
+        another server than the one it was entered for. A service that is
+        turned off has no button and signs nobody in; the users who are
+        linked to it stay linked.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SignInServiceChange" }
+      responses:
+        "200":
+          description: The service as it is now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignInService" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [administration]
+      operationId: removeSignInService
+      summary: Take a sign-in service away
+      x-gcse-served-by: [gateway]
+      description: >
+        For an administrator of the organisation, in a browser session. The
+        links of its users go with it, and whoever is signed in through it is
+        signed out. The users stay, and sign in with a password if they have
+        one.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      responses:
+        "204": { description: The service is gone. }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /users/{username}/identities/{service}:
+    parameters:
+      - $ref: "#/components/parameters/username"
+      - $ref: "#/components/parameters/sign_in_service"
+    delete:
+      tags: [administration]
+      operationId: unlinkUserIdentity
+      summary: Take a user's link to a sign-in service away
+      x-gcse-served-by: [gateway]
+      description: >
+        For an administrator of the organisation, in a browser session. The
+        user is no longer the one that the service names, and whatever was
+        signed in as them through it is signed out. `404 identity.not-found`
+        if they are not linked to it.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      responses:
+        "204": { description: The link is gone. }
+        default: { $ref: "#/components/responses/Problem" }
+
   /audit-log:
     get:
       tags: [administration]
@@ -4675,6 +4803,12 @@ components:
       in: path
       required: true
       schema: { type: string, minLength: 1, maxLength: 64 }
+    sign_in_service:
+      name: service
+      in: path
+      required: true
+      description: The id of a sign-in service.
+      schema: { type: string, minLength: 2, maxLength: 32 }
     idempotencyKey:
       name: Idempotency-Key
       in: header
@@ -4910,6 +5044,73 @@ components:
           type: boolean
           description: Every user who signs in with a password needs a second factor.
 
+    SignInService:
+      type: object
+      required: [id, name, issuer, client_id, trust_email, create_users, enabled, users, created_at]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          description: In the service's addresses here; never changed.
+        name: { type: string, description: What its button says. }
+        issuer: { type: string, description: The service's address. }
+        client_id: { type: string }
+        trust_email:
+          type: boolean
+          description: >
+            An e-mail address that the service says is verified finds the
+            one user here who has it, the first time they sign in through
+            the service. Only for a service whose addresses are the
+            organisation's own: whoever runs the service decides what it
+            says.
+        create_users:
+          type: boolean
+          description: >
+            One that the service knows and this server does not becomes a
+            user here at their first sign-in, without roles.
+        enabled: { type: boolean }
+        users: { type: integer, minimum: 0, description: How many users are linked to it. }
+        created_at: { $ref: "#/components/schemas/Time" }
+
+    SignInServiceList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/SignInService" }
+
+    NewSignInService:
+      type: object
+      required: [id, name, issuer, client_id, client_secret]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          description: "2 to 32 of `a`–`z`, `0`–`9` and `-`, beginning and ending with a letter or a digit."
+        name: { type: string, minLength: 1, maxLength: 60 }
+        issuer:
+          type: string
+          description: An `https` address without a query, exactly as the service names itself.
+        client_id: { type: string, minLength: 1, maxLength: 255 }
+        client_secret: { type: string, minLength: 1, maxLength: 1000 }
+        trust_email: { type: boolean, default: false }
+        create_users: { type: boolean, default: false }
+        enabled: { type: boolean, default: true }
+
+    SignInServiceChange:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 60 }
+        issuer: { type: string }
+        client_id: { type: string, minLength: 1, maxLength: 255 }
+        client_secret: { type: string, minLength: 1, maxLength: 1000 }
+        trust_email: { type: boolean }
+        create_users: { type: boolean }
+        enabled: { type: boolean }
+
     PasswordChoice:
       type: object
       required: [token, password]
@@ -4932,10 +5133,14 @@ components:
 
     BrowserSession:
       type: object
-      required: [id, created_at, last_seen_at, expires_at, current]
+      required: [id, created_at, last_seen_at, expires_at, current, via]
       additionalProperties: false
       properties:
         id: { type: string, description: Names the session; it is not what the cookie holds. }
+        via:
+          type: string
+          enum: [password, oidc]
+          description: How the user showed who they are, with the password or through a sign-in service.
         created_at: { $ref: "#/components/schemas/Time" }
         last_seen_at: { $ref: "#/components/schemas/Time", description: To the minute. }
         expires_at: { $ref: "#/components/schemas/Time" }
@@ -5004,7 +5209,7 @@ components:
 
     User:
       type: object
-      required: [username, display_name, state, administrator, two_factor, created_at]
+      required: [username, display_name, state, administrator, two_factor, sign_in_services, created_at]
       additionalProperties: false
       properties:
         username: { type: string, description: The name that the user signs in with and signs what they do with. }
@@ -5014,6 +5219,10 @@ components:
           description: "`invited`: has not chosen a password yet."
         administrator: { type: boolean, description: Of the organisation. }
         two_factor: { type: boolean, description: Signs in with a second factor. }
+        sign_in_services:
+          type: array
+          description: The sign-in services that the user is linked to, by their ids.
+          items: { type: string }
         created_at: { $ref: "#/components/schemas/Time" }
         last_login_at: { $ref: "#/components/schemas/Time" }
         email: { type: string, description: Where a link to choose a password can be sent. }
@@ -5319,9 +5528,26 @@ components:
           type: array
           description: >
             How a browser signs in here: with a one-time code (a book host
-            that serves the web client on its own), or with a user name and
-            a password (the gateway). Empty where a browser cannot sign in.
-          items: { enum: [code, password] }
+            that serves the web client on its own), with a user name and a
+            password (the gateway), or through a sign-in service (`oidc`:
+            the gateway, when there is a service that is on). Empty where a
+            browser cannot sign in.
+          items: { enum: [code, password, oidc] }
+        sign_in_services:
+          type: array
+          description: >
+            The sign-in services that are on. A browser signs in through one
+            by opening `/sign-in/{id}` (outside the API): it is sent to the
+            service and comes back signed in, or to `/#sign-in-error=CODE`
+            with one of `unavailable`, `denied`, `expired`, `invalid`,
+            `no-user`, `disabled` and `busy`.
+          items:
+            type: object
+            required: [id, name]
+            additionalProperties: false
+            properties:
+              id: { type: string }
+              name: { type: string, description: What the button says. }
 
     CompanyList:
       type: object

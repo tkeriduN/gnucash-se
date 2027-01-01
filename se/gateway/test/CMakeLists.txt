@@ -61,6 +61,18 @@ if (Python3_Interpreter_FOUND)
       ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
       TIMEOUT 900)
 
+    # Signing in through a sign-in service (OpenID Connect), against
+    # sign-in-service.py: the way there and back, who the service's word
+    # makes a user, and a refusal for each thing that can be wrong with
+    # it. Skipped where openssl is missing.
+    add_test (NAME test-gcse-gateway-oidc
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-oidc.py
+              $<TARGET_FILE:gcse-gateway> $<TARGET_FILE:gcse-server>)
+    set_tests_properties (test-gcse-gateway-oidc PROPERTIES
+      ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
+      SKIP_RETURN_CODE 77
+      TIMEOUT 900)
+
     # What the gateway answers out of its own database: the caller's own
     # account, the users, the members of a company, new companies, the log.
     add_test (NAME test-gcse-gateway-admin

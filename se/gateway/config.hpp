@@ -92,6 +92,18 @@ struct Config
     };
     Mail mail;
 
+    /** How a sign-in service is asked ([sign-in]); design 22, section
+     *  3.5. A service on a private network is refused unless allowed;
+     *  certificates in ca-file are trusted beside the system's; a request
+     *  to a service may take timeout seconds. */
+    struct SignIn
+    {
+        bool allow_private_hosts = false;
+        std::string ca_file;
+        int timeout = 10;
+    };
+    SignIn sign_in;
+
     /** The key that the passwords of the mail accounts are sealed with. */
     std::string mail_key_file () const { return data_dir + "/mail.key"; }
 

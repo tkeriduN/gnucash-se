@@ -68,6 +68,8 @@ struct User
     int64_t last_login_at = 0;  ///< 0: never.
     std::string email;          ///< Where an invitation can be sent; empty for none.
     bool two_factor = false;    ///< Signing in with the password takes a code too.
+    /** The sign-in services that the user is linked to, by their ids. */
+    std::vector<std::string> sign_in_services;
 };
 
 /** A user's second factor: one-time codes from an app (design 22,
@@ -203,7 +205,8 @@ struct Session
     int64_t last_seen_at = 0; ///< To the minute.
     int64_t expires_at = 0;
     std::string user_agent;
-    /** How its user showed who they are: "password" for now. */
+    /** How its user showed who they are: "password", or "oidc" for a
+     *  sign-in service. */
     std::string via = "password";
 };
 
@@ -221,6 +224,60 @@ struct SessionHolder
     User user;
     Session session;
 };
+
+/** A sign-in service (OpenID Connect) that the organisation's users can
+ *  sign in through. The client secret is kept sealed (secrets.hpp) and
+ *  never leaves the gateway. Design 22, section 3. */
+struct SignInService
+{
+    std::string id;            ///< In its addresses; never changed.
+    std::string name;          ///< What its button says.
+    std::string issuer;
+    std::string client_id;
+    std::string sealed_secret;
+    /** An e-mail address that the service says is verified finds a user
+     *  here. */
+    bool trust_email = false;
+    /** One that the service knows and this server does not becomes a
+     *  user here, without roles. */
+    bool create_users = false;
+    bool enabled = true;
+    int64_t created_at = 0;
+    int64_t users = 0;         ///< How many users are linked to it.
+};
+
+struct SignInServiceChange
+{
+    std::optional<std::string> name;
+    std::optional<std::string> issuer;
+    std::optional<std::string> client_id;
+    std::optional<std::string> sealed_secret;
+    std::optional<bool> trust_email;
+    std::optional<bool> create_users;
+    std::optional<bool> enabled;
+};
+
+/** Who a sign-in service says somebody is, once its token has been
+ *  checked. */
+struct Identity
+{
+    std::string service;
+    std::string subject;
+    std::string email;          ///< Empty if the service gave none.
+    bool email_verified = false;
+    std::string name;           ///< Empty if the service gave none.
+};
+
+/** A session that was begun through a sign-in service. */
+struct SignedIn
+{
+    NewSession made;
+    User user;
+};
+
+/** Whether @a id can name a sign-in service: 2 to 32 of a-z, 0-9 and
+ *  '-', beginning and ending with a letter or a digit. */
+bool valid_service_id (const std::string& id);
 
 /** Where a company's messages, or the server's invitations, are handed
  *  in. The password is kept sealed (secrets.hpp) and never leaves the
@@ -438,6 +495,51 @@ public:
                                        const std::string& user_agent,
                                        const Actor& actor, bool logged_in = true,
                                        const std::string& via = "password");
+
+    /* --- Sign-in services ---------------------------------------------- */
+
+    /** An organisation has at most so many. */
+    static constexpr int most_sign_in_services = 10;
+
+    /** Add a service. Refused if the id is taken or is none, a text is
+     *  empty or too long, or there are too many. */
+    Result<SignInService> add_sign_in_service (const SignInService& service,
+                                               const Actor& actor);
+    /** Change what is given. A new issuer takes a new secret: the old one
+     *  is never sent to another server. A service that is turned off, or
+     *  is another issuer's from now, ends the sessions that were begun
+     *  through it: their handles are put in @a ended. With another issuer
+     *  the links of its users are taken away too: who they are there is
+     *  not for the old issuer to have said. */
+    Result<SignInService> change_sign_in_service (const std::string& id,
+                                                  const SignInServiceChange& change,
+                                                  const Actor& actor,
+                                                  std::vector<std::string>* ended = nullptr);
+    /** Take the service away, with the links of its users. The sessions
+     *  that were begun through it end, and are given back by their
+     *  handles. */
+    Result<std::vector<std::string>> remove_sign_in_service (const std::string& id,
+                                                             const Actor& actor);
+    /** By name. */
+    std::vector<SignInService> sign_in_services () const;
+    std::optional<SignInService> sign_in_service (const std::string& id) const;
+    /** The services that the user is linked to, by their ids. */
+    std::vector<std::string> identities_of (const std::string& username) const;
+    /** Take the user's link to the service away. Their sessions that
+     *  were begun through it end, and are given back by their handles. */
+    Result<std::vector<std::string>> unlink_identity (const std::string& username,
+                                                      const std::string& service,
+                                                      const Actor& actor);
+    /** Begin a session for whoever the service says it is (design 22,
+     *  section 3.4): the user that the identity is linked to; else, if
+     *  the service's addresses are believed and it says that the address
+     *  is verified, the one user with that address, who is linked from
+     *  now; else, if the service makes users, a new one without roles.
+     *  Refused with "sign-in.unavailable" (no such service, or it is
+     *  off), "sign-in.no-user" or "sign-in.disabled". */
+    Result<SignedIn> sign_in_through (const Identity& identity,
+                                      const std::string& user_agent,
+                                      const Actor& actor);
     /** Who the cookie lets in, if it is a session that is good and its
      *  user can log in. That it was used is noted, at most once a
      *  minute. */

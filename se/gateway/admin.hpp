@@ -47,6 +47,9 @@ struct Asker
      *  role of the membership, no more than the key's; empty if none. */
     std::string role;
     std::string request_id;
+    /** An issuer whose description has just been read for this request:
+     *  a sign-in service at it can be added (see Outcome::issuer_to_read). */
+    std::string issuer_read;
 
     /** Asks as an administrator of the organisation. */
     bool administrator () const
@@ -89,6 +92,13 @@ struct Outcome
         bool with_user = false;
     };
     std::optional<Invite> invite;
+
+    /** Nothing was done yet: the request adds a sign-in service at this
+     *  issuer, or moves one to it, and is the asker's to make. The front
+     *  reads the issuer's description on a thread of its own and asks
+     *  again with Asker::issuer_read, or answers that it cannot be
+     *  read. */
+    std::string issuer_to_read;
 };
 
 /** Whether the address (below /api/v1) is one of those answered here. */

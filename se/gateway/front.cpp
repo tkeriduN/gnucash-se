@@ -13,6 +13,7 @@
 #include "mail.hpp"
 #include "mailing.hpp"
 #include "secrets.hpp"
+#include "sign-in.hpp"
 #include "two-factor.hpp"
 
 #include <http-message.hpp>
@@ -26,6 +27,7 @@
 #include <chrono>
 #include <ctime>
 #include <cstdio>
+#include <deque>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -323,6 +325,14 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         cookie_name = settings.config.secure ()
             ? std::string {"__Host-gcse_session"}
             : "gcse_session_" + port.substr (1);
+        sign_in_cookie_name = settings.config.secure ()
+            ? std::string {"__Host-gcse_sign_in"}
+            : "gcse_sign_in_" + port.substr (1);
+        https::Options asking;
+        asking.allow_private_hosts = settings.config.sign_in.allow_private_hosts;
+        asking.ca_file = settings.config.sign_in.ca_file;
+        asking.timeout = settings.config.sign_in.timeout;
+        services = std::make_shared<SignInServices> (std::move (asking));
         boost::system::error_code unreadable;
         auto parsed {json::parse (settings.catalog, unreadable)};
         if (!unreadable && parsed.is_object ())
@@ -347,6 +357,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
     std::string public_authority;
     std::string port; ///< ":PORT", as it is listened on.
     std::string cookie_name;
+    std::string sign_in_cookie_name;
     json::object catalog;
     bool stopping = false;
 
@@ -372,6 +383,27 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
     Hashers makers {net, 1, 4};
     /* Where messages are handed in: each may take a minute. */
     Hashers mailers {net, 2, 8};
+    /* Where sign-in services are asked: a slow one holds up nothing but
+     * sign-ins through services. What is asked there holds the services
+     * and nothing else of this object. */
+    Hashers fetchers {net, 2, 8};
+    std::shared_ptr<SignInServices> services;
+
+    /* A sign-in through a service that is on its way: what the browser
+     * was sent off with, until it comes back or ten minutes have gone. */
+    struct SigningIn
+    {
+        std::string service;
+        std::string issuer;
+        std::string nonce;
+        std::string verifier;
+        std::string binding; ///< The checksum of the browser's cookie.
+        Steady::time_point began;
+    };
+    static constexpr size_t most_signing_in = 1000;
+    static constexpr std::chrono::minutes signing_in_for {10};
+    std::map<std::string, SigningIn> signing_in; ///< By the checksum of the state.
+    std::deque<std::pair<std::string, Steady::time_point>> signing_in_order;
     std::map<std::string, size_t> mailing; ///< Messages on their way, by account.
     std::set<std::string> mailing_keys;    ///< Their Idempotency-Keys, by account.
     asio::steady_timer sweep_timer {net};
@@ -515,6 +547,10 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
          * can reach the server: they hold no secrets. */
         if (request.path != "/api" && request.path.rfind ("/api/", 0) != 0)
         {
+            /* To a sign-in service and back from it: the one thing that a
+             * browser asks of the gateway on its way from another site. */
+            if (request.path.rfind ("/sign-in/", 0) == 0)
+                return through_service (turn);
             if (!settings.web || (request.method != "GET" && request.method != "HEAD"))
                 return refuse (turn, 404, "not-found", "There is nothing at this address.");
             auto if_none_match {request.header ("if-none-match")};
@@ -554,16 +590,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             if (rest == "/health")
                 return answer (turn, json_response (200, json::object {{"status", "ok"}}));
             if (rest == "/server")
-                return answer (turn, json_response (
-                                         200, json::object {
-                                                  {"name", "GnuCash SE"},
-                                                  {"version", settings.version},
-                                                  {"license", "AGPL-3.0-or-later"},
-                                                  {"source", settings.source_url},
-                                                  {"max_document_size",
-                                                   settings.config.max_document},
-                                                  {"pdf", makes_pdfs ()},
-                                                  {"sign_in", json::array {"password"}}}));
+                return about_server (turn);
             std::ifstream file {settings.openapi_file, std::ios::binary};
             if (!file)
                 return refuse (turn, 404, "not-found",
@@ -970,6 +997,301 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             });
     }
 
+    /* --- Through a sign-in service (design 22, section 3) -------------- */
+
+    /* The server's own description, with how one signs in: the services
+     * that are on have a button each on the page where one does. */
+    void about_server (const TurnPtr& turn)
+    {
+        store.ask (
+            [] (Store& database) { return database.sign_in_services (); },
+            [self = shared_from_this (),
+             turn] (std::optional<std::vector<SignInService>> found)
+            {
+                json::array ways {"password"};
+                json::array buttons;
+                if (found)
+                    for (const auto& service : *found)
+                        if (service.enabled)
+                            buttons.push_back (json::object {{"id", service.id},
+                                                             {"name", service.name}});
+                if (!buttons.empty ())
+                    ways.push_back ("oidc");
+                self->answer (
+                    turn, json_response (
+                              200, json::object {
+                                       {"name", "GnuCash SE"},
+                                       {"version", self->settings.version},
+                                       {"license", "AGPL-3.0-or-later"},
+                                       {"source", self->settings.source_url},
+                                       {"max_document_size",
+                                        self->settings.config.max_document},
+                                       {"pdf", self->makes_pdfs ()},
+                                       {"sign_in", std::move (ways)},
+                                       {"sign_in_services", std::move (buttons)}}));
+            });
+    }
+
+    /* The cookie that ties what a service sends back to the browser that
+     * was sent to it. It has to come along on the way back from another
+     * site, which the session's cookie does not. */
+    std::string sign_in_cookie (const std::string& value) const
+    {
+        return sign_in_cookie_name + "=" + value + "; Path=/" +
+            (settings.config.secure () ? "; Secure" : "") +
+            "; HttpOnly; SameSite=Lax; Max-Age=" + (value.empty () ? "0" : "600");
+    }
+
+    std::string callback_of (const std::string& service) const
+    {
+        return settings.config.public_url + "/sign-in/" + service + "/callback";
+    }
+
+    /* Send the browser to another address. */
+    static Response sent_to (const std::string& address)
+    {
+        Response response;
+        response.status = 303;
+        response.headers.emplace_back ("Location", address);
+        response.headers.emplace_back ("Content-Type", "text/plain; charset=utf-8");
+        response.body = "See " + address + "\n";
+        return response;
+    }
+
+    /* The sign-in came to nothing: back to the web client, which says why
+     * in words. @a why is one of a few words of the gateway's own; what
+     * went wrong is in the logs, with @a detail in the server's. */
+    void back_with (const TurnPtr& turn, const std::string& service, const char* why,
+                    const std::string& detail = "")
+    {
+        gcse::http::log_event ({{"event", "sign-in"},
+                                {"service", service},
+                                {"code", why},
+                                {"detail", detail},
+                                {"request_id", turn->note.request_id}});
+        auto response {sent_to (std::string {"/#sign-in-error="} + why)};
+        response.headers.emplace_back ("Set-Cookie", sign_in_cookie (""));
+        store.ask (
+            [service, code = std::string {why},
+             by = actor (turn, "", "oidc")] (Store& database)
+            {
+                database.audit (by, "sign-in.failed", "sign-in-service", service, "",
+                                json::serialize (json::object {{"code", code}}));
+                return true;
+            },
+            [self = shared_from_this (), turn,
+             response = std::move (response)] (std::optional<bool>) mutable
+            { self->answer (turn, std::move (response)); });
+    }
+
+    void through_service (const TurnPtr& turn)
+    {
+        const auto& request {turn->exchange->request ()};
+        auto id {request.path.substr (std::string {"/sign-in/"}.size ())};
+        bool back {false};
+        if (auto slash {id.find ('/')}; slash != std::string::npos)
+        {
+            back = id.substr (slash) == "/callback";
+            if (!back)
+                return refuse (turn, 404, "not-found", "There is nothing at this address.");
+            id.resize (slash);
+        }
+        if (!valid_service_id (id))
+            return refuse (turn, 404, "not-found", "There is nothing at this address.");
+        if (request.method != "GET")
+            return refuse (turn, 405, "method.not-allowed",
+                           "The address is opened by a browser, and nothing else.");
+        if (back)
+            return from_service (turn, id);
+        to_service (turn, id);
+    }
+
+    /* The browser asks to sign in through the service: it is sent there,
+     * with what the service is to send back and a cookie to know the
+     * browser by when it does. */
+    void to_service (const TurnPtr& turn, const std::string& id)
+    {
+        store.ask (
+            [id] (Store& database) { return database.sign_in_service (id); },
+            [self = shared_from_this (), turn,
+             id] (std::optional<std::optional<SignInService>> found)
+            {
+                if (!found)
+                    return self->back_with (turn, id, "unavailable",
+                                            "The control database did not answer.");
+                if (!*found || !(*found)->enabled)
+                    return self->refuse (turn, 404, "not-found",
+                                         "There is nothing at this address.");
+                auto service {**found};
+                bool asked {self->fetchers.ask (
+                    [services = self->services, issuer = service.issuer]
+                    { return services->description (issuer); },
+                    [self, turn, service] (Result<oidc::Description> description)
+                    {
+                        if (!description)
+                            return self->back_with (turn, service.id, "unavailable",
+                                                    description.error ().detail);
+                        self->send_off (turn, service, *description);
+                    })};
+                if (!asked)
+                    self->back_with (turn, id, "busy");
+            });
+    }
+
+    void send_off (const TurnPtr& turn, const SignInService& service,
+                   const oidc::Description& description)
+    {
+        /* What has waited too long is forgotten, and the oldest give way
+         * when there are too many. */
+        auto now {Steady::now ()};
+        while (!signing_in_order.empty () &&
+               (signing_in_order.size () >= most_signing_in ||
+                now - signing_in_order.front ().second > signing_in_for))
+        {
+            signing_in.erase (signing_in_order.front ().first);
+            signing_in_order.pop_front ();
+        }
+        auto state {random_hex (32)}, binding {random_hex (32)};
+        SigningIn begun {service.id, service.issuer, random_hex (32), random_hex (32),
+                         token_hash (binding), now};
+        auto response {sent_to (oidc::authorization_address (
+            description, service.client_id, callback_of (service.id), state, begun.nonce,
+            oidc::challenge_of (begun.verifier)))};
+        response.headers.emplace_back ("Set-Cookie", sign_in_cookie (binding));
+        auto key {token_hash (state)};
+        signing_in_order.emplace_back (key, now);
+        signing_in.emplace (std::move (key), std::move (begun));
+        answer (turn, std::move (response));
+    }
+
+    /* What the control database gave for a code that came back. */
+    struct ServiceAsked
+    {
+        SignInService service;
+        std::string secret;
+    };
+
+    /* The browser is back from the service. */
+    void from_service (const TurnPtr& turn, const std::string& id)
+    {
+        const auto& request {turn->exchange->request ()};
+        auto value {[&request] (const char* name)
+                    {
+                        auto found {request.query.find (name)};
+                        return found == request.query.end () ? std::string {}
+                                                             : found->second;
+                    }};
+        /* What was kept for the state is taken out, so that it is used
+         * once whatever comes of it. */
+        std::optional<SigningIn> begun;
+        auto state {value ("state")};
+        if (!state.empty () && state.size () <= 128)
+            if (auto found {signing_in.find (token_hash (state))};
+                found != signing_in.end ())
+            {
+                begun = std::move (found->second);
+                signing_in.erase (found);
+            }
+        /* The browser that began is the one that has the cookie: a link
+         * to this address that somebody else made signs nobody in. */
+        auto cookie {gcse::http::cookie_value (request, sign_in_cookie_name)};
+        if (!begun || Steady::now () - begun->began > signing_in_for ||
+            begun->service != id || !cookie ||
+            !same_secret (token_hash (*cookie), begun->binding))
+            return back_with (turn, id, "expired");
+        if (request.query.contains ("error"))
+            return back_with (turn, id, "denied", "The service sent an error back.");
+        auto code {value ("code")};
+        if (code.empty () || code.size () > 2048)
+            return back_with (turn, id, "invalid", "The service sent no code back.");
+
+        auto user_agent {request.header ("user-agent")};
+        std::string agent {user_agent ? *user_agent : std::string {}};
+        store.ask (
+            [id, config = settings.config] (Store& database) -> std::optional<ServiceAsked>
+            {
+                auto service {database.sign_in_service (id)};
+                if (!service || !service->enabled)
+                    return std::nullopt;
+                auto key {mail_key (config.mail_key_file ())};
+                auto secret {key ? unseal (*key, service->sealed_secret) : std::nullopt};
+                if (key)
+                    forget (*key);
+                if (!secret)
+                    return std::nullopt;
+                return ServiceAsked {std::move (*service), std::move (*secret)};
+            },
+            [self = shared_from_this (), turn, id, agent, code,
+             begun = std::move (*begun)] (
+                std::optional<std::optional<ServiceAsked>> found) mutable
+            {
+                /* A service that was changed or taken away meanwhile is
+                 * not the one that the browser was sent to. */
+                if (!found || !*found || (*found)->service.issuer != begun.issuer)
+                    return self->back_with (turn, id, "unavailable",
+                                            "The service is not there as it was.");
+                SignInServices::Returned returned {
+                    begun.issuer, (*found)->service.client_id,
+                    std::move ((*found)->secret), code, begun.verifier, begun.nonce,
+                    self->callback_of (id)};
+                bool asked {self->fetchers.ask (
+                    [services = self->services, returned = std::move (returned)] () mutable
+                    {
+                        auto claims {services->who (returned)};
+                        forget (returned.client_secret);
+                        return claims;
+                    },
+                    [self, turn, id, agent] (Result<oidc::Claims> claims)
+                    {
+                        if (!claims)
+                            return self->back_with (turn, id,
+                                                    claims.error ().code == "denied"
+                                                        ? "denied"
+                                                        : claims.error ().code == "invalid"
+                                                              ? "invalid"
+                                                              : "unavailable",
+                                                    claims.error ().detail);
+                        self->let_in_through (turn, id, agent, *claims);
+                    })};
+                if (!asked)
+                    self->back_with (turn, id, "busy");
+            });
+    }
+
+    /* The service has said who it is, and its word has been checked. */
+    void let_in_through (const TurnPtr& turn, const std::string& id,
+                         const std::string& agent, const oidc::Claims& claims)
+    {
+        Identity identity {id, claims.subject, claims.email, claims.email_verified,
+                           claims.name};
+        store.ask (
+            [identity, agent, by = actor (turn, "", "oidc")] (Store& database)
+            { return database.sign_in_through (identity, agent, by); },
+            [self = shared_from_this (), turn, id] (std::optional<Result<SignedIn>> in)
+            {
+                if (!in)
+                    return self->back_with (turn, id, "unavailable",
+                                            "The control database did not answer.");
+                if (!*in)
+                {
+                    const auto& code {in->error ().code};
+                    return self->back_with (turn, id,
+                                            code == "sign-in.no-user"
+                                                ? "no-user"
+                                                : code == "sign-in.unavailable"
+                                                      ? "unavailable"
+                                                      : "disabled",
+                                            in->error ().detail);
+                }
+                turn->note.user = (*in)->user.username;
+                auto response {sent_to ("/")};
+                response.headers.emplace_back (
+                    "Set-Cookie", self->session_cookie ((*in)->made.token));
+                response.headers.emplace_back ("Set-Cookie", self->sign_in_cookie (""));
+                self->answer (turn, std::move (response));
+            });
+    }
+
     /* --- The gateway's own answers out of its database ----------------- */
 
     Asker asker (const TurnPtr& turn, const Caller& caller,
@@ -987,18 +1309,50 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
     }
 
     void ask_admin (const TurnPtr& turn, const Caller& caller,
-                    const std::optional<Reach>& reach, const std::string& rest)
+                    const std::optional<Reach>& reach, const std::string& rest,
+                    const std::string& issuer_read = "")
     {
+        auto who {asker (turn, caller, reach)};
+        who.issuer_read = issuer_read;
         store.ask (
-            [turn, rest, who = asker (turn, caller, reach),
-             config = settings.config] (Store& database)
+            [turn, rest, who, config = settings.config] (Store& database)
             { return admin_request (database, config, who, turn->exchange->request (),
                                     rest); },
-            [self = shared_from_this (), turn] (std::optional<Outcome> outcome)
+            [self = shared_from_this (), turn, caller, reach, rest,
+             issuer_read] (std::optional<Outcome> outcome)
             {
                 if (!outcome)
                     return self->refuse (turn, 503, "server.unavailable",
                                          "The server cannot answer right now.");
+                /* A sign-in service is read before it is entered. What
+                 * was asked is asked again when it has been, and judged
+                 * anew: nothing is taken from the first time. */
+                if (!outcome->issuer_to_read.empty ())
+                {
+                    auto issuer {outcome->issuer_to_read};
+                    if (issuer == issuer_read)
+                        return self->refuse (turn, 503, "server.unavailable",
+                                             "The server cannot answer right now.");
+                    bool asked {self->fetchers.ask (
+                        [services = self->services, issuer]
+                        { return services->description (issuer, true); },
+                        [self, turn, caller, reach, rest,
+                         issuer] (Result<oidc::Description> description)
+                        {
+                            if (!description)
+                                return self->answer (
+                                    turn, problem (422, "sign-in-service.unreachable",
+                                                   description.error ().detail, "issuer",
+                                                   turn->note.request_id));
+                            self->ask_admin (turn, caller, reach, rest, issuer);
+                        })};
+                    if (!asked)
+                        self->refuse (turn, 503, "server.busy",
+                                      "Too much is being asked of sign-in services right "
+                                      "now. Try again in a moment.",
+                                      1);
+                    return;
+                }
                 /* Who was shut out, taken out of a company or signed out
                  * listens to it no more, from now. */
                 for (const auto& username : outcome->shut_out)

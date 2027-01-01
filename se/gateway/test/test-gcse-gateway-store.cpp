@@ -11,11 +11,19 @@
 
 #include <logins.hpp>
 #include <mail.hpp>
+#include <oidc.hpp>
 #include <secrets.hpp>
 #include <store.hpp>
 #include <totp.hpp>
 
 #include <boost/json.hpp>
+#include <openssl/bn.h>
+#include <openssl/core_names.h>
+#include <openssl/ec.h>
+#include <openssl/ecdsa.h>
+#include <openssl/evp.h>
+#include <openssl/hmac.h>
+#include <openssl/rsa.h>
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -51,6 +59,9 @@ const Actor cli {"cli:test", "cli", "", ""};
 /* Takes a database back to before the fourth version, as far as its
  * tables go. */
 const char* without_sign_in {
+    "DROP TABLE identities;"
+    "DROP TABLE sign_in_services;"
+    "ALTER TABLE sessions DROP COLUMN service;"
     "ALTER TABLE users DROP COLUMN totp_secret;"
     "ALTER TABLE users DROP COLUMN totp_since;"
     "ALTER TABLE users DROP COLUMN totp_last_step;"
@@ -119,7 +130,8 @@ protected:
         for (const char* table :
              {"meta", "organisations", "users", "organisation_members", "companies",
               "memberships", "sessions", "api_keys", "password_links", "audit_log",
-              "mail_accounts", "mail_log", "recovery_codes"})
+              "mail_accounts", "mail_log", "recovery_codes", "sign_in_services",
+              "identities"})
         {
             sqlite3_stmt* statement = nullptr;
             EXPECT_EQ (sqlite3_prepare_v2 (
@@ -1512,7 +1524,7 @@ TEST_F (StoreTest, a_database_of_the_first_version_is_brought_to_the_latest)
     sqlite3_stmt* statement = nullptr;
     sqlite3_prepare_v2 (again, "PRAGMA user_version", -1, &statement, nullptr);
     ASSERT_EQ (sqlite3_step (statement), SQLITE_ROW);
-    EXPECT_EQ (sqlite3_column_int (statement, 0), 4);
+    EXPECT_EQ (sqlite3_column_int (statement, 0), 5);
     sqlite3_finalize (statement);
     sqlite3_close (again);
     /* Nobody had a second factor, and nobody is asked for one. */
@@ -2028,4 +2040,772 @@ TEST_F (StoreTest, an_organisation_asks_for_a_second_factor_or_not)
     EXPECT_TRUE (m_store->still_listens ({"anna", session.session.handle, "", company.id}));
     m_store->set_two_factor_required (false, anna);
     EXPECT_FALSE (m_store->two_factor_required ());
+}
+
+/* --- Sign-in services (design 22, section 3) ----------------------------- */
+
+namespace
+{
+
+namespace json = boost::json;
+
+/* A key as a sign-in service has one: it signs tokens, and says what its
+ * public half is. */
+struct ServiceKey
+{
+    EVP_PKEY* key = nullptr;
+    std::string kid;
+    std::string algorithm;
+
+    static ServiceKey rsa (const std::string& kid, size_t bits = 2048)
+    {
+        return {EVP_RSA_gen (bits), kid, "RS256"};
+    }
+    static ServiceKey ec (const std::string& kid)
+    {
+        return {EVP_EC_gen ("P-256"), kid, "ES256"};
+    }
+
+    std::string number (const char* name, int width = 0) const
+    {
+        BIGNUM* value {nullptr};
+        EXPECT_EQ (EVP_PKEY_get_bn_param (key, name, &value), 1);
+        std::string bytes (width ? width : BN_num_bytes (value), '\0');
+        BN_bn2binpad (value, reinterpret_cast<unsigned char*> (bytes.data ()),
+                      static_cast<int> (bytes.size ()));
+        BN_free (value);
+        return bytes;
+    }
+
+    json::object jwk () const
+    {
+        json::object out {{"kid", kid}, {"use", "sig"}};
+        if (algorithm == "RS256")
+        {
+            out["kty"] = "RSA";
+            out["n"] = oidc::base64url (number (OSSL_PKEY_PARAM_RSA_N));
+            out["e"] = oidc::base64url (number (OSSL_PKEY_PARAM_RSA_E));
+        }
+        else
+        {
+            out["kty"] = "EC";
+            out["crv"] = "P-256";
+            out["x"] = oidc::base64url (number (OSSL_PKEY_PARAM_EC_PUB_X, 32));
+            out["y"] = oidc::base64url (number (OSSL_PKEY_PARAM_EC_PUB_Y, 32));
+        }
+        return out;
+    }
+
+    /* The signature as a token has it. */
+    std::string sign (const std::string& text) const
+    {
+        EVP_MD_CTX* context {EVP_MD_CTX_new ()};
+        EXPECT_EQ (EVP_DigestSignInit (context, nullptr, EVP_sha256 (), nullptr, key), 1);
+        size_t length {0};
+        auto data {reinterpret_cast<const unsigned char*> (text.data ())};
+        EXPECT_EQ (EVP_DigestSign (context, nullptr, &length, data, text.size ()), 1);
+        std::string signature (length, '\0');
+        EXPECT_EQ (EVP_DigestSign (context,
+                                   reinterpret_cast<unsigned char*> (signature.data ()),
+                                   &length, data, text.size ()), 1);
+        signature.resize (length);
+        EVP_MD_CTX_free (context);
+        if (algorithm == "RS256")
+            return signature;
+        auto der {reinterpret_cast<const unsigned char*> (signature.data ())};
+        auto both {d2i_ECDSA_SIG (nullptr, &der, static_cast<long> (signature.size ()))};
+        std::string raw (64, '\0');
+        BN_bn2binpad (ECDSA_SIG_get0_r (both),
+                      reinterpret_cast<unsigned char*> (raw.data ()), 32);
+        BN_bn2binpad (ECDSA_SIG_get0_s (both),
+                      reinterpret_cast<unsigned char*> (raw.data ()) + 32, 32);
+        ECDSA_SIG_free (both);
+        return raw;
+    }
+
+    std::string token (const json::object& payload, json::object header = {}) const
+    {
+        if (!header.contains ("alg"))
+            header["alg"] = algorithm;
+        if (!header.contains ("kid") && !kid.empty ())
+            header["kid"] = kid;
+        auto text {oidc::base64url (json::serialize (header)) + "." +
+                   oidc::base64url (json::serialize (payload))};
+        return text + "." + oidc::base64url (sign (text));
+    }
+};
+
+std::string
+set_of (std::initializer_list<json::object> keys)
+{
+    json::array list;
+    for (const auto& key : keys)
+        list.push_back (key);
+    return json::serialize (json::object {{"keys", list}});
+}
+
+const std::string the_issuer {"https://login.example.test/realm"};
+const int64_t the_time {1796601600};
+
+json::object
+good_payload ()
+{
+    return {{"iss", the_issuer},
+            {"aud", "gcse"},
+            {"sub", "user-17"},
+            {"exp", the_time + 300},
+            {"iat", the_time - 5},
+            {"nonce", "the-nonce"},
+            {"email", "eva@example.test"},
+            {"email_verified", true},
+            {"name", "Eva Ek"}};
+}
+
+const oidc::Expected the_expected {the_issuer, "gcse", "the-nonce", the_time};
+
+std::string
+why_not (const std::string& token, const oidc::Keys& keys,
+         const oidc::Expected& expected = the_expected)
+{
+    auto claims {oidc::check_id_token (token, keys, expected)};
+    return claims ? "taken" : claims.error ().code;
+}
+
+} // namespace
+
+TEST (Oidc, base64_for_addresses_is_written_and_read_strictly)
+{
+    for (const std::string bytes : {"", "f", "fo", "foo", "foob", "fooba", "foobar"})
+    {
+        auto text {oidc::base64url (bytes)};
+        EXPECT_EQ (text.find ('='), std::string::npos);
+        EXPECT_EQ (oidc::from_base64url (text), bytes) << text;
+    }
+    EXPECT_EQ (oidc::base64url (std::string {"\xfb\xff\xbe", 3}), "-_--");
+    EXPECT_EQ (oidc::from_base64url ("-_--"), (std::string {"\xfb\xff\xbe", 3}));
+    /* Not the ordinary alphabet, not padded, not a length that cannot
+     * be, and not two texts for one value. */
+    for (const char* wrong : {"+/++", "Zg==", "Z", "Zm9vY", "Zh", "Zm9 v"})
+        EXPECT_FALSE (oidc::from_base64url (wrong)) << wrong;
+}
+
+TEST (Oidc, an_issuer_is_an_https_address_and_nothing_more)
+{
+    for (const char* good : {"https://login.example.test", "https://login.example.test/",
+                             "https://login.example.test:8443/realms/a",
+                             "https://[2001:db8::1]:8443/a", "https://127.0.0.1:9000"})
+        EXPECT_TRUE (oidc::issuer_address (good)) << good;
+    for (const char* bad :
+         {"", "http://login.example.test", "https://", "https:///a",
+          "https://user@login.example.test", "https://login.example.test/a?b=c",
+          "https://login.example.test/#a", "https://login.example.test/a b",
+          "https://login.example.test:port", "https://login.example.test:123456",
+          "ftp://login.example.test", "https://login.example.test/\n"})
+        EXPECT_FALSE (oidc::issuer_address (bad)) << bad;
+    EXPECT_TRUE (oidc::https_address ("https://login.example.test/auth?tenant=a"));
+    EXPECT_FALSE (oidc::https_address ("http://login.example.test/auth?tenant=a"));
+    EXPECT_EQ (oidc::description_address ("https://a.test"),
+               "https://a.test/.well-known/openid-configuration");
+    EXPECT_EQ (oidc::description_address ("https://a.test/b/"),
+               "https://a.test/b/.well-known/openid-configuration");
+}
+
+TEST (Oidc, a_description_is_that_of_the_issuer_that_was_asked)
+{
+    json::object said {{"issuer", the_issuer},
+                       {"authorization_endpoint", the_issuer + "/auth?x=1"},
+                       {"token_endpoint", the_issuer + "/token"},
+                       {"jwks_uri", the_issuer + "/keys"}};
+    auto read {oidc::read_description (json::serialize (said), the_issuer)};
+    ASSERT_TRUE (read) << read.error ().detail;
+    EXPECT_EQ (read->token_endpoint, the_issuer + "/token");
+    EXPECT_TRUE (read->basic);
+
+    /* Another issuer's description, however alike. */
+    EXPECT_FALSE (oidc::read_description (json::serialize (said), the_issuer + "/"));
+    EXPECT_FALSE (oidc::read_description ("[]", the_issuer));
+    EXPECT_FALSE (oidc::read_description ("not json", the_issuer));
+    /* Nowhere but https, for the browser or for the gateway. */
+    for (const char* name : {"authorization_endpoint", "token_endpoint", "jwks_uri"})
+    {
+        auto other {said};
+        other[name] = "http://login.example.test/x";
+        EXPECT_FALSE (oidc::read_description (json::serialize (other), the_issuer))
+            << name;
+        other.erase (name);
+        EXPECT_FALSE (oidc::read_description (json::serialize (other), the_issuer))
+            << name;
+    }
+    said["token_endpoint_auth_methods_supported"] = json::array {"client_secret_post"};
+    read = oidc::read_description (json::serialize (said), the_issuer);
+    ASSERT_TRUE (read);
+    EXPECT_FALSE (read->basic);
+    said["token_endpoint_auth_methods_supported"] = json::array {"private_key_jwt"};
+    EXPECT_FALSE (oidc::read_description (json::serialize (said), the_issuer));
+}
+
+TEST (Oidc, the_challenge_and_the_address_are_as_the_specifications_say)
+{
+    /* RFC 7636, appendix B. */
+    EXPECT_EQ (oidc::challenge_of ("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+               "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+    oidc::Description service {the_issuer, the_issuer + "/auth", the_issuer + "/token",
+                               the_issuer + "/keys", true};
+    auto address {oidc::authorization_address (service, "a client&id",
+                                               "https://books.example.test/sign-in/x/callback",
+                                               "st", "no", "ch")};
+    EXPECT_EQ (address,
+               the_issuer + "/auth?response_type=code&scope=openid%20email%20profile"
+               "&client_id=a%20client%26id&redirect_uri=https%3A%2F%2Fbooks.example.test"
+               "%2Fsign-in%2Fx%2Fcallback&state=st&nonce=no&code_challenge=ch"
+               "&code_challenge_method=S256");
+    service.authorization_endpoint += "?tenant=a";
+    EXPECT_NE (oidc::authorization_address (service, "c", "r", "s", "n", "h")
+                   .find ("/auth?tenant=a&response_type=code"),
+               std::string::npos);
+}
+
+TEST (Oidc, only_keys_that_sign_and_are_long_enough_are_keys)
+{
+    auto rsa {ServiceKey::rsa ("r1")}, ec {ServiceKey::ec ("e1")};
+    auto small {ServiceKey::rsa ("small", 1024)};
+    auto for_secrecy {ec.jwk ()};
+    for_secrecy["kid"] = "enc";
+    for_secrecy["use"] = "enc";
+    auto for_another {rsa.jwk ()};
+    for_another["kid"] = "ps";
+    for_another["alg"] = "PS256";
+    auto off_the_curve {ec.jwk ()};
+    off_the_curve["kid"] = "off";
+    off_the_curve["y"] = off_the_curve["x"];
+    auto read {oidc::Keys::read (set_of ({rsa.jwk (), ec.jwk (), small.jwk (),
+                                         for_secrecy, for_another, off_the_curve,
+                                         {{"kty", "oct"}, {"kid", "sym"}, {"k", "AAAA"}}}))};
+    ASSERT_TRUE (read) << read.error ().detail;
+    EXPECT_EQ (read->size (), 2U);
+    EXPECT_TRUE (read->has ("r1"));
+    EXPECT_TRUE (read->has ("e1"));
+    for (const char* left_out : {"small", "enc", "ps", "off", "sym"})
+        EXPECT_FALSE (read->has (left_out)) << left_out;
+    EXPECT_FALSE (oidc::Keys::read ("{}"));
+    EXPECT_FALSE (oidc::Keys::read ("nothing"));
+    ASSERT_TRUE (oidc::Keys::read (R"({"keys": []})"));
+    for (auto* key : {rsa.key, ec.key, small.key})
+        EVP_PKEY_free (key);
+}
+
+TEST (Oidc, a_token_of_the_service_about_this_sign_in_is_taken)
+{
+    auto rsa {ServiceKey::rsa ("r1")}, ec {ServiceKey::ec ("e1")};
+    auto keys {oidc::Keys::read (set_of ({rsa.jwk (), ec.jwk ()}))};
+    ASSERT_TRUE (keys);
+    for (const auto* key : {&rsa, &ec})
+    {
+        auto token {key->token (good_payload ())};
+        EXPECT_EQ (oidc::key_id (token), key->kid);
+        auto claims {oidc::check_id_token (token, *keys, the_expected)};
+        ASSERT_TRUE (claims) << claims.error ().code << ": " << claims.error ().detail;
+        EXPECT_EQ (claims->subject, "user-17");
+        EXPECT_EQ (claims->email, "eva@example.test");
+        EXPECT_TRUE (claims->email_verified);
+        EXPECT_EQ (claims->name, "Eva Ek");
+    }
+    /* More than one audience, with the party that it was made for; times
+     * with decimals; a clock that is a little off. */
+    auto payload {good_payload ()};
+    payload["aud"] = json::array {"other", "gcse"};
+    payload["azp"] = "gcse";
+    payload["exp"] = static_cast<double> (the_time) - 30.5;
+    payload["iat"] = static_cast<double> (the_time) + 30.5;
+    EXPECT_EQ (why_not (rsa.token (payload), *keys), "taken");
+    /* Verified is the word true. */
+    payload = good_payload ();
+    payload["email_verified"] = "true";
+    auto claims {oidc::check_id_token (ec.token (payload), *keys, the_expected)};
+    ASSERT_TRUE (claims);
+    EXPECT_FALSE (claims->email_verified);
+    /* Without the id of a key, when no other key could be meant. */
+    auto alone {oidc::Keys::read (set_of ({rsa.jwk ()}))};
+    ASSERT_TRUE (alone);
+    /* An id that is no text is no id, and no token of ours. */
+    EXPECT_EQ (why_not (rsa.token (good_payload (), {{"kid", nullptr}}), *alone),
+               "token.shape");
+    EXPECT_EQ (why_not (rsa.token (good_payload (), {{"kid", 1}}), *alone),
+               "token.shape");
+    ServiceKey nameless {rsa.key, "", "RS256"};
+    EXPECT_EQ (why_not (nameless.token (good_payload ()), *alone), "taken");
+    for (auto* key : {rsa.key, ec.key})
+        EVP_PKEY_free (key);
+}
+
+TEST (Oidc, a_token_is_refused_for_each_thing_that_is_wrong_with_it)
+{
+    auto rsa {ServiceKey::rsa ("r1")}, ec {ServiceKey::ec ("e1")};
+    auto other_rsa {ServiceKey::rsa ("r1")}, other_ec {ServiceKey::ec ("e1")};
+    auto second {ServiceKey::rsa ("r2")};
+    auto keys {oidc::Keys::read (set_of ({rsa.jwk (), ec.jwk (), second.jwk ()}))};
+    ASSERT_TRUE (keys);
+    auto good {rsa.token (good_payload ())};
+    ASSERT_EQ (why_not (good, *keys), "taken");
+
+    /* Not a token. */
+    EXPECT_EQ (why_not ("", *keys), "token.shape");
+    EXPECT_EQ (why_not ("a.b", *keys), "token.shape");
+    EXPECT_EQ (why_not (good + ".x", *keys), "token.shape");
+    EXPECT_EQ (why_not ("!!!." + good.substr (good.find ('.') + 1), *keys), "token.shape");
+    EXPECT_EQ (why_not (oidc::base64url ("[]") + good.substr (good.find ('.')), *keys),
+               "token.shape");
+    EXPECT_EQ (why_not (good + std::string (oidc::longest_token, 'A'), *keys),
+               "token.shape");
+    EXPECT_EQ (why_not (rsa.token (good_payload (), {{"crit", json::array {"x"}}}), *keys),
+               "token.shape");
+
+    /* No signature at all, because the header says that none is needed. */
+    auto unsigned_text {oidc::base64url (R"({"alg":"none"})") + "." +
+                        oidc::base64url (json::serialize (good_payload ()))};
+    EXPECT_EQ (why_not (unsigned_text + ".", *keys), "token.algorithm");
+    EXPECT_EQ (why_not (rsa.token (good_payload (), {{"alg", "none"}}), *keys),
+               "token.algorithm");
+    /* "Signed" with what everybody knows: the public key as the key of a
+     * symmetric algorithm. */
+    {
+        auto text {oidc::base64url (R"({"alg":"HS256","kid":"r1"})") + "." +
+                   oidc::base64url (json::serialize (good_payload ()))};
+        auto known {rsa.number (OSSL_PKEY_PARAM_RSA_N)};
+        unsigned char mac[EVP_MAX_MD_SIZE];
+        unsigned int length {0};
+        HMAC (EVP_sha256 (), known.data (), static_cast<int> (known.size ()),
+              reinterpret_cast<const unsigned char*> (text.data ()), text.size (), mac,
+              &length);
+        EXPECT_EQ (why_not (text + "." +
+                                oidc::base64url (std::string {
+                                    reinterpret_cast<const char*> (mac), length}),
+                            *keys),
+                   "token.algorithm");
+    }
+    for (const char* algorithm : {"RS384", "PS256", "ES384", "HS512", ""})
+        EXPECT_EQ (why_not (rsa.token (good_payload (), {{"alg", algorithm}}), *keys),
+                   "token.algorithm") << algorithm;
+    EXPECT_EQ (why_not (rsa.token (good_payload (), {{"alg", 256}}), *keys),
+               "token.algorithm");
+
+    /* The key: one that the service does not have, one of the other kind
+     * than the header says, and none named where two could be meant. */
+    EXPECT_EQ (why_not (rsa.token (good_payload (), {{"kid", "r9"}}), *keys), "token.key");
+    EXPECT_EQ (why_not (rsa.token (good_payload (), {{"kid", "e1"}}), *keys), "token.key");
+    EXPECT_EQ (why_not (ec.token (good_payload (), {{"alg", "RS256"}}), *keys),
+               "token.key");
+    ServiceKey nameless {rsa.key, "", "RS256"};
+    EXPECT_EQ (why_not (nameless.token (good_payload ()), *keys), "token.key");
+
+    /* The signature: somebody else's key with the same name, and a token
+     * that was changed after it was signed. */
+    EXPECT_EQ (why_not (other_rsa.token (good_payload ()), *keys), "token.signature");
+    EXPECT_EQ (why_not (other_ec.token (good_payload ()), *keys), "token.signature");
+    {
+        auto first {good.find ('.')}, last {good.rfind ('.')};
+        auto payload {good_payload ()};
+        payload["sub"] = "administrator";
+        EXPECT_EQ (why_not (good.substr (0, first + 1) +
+                                oidc::base64url (json::serialize (payload)) +
+                                good.substr (last),
+                            *keys),
+                   "token.signature");
+        EXPECT_EQ (why_not (good.substr (0, last + 1) + "AAAA", *keys),
+                   "token.signature");
+        EXPECT_EQ (why_not (good.substr (0, last + 1), *keys), "token.signature");
+    }
+    /* An ECDSA signature of the wrong length, or as DER. */
+    {
+        auto token {ec.token (good_payload ())};
+        auto last {token.rfind ('.')};
+        auto raw {*oidc::from_base64url (token.substr (last + 1))};
+        ASSERT_EQ (raw.size (), 64U);
+        EXPECT_EQ (why_not (token.substr (0, last + 1) +
+                                oidc::base64url (raw.substr (0, 63)),
+                            *keys),
+                   "token.signature");
+        EXPECT_EQ (why_not (token.substr (0, last + 1) +
+                                oidc::base64url ("\x30\x44\x02\x20" + raw),
+                            *keys),
+                   "token.signature");
+    }
+
+    /* What it says. */
+    auto with {[] (const char* name, auto&& said)
+               {
+                   json::value value (std::forward<decltype (said)> (said));
+                   auto payload {good_payload ()};
+                   if (value.is_null ())
+                       payload.erase (name);
+                   else
+                       payload[name] = std::move (value);
+                   return payload;
+               }};
+    EXPECT_EQ (why_not (rsa.token (with ("iss", the_issuer + "/")), *keys),
+               "token.issuer");
+    EXPECT_EQ (why_not (rsa.token (with ("iss", nullptr)), *keys), "token.issuer");
+    EXPECT_EQ (why_not (ec.token (with ("aud", "another-client")), *keys),
+               "token.audience");
+    EXPECT_EQ (why_not (ec.token (with ("aud", nullptr)), *keys), "token.audience");
+    EXPECT_EQ (why_not (ec.token (with ("aud", json::array {"gcse", "other"})), *keys),
+               "token.audience");
+    EXPECT_EQ (why_not (ec.token (with ("azp", "other")), *keys), "token.audience");
+    EXPECT_EQ (why_not (rsa.token (with ("exp", the_time - 61)), *keys), "token.expired");
+    EXPECT_EQ (why_not (rsa.token (with ("exp", nullptr)), *keys), "token.expired");
+    EXPECT_EQ (why_not (rsa.token (with ("exp", "tomorrow")), *keys), "token.expired");
+    EXPECT_EQ (why_not (rsa.token (with ("iat", the_time + 61)), *keys), "token.future");
+    EXPECT_EQ (why_not (rsa.token (with ("nbf", the_time + 3600)), *keys), "token.future");
+    EXPECT_EQ (why_not (rsa.token (with ("iat", "now")), *keys), "token.future");
+    EXPECT_EQ (why_not (ec.token (with ("nonce", "another-nonce")), *keys), "token.nonce");
+    EXPECT_EQ (why_not (ec.token (with ("nonce", nullptr)), *keys), "token.nonce");
+    EXPECT_EQ (why_not (ec.token (with ("nonce", "the-nonce-and-more")), *keys),
+               "token.nonce");
+    auto nothing_begun {the_expected};
+    nothing_begun.nonce.clear ();
+    EXPECT_EQ (why_not (ec.token (with ("nonce", "")), *keys, nothing_begun),
+               "token.nonce");
+    EXPECT_EQ (why_not (ec.token (with ("sub", nullptr)), *keys), "token.subject");
+    EXPECT_EQ (why_not (ec.token (with ("sub", "")), *keys), "token.subject");
+    EXPECT_EQ (why_not (ec.token (with ("sub", std::string (256, 'a'))), *keys),
+               "token.subject");
+    EXPECT_EQ (why_not (ec.token (with ("sub", 17)), *keys), "token.subject");
+    /* For another client of the same service. */
+    auto another {the_expected};
+    another.client_id = "another-client";
+    EXPECT_EQ (why_not (good, *keys, another), "token.audience");
+    for (auto* key : {rsa.key, ec.key, other_rsa.key, other_ec.key, second.key})
+        EVP_PKEY_free (key);
+}
+
+namespace
+{
+
+SignInService
+a_service (const std::string& id)
+{
+    SignInService service;
+    service.id = id;
+    service.name = "Byråns inloggning";
+    service.issuer = "https://login.example.test/" + id;
+    service.client_id = "gcse";
+    service.sealed_secret = "sealed-" + id;
+    return service;
+}
+
+Identity
+somebody (const std::string& service, const std::string& subject,
+          const std::string& email = "", bool verified = false)
+{
+    return {service, subject, email, verified, "Eva Ek"};
+}
+
+} // namespace
+
+TEST_F (StoreTest, a_sign_in_service_is_entered_changed_and_taken_away)
+{
+    auto added {m_store->add_sign_in_service (a_service ("byran"), cli)};
+    ASSERT_TRUE (added) << added.error ().detail;
+    EXPECT_TRUE (added->enabled);
+    EXPECT_FALSE (added->trust_email);
+    EXPECT_FALSE (added->create_users);
+    EXPECT_EQ (added->users, 0);
+    EXPECT_EQ (m_store->add_sign_in_service (a_service ("byran"), cli).error ().code,
+               "sign-in-service.exists");
+    for (const char* id : {"", "a", "Byran", "-byran", "byran-", "by ran", "by/ran",
+                           "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})
+    {
+        EXPECT_FALSE (valid_service_id (id)) << id;
+        EXPECT_EQ (m_store->add_sign_in_service (a_service (id), cli).error ().code,
+                   "sign-in-service.invalid") << id;
+    }
+    for (auto spoil : std::initializer_list<std::function<void (SignInService&)>> {
+             [] (SignInService& s) { s.name.clear (); },
+             [] (SignInService& s) { s.name = std::string (61, 'a'); },
+             [] (SignInService& s) { s.name = "a\nb"; },
+             [] (SignInService& s) { s.issuer.clear (); },
+             [] (SignInService& s) { s.client_id.clear (); },
+             [] (SignInService& s) { s.sealed_secret.clear (); }})
+    {
+        auto service {a_service ("annan")};
+        spoil (service);
+        EXPECT_EQ (m_store->add_sign_in_service (service, cli).error ().code,
+                   "sign-in-service.invalid");
+    }
+
+    SignInServiceChange change;
+    change.name = "Ny knapp";
+    change.trust_email = true;
+    auto changed {m_store->change_sign_in_service ("byran", change, cli)};
+    ASSERT_TRUE (changed) << changed.error ().detail;
+    EXPECT_EQ (changed->name, "Ny knapp");
+    EXPECT_TRUE (changed->trust_email);
+    EXPECT_EQ (changed->sealed_secret, "sealed-byran");
+    /* The secret is the issuer's that it was entered for. */
+    change = {};
+    change.issuer = "https://other.example.test";
+    EXPECT_EQ (m_store->change_sign_in_service ("byran", change, cli).error ().code,
+               "sign-in-service.secret-required");
+    change.sealed_secret = "sealed-anew";
+    ASSERT_TRUE (m_store->change_sign_in_service ("byran", change, cli));
+    EXPECT_EQ (m_store->sign_in_service ("byran")->sealed_secret, "sealed-anew");
+    EXPECT_EQ (m_store->change_sign_in_service ("ingen", change, cli).error ().code,
+               "sign-in-service.not-found");
+
+    /* So many and no more. */
+    for (int i = 1; i < Store::most_sign_in_services; ++i)
+        ASSERT_TRUE (m_store->add_sign_in_service (a_service ("s" + std::to_string (i)),
+                                                   cli));
+    EXPECT_EQ (m_store->add_sign_in_service (a_service ("en-till"), cli).error ().code,
+               "sign-in-service.limit");
+    EXPECT_EQ (m_store->sign_in_services ().size (),
+               static_cast<size_t> (Store::most_sign_in_services));
+
+    ASSERT_TRUE (m_store->remove_sign_in_service ("byran", cli));
+    EXPECT_FALSE (m_store->sign_in_service ("byran"));
+    EXPECT_EQ (m_store->remove_sign_in_service ("byran", cli).error ().code,
+               "sign-in-service.not-found");
+    /* The log says what was done, and never the secret, sealed or not. */
+    std::string actions, details;
+    for (const auto& entry : m_store->audit_log ({"", 1000, 0}))
+    {
+        actions += entry.action + " ";
+        details += entry.detail;
+    }
+    for (const char* action : {"sign-in-service.added", "sign-in-service.changed",
+                               "sign-in-service.removed"})
+        EXPECT_NE (actions.find (action), std::string::npos) << action;
+    EXPECT_EQ (details.find ("sealed"), std::string::npos);
+}
+
+TEST_F (StoreTest, a_service_says_who_and_the_organisation_decides_whether_that_is_a_user)
+{
+    Actor browser {"", "oidc", "r1", ""};
+    ASSERT_TRUE (m_store->add_sign_in_service (a_service ("byran"), cli));
+    ASSERT_TRUE (m_store->create_user ("eva", "Eva", false, cli, "eva@example.test"));
+    active_user ("per");
+
+    /* Nobody here is that person, whatever address the service gives. */
+    auto in {m_store->sign_in_through (somebody ("byran", "s-1", "eva@example.test", true),
+                                       "agent", browser)};
+    ASSERT_FALSE (in);
+    EXPECT_EQ (in.error ().code, "sign-in.no-user");
+    EXPECT_EQ (m_store->sign_in_through (somebody ("ingen", "s-1"), "", browser)
+                   .error ().code,
+               "sign-in.unavailable");
+
+    /* The address is believed when the organisation says so, and only one
+     * that the service vouches for. */
+    SignInServiceChange change;
+    change.trust_email = true;
+    ASSERT_TRUE (m_store->change_sign_in_service ("byran", change, cli));
+    EXPECT_EQ (m_store->sign_in_through (somebody ("byran", "s-1", "eva@example.test"),
+                                         "", browser).error ().code,
+               "sign-in.no-user");
+    EXPECT_EQ (m_store->sign_in_through (somebody ("byran", "s-1", "", true), "",
+                                         browser).error ().code,
+               "sign-in.no-user");
+    in = m_store->sign_in_through (somebody ("byran", "s-1", "Eva@Example.Test", true),
+                                   "agent", browser);
+    ASSERT_TRUE (in) << in.error ().code;
+    EXPECT_EQ (in->user.username, "eva");
+    /* One who was invited signs in this way from now. */
+    EXPECT_EQ (in->user.state, "active");
+    EXPECT_EQ (in->made.session.via, "oidc");
+    EXPECT_EQ (in->user.sign_in_services, std::vector<std::string> {"byran"});
+    auto holder {m_store->session_holder (in->made.token)};
+    ASSERT_TRUE (holder);
+    EXPECT_EQ (holder->user.username, "eva");
+    EXPECT_EQ (holder->session.via, "oidc");
+    EXPECT_EQ (m_store->sign_in_service ("byran")->users, 1);
+
+    /* From now it is the subject that is eva, whatever the address. */
+    change.trust_email = false;
+    ASSERT_TRUE (m_store->change_sign_in_service ("byran", change, cli));
+    in = m_store->sign_in_through (somebody ("byran", "s-1", "other@example.test", true),
+                                   "", browser);
+    ASSERT_TRUE (in);
+    EXPECT_EQ (in->user.username, "eva");
+    /* The same subject at another service is somebody else. */
+    ASSERT_TRUE (m_store->add_sign_in_service (a_service ("annan"), cli));
+    EXPECT_EQ (m_store->sign_in_through (somebody ("annan", "s-1"), "", browser)
+                   .error ().code,
+               "sign-in.no-user");
+
+    /* An address that two users have finds neither. */
+    change.trust_email = true;
+    ASSERT_TRUE (m_store->change_sign_in_service ("annan", change, cli));
+    UserChange same;
+    same.email = "eva@example.test";
+    ASSERT_TRUE (m_store->update_user ("per", same, cli));
+    EXPECT_EQ (m_store->sign_in_through (somebody ("annan", "s-2", "eva@example.test",
+                                                   true), "", browser).error ().code,
+               "sign-in.no-user");
+
+    /* One who is shut out stays out, and a service that is off signs
+     * nobody in. */
+    UserChange out;
+    out.disabled = true;
+    ASSERT_TRUE (m_store->update_user ("eva", out, cli));
+    EXPECT_FALSE (m_store->session_holder (in->made.token));
+    EXPECT_EQ (m_store->sign_in_through (somebody ("byran", "s-1"), "", browser)
+                   .error ().code,
+               "sign-in.disabled");
+    out.disabled = false;
+    ASSERT_TRUE (m_store->update_user ("eva", out, cli));
+    change = {};
+    change.enabled = false;
+    ASSERT_TRUE (m_store->change_sign_in_service ("byran", change, cli));
+    EXPECT_EQ (m_store->sign_in_through (somebody ("byran", "s-1"), "", browser)
+                   .error ().code,
+               "sign-in.unavailable");
+
+    std::string actions;
+    for (const auto& entry : m_store->audit_log ({"", 1000, 0}))
+        actions += entry.action + ":" + entry.actor + ":" + entry.detail + " ";
+    EXPECT_NE (actions.find (R"(sign-in.linked:eva:{"service":"byran"})"),
+               std::string::npos) << actions;
+    EXPECT_NE (actions.find (R"(login.succeeded:eva:{"service":"byran"})"),
+               std::string::npos) << actions;
+    /* Who it is at the service may be an address: it is not in the log. */
+    EXPECT_EQ (actions.find ("s-1"), std::string::npos);
+}
+
+TEST_F (StoreTest, a_service_that_makes_users_makes_them_without_roles)
+{
+    Actor browser {"", "oidc", "r1", ""};
+    auto service {a_service ("byran")};
+    service.create_users = true;
+    ASSERT_TRUE (m_store->add_sign_in_service (service, cli));
+    active_user ("anna", true);
+
+    auto in {m_store->sign_in_through (somebody ("byran", "s-9", "Ny@Example.Test", true),
+                                       "agent", browser)};
+    ASSERT_TRUE (in) << in.error ().code;
+    EXPECT_EQ (in->user.username, "ny@example.test");
+    EXPECT_EQ (in->user.display_name, "Eva Ek");
+    EXPECT_EQ (in->user.email, "Ny@Example.Test");
+    EXPECT_EQ (in->user.state, "active");
+    EXPECT_FALSE (in->user.administrator);
+    EXPECT_TRUE (m_store->companies_of (in->user.username).empty ());
+    /* No password: a link is what gives one. */
+    EXPECT_FALSE (m_store->credentials (in->user.username).hash);
+    /* The same person again is the same user. */
+    auto again {m_store->sign_in_through (somebody ("byran", "s-9"), "", browser)};
+    ASSERT_TRUE (again);
+    EXPECT_EQ (again->user.username, "ny@example.test");
+    EXPECT_EQ (m_store->users ().size (), 2U);
+
+    /* An address that the service does not vouch for is not kept, and
+     * names nobody: it may be somebody else's. */
+    auto unsure {m_store->sign_in_through (somebody ("byran", "s-10", "anna@example.test"),
+                                           "", browser)};
+    ASSERT_TRUE (unsure);
+    EXPECT_EQ (unsure->user.username.rfind ("user-", 0), 0U) << unsure->user.username;
+    EXPECT_EQ (unsure->user.email, "");
+    /* A name that is taken is not given twice. */
+    auto taken {m_store->sign_in_through (somebody ("byran", "s-11", "ny@example.test",
+                                                    true), "", browser)};
+    ASSERT_TRUE (taken);
+    EXPECT_EQ (taken->user.username.rfind ("user-", 0), 0U);
+    EXPECT_NE (taken->user.username, unsure->user.username);
+
+    std::string actions;
+    for (const auto& entry : m_store->audit_log ({"", 1000, 0}))
+        actions += entry.action + " ";
+    EXPECT_NE (actions.find ("sign-in.user-created"), std::string::npos);
+}
+
+TEST_F (StoreTest, a_link_or_a_service_that_is_taken_away_ends_what_came_through_it)
+{
+    Actor browser {"", "oidc", "r1", ""};
+    for (const char* id : {"byran", "annan"})
+    {
+        auto service {a_service (id)};
+        service.trust_email = true;
+        ASSERT_TRUE (m_store->add_sign_in_service (service, cli));
+    }
+    for (const char* name : {"eva", "per"})
+    {
+        active_user (name);
+        UserChange change;
+        change.email = std::string {name} + "@example.test";
+        ASSERT_TRUE (m_store->update_user (name, change, cli));
+    }
+    auto through {[&] (const char* service, const std::string& name)
+                  {
+                      auto in {m_store->sign_in_through (
+                          somebody (service, "s-" + name, name + "@example.test", true),
+                          "", browser)};
+                      EXPECT_TRUE (in) << in.error ().code;
+                      return in->made;
+                  }};
+    auto eva_byran {through ("byran", "eva")}, eva_annan {through ("annan", "eva")};
+    auto per_byran {through ("byran", "per")};
+    auto eva_password {m_store->create_session ("eva", "", {"eva", "browser", "", ""})};
+    ASSERT_TRUE (eva_password);
+    EXPECT_EQ (m_store->identities_of ("eva"),
+               (std::vector<std::string> {"annan", "byran"}));
+
+    /* The link: that user's sessions through that service, and no
+     * others. */
+    auto ended {m_store->unlink_identity ("eva", "byran", cli)};
+    ASSERT_TRUE (ended) << ended.error ().code;
+    EXPECT_EQ (*ended, std::vector<std::string> {eva_byran.session.handle});
+    EXPECT_FALSE (m_store->session_holder (eva_byran.token));
+    EXPECT_TRUE (m_store->session_holder (eva_annan.token));
+    EXPECT_TRUE (m_store->session_holder (per_byran.token));
+    EXPECT_TRUE (m_store->session_holder (eva_password->token));
+    EXPECT_EQ (m_store->identities_of ("eva"), std::vector<std::string> {"annan"});
+    EXPECT_EQ (m_store->unlink_identity ("eva", "byran", cli).error ().code,
+               "identity.not-found");
+    EXPECT_EQ (m_store->unlink_identity ("ingen", "byran", cli).error ().code,
+               "user.not-found");
+
+    /* The service: everybody's through it. */
+    ended = m_store->remove_sign_in_service ("byran", cli);
+    ASSERT_TRUE (ended);
+    EXPECT_EQ (*ended, std::vector<std::string> {per_byran.session.handle});
+    EXPECT_FALSE (m_store->session_holder (per_byran.token));
+    EXPECT_TRUE (m_store->session_holder (eva_annan.token));
+    EXPECT_TRUE (m_store->identities_of ("per").empty ());
+    /* A service of the same id that is added later knows nobody. */
+    ASSERT_TRUE (m_store->add_sign_in_service (a_service ("byran"), cli));
+    EXPECT_EQ (m_store->sign_in_through (somebody ("byran", "s-per"), "", browser)
+                   .error ().code,
+               "sign-in.no-user");
+
+    /* Turned off, a service ends what came through it and keeps who is
+     * who; with another issuer it forgets that too, since the same name
+     * there is somebody else. */
+    auto again {through ("annan", "eva")};
+    std::vector<std::string> out;
+    SignInServiceChange change;
+    change.name = "Annan knapp";
+    ASSERT_TRUE (m_store->change_sign_in_service ("annan", change, cli, &out));
+    EXPECT_TRUE (out.empty ());
+    EXPECT_TRUE (m_store->session_holder (again.token));
+    change = {};
+    change.enabled = false;
+    ASSERT_TRUE (m_store->change_sign_in_service ("annan", change, cli, &out));
+    std::sort (out.begin (), out.end ());
+    std::vector<std::string> both {eva_annan.session.handle, again.session.handle};
+    std::sort (both.begin (), both.end ());
+    EXPECT_EQ (out, both);
+    EXPECT_FALSE (m_store->session_holder (again.token));
+    EXPECT_TRUE (m_store->session_holder (eva_password->token));
+    EXPECT_EQ (m_store->identities_of ("eva"), std::vector<std::string> {"annan"});
+    change.enabled = true;
+    ASSERT_TRUE (m_store->change_sign_in_service ("annan", change, cli, &out));
+    again = through ("annan", "eva");
+    change = {};
+    change.issuer = "https://other.example.test";
+    change.sealed_secret = "sealed-anew";
+    change.trust_email = false;
+    ASSERT_TRUE (m_store->change_sign_in_service ("annan", change, cli, &out));
+    EXPECT_EQ (out, std::vector<std::string> {again.session.handle});
+    EXPECT_TRUE (m_store->identities_of ("eva").empty ());
+    EXPECT_EQ (m_store->sign_in_through (somebody ("annan", "s-eva"), "", browser)
+                   .error ().code,
+               "sign-in.no-user");
 }

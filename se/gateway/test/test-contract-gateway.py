@@ -9,7 +9,8 @@ Every operation that the description says the gateway answers is carried
 out through it, and every request and answer is held against
 se/api/openapi.yaml: what is a company's books by the same scenario as the
 book host's own test, passed on by the gateway, and what is the gateway's
-own (signing in, the account, users, members, companies, the log) here.
+own (signing in, the account, users, members, companies, the log, the
+sign-in services) here.
 
 The companies are kept where the gateway keeps them: in SQLite, and once
 more in PostgreSQL where GCSE_PG_HOST says that util/se/pg-env runs one.
@@ -46,6 +47,7 @@ except ImportError as error:
 
 from gateway import Gateway, token_of  # noqa: E402
 from mailsink import Sink, certificate, have_openssl  # noqa: E402
+from signinservice import Service, sign_in_through  # noqa: E402
 from bookhost import Answer, EventStream, test_language  # noqa: E402
 
 # The book host's own test of the contract: the description read, and the
@@ -144,6 +146,71 @@ def mail(host, client, sink, browser):
     get(company + "/mail-account", expect=404)
 
 
+# The operations of the sign-in services, which need a service that is
+# trusted: not carried out where openssl is not there either.
+SIGN_IN_OPERATIONS = {"listSignInServices", "addSignInService", "getSignInService", "changeSignInService",
+                      "removeSignInService", "unlinkUserIdentity"}
+
+
+def sign_in_services(client, service, browser):
+    """A sign-in service of the organisation's: added, changed and taken
+    away by an administrator in a browser. Signing in through one is the
+    browser's own way (test-oidc.py), outside the API."""
+    get, post, call = client.get, client.post, client.call
+    services = "/api/v1/sign-in-services"
+    service.tell("main", client_id="gcse", client_secret="kontraktets-hemlighet", people={})
+    service.tell("other", client_id="gcse", client_secret="kontraktets-hemlighet", people={})
+    wanted = {"id": "main", "name": "Byråns konto", "issuer": service.issuer("main"), "client_id": "gcse",
+              "client_secret": "kontraktets-hemlighet"}
+    assert get(services).json == {"items": []}
+    # A key reads and changes nothing; what is not a service is not added.
+    post(services, wanted, expect=403)
+    post(services, {**wanted, "issuer": "http://127.0.0.1/main"}, headers=browser, expect=422, login=False)
+    post(services, {**wanted, "id": "Main!"}, headers=browser, expect=422, login=False)
+    made = post(services, wanted, headers=browser, login=False)
+    assert made.json["id"] == "main" and made.json["enabled"] and made.json["users"] == 0, made
+    assert "client_secret" not in made.json, made
+    post(services, wanted, headers=browser, expect=409, login=False)
+    assert [one["id"] for one in get(services).json["items"]] == ["main"]
+    assert get(services + "/main").json["issuer"] == service.issuer("main")
+    get(services + "/nowhere", expect=404)
+    # It is on the page where one signs in.
+    server = get("/api/v1/server", login=False).json
+    assert server["sign_in"] == ["password", "oidc"], server
+    assert server["sign_in_services"] == [{"id": "main", "name": "Byråns konto"}], server
+
+    changed = call("PATCH", services + "/main", {"name": "Byrån", "trust_email": True}, headers=browser, expect=200,
+                   login=False)
+    assert changed.json["name"] == "Byrån" and changed.json["trust_email"] is True, changed
+    call("PATCH", services + "/main", {"name": "Med nyckel"}, expect=403)
+    # Somebody whom the service knows becomes a user here, linked to it;
+    # the link is an administrator's to take away.
+    service.tell("main", people={"nils": {"sub": "main-nils", "name": "Nils Ny"}})
+    call("PATCH", services + "/main", {"create_users": True}, headers=browser, expect=200, login=False)
+    status, location, _ = sign_in_through(client.host.port, service, "main", "nils")
+    assert (status, location) == (303, "/"), (status, location)
+    linked = [one["username"] for one in get("/api/v1/users").json["items"]
+              if one["sign_in_services"] == ["main"]]
+    assert len(linked) == 1, linked
+    call("DELETE", f"/api/v1/users/{linked[0]}/identities/main", expect=403)
+    call("DELETE", f"/api/v1/users/{linked[0]}/identities/main", headers=browser, expect=204, login=False)
+    call("PATCH", services + "/main", {"create_users": False}, headers=browser, expect=200, login=False)
+    # With another issuer the secret is given again.
+    call("PATCH", services + "/main", {"issuer": service.issuer("other")}, headers=browser, expect=422, login=False)
+    call("PATCH", services + "/main", {"issuer": service.issuer("other"), "client_secret": "kontraktets-hemlighet"},
+         headers=browser, expect=200, login=False)
+    call("PATCH", services + "/main", {"enabled": False}, headers=browser, expect=200, login=False)
+    assert get("/api/v1/server", login=False).json["sign_in"] == ["password"]
+
+    # Nobody is linked to it, so there is no link to take away.
+    call("DELETE", "/api/v1/users/berit/identities/main", headers=browser, expect=404, login=False)
+    call("DELETE", "/api/v1/users/berit/identities/main", expect=403)
+    call("DELETE", services + "/main", expect=403)
+    call("DELETE", services + "/main", headers=browser, expect=204, login=False)
+    call("DELETE", services + "/main", headers=browser, expect=404, login=False)
+    assert get(services).json == {"items": []}
+
+
 def totp(secret, ahead=0):
     """The code that an authenticator app shows for the secret now, or
     for a step ahead, which the gateway takes too."""
@@ -196,7 +263,7 @@ def two_factor(client, browser, origin, username, password):
                 login=False).json == {"two_factor_required": False}
 
 
-def own(host, client, gateway, other_company, sink=None):
+def own(host, client, gateway, other_company, sink=None, service=None):
     """What the gateway answers itself, each operation at least once."""
     get, post, call = client.get, client.post, client.call
 
@@ -307,6 +374,10 @@ def own(host, client, gateway, other_company, sink=None):
     if sink:
         mail(host, client, sink, browser)
 
+    # The sign-in services, with the same browser.
+    if service:
+        sign_in_services(client, service, browser)
+
     # Shut out, she is signed out; and signing out is the end of a session.
     third = post("/api/v1/session", {"username": "berit", "password": PASSWORD + "-2"}, headers=origin, login=False)
     leaving = {**origin, "Cookie": third.headers["set-cookie"].split(";")[0], "X-GCSE-CSRF": third.json["csrf_token"]}
@@ -336,12 +407,18 @@ def main():
         cert, key = certificate(directory, "sink")
         sink = Sink(directory, "--starttls", cert, key)
         atexit.register(sink.close)
+    service = None
+    if have_openssl():
+        service = Service(directory)
+        atexit.register(service.close)
     for storage in storages:
         gateway = Gateway(binary)
         try:
             gateway.settings.update({"server-binary": book_host, "listen": "127.0.0.1:0"})
             if sink:
                 gateway.mail = {"allow-private-hosts": "yes", "ca-file": cert}
+            if service:
+                gateway.sign_in = {"allow-private-hosts": "yes", "ca-file": service.cert}
             gateway.book_hosts = {"first-backoff-ms": 100}
             if storage == "postgres":
                 gateway.postgres = {"host": os.environ["GCSE_PG_HOST"], "port": os.environ.get("GCSE_PG_PORT", "5432"),
@@ -366,7 +443,7 @@ def main():
             empty = Through(gateway, port, second["id"], key)
             server_contract.charts(empty, server_contract.Client(empty, contract), storage)
             # What the gateway answers itself.
-            own(host, client, gateway, second["id"], sink)
+            own(host, client, gateway, second["id"], sink, service)
             # One who may only read: the refusal is as described too.
             gateway.json("user", "add", "rut")
             gateway.json("member", "set", first["id"], "rut", "reader")
@@ -384,8 +461,9 @@ def main():
     problems += contract.problems
     every = {operation["operationId"] for _, _, _, operation, _ in contract.operations}
     if not sink:
-        print("test-contract-gateway: without openssl, mail is not carried out", file=sys.stderr)
-        every -= MAIL_OPERATIONS
+        print("test-contract-gateway: without openssl, mail and the sign-in services are not carried out",
+              file=sys.stderr)
+        every -= MAIL_OPERATIONS | SIGN_IN_OPERATIONS
     for missing in sorted(every - contract.carried_out):
         problems.append(f"{missing}: never carried out by this test")
     for _, _, _, operation, parameters in contract.operations:

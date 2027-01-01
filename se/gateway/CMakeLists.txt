@@ -21,7 +21,8 @@ pkg_check_modules (GCSE_SQLITE IMPORTED_TARGET sqlite3)
 pkg_check_modules (GCSE_PQ IMPORTED_TARGET libpq)
 pkg_check_modules (GCSE_CURL IMPORTED_TARGET libcurl)
 # OpenSSL's libcrypto: HMAC-SHA-1 for the one-time codes of the second
-# factor, which libsodium does not have (docs/design/22-sign-in.md).
+# factor, which libsodium does not have, and RSA and ECDSA for the tokens
+# of sign-in services (docs/design/22-sign-in.md).
 pkg_check_modules (GCSE_CRYPTO IMPORTED_TARGET libcrypto)
 
 set (gcse_gateway_missing "")
@@ -49,11 +50,14 @@ add_library (gcse-gateway-core STATIC
   companies.cpp
   config.cpp
   front.cpp
+  https.cpp
   logins.cpp
   mail.cpp
   mailing.cpp
+  oidc.cpp
   secrets.cpp
   serve.cpp
+  sign-in.cpp
   store.cpp
   supervisor.cpp
   totp.cpp
@@ -64,10 +68,13 @@ add_library (gcse-gateway-core STATIC
   companies.hpp
   config.hpp
   front.hpp
+  https.hpp
   logins.hpp
   mail.hpp
   mailing.hpp
+  oidc.hpp
   secrets.hpp
+  sign-in.hpp
   store-thread.hpp
   store.hpp
   supervisor.hpp

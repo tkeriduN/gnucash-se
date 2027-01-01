@@ -146,7 +146,7 @@ load_config (const std::string& path)
             if (line == "[postgres]")
                 has_postgres = true;
             else if (line != "[book-hosts]" && line != "[documents]" && line != "[pdf]" &&
-                     line != "[mail]")
+                     line != "[mail]" && line != "[sign-in]")
                 return std::unexpected (wrong (path, number, "there is no section " + line));
             section = line.substr (1, line.size () - 2);
             continue;
@@ -257,6 +257,28 @@ load_config (const std::string& path)
                     name + " is a number from 1 to " + std::to_string (most)));
             (full == "mail.timeout" ? config.mail.timeout : config.mail.per_hour) =
                 std::stoi (value);
+        }
+        else if (full == "sign-in.allow-private-hosts")
+        {
+            auto answer {yes_or_no (value)};
+            if (!answer)
+                return std::unexpected (wrong (path, number, name + " is yes or no"));
+            config.sign_in.allow_private_hosts = *answer;
+        }
+        else if (full == "sign-in.ca-file")
+        {
+            if (value.front () != '/')
+                return std::unexpected (wrong (path, number, name + " is a whole path"));
+            config.sign_in.ca_file = value;
+        }
+        else if (full == "sign-in.timeout")
+        {
+            if (value.size () > 3 ||
+                value.find_first_not_of ("0123456789") != std::string::npos ||
+                std::stoi (value) < 1 || std::stoi (value) > 120)
+                return std::unexpected (wrong (
+                    path, number, name + " is a number from 1 to 120"));
+            config.sign_in.timeout = std::stoi (value);
         }
         else
             return std::unexpected (wrong (path, number, "there is no setting " + full));

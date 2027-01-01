@@ -8,6 +8,7 @@
 #include "admin.hpp"
 
 #include "mailing.hpp"
+#include "oidc.hpp"
 #include "secrets.hpp"
 
 #include <roles.hpp>
@@ -44,6 +45,12 @@ status_of (const std::string& code)
         {"key.limit", 409},
         {"session.not-found", 404},
         {"two-factor.not-on", 409},
+        {"sign-in-service.not-found", 404},
+        {"sign-in-service.exists", 409},
+        {"sign-in-service.limit", 409},
+        {"sign-in-service.invalid", 422},
+        {"sign-in-service.secret-required", 422},
+        {"identity.not-found", 404},
         {"user.email-missing", 409},
         {"mail.no-account", 409},
         {"mail.password-required", 422},
@@ -241,7 +248,8 @@ session_json (const Session& session, const std::string& current)
                       {"created_at", rfc3339 (session.created_at)},
                       {"last_seen_at", rfc3339 (session.last_seen_at)},
                       {"expires_at", rfc3339 (session.expires_at)},
-                      {"current", session.handle == current}};
+                      {"current", session.handle == current},
+                      {"via", session.via}};
     if (!session.user_agent.empty ())
         out["user_agent"] = session.user_agent;
     return out;
@@ -488,6 +496,26 @@ users (Asked& asked, const std::vector<std::string>& parts)
         asked.outcome.own_session_ended = username == asker.user.username;
         return asked.done ();
     }
+    if (parts.size () == 4)
+    {
+        /* The user is that person at the service no more. Whoever is
+         * signed in through it as them is not any more. */
+        if (parts[2] != "identities" || !valid_service_id (parts[3]))
+            return asked.nothing ();
+        if (method != "DELETE")
+            return asked.not_allowed ();
+        if (!asker.browser)
+            return asked.forbidden ();
+        auto ended {store.unlink_identity (username, parts[3], asker.actor ())};
+        if (!ended)
+            return asked.refuse (ended.error ());
+        asked.outcome.ended_sessions = std::move (*ended);
+        asked.outcome.own_session_ended =
+            std::find (asked.outcome.ended_sessions.begin (),
+                       asked.outcome.ended_sessions.end (),
+                       asker.session) != asked.outcome.ended_sessions.end ();
+        return asked.done ();
+    }
     if (parts.size () == 3)
     {
         if (parts[2] != "password-link")
@@ -586,6 +614,169 @@ sign_in_settings (Asked& asked)
     }
     return asked.give (200, json::object {{"two_factor_required",
                                            store.two_factor_required ()}});
+}
+
+/* --- Sign-in services (design 22, section 3) ------------------------------ */
+
+json::object
+service_json (const SignInService& service)
+{
+    return {{"id", service.id},
+            {"name", service.name},
+            {"issuer", service.issuer},
+            {"client_id", service.client_id},
+            {"trust_email", service.trust_email},
+            {"create_users", service.create_users},
+            {"enabled", service.enabled},
+            {"users", service.users},
+            {"created_at", rfc3339 (service.created_at)}};
+}
+
+Outcome
+sign_in_services (Asked& asked, const std::vector<std::string>& parts)
+{
+    const auto& asker {asked.asker};
+    const auto& method {asked.request.method};
+    auto& store {asked.store};
+    bool reads {method == "GET" || method == "HEAD"};
+    if (!asker.administrator ())
+        return asked.forbidden ();
+    /* Who the organisation's users are is decided by what is entered
+     * here: that is for a person who is signed in, not for a key. */
+    if (!reads && !asker.browser)
+        return asked.forbidden ();
+    if (parts.size () == 2 && !valid_service_id (parts[1]))
+        return asked.refuse (404, "sign-in-service.not-found",
+                             "There is no such sign-in service.");
+
+    if (reads)
+    {
+        if (parts.size () == 2)
+        {
+            auto service {store.sign_in_service (parts[1])};
+            if (!service)
+                return asked.refuse (404, "sign-in-service.not-found",
+                                     "There is no such sign-in service.");
+            return asked.give (200, service_json (*service));
+        }
+        json::array items;
+        for (const auto& service : store.sign_in_services ())
+            items.push_back (service_json (service));
+        return asked.give (200, json::object {{"items", items}});
+    }
+    if (parts.size () == 2 && method == "DELETE")
+    {
+        auto ended {store.remove_sign_in_service (parts[1], asker.actor ())};
+        if (!ended)
+            return asked.refuse (ended.error ());
+        asked.outcome.ended_sessions = std::move (*ended);
+        asked.outcome.own_session_ended =
+            std::find (asked.outcome.ended_sessions.begin (),
+                       asked.outcome.ended_sessions.end (),
+                       asker.session) != asked.outcome.ended_sessions.end ();
+        return asked.done ();
+    }
+    if (method != (parts.size () == 1 ? "POST" : "PATCH"))
+        return asked.not_allowed ();
+
+    auto body {parts.size () == 1
+                   ? asked.body ({"id", "name", "issuer", "client_id", "client_secret",
+                                  "trust_email", "create_users", "enabled"})
+                   : asked.body ({"name", "issuer", "client_id", "client_secret",
+                                  "trust_email", "create_users", "enabled"})};
+    std::optional<std::string> id, secret;
+    SignInServiceChange change;
+    if (!body || !text_member (*body, "id", id, 64) ||
+        !text_member (*body, "name", change.name) ||
+        !text_member (*body, "issuer", change.issuer, 1000) ||
+        !text_member (*body, "client_id", change.client_id, 1000) ||
+        !text_member (*body, "client_secret", secret, 1000) ||
+        !bool_member (*body, "trust_email", change.trust_email) ||
+        !bool_member (*body, "create_users", change.create_users) ||
+        !bool_member (*body, "enabled", change.enabled))
+        return asked.unreadable ();
+    auto invalid {[&asked] (const char* detail, const char* field)
+                  { return asked.refuse (422, "sign-in-service.invalid", detail, field); }};
+    if (change.issuer && !oidc::issuer_address (*change.issuer))
+        return invalid ("The issuer is an https address, without a query.", "issuer");
+    if (secret && secret->empty ())
+        return invalid ("The client secret is needed.", "client_secret");
+
+    std::optional<SignInService> before;
+    if (parts.size () == 1)
+    {
+        if (!id || !change.name || !change.issuer || !change.client_id || !secret)
+            return asked.unreadable ();
+        if (!valid_service_id (*id))
+            return invalid ("An id is 2 to 32 of a-z, 0-9 and '-', and begins and "
+                            "ends with a letter or a digit.",
+                            "id");
+        if (store.sign_in_service (*id))
+            return asked.refuse (409, "sign-in-service.exists",
+                                 "There is a sign-in service with that id already.", "id");
+    }
+    else
+    {
+        before = store.sign_in_service (parts[1]);
+        if (!before)
+            return asked.refuse (404, "sign-in-service.not-found",
+                                 "There is no such sign-in service.");
+        if (change.issuer && *change.issuer != before->issuer && !secret)
+            return asked.refuse (422, "sign-in-service.secret-required",
+                                 "With another issuer the client secret has to be "
+                                 "given again.",
+                                 "client_secret");
+    }
+    /* A service that cannot be read signs nobody in: it is read before it
+     * is entered, which is not for this thread to wait for. */
+    if (change.issuer && (!before || *change.issuer != before->issuer) &&
+        *change.issuer != asker.issuer_read)
+    {
+        if (secret)
+            forget (*secret);
+        asked.outcome.issuer_to_read = *change.issuer;
+        return std::move (asked.outcome);
+    }
+    if (secret)
+    {
+        auto key {mail_key (asked.config.mail_key_file ())};
+        if (!key)
+        {
+            forget (*secret);
+            return asked.refuse (503, "server.unavailable",
+                                 "The key that secrets are sealed with cannot be read "
+                                 "or made.");
+        }
+        change.sealed_secret = seal (*key, *secret);
+        forget (*key);
+        forget (*secret);
+    }
+    if (parts.size () == 1)
+    {
+        SignInService service;
+        service.id = *id;
+        service.name = *change.name;
+        service.issuer = *change.issuer;
+        service.client_id = *change.client_id;
+        service.sealed_secret = *change.sealed_secret;
+        service.trust_email = change.trust_email.value_or (false);
+        service.create_users = change.create_users.value_or (false);
+        service.enabled = change.enabled.value_or (true);
+        auto added {store.add_sign_in_service (service, asker.actor ())};
+        if (!added)
+            return asked.refuse (added.error ());
+        return asked.give (201, service_json (*added));
+    }
+    std::vector<std::string> ended;
+    auto changed {store.change_sign_in_service (parts[1], change, asker.actor (), &ended)};
+    if (!changed)
+        return asked.refuse (changed.error ());
+    asked.outcome.ended_sessions = std::move (ended);
+    asked.outcome.own_session_ended =
+        std::find (asked.outcome.ended_sessions.begin (),
+                   asked.outcome.ended_sessions.end (),
+                   asker.session) != asked.outcome.ended_sessions.end ();
+    return asked.give (200, service_json (*changed));
 }
 
 /* --- The members of a company ------------------------------------------- */
@@ -845,6 +1036,10 @@ user_json (const User& user)
                       {"administrator", user.administrator},
                       {"two_factor", user.two_factor},
                       {"created_at", rfc3339 (user.created_at)}};
+    json::array services;
+    for (const auto& service : user.sign_in_services)
+        services.push_back (json::value (service));
+    out["sign_in_services"] = std::move (services);
     if (user.last_login_at)
         out["last_login_at"] = rfc3339 (user.last_login_at);
     if (!user.email.empty ())
@@ -893,7 +1088,9 @@ admin_address (const std::string& rest)
         return parts.size () >= 2 && parts.size () <= 3 &&
             (parts[1] == "sessions" || parts[1] == "api-keys");
     if (parts[0] == "users")
-        return parts.size () <= 3;
+        return parts.size () <= 3 || (parts.size () == 4 && parts[2] == "identities");
+    if (parts[0] == "sign-in-services")
+        return parts.size () <= 2;
     if (parts[0] == "audit-log" || parts[0] == "mail-account" || parts[0] == "mail" ||
         parts[0] == "sign-in-settings")
         return parts.size () == 1;
@@ -924,6 +1121,8 @@ admin_request (Store& store, const Config& config, const Asker& asker,
         return audit_log (asked);
     if (parts[0] == "sign-in-settings")
         return sign_in_settings (asked);
+    if (parts[0] == "sign-in-services")
+        return sign_in_services (asked, parts);
     /* The server's account sends invitations: a key does not change
      * where they go, since whoever reads them can choose passwords. */
     if (parts[0] == "mail-account")
