@@ -921,3 +921,48 @@ gcse-gateway registration refuse ID
 **Before opening a server to anybody:** an open registration gives every visitor with an e-mail address an
 organisation, with companies, storage and mail. Set the quotas first, and prefer `approval` unless the server
 is meant for the public.
+
+## 20. The control database in PostgreSQL
+
+What the gateway keeps of its own (users, roles, the register of companies, sessions, the logs) is the file
+`control.sqlite` in the data directory. With `[postgres]` in the settings it can be a database on that server
+instead, beside the companies' databases:
+
+```ini
+[postgres]
+host = 127.0.0.1
+user = gcse
+password = …
+control-database = gcse_control
+```
+
+**A new server** needs nothing more: `gcse-gateway init` makes the database.
+
+**A server that has run on the file** is moved like this:
+
+```sh
+systemctl stop gcse-gateway
+# add control-database = gcse_control to [postgres] in the settings
+gcse-gateway database move
+systemctl start gcse-gateway
+```
+
+The move copies everything or nothing. Afterwards the file is called `control.sqlite.moved`; take it away
+when the gateway has run on the database for a while. Users keep their passwords, keys and second factors,
+and browsers that were signed in still are.
+
+**Back to the file:** stop the gateway, take `control-database` out of the settings, and say which database
+it is in:
+
+```sh
+gcse-gateway database move --from-postgres gcse_control
+```
+
+The database is left on the server with what it held. Drop it when the gateway has run on the file.
+
+`gcse-gateway database show` says where the control database is and whether there is one there. The command
+to move is refused while the gateway runs, and never copies onto a control database that is in use.
+
+**Backing up.** With the control database on the server, a dump of the server (`pg_dumpall`, or the server's
+own backups) has both the companies and who may do what in them. The supporting documents are still files in
+the data directory.

@@ -290,11 +290,87 @@ forgotten until it is answered; there is no page where the one who registered se
 
 ## 4. PostgreSQL for the control database
 
-*(Branch `feat/postgres-control-database`; written out when the branch begins.)*
+What the gateway keeps of its own (users, roles, the register of companies, sessions, the logs) is a file of
+SQLite in the data directory. That is right for one machine. Where the companies already have their databases
+on a PostgreSQL server, the control database can be on that server too: one thing to back up, and a gateway
+whose machine can be replaced without anything being carried over.
 
-- The store gets a thin layer with two back ends, SQLite and libpq, and the same tests run against both.
-- `gcse-gateway database move --to postgres://…` copies a control database from SQLite while the gateway is
-  stopped.
+### 4.1 One store, two back ends
+
+- The store talks to `Database` (`se/gateway/database.hpp`): prepare, bind, step, a transaction, the version
+  of the schema. There are two of them, one on SQLite and one on libpq, which the gateway already links to
+  make the companies' databases.
+- **The SQL is written once**, as SQLite takes it, and said to PostgreSQL by a translation of the text: `?3` is
+  `$3`, `group_concat (x)` is `string_agg (x, ',')`. Nothing else differs in the statements, and where
+  something did, the statement was rewritten so that both take it.
+- **The schema is the same list of migrations.** For PostgreSQL `INTEGER` is `BIGINT`, `AUTOINCREMENT` is an
+  identity column, and text is compared byte by byte (`COLLATE "C"`), as SQLite compares it: a user name is
+  the same or another in both, whatever the locale of the server. A table without a number of its own gets a
+  `rowid` that counts its rows, so that "in the order they were made" is the same question in both.
+- **One writer at a time**, in both. SQLite has it by `BEGIN IMMEDIATE`. In PostgreSQL every transaction of
+  the store begins by taking one advisory lock, so that two of the gateway's connections are never inside
+  one at the same time and a transaction reads what it will write over. It waits five seconds for the lock,
+  as SQLite does for its own. The gateway's writes are short and few; nothing is gained by letting them run
+  side by side, and the rules that lean on their order (the last administrator, a link that is used once, a
+  code that is used once) stay true without a second proof.
+- The version of the schema is `user_version` in SQLite and a table of one row in PostgreSQL.
+- A connection that the server has closed (it was restarted) is made again once, outside a transaction; a
+  transaction that loses its connection fails, and the request with it.
+
+### 4.2 Where it is
+
+```ini
+[postgres]
+host = 127.0.0.1
+user = gcse
+password = …
+control-database = gcse_control
+```
+
+- **The same server and the same role** as the companies' databases. A second server for the control
+  database alone would be one more thing to keep running, with nothing that it gives.
+- The name is of `a-z`, `0-9` and `_`, and is none of those that the companies' databases get (`gcse_` and
+  twelve hexadecimal digits). `company adopt` does not take the control database for a company's.
+- `gcse-gateway init` makes the database if the server has none of the name, and refuses one that has a
+  control database in it: two gateways do not share one.
+- Not with `profile = local`, which has no `[postgres]`.
+- How the server is connected to has the password in it. It is in the file of the settings and nowhere else:
+  what is said about the database, in answers, errors and logs, is its name and its host.
+
+### 4.3 Moving
+
+```sh
+gcse-gateway database show
+gcse-gateway database move                          # from the file to the database of the settings
+gcse-gateway database move --from-postgres NAME     # from a database to the file
+```
+
+- **It is moved to where the settings say that it is**, from the other place. So the order is: stop the
+  gateway, change the settings, move, start. The command that moves and the gateway that starts afterwards
+  read the same settings, and cannot disagree on where the control database is.
+- The command holds the gateway's own lock on the data directory. Under a gateway that runs it is refused
+  (exit code 4): the gateway would go on writing to what was left.
+- Everything is copied in one transaction, table by table and column by column by name, with the numbers that
+  the rows had. The target gets all of it or nothing, and nothing is copied onto a control database that is
+  in use.
+- **What was moved from is left.** The file gets the name `control.sqlite.moved`, so that a gateway with the
+  old settings finds nothing and says so, instead of starting on what is no longer true. A database on the
+  server is left as it is. Both are taken away by hand when the gateway has run on the new place.
+- The move is in the log (`gateway.database-moved`), in the place that was moved to.
+
+### 4.4 As built (`feat/postgres-control-database`)
+
+| Matter | As built |
+|---|---|
+| The layer | `se/gateway/database.hpp/.cpp`: `Database` with `sqlite()` and `postgres()`, `Statement`, `Transaction`, `copy_tables()`, and the two translations, which the tests call by themselves |
+| Parameters | Sent as text with their types (text and 64-bit whole numbers); a result is read whole before its first row is handed out |
+| The lock | `pg_advisory_xact_lock` on one number, with `lock_timeout` of five seconds |
+| The command | `gcse-gateway database show | move [--from-postgres NAME]`, with `--json` |
+| Checked by | The store's own tests, all of them, once more on PostgreSQL (`test-gcse-gateway-store-postgres`; those about files that earlier versions left are skipped there); the translations by themselves; a copy from each back end to the other, compared row by row and then used; `test-gcse-gateway-database` (where it is, the refusals, a gateway that is set up in a database, a move there and back with a browser that stays signed in, two gateways on one database); and the contract test through the gateway, whose second round has both the companies and the control database in PostgreSQL |
+
+**Not built, and known:** the gateway does not run on a server other than the companies'; several gateways
+on one control database (the step after this one, and not a small one: the book hosts are one gateway's);
+the numbers in the design's measurements are all with the control database in SQLite.
 
 ## 5. Backup and container
 
