@@ -1198,7 +1198,7 @@ class TheBooks(Cli):
             listener.kill()
         self.assertEqual(listener.returncode, 0, error)
         events = [json.loads(line) for line in out.splitlines()]
-        self.assertEqual(events[0], {"event": "change", "data": {"resources": ["vouchers"]}})
+        self.assertEqual(events[0], {"event": "change", "data": {"resources": ["vouchers"], "by": "local"}})
         self.assertEqual(events[1]["data"]["resources"], ["series", "history"])
 
 

@@ -3215,6 +3215,8 @@ export const en: Messages = {
 			'A SIE file has amounts with two decimals, and the currency of the company has more.',
 		'sie-export.account-number':
 			'An account that the file would hold has a number that is not digits only. A SIE file cannot hold it. Change the number of the account and try again.',
+		'presence.not-found':
+			'The server no longer knows that this window is open. It is put right by itself when the connection is back.',
 		'sie.chart-missing':
 			'The server has no chart of accounts to take the types of the accounts from.',
 		'document.reason-missing': 'Say why the document is the wrong one.',

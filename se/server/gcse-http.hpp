@@ -30,6 +30,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -58,9 +59,16 @@ enum class Login
 struct Identity
 {
     std::string user;
+    /** What the user is called, when the gateway said so: for other people
+     *  to read. Empty: nothing but the user name is known. */
+    std::string name;
     Role role = Role::Reader;
     Login login = Login::Token;
     std::string request_id;
+    /** Which of the user's windows the request came from, when it said so
+     *  (X-GCSE-Client): what it changes is told with it, so that the window
+     *  knows its own changes from those of others. */
+    std::string client;
 };
 
 /* --- The stream of events --------------------------------------------- */
@@ -75,6 +83,8 @@ public:
     {
         uint64_t number;
         std::vector<std::string> resources;
+        std::string by;     ///< The user whose command it was.
+        std::string client; ///< The window it came from, if that was said.
     };
 
     ChangeJournal ();
@@ -82,8 +92,10 @@ public:
     /** New every time the book host starts. */
     const std::string& epoch () const { return m_epoch; }
 
-    /** Record what a command changed; calls the listener, if one is set. */
-    void append (std::vector<std::string> resources);
+    /** Record what a command changed, whose command it was and which of
+     *  their windows it came from; calls the listener, if one is set. */
+    void append (std::vector<std::string> resources, std::string by = {},
+                 std::string client = {});
 
     /** The entries after the one with @a last_id ("EPOCH-NUMBER"), or
      *  nothing if that id is not one that the journal can continue from
@@ -103,6 +115,58 @@ private:
     uint64_t m_next = 1;
     std::function<void ()> m_listener;
 };
+
+/** Who is here, and where: the windows that listen to the stream of
+ *  events and said which they are. In memory and nowhere else: a window is
+ *  here while its stream is open, and what it says about where it is, is
+ *  forgotten with it. Any thread. Design: docs/design/21-real-time.md. */
+class Presence
+{
+public:
+    struct One
+    {
+        std::string client;   ///< The window, as it calls itself.
+        std::string user;
+        std::string name;     ///< What the user is called, if known.
+        std::string resource; ///< What it shows, "vouchers/ID"; or nothing.
+        bool editing = false; ///< It is being changed there.
+
+        bool operator== (const One&) const = default;
+    };
+
+    /** A stream was opened by @a user from the window @a client. Whether
+     *  the window was not here before, and everyone has been told. */
+    bool arrive (const std::string& user, const std::string& name,
+                 const std::string& client);
+    /** And closed. The window is gone with the last of its streams. */
+    void leave (const std::string& user, const std::string& client);
+    /** Where the window is now. False if it has no stream: it is not
+     *  here, and has to open one first. */
+    bool place (const std::string& user, const std::string& client,
+                std::string resource, bool editing);
+
+    /** Everyone, by user and then by window. */
+    std::vector<One> all () const;
+
+    /** Called after every change, on the thread that made it. */
+    void on_change (std::function<void ()> listener);
+
+private:
+    struct Kept
+    {
+        One one;
+        size_t streams = 0;
+    };
+    void changed ();
+
+    mutable std::mutex m_mutex;
+    std::map<std::pair<std::string, std::string>, Kept> m_present;
+    std::function<void ()> m_listener;
+};
+
+/** Whether @a text can be what a window calls itself: 8 to 64 letters,
+ *  digits, "-" and "_". */
+bool valid_client (std::string_view text);
 
 /* --- The application -------------------------------------------------- */
 
@@ -219,6 +283,7 @@ public:
     Response handle (const Request& request, gcse::Company& company);
 
     ChangeJournal& journal () { return m_journal; }
+    Presence& presence () const { return m_presence; }
     const Config& config () const { return m_config; }
 
     static std::vector<RouteInfo> routes ();
@@ -242,6 +307,9 @@ private:
     bool m_broken = false;
     mutable std::mutex m_state;
     ChangeJournal m_journal;
+    /* Changed by requests that are answered in prepare(), which changes
+     * nothing else. */
+    mutable Presence m_presence;
     mutable Sessions m_sessions; /* Has a lock of its own. */
     /* Repeated requests; touched on the engine thread only. */
     std::map<std::string, Remembered> m_remembered;

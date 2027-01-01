@@ -318,13 +318,15 @@ class BookHost:
         finally:
             sock.close()
 
-    def events(self, last_event_id=None, timeout=10):
-        """Open the stream of events; an EventStream to read from."""
+    def events(self, last_event_id=None, timeout=10, client=None):
+        """Open the stream of events; an EventStream to read from. With
+        @a client the listener is a window that is here."""
         connection = self.connection(timeout)
         headers = self.headers({"Accept": "text/event-stream"})
         if last_event_id is not None:
             headers["Last-Event-ID"] = last_event_id
-        connection.request("GET", self.base + "/events", headers=headers)
+        connection.request("GET", self.base + "/events" + ("?client=" + client if client else ""),
+                           headers=headers)
         return EventStream(connection, connection.getresponse())
 
 
@@ -373,4 +375,7 @@ class EventStream:
         raise TimeoutError("no event came")
 
     def close(self):
+        # The response holds the socket too: without this the server is
+        # not told that nobody listens any more.
+        self.response.close()
         self.connection.close()

@@ -2838,10 +2838,35 @@ export interface paths {
         };
         /**
          * What changes, as it changes
-         * @description A stream of server-sent events. Each `change` event names the resources that a command changed; the client reads them again. The `id` of an event is an epoch and a running number. A client that comes back with a `Last-Event-ID` the server no longer knows gets a `reset` event, and reads again everything it shows.
+         * @description A stream of server-sent events. Each `change` event names the resources that a command changed; the client reads them again. Its data is `{"resources": […], "by": USER, "client": WINDOW}`: whose command it was, and the `X-GCSE-Client` of the request if it had one. The `id` of an event is an epoch and a running number. A client that comes back with a `Last-Event-ID` the server no longer knows gets a `reset` event, and reads again everything it shows.
+         *
+         *     A listener that names its window in `client` is among those who are here for as long as the stream is open. Who is here is told in `presence` events, with the data `{"present": [{"client", "user", "name", "resource", "editing"}]}`: everyone, every time, to all who listen, when someone comes, goes or says that they are somewhere else (`PUT …/presence/{client}`); and to a new listener when anyone is here. `name` is what the user is called, when the server knows; `resource` and `editing` are left out when they say nothing. A `presence` event has no `id`.
          */
         get: operations["streamEvents"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/companies/{company}/presence/{client}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: components["parameters"]["company"];
+                client: components["schemas"]["ClientName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Say where a window is
+         * @description What the window shows, and whether it is being changed there, for the others who have the company open. It is kept in memory for as long as the window listens to the events (`GET …/events?client=`), and is the caller's own window: 404 `presence.not-found` if the caller has no stream open with that name. Nothing is entered in the books or in the history.
+         */
+        put: operations["setPresence"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2853,6 +2878,14 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description What a window of a client calls itself. */
+        ClientName: string;
+        PresencePlace: {
+            /** @description What the window shows, named as in the `change` events (`vouchers/ID`); empty or left out for nothing in particular. */
+            resource?: string;
+            /** @description It is being changed there. False if left out. */
+            editing?: boolean;
+        };
         Id: string;
         /** Format: date */
         Date: string;
@@ -11889,7 +11922,10 @@ export interface operations {
     };
     streamEvents: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The window that listens, as in `X-GCSE-Client`. */
+                client?: components["schemas"]["ClientName"];
+            };
             header?: {
                 "Last-Event-ID"?: string;
             };
@@ -11908,6 +11944,35 @@ export interface operations {
                 content: {
                     "text/event-stream": string;
                 };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setPresence: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path: {
+                company: components["parameters"]["company"];
+                client: components["schemas"]["ClientName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PresencePlace"];
+            };
+        };
+        responses: {
+            /** @description The others are told. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Problem"];
         };

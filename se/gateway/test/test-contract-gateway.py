@@ -87,9 +87,10 @@ class Through:
         finally:
             connection.close()
 
-    def events(self):
+    def events(self, client=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
-        connection.request("GET", self.base + "/events", headers=self.headers())
+        connection.request("GET", self.base + "/events" + ("?client=" + client if client else ""),
+                           headers=self.headers())
         return EventStream(connection, connection.getresponse())
 
 

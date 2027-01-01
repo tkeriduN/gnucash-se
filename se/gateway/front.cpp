@@ -211,7 +211,32 @@ const std::vector<std::pair<const char*, const char*>> request_headers {
     {"if-match", "If-Match"},
     {"if-none-match", "If-None-Match"},
     {"idempotency-key", "Idempotency-Key"},
-    {"last-event-id", "Last-Event-ID"}};
+    {"last-event-id", "Last-Event-ID"},
+    /* Which of the caller's windows it is: what it changes is told with
+     * it. It names nobody. */
+    {"x-gcse-client", "X-GCSE-Client"}};
+
+/* A text for a header of a request to a book host: percent-encoded, since
+ * a header is not for every character. */
+std::string
+header_text (const std::string& text)
+{
+    static const char digits[] {"0123456789ABCDEF"};
+    std::string out;
+    for (unsigned char c : text)
+    {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.')
+            out += static_cast<char> (c);
+        else
+        {
+            out += '%';
+            out += digits[c >> 4];
+            out += digits[c & 15];
+        }
+    }
+    return out;
+}
 
 bool
 is_json (const std::string* type)
@@ -443,7 +468,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
          * nobody else. A caller that tries to say it is refused, not
          * tidied up. */
         for (const auto& [name, value] : request.headers)
-            if (name.rfind ("x-gcse-", 0) == 0 && name != "x-gcse-csrf")
+            if (name.rfind ("x-gcse-", 0) == 0 && name != "x-gcse-csrf" &&
+                name != "x-gcse-client")
                 return refuse (turn, 400, "request.invalid",
                                "The header " + name + " is not for a caller to send.");
         if (request.header ("expect") && !turn->exchange->body_pending () &&
@@ -1653,6 +1679,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         upstream.headers.emplace_back ("Host", "localhost");
         upstream.headers.emplace_back ("Accept", "application/pdf");
         upstream.headers.emplace_back ("X-GCSE-User", caller.user.username);
+        upstream.headers.emplace_back ("X-GCSE-User-Name",
+                                       header_text (caller.user.display_name));
         upstream.headers.emplace_back ("X-GCSE-Role", effective_role (reach, caller.key));
         upstream.headers.emplace_back ("X-GCSE-Request-Id", turn->note.request_id);
         auto limits {settings.upstream};
@@ -1735,6 +1763,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         upstream.headers.emplace_back ("Host", "localhost");
         upstream.headers.emplace_back ("Accept", "application/json");
         upstream.headers.emplace_back ("X-GCSE-User", caller.user.username);
+        upstream.headers.emplace_back ("X-GCSE-User-Name",
+                                       header_text (caller.user.display_name));
         upstream.headers.emplace_back ("X-GCSE-Role", effective_role (reach, caller.key));
         upstream.headers.emplace_back ("X-GCSE-Request-Id", turn->note.request_id);
         return upstream;
@@ -2147,6 +2177,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                 upstream.headers.emplace_back (sent_as, *value);
         upstream.headers.emplace_back ("Host", "localhost");
         upstream.headers.emplace_back ("X-GCSE-User", caller.user.username);
+        upstream.headers.emplace_back ("X-GCSE-User-Name",
+                                       header_text (caller.user.display_name));
         upstream.headers.emplace_back ("X-GCSE-Role", effective_role (reach, caller.key));
         upstream.headers.emplace_back ("X-GCSE-Request-Id", turn->note.request_id);
         upstream.body = turn->exchange->take_body ();

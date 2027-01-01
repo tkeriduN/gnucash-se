@@ -41,7 +41,7 @@ struct FrontSettings
     /** At most so many requests at a time to one company's book host,
      *  and so many streams of events: below what the book host takes. */
     size_t requests_per_company = 128;
-    size_t streams_per_company = 60;
+    size_t streams_per_company = 240;
     /** A browser that is signed in listens to at most so many streams. */
     size_t streams_per_session = 16;
     /** The key that the values against requests from other sites are

@@ -5830,7 +5830,29 @@ private:
                     for (const auto& resource :
                          list (json::parse (data), "resources"))
                         resources += " " + std::string {resource.as_string ()};
-                    std::cout << "changed:" << resources << std::endl;
+                    /* And whose command it was. */
+                    auto by {text (json::parse (data), "by")};
+                    std::cout << "changed:" << resources
+                              << (by.empty () ? "" : " (" + shown (by) + ")")
+                              << std::endl;
+                }
+                else if (event == "presence")
+                {
+                    /* Who has the company open, and what they are at. */
+                    std::string who;
+                    for (const auto& one : list (json::parse (data), "present"))
+                    {
+                        auto name {text (one, "name")};
+                        auto resource {text (one, "resource")};
+                        who += (who.empty () ? " " : ", ") +
+                            shown (name.empty () ? text (one, "user") : name);
+                        if (!resource.empty ())
+                            who += " (" + shown (resource) +
+                                (text (one, "editing") == "yes" ? ", editing" : "") +
+                                ")";
+                    }
+                    std::cout << "present:" << (who.empty () ? " nobody" : who)
+                              << std::endl;
                 }
                 else
                     std::cout << event << std::endl;

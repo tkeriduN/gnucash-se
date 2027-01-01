@@ -594,7 +594,7 @@ class TheEvents(Served):
         made = host.post("/vouchers", voucher(accounts, "2026-01-15", "100.00"))
         event = stream.next_event()
         self.assertEqual(event["event"], "change")
-        self.assertEqual(json.loads(event["data"]), {"resources": ["vouchers"]})
+        self.assertEqual(json.loads(event["data"]), {"resources": ["vouchers"], "by": "local"})
         first_change = event["id"]
 
         # A request that was refused and one that only reads change nothing.
@@ -627,6 +627,96 @@ class TheEvents(Served):
             self.assertEqual(reset["event"], "reset", unknown)
             self.assertTrue(reset["id"].startswith(epoch + "-"))
         self.assertIsNotNone(made)
+
+    def test_a_change_says_which_window_it_came_from(self):
+        host = self.host
+        accounts = add_accounts(host)
+        stream = host.events()
+        self.addCleanup(stream.close)
+        stream.next()
+        made = host.post("/vouchers", voucher(accounts, "2026-03-01", "10.00"),
+                         headers={"X-GCSE-Client": "window-one"})
+        self.assertEqual(made.status, 201, made)
+        self.assertEqual(json.loads(stream.next_event()["data"]),
+                         {"resources": ["vouchers"], "by": "local", "client": "window-one"})
+        # What is no name for a window is refused, and nothing is done.
+        for name in ("short", "x" * 65, "with space", "semi;colon"):
+            refused = host.post("/vouchers", voucher(accounts, "2026-03-02", "10.00"),
+                                headers={"X-GCSE-Client": name})
+            self.assertEqual((refused.status, refused.code), (400, "request.invalid"), name)
+        refused = host.events(client="no")
+        self.addCleanup(refused.close)
+        self.assertEqual(refused.status, 400)
+
+    def test_who_is_here_is_told(self):
+        host = self.host
+        watcher = host.events()
+        self.addCleanup(watcher.close)
+        # Nobody is here, and nothing is said about it.
+        self.assertEqual(set(watcher.next()), {"id"})
+
+        def present(stream):
+            event = stream.next_event()
+            self.assertEqual(event["event"], "presence")
+            self.assertNotIn("id", event)
+            return json.loads(event["data"])["present"]
+
+        def put(client, body, expect=204):
+            answer = host.request("PUT", "/presence/" + client, body)
+            self.assertEqual(answer.status, expect, answer)
+            return answer
+
+        one = host.events(client="window-one")
+        self.addCleanup(one.close)
+        here = [{"client": "window-one", "user": "local"}]
+        self.assertEqual(present(one), here)
+        self.assertEqual(present(watcher), here)
+
+        # Where the window is, and that it is changing something there.
+        put("window-one", {"resource": "vouchers/abc", "editing": True})
+        there = [{"client": "window-one", "user": "local", "resource": "vouchers/abc", "editing": True}]
+        self.assertEqual(present(one), there)
+        self.assertEqual(present(watcher), there)
+        # Saying the same again tells nobody anything.
+        put("window-one", {"resource": "vouchers/abc", "editing": True})
+
+        # Another window comes, and is told who is here already.
+        two = host.events(client="window-two")
+        self.addCleanup(two.close)
+        both = there + [{"client": "window-two", "user": "local"}]
+        self.assertEqual(present(two), both)
+        self.assertEqual(present(one), both)
+        self.assertEqual(present(watcher), both)
+        # One who only listens is told as well, when someone is here.
+        late = host.events()
+        self.addCleanup(late.close)
+        late.next()
+        self.assertEqual(present(late), both)
+
+        # A window that has no stream is not here, and cannot say where it is.
+        self.assertEqual(put("window-three", {"resource": "accounts"}, expect=404).code, "presence.not-found")
+        self.assertEqual(put("no", {}, expect=404).code, "presence.not-found")
+        # What cannot be a place.
+        for body in ({"resource": "with space"}, {"resource": "x" * 201}, {"editing": "yes"},
+                     {"resource": "vouchers", "more": 1}):
+            refused = put("window-one", body, expect=400)
+            self.assertEqual(refused.code, "request.invalid", body)
+
+        # The same window with two streams is here until the last is closed.
+        again = host.events(client="window-two")
+        self.assertEqual(present(again), both)
+        two.close()
+        put("window-two", {"resource": "accounts"})
+        moved = there + [{"client": "window-two", "user": "local", "resource": "accounts"}]
+        self.assertEqual(present(one), moved)
+        again.close()
+        self.assertEqual(present(one), there)
+        # And nobody, when the last one has gone.
+        one.close()
+        self.assertEqual([present(watcher) for _ in range(3)], [moved, there, []])
+        # Nothing of it is in the books.
+        self.assertEqual([item for item in host.get("/history?limit=100").json["items"]
+                          if "window" in json.dumps(item)], [])
 
     def test_who_may_listen(self):
         refused = self.host.connection()
@@ -1429,7 +1519,7 @@ class HowItStartsAndEnds(unittest.TestCase):
         code, out, _ = self.host.run("routes", "--json")
         self.assertEqual(code, 0)
         routes = json.loads(out)
-        self.assertEqual(len(routes), 154)
+        self.assertEqual(len(routes), 155)
         self.assertIn(
             {
                 "method": "POST",

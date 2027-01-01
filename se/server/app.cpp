@@ -250,12 +250,14 @@ problem (const gcse::Error& error, const std::string& request_id)
 ChangeJournal::ChangeJournal () : m_epoch {random_hex (8)} {}
 
 void
-ChangeJournal::append (std::vector<std::string> resources)
+ChangeJournal::append (std::vector<std::string> resources, std::string by,
+                       std::string client)
 {
     std::function<void ()> listener;
     {
         std::lock_guard lock {m_mutex};
-        m_entries.push_back ({m_next++, std::move (resources)});
+        m_entries.push_back ({m_next++, std::move (resources), std::move (by),
+                              std::move (client)});
         /* What is kept is enough for a client that was away for a
          * moment; one that was away longer reads everything again. */
         while (m_entries.size () > 1024)
@@ -310,6 +312,103 @@ ChangeJournal::since (const std::string& last_id) const
 
 void
 ChangeJournal::on_append (std::function<void ()> listener)
+{
+    std::lock_guard lock {m_mutex};
+    m_listener = std::move (listener);
+}
+
+/* --- Who is here ------------------------------------------------------- */
+
+bool
+valid_client (std::string_view text)
+{
+    if (text.size () < 8 || text.size () > 64)
+        return false;
+    for (char c : text)
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '-' || c == '_'))
+            return false;
+    return true;
+}
+
+void
+Presence::changed ()
+{
+    std::function<void ()> listener;
+    {
+        std::lock_guard lock {m_mutex};
+        listener = m_listener;
+    }
+    if (listener)
+        listener ();
+}
+
+bool
+Presence::arrive (const std::string& user, const std::string& name,
+                  const std::string& client)
+{
+    bool is_new = false;
+    {
+        std::lock_guard lock {m_mutex};
+        auto& kept {m_present[{user, client}]};
+        is_new = kept.streams++ == 0;
+        if (is_new)
+            kept.one = {client, user, name, "", false};
+    }
+    if (is_new)
+        changed ();
+    return is_new;
+}
+
+void
+Presence::leave (const std::string& user, const std::string& client)
+{
+    {
+        std::lock_guard lock {m_mutex};
+        auto found {m_present.find ({user, client})};
+        if (found == m_present.end ())
+            return;
+        /* A window that lost its stream and opened another one may have
+         * both for a moment. */
+        if (--found->second.streams > 0)
+            return;
+        m_present.erase (found);
+    }
+    changed ();
+}
+
+bool
+Presence::place (const std::string& user, const std::string& client,
+                 std::string resource, bool editing)
+{
+    {
+        std::lock_guard lock {m_mutex};
+        auto found {m_present.find ({user, client})};
+        if (found == m_present.end ())
+            return false;
+        auto& one {found->second.one};
+        if (one.resource == resource && one.editing == editing)
+            return true;
+        one.resource = std::move (resource);
+        one.editing = editing;
+    }
+    changed ();
+    return true;
+}
+
+std::vector<Presence::One>
+Presence::all () const
+{
+    std::lock_guard lock {m_mutex};
+    std::vector<One> result;
+    result.reserve (m_present.size ());
+    for (const auto& [key, kept] : m_present)
+        result.push_back (kept.one);
+    return result;
+}
+
+void
+Presence::on_change (std::function<void ()> listener)
 {
     std::lock_guard lock {m_mutex};
     m_listener = std::move (listener);
@@ -626,7 +725,7 @@ year_start (gcse::Company& company, const std::string& key)
         gcse::Error {"fiscal-year.not-found", "There is no such fiscal year.", ""});
 }
 
-const std::array<Route, 68> routes_table {{
+const std::array<Route, 69> routes_table {{
     {"GET", "/health", "getHealth", Permission::None, false, false, false,
      nullptr},
     {"GET", "/server", "getServer", Permission::None, false, false, false,
@@ -1722,6 +1821,8 @@ const std::array<Route, 68> routes_table {{
 
     {"GET", "/companies/{company}/events", "streamEvents",
      Permission::EventsRead, false, false, false, nullptr},
+    {"PUT", "/companies/{company}/presence/{client}", "setPresence",
+     Permission::EventsRead, false, false, true, nullptr},
 }};
 
 /* These, and those of the invoicing, the bank, the tax forms and the
@@ -1942,7 +2043,8 @@ App::prepare (const Request& request) const
     bool trusted {request.local_socket && m_config.trust_headers};
     if (!trusted)
     {
-        for (auto name : {"x-gcse-user", "x-gcse-role", "x-gcse-request-id"})
+        for (auto name : {"x-gcse-user", "x-gcse-user-name", "x-gcse-role",
+                          "x-gcse-request-id"})
             if (request.header (name))
                 return fail (400, "request.invalid",
                              "Headers that name the caller are only taken from "
@@ -2080,7 +2182,8 @@ App::prepare (const Request& request) const
             if (!session)
                 return fail (401, "session.code-invalid",
                              "The code is not one that can be used (any more).");
-            Identity who {m_config.user, m_config.role, Login::Browser, request_id};
+            Identity who {m_config.user, "", m_config.role, Login::Browser, request_id,
+                          ""};
             auto response {json_response (201, session_json (who, session->csrf))};
             response.headers.emplace_back ("Set-Cookie",
                                            session_cookie (m_config, session->id));
@@ -2123,6 +2226,15 @@ App::prepare (const Request& request) const
         identity.user = *user;
         identity.role = *parsed;
         identity.login = Login::Gateway;
+        /* What the user is called, for others to read: percent-encoded,
+         * since a header is not for every character. One that cannot be
+         * read is no name. */
+        if (auto called {request.header ("x-gcse-user-name")})
+            if (auto name {url_decode (*called)};
+                name && name->size () <= 200 &&
+                std::none_of (name->begin (), name->end (), [] (unsigned char c)
+                              { return c < ' ' || c == 127; }))
+                identity.name = *name;
     }
     else if (auto authorization {request.header ("authorization")})
     {
@@ -2169,6 +2281,16 @@ App::prepare (const Request& request) const
     if (!role_has (identity.role, route->permission))
         return fail (403, "auth.forbidden",
                      "The caller's role does not allow this.");
+    /* Which of the caller's windows it is: said by the window, and
+     * believed only as far as telling the caller's own windows apart. */
+    if (auto client {request.header ("x-gcse-client")})
+    {
+        if (!valid_client (*client))
+            return fail (400, "request.invalid",
+                         "X-GCSE-Client is 8 to 64 letters, digits, - and _.",
+                         "X-GCSE-Client");
+        identity.client = *client;
+    }
 
     /* The session itself: answered here, also while the company is
      * being loaded, so that a client has something to show at once. */
@@ -2279,10 +2401,43 @@ App::prepare (const Request& request) const
 
     if (std::string {route->operation} == "streamEvents")
     {
+        /* The window that listens, if it says which it is: it is then
+         * among those who are here for as long as the stream is open. */
+        if (auto client {request.query.find ("client")};
+            client != request.query.end ())
+        {
+            if (!valid_client (client->second))
+                return fail (400, "request.invalid",
+                             "A client is 8 to 64 letters, digits, - and _.",
+                             "client");
+            prepared.identity.client = client->second;
+        }
+        else
+            prepared.identity.client.clear ();
         Response response;
         response.event_stream = true;
         prepared.response = std::move (response);
         return prepared;
+    }
+    /* Where a window is: in memory only, and nothing for the engine. */
+    if (std::string {route->operation} == "setPresence")
+    {
+        if (!valid_client (params[1]))
+            return fail (404, "presence.not-found",
+                         "No window with that name is listening.");
+        auto place {read_presence_place (request.body)};
+        if (!place)
+            return immediately (problem (place.error (), request_id), request_id,
+                                head);
+        if (!m_presence.place (identity.user, params[1], place->resource,
+                               place->editing))
+            return fail (404, "presence.not-found",
+                         "No window with that name is listening.");
+        Response response;
+        response.status = 204;
+        auto done {immediately (std::move (response), request_id, head)};
+        done.identity = identity;
+        return done;
     }
 
     if (route->takes_file)
@@ -2467,7 +2622,11 @@ App::carry_out (Prepared& prepared, gcse::Company& company)
     }
 
     if (response.status < 300 && !response.changed.empty ())
-        m_journal.append (response.changed);
+        m_journal.append (response.changed, prepared.identity.user,
+                          prepared.identity.client);
+    /* For what is left to do for the answer, and changes something too. */
+    response.changed_by = prepared.identity.user;
+    response.changed_client = prepared.identity.client;
     /* Only what was done is remembered: a request that was refused did
      * nothing, and may be sent again with the same key once it is right. */
     if (!prepared.idempotency_key.empty () && response.status < 300)
@@ -2532,6 +2691,8 @@ App::do_then (Response& response, gcse::Company& company)
     if (broken ())
         return;
     response.changed.clear ();
+    auto by {response.changed_by};
+    auto client {response.changed_client};
     response = guarded ("", [&] {
         then (response, company);
         return std::move (response);
@@ -2540,7 +2701,7 @@ App::do_then (Response& response, gcse::Company& company)
     if (company.needs_reload ())
         set_broken ();
     if (!response.changed.empty ())
-        m_journal.append (response.changed);
+        m_journal.append (response.changed, by, client);
 }
 
 void

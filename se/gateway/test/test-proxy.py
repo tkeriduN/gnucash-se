@@ -486,13 +486,69 @@ class PassedOn(Served):
 
 
 class WhileItChanges(Served):
-    def events(self, company, key="anna", last=None):
+    def events(self, company, key="anna", last=None, client=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
         headers = {"Authorization": "Bearer " + self.keys[key], "Accept": "text/event-stream"}
         if last:
             headers["Last-Event-ID"] = last
-        connection.request("GET", f"/api/v1/companies/{company['id']}/events", headers=headers)
+        connection.request("GET", f"/api/v1/companies/{company['id']}/events" +
+                           ("?client=" + client if client else ""), headers=headers)
         return EventStream(connection, connection.getresponse())
+
+    def test_who_is_here_and_whose_change_it_was(self):
+        def present(stream):
+            event = stream.next_event()
+            self.assertEqual(event["event"], "presence", event)
+            return json.loads(event["data"])["present"]
+
+        # What a user is called is told as it is, whatever letters it has.
+        self.gateway.json("user", "set", "bob", "--display-name", "Björn Ek, 100 %")
+        self.addCleanup(self.gateway.json, "user", "set", "bob", "--display-name", "bob")
+        anna = self.events(self.a, client="annas-window")
+        self.addCleanup(anna.close)
+        self.assertIn("id", anna.next())
+        me = {"client": "annas-window", "user": "anna", "name": "Anna Berg"}
+        self.assertEqual(present(anna), [me])
+        bob = self.events(self.a, key="bob", client="bobs-window")
+        self.addCleanup(bob.close)
+        self.assertIn("id", bob.next())
+        him = {"client": "bobs-window", "user": "bob", "name": "Björn Ek, 100 %"}
+        self.assertEqual(present(bob), [me, him])
+        self.assertEqual(present(anna), [me, him])
+
+        # Where a window is, is said by the one whose window it is.
+        said = self.call("PUT", "/presence/bobs-window", {"resource": "accounts/1930", "editing": True},
+                         key="bob", company=self.a)
+        self.assertEqual(said.status, 204, said)
+        self.assertEqual(present(anna), [me, {**him, "resource": "accounts/1930", "editing": True}])
+        present(bob)
+        other = self.call("PUT", "/presence/annas-window", {"resource": "accounts"}, key="bob", company=self.a)
+        self.assertEqual((other.status, other.code), (404, "presence.not-found"))
+
+        # A change says whose it was, and which window it came from.
+        made = self.call("POST", "/accounts", {"number": "2442", "name": "Skuld 3", "type": "payable"},
+                         company=self.a, headers={"Idempotency-Key": "konto-2442-a",
+                                                  "X-GCSE-Client": "annas-window"})
+        self.assertEqual(made.status, 201, made)
+        change = json.loads(bob.next_event()["data"])
+        self.assertEqual((change["by"], change["client"]), ("anna", "annas-window"))
+        # The window that it came from is told too, and knows it for its own.
+        self.assertEqual(json.loads(anna.next_event()["data"])["client"], "annas-window")
+        # Who the caller is, and what they are called, is still not for
+        # the caller to say.
+        for name in ("X-GCSE-User", "X-GCSE-User-Name"):
+            refused = self.call("GET", "/accounts", company=self.a, headers={name: "eve"})
+            self.assertEqual((refused.status, refused.code), (400, "request.invalid"), name)
+
+        # Those who are in one company are not told about in another.
+        elsewhere = self.events(self.b, client="annas-other-window")
+        self.addCleanup(elsewhere.close)
+        self.assertIn("id", elsewhere.next())
+        self.assertEqual(present(elsewhere), [{"client": "annas-other-window", "user": "anna",
+                                               "name": "Anna Berg"}])
+        # And one who leaves is gone.
+        bob.close()
+        self.assertEqual(present(anna), [me])
 
     def test_what_changes_is_told_as_it_changes_and_a_book_host_comes_back(self):
         gateway = self.gateway

@@ -28,6 +28,10 @@ info:
     - **A browser** is logged in by a session cookie instead of the token
       (`POST /session`). With the cookie, every request that changes
       something carries `X-GCSE-CSRF` and comes from the server's own page.
+    - **A window** of a client may say which it is in `X-GCSE-Client`: 8 to 64
+      letters, digits, `-` and `_`, made up by the window itself. What its
+      requests change is told to those who listen with that name, so that the
+      window can tell its own changes from those of others.
     - **Lists** come in pages: `limit`, and `after` with the `next` of the
       page before.
     - A request body with a field that is not described here is refused.
@@ -4228,18 +4232,65 @@ paths:
       summary: What changes, as it changes
       description: >
         A stream of server-sent events. Each `change` event names the
-        resources that a command changed; the client reads them again. The
-        `id` of an event is an epoch and a running number. A client that
+        resources that a command changed; the client reads them again. Its
+        data is `{"resources": […], "by": USER, "client": WINDOW}`: whose
+        command it was, and the `X-GCSE-Client` of the request if it had one.
+        The `id` of an event is an epoch and a running number. A client that
         comes back with a `Last-Event-ID` the server no longer knows gets a
         `reset` event, and reads again everything it shows.
+
+
+        A listener that names its window in `client` is among those who are
+        here for as long as the stream is open. Who is here is told in
+        `presence` events, with the data `{"present": [{"client", "user",
+        "name", "resource", "editing"}]}`: everyone, every time, to all who
+        listen, when someone comes, goes or says that they are somewhere
+        else (`PUT …/presence/{client}`); and to a new listener when anyone
+        is here. `name` is what the user is called, when the server knows;
+        `resource` and `editing` are left out when they say nothing. A
+        `presence` event has no `id`.
       parameters:
         - { name: Last-Event-ID, in: header, schema: { type: string } }
+        - name: client
+          in: query
+          description: The window that listens, as in `X-GCSE-Client`.
+          schema: { $ref: "#/components/schemas/ClientName" }
       responses:
         "200":
           description: The stream.
           content:
             text/event-stream:
               schema: { type: string }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /companies/{company}/presence/{client}:
+    parameters:
+      - $ref: "#/components/parameters/company"
+      - name: client
+        in: path
+        required: true
+        schema: { $ref: "#/components/schemas/ClientName" }
+    put:
+      tags: [events]
+      operationId: setPresence
+      summary: Say where a window is
+      x-gcse-no-version: Where a window is, is said by the window alone, and the last word holds.
+      description: >
+        What the window shows, and whether it is being changed there, for
+        the others who have the company open. It is kept in memory for as
+        long as the window listens to the events (`GET …/events?client=`),
+        and is the caller's own window: 404 `presence.not-found` if the
+        caller has no stream open with that name. Nothing is entered in the
+        books or in the history.
+      parameters:
+        - $ref: "#/components/parameters/csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PresencePlace" }
+      responses:
+        "204": { description: The others are told. }
         default: { $ref: "#/components/responses/Problem" }
 
 components:
@@ -4498,6 +4549,24 @@ components:
           schema: { $ref: "#/components/schemas/Problem" }
 
   schemas:
+    ClientName:
+      description: What a window of a client calls itself.
+      type: string
+      pattern: "^[A-Za-z0-9_-]{8,64}$"
+    PresencePlace:
+      type: object
+      additionalProperties: false
+      properties:
+        resource:
+          description: >
+            What the window shows, named as in the `change` events
+            (`vouchers/ID`); empty or left out for nothing in particular.
+          type: string
+          maxLength: 200
+          pattern: "^[!-~]*$"
+        editing:
+          description: It is being changed there. False if left out.
+          type: boolean
     Id:
       type: string
       minLength: 1

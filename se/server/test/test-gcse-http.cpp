@@ -377,7 +377,7 @@ TEST (Http, Journal)
 TEST (Http, RouteTable)
 {
     auto routes {App::routes ()};
-    EXPECT_EQ (routes.size (), 154U);
+    EXPECT_EQ (routes.size (), 155U);
     std::set<std::string> operations;
     for (const auto& route : routes)
     {
@@ -395,7 +395,10 @@ TEST (Http, RouteTable)
             bool link {route.operation == "linkDocument" ||
                        route.operation == "unlinkDocument" ||
                        route.operation == "setInvoiceLogo" ||
-                       route.operation == "deleteInvoiceLogo"};
+                       route.operation == "deleteInvoiceLogo" ||
+                       /* Where somebody is, is not kept: the last word
+                        * is what holds. */
+                       route.operation == "setPresence"};
             EXPECT_EQ (route.if_match, !link) << route.operation;
         }
         if (route.method == "GET")
@@ -689,6 +692,7 @@ TEST_F (HttpTest, RoleMatrix)
         {"createResultVoucher", "ar"}, {"listHistory", "arl"},
         {"verify", "ar"},            {"getTrialBalance", "arcl"},
         {"getLedger", "arcl"},       {"streamEvents", "arcl"},
+        {"setPresence", "arcl"},
         {"getGeneralLedger", "arcl"}, {"getBalanceReport", "arcl"},
         {"getResultReport", "arcl"},  {"listReportLayouts", "arcl"},
         {"listVatBoxes", "arcl"},     {"listVatSuggestions", "arcl"},
@@ -1763,6 +1767,130 @@ TEST_F (HttpTest, ChangesAreRecorded)
     ASSERT_TRUE (prepared.response.has_value ());
     EXPECT_TRUE (prepared.response->event_stream);
     EXPECT_FALSE (static_cast<bool> (prepared.work));
+}
+
+/* Whose command a change was, and which of their windows it came from. */
+TEST_F (HttpTest, AChangeSaysWhoseItWas)
+{
+    auto& journal {m_app->journal ()};
+    auto start {journal.latest ()};
+    ASSERT_EQ (post ("/vouchers", voucher ("2026-01-15", "100.00"),
+                     {{"x-gcse-client", "window-one"}}).status (), 201);
+    ASSERT_EQ (post ("/vouchers", voucher ("2026-01-16", "100.00")).status (), 201);
+    auto entries {*journal.since (journal.id_of (start))};
+    ASSERT_EQ (entries.size (), 2U);
+    EXPECT_EQ (entries[0].by, "anna");
+    EXPECT_EQ (entries[0].client, "window-one");
+    EXPECT_EQ (entries[1].by, "anna");
+    EXPECT_EQ (entries[1].client, "");
+
+    /* What is no name for a window is refused, and nothing is done. */
+    for (const std::string& bad : {std::string {"short"}, std::string {"with space"},
+                                  std::string {"semi;colon"}, std::string (65, 'x')})
+    {
+        auto answer {post ("/vouchers", voucher ("2026-01-17", "100.00"),
+                           {{"x-gcse-client", bad}})};
+        EXPECT_EQ (answer.status (), 400) << bad;
+        EXPECT_EQ (answer.text ("field"), "X-GCSE-Client") << bad;
+    }
+    EXPECT_EQ (journal.latest (), start + 2);
+
+    /* What the user is called is the gateway's to say, in a form that a
+     * header can carry; what cannot be read is no name. */
+    auto named {[&] (const std::string& name)
+                {
+                    auto asked {request ("GET", "/accounts", "",
+                                         {{"x-gcse-user", "bob"},
+                                          {"x-gcse-role", "reader"},
+                                          {"x-gcse-user-name", name}})};
+                    asked.local_socket = true;
+                    return m_app->prepare (asked).identity.name;
+                }};
+    EXPECT_EQ (named ("Bj%C3%B6rn%20Ek%2C%20100%20%25"), "Björn Ek, 100 %");
+    EXPECT_EQ (named ("Anna"), "Anna");
+    EXPECT_EQ (named ("%ZZ"), "");
+    EXPECT_EQ (named ("a%0Ab"), "");
+    EXPECT_EQ (named (std::string (201, 'x')), "");
+    /* And nobody else's. */
+    EXPECT_EQ (tcp ("GET", "/api/v1/server",
+                    {{"authorization", "Bearer " + token},
+                     {"x-gcse-user-name", "Eve"}}).status (), 400);
+}
+
+/* Who has the company open, and where they are. */
+TEST_F (HttpTest, WhoIsHere)
+{
+    auto& presence {m_app->presence ()};
+    auto& journal {m_app->journal ()};
+    auto start {journal.latest ()};
+    int told = 0;
+    presence.on_change ([&] { ++told; });
+    auto put {[&] (const std::string& client, const std::string& body,
+                   const std::string& role = "reader")
+              { return call ("PUT", "/presence/" + client, body, {}, role); }};
+
+    /* A window that does not listen is not here. */
+    auto absent {put ("window-one", R"({"resource": "vouchers"})")};
+    EXPECT_EQ (absent.status (), 404);
+    EXPECT_EQ (absent.text ("code"), "presence.not-found");
+    EXPECT_TRUE (presence.all ().empty ());
+
+    /* It is, once it has a stream; a second stream is the same window. */
+    EXPECT_TRUE (presence.arrive ("anna", "Anna Berg", "window-one"));
+    EXPECT_EQ (told, 1);
+    EXPECT_FALSE (presence.arrive ("anna", "Anna Berg", "window-one"));
+    EXPECT_EQ (told, 1);
+
+    auto said {put ("window-one", R"({"resource": "vouchers/abc", "editing": true})")};
+    EXPECT_EQ (said.status (), 204) << said.response.body;
+    EXPECT_TRUE (said.response.body.empty ());
+    EXPECT_EQ (told, 2);
+    /* The same again is nothing to tell. */
+    EXPECT_EQ (put ("window-one",
+                    R"({"resource": "vouchers/abc", "editing": true})").status (), 204);
+    EXPECT_EQ (told, 2);
+    ASSERT_EQ (presence.all ().size (), 1U);
+    EXPECT_EQ (presence.all ()[0],
+               (Presence::One {"window-one", "anna", "Anna Berg", "vouchers/abc", true}));
+
+    /* Another user's window of the same name is another window, and is
+     * not moved by this one. */
+    EXPECT_TRUE (presence.arrive ("bob", "", "window-one"));
+    EXPECT_EQ (put ("window-one", R"({})").status (), 204);
+    ASSERT_EQ (presence.all ().size (), 2U);
+    EXPECT_EQ (presence.all ()[0],
+               (Presence::One {"window-one", "anna", "Anna Berg", "", false}));
+    EXPECT_EQ (presence.all ()[1], (Presence::One {"window-one", "bob", "", "", false}));
+
+    /* What cannot be a place, or a window. */
+    for (auto bad : {R"({"resource": "with space"})", R"({"resource": "tab\there"})",
+                     R"({"editing": "yes"})", R"({"resource": 1})",
+                     R"({"resource": "vouchers", "more": 1})", "[]"})
+        EXPECT_GE (put ("window-one", bad).status (), 400) << bad;
+    EXPECT_GE (put ("window-one",
+                    R"({"resource": ")" + std::string (201, 'x') + R"("})").status (),
+               400);
+    EXPECT_EQ (put ("short", R"({})").status (), 404);
+    EXPECT_EQ (put ("with%20space", R"({})").status (), 404);
+    ASSERT_EQ (presence.all ().size (), 2U);
+    EXPECT_EQ (presence.all ()[0].resource, "");
+
+    /* It is here until the last of its streams is closed. */
+    auto before {told};
+    presence.leave ("anna", "window-one");
+    EXPECT_EQ (told, before);
+    EXPECT_EQ (presence.all ().size (), 2U);
+    presence.leave ("anna", "window-one");
+    EXPECT_EQ (told, before + 1);
+    ASSERT_EQ (presence.all ().size (), 1U);
+    EXPECT_EQ (presence.all ()[0].user, "bob");
+    EXPECT_EQ (put ("window-one", R"({"resource": "vouchers"})").status (), 404);
+    presence.leave ("nobody", "window-none");
+    EXPECT_EQ (told, before + 1);
+
+    /* None of it is a change to the books. */
+    EXPECT_EQ (journal.latest (), start);
+    presence.on_change (nullptr);
 }
 
 /* What is prepared away from the engine is ready or refused before the

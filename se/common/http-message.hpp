@@ -55,6 +55,10 @@ struct Response
     /** The resources that the request changed, relative to the company:
      *  "vouchers/ID", "lock". For the stream of events; not sent. */
     std::vector<std::string> changed;
+    /** Whose command it was, and which of their windows it came from, if
+     *  that was said: told with what changed. Not sent. */
+    std::string changed_by;
+    std::string changed_client;
     /** The request asks for the stream of events; whoever handles the
      *  request takes the connection over from here. */
     bool event_stream = false;

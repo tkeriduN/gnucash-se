@@ -48,8 +48,8 @@ struct TransportLimits
 {
     size_t header = 16 * 1024;
     size_t body = 1024 * 1024;
-    size_t connections = 256;
-    size_t streams = 64;        ///< Connections taken over for a stream.
+    size_t connections = 512;
+    size_t streams = 256;       ///< Connections taken over for a stream.
     std::chrono::milliseconds read {30000};   ///< For a whole request.
     std::chrono::milliseconds write {30000};
     std::chrono::milliseconds drain {10000};  ///< For what is under way at a stop.

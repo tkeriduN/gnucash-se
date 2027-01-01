@@ -175,6 +175,14 @@ struct SessionCodeRequest
 };
 Read<SessionCodeRequest> read_session_code_request (const std::string& body);
 
+/** Where a window says that it is. */
+struct PresencePlace
+{
+    std::string resource; ///< "vouchers/ID"; nothing in particular if empty.
+    bool editing = false;
+};
+Read<PresencePlace> read_presence_place (const std::string& body);
+
 } // namespace gcse::http
 
 #endif /* GCSE_JSON_IO_HPP */

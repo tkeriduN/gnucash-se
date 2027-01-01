@@ -78,9 +78,16 @@ struct Server::Impl
     asio::signal_set signals {net};
     asio::steady_timer heartbeat {net};
 
-    /* Those who listen for events, and where each of them is in the
-     * journal. Touched on the network thread only. */
-    std::map<std::shared_ptr<Exchange>, std::string> listeners;
+    /* Those who listen for events: where each of them is in the journal,
+     * and which window it is, if it said so. Touched on the network thread
+     * only. */
+    struct Listening
+    {
+        std::string position;
+        std::string user;
+        std::string client; ///< Empty: not one of those who are here.
+    };
+    std::map<std::shared_ptr<Exchange>, Listening> listeners;
 
     std::atomic<int> queued {0};
     /* Requests for a PDF that are under way, from the queue of the engine
@@ -91,7 +98,11 @@ struct Server::Impl
     void handle (std::shared_ptr<Exchange> exchange);
     void receive (std::shared_ptr<Exchange> exchange, Prepared prepared, Note note);
     void work (std::shared_ptr<Exchange> exchange, Prepared prepared, Note note);
-    void stream (const std::shared_ptr<Exchange>& exchange, const Note& note);
+    void stream (const std::shared_ptr<Exchange>& exchange, const Note& note,
+                 const Identity& identity);
+    void forget (const std::shared_ptr<Exchange>& exchange);
+    std::string present () const;
+    void tell_present ();
     void push (const std::shared_ptr<Exchange>& exchange, std::string& position);
     void push_all ();
     void beat ();
@@ -117,7 +128,7 @@ Server::Impl::handle (std::shared_ptr<Exchange> exchange)
     {
         auto response {std::move (*prepared.response)};
         if (response.event_stream)
-            return stream (exchange, note);
+            return stream (exchange, note, prepared.identity);
         if (prepared.head)
             drop_body (response);
         return exchange->respond (std::move (response), std::move (note));
@@ -295,9 +306,11 @@ Server::Impl::work (std::shared_ptr<Exchange> exchange, Prepared prepared,
 }
 
 /* The stream of events: the head, what the client missed, and then
- * whatever the journal gets, until either side closes. */
+ * whatever the journal gets, until either side closes. A window that says
+ * which it is, is among those who are here for as long. */
 void
-Server::Impl::stream (const std::shared_ptr<Exchange>& exchange, const Note& note)
+Server::Impl::stream (const std::shared_ptr<Exchange>& exchange, const Note& note,
+                      const Identity& identity)
 {
     std::string head {"HTTP/1.1 200 OK\r\n"
                       "Content-Type: text/event-stream\r\n"
@@ -310,7 +323,7 @@ Server::Impl::stream (const std::shared_ptr<Exchange>& exchange, const Note& not
                            [this, weak = std::weak_ptr<Exchange> {exchange}]
                            {
                                if (auto gone {weak.lock ()})
-                                   listeners.erase (gone);
+                                   forget (gone);
                            }))
     {
         auto response {problem (503, "server.busy",
@@ -320,20 +333,78 @@ Server::Impl::stream (const std::shared_ptr<Exchange>& exchange, const Note& not
         return exchange->respond (std::move (response), note);
     }
     auto& journal {app->journal ()};
-    auto& position {listeners[exchange]};
+    auto& listening {listeners[exchange]};
+    listening.user = identity.user;
+    listening.client = identity.client;
     auto last {exchange->request ().header ("last-event-id")};
     if (last && !last->empty ())
     {
-        position = *last;
-        push (exchange, position); /* What was missed, or "reset". */
+        listening.position = *last;
+        push (exchange, listening.position); /* What was missed, or "reset". */
     }
     else
     {
         /* A new listener: from now. The id alone is where a client that
          * loses the connection asks to go on from. */
-        position = journal.id_of (journal.latest ());
-        exchange->send ("id: " + position + "\n\n");
+        listening.position = journal.id_of (journal.latest ());
+        exchange->send ("id: " + listening.position + "\n\n");
     }
+    /* Who is here. When the window is new here everyone is told, the new
+     * one too. */
+    if (listening.client.empty () ||
+        !app->presence ().arrive (identity.user, identity.name, identity.client))
+        if (auto who {present ()}; !who.empty ())
+            exchange->send (std::move (who));
+}
+
+/* A listener has gone, and with its last stream the window that it was. */
+void
+Server::Impl::forget (const std::shared_ptr<Exchange>& exchange)
+{
+    auto found {listeners.find (exchange)};
+    if (found == listeners.end ())
+        return;
+    auto gone {std::move (found->second)};
+    listeners.erase (found);
+    if (!gone.client.empty ())
+        app->presence ().leave (gone.user, gone.client);
+}
+
+/* Who is here, as an event; nothing when nobody is and nobody was told
+ * otherwise. It has no id: where a listener is in the journal is not
+ * moved by it. */
+std::string
+Server::Impl::present () const
+{
+    json::array all;
+    for (const auto& one : app->presence ().all ())
+    {
+        json::object item {{"client", one.client}, {"user", one.user}};
+        if (!one.name.empty ())
+            item["name"] = one.name;
+        if (!one.resource.empty ())
+            item["resource"] = one.resource;
+        if (one.editing)
+            item["editing"] = true;
+        all.emplace_back (std::move (item));
+    }
+    if (all.empty ())
+        return {};
+    return "event: presence\ndata: " +
+        json::serialize (json::object {{"present", std::move (all)}}) + "\n\n";
+}
+
+/* On the network thread: someone came, went or moved. */
+void
+Server::Impl::tell_present ()
+{
+    auto who {present ()};
+    if (who.empty ())
+        who = "event: presence\ndata: {\"present\":[]}\n\n";
+    auto all = listeners;
+    for (auto& [exchange, unused] : all)
+        if (listeners.contains (exchange))
+            exchange->send (std::string {who});
 }
 
 /* Send what the journal has got since @a position. */
@@ -357,9 +428,14 @@ Server::Impl::push (const std::shared_ptr<Exchange>& exchange,
             json::array resources;
             for (const auto& resource : entry.resources)
                 resources.emplace_back (resource);
+            json::object data {{"resources", std::move (resources)}};
+            /* Whose command it was, and from which of their windows. */
+            if (!entry.by.empty ())
+                data["by"] = entry.by;
+            if (!entry.client.empty ())
+                data["client"] = entry.client;
             out += "event: change\nid: " + position + "\ndata: " +
-                json::serialize (json::object {
-                    {"resources", std::move (resources)}}) + "\n\n";
+                json::serialize (data) + "\n\n";
         }
     if (!out.empty ())
         exchange->send (std::move (out));
@@ -374,7 +450,7 @@ Server::Impl::push_all ()
     {
         auto found {listeners.find (exchange)};
         if (found != listeners.end ())
-            push (exchange, found->second);
+            push (exchange, found->second.position);
     }
 }
 
@@ -447,6 +523,9 @@ Server::start (App& app, bool handle_signals)
      * calls on the engine thread, the connections live on this one. */
     app.journal ().on_append (
         [&impl] { asio::post (impl.net, [&impl] { impl.push_all (); }); });
+    /* And who is here: said on whichever thread it changed. */
+    app.presence ().on_change (
+        [&impl] { asio::post (impl.net, [&impl] { impl.tell_present (); }); });
     impl.listener.leave_body (is_upload);
     impl.listener.start (
         [&impl] (std::shared_ptr<Exchange> exchange)
@@ -463,6 +542,7 @@ Server::run (gcse::Company& company)
     impl.engine.run ();
     /* The engine has nothing left to do and nothing more can come. */
     impl.app->journal ().on_append (nullptr);
+    impl.app->presence ().on_change (nullptr);
     impl.files.join ();
     impl.pdfs.join ();
     impl.net.stop ();

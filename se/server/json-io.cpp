@@ -1521,4 +1521,26 @@ read_session_code_request (const std::string& body)
         { out.expires_in = in.optional_int ("expires_in", 1, 600); });
 }
 
+Read<PresencePlace>
+read_presence_place (const std::string& body)
+{
+    auto place {read<PresencePlace> (
+        body, [] (ObjectReader& in, PresencePlace& out)
+        {
+            out.resource = in.string ("resource", false, 200);
+            out.editing = in.optional_bool ("editing").value_or (false);
+        })};
+    if (!place)
+        return place;
+    /* A name that those who listen hold against what they show
+     * themselves: nothing that needs escaping anywhere. */
+    for (unsigned char c : place->resource)
+        if (c <= ' ' || c >= 127)
+            return std::unexpected (gcse::Error {
+                "request.invalid",
+                "A resource is named in letters, digits and marks, without "
+                "spaces.", "resource"});
+    return place;
+}
+
 } // namespace gcse::http

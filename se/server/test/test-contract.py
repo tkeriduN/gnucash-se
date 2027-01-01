@@ -770,6 +770,22 @@ def books(host, client):
         assert "id" in stream.next()
     finally:
         stream.close()
+    # A window that listens is here, and says where it is.
+    window = host.events(client="contract-window")
+    try:
+        client.contract.check("GET", host.base + "/events?client=contract-window", host.headers(), None,
+                              type("Stream", (), {"status": window.status, "headers": window.headers,
+                                                  "body": b"", "json": None})())
+        assert "id" in window.next()
+        here = json.loads(window.next_event()["data"])["present"]
+        assert [one["client"] for one in here] == ["contract-window"] and here[0]["user"], here
+        client.call("PUT", "/presence/contract-window", {"resource": "vouchers", "editing": True}, expect=204)
+        there = json.loads(window.next_event()["data"])["present"]
+        assert (there[0]["resource"], there[0]["editing"]) == ("vouchers", True), there
+        client.call("PUT", "/presence/another-window", {"resource": "vouchers"}, expect=404)
+        client.call("PUT", "/presence/contract-window", {"resource": "a b"}, expect=400)
+    finally:
+        window.close()
 
     # Refusals, each in the form that the description gives them.
     get("/accounts", expect=401, login=False)

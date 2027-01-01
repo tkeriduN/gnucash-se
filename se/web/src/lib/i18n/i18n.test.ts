@@ -108,6 +108,7 @@ function serverCodes(): string[] {
 		'sru-file',
 		'sie-export',
 		'sie',
+		'presence',
 		'bank',
 		'bank-account',
 		'bank-statement',

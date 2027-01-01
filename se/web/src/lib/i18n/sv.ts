@@ -3190,6 +3190,8 @@ export const sv = {
 			'En SIE-fil har belopp med två decimaler, och företagets valuta har fler.',
 		'sie-export.account-number':
 			'Ett konto som skulle komma med i filen har ett kontonummer som inte bara består av siffror. Det går inte att skriva i en SIE-fil. Ändra kontonumret och försök igen.',
+		'presence.not-found':
+			'Servern vet inte längre att det här fönstret är öppet. Det rättar sig av sig självt när förbindelsen är tillbaka.',
 		'sie.chart-missing': 'Servern har ingen kontoplan att hämta kontotyper från.',
 		'document.reason-missing': 'Skriv varför underlaget är fel.',
 		'template.not-found': 'Konteringsmallen finns inte.',
