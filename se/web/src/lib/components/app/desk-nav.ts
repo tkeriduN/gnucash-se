@@ -27,6 +27,12 @@ export function deskPages(): DeskPage[] {
 			permission: 'users.manage'
 		},
 		{
+			id: 'sign-in',
+			label: (t) => t.twoFactor.settingsTitle,
+			href: resolve('/(desk)/admin/sign-in'),
+			permission: 'users.manage'
+		},
+		{
 			id: 'all-companies',
 			label: (t) => t.desk.allCompanies,
 			href: resolve('/(desk)/admin/companies'),

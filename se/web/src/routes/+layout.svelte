@@ -6,6 +6,7 @@ SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 	import './layout.css';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
+	import EnrolTwoFactor from '#lib/components/app/enrol-two-factor.svelte';
 	import SetPassword from '#lib/components/app/set-password.svelte';
 	import SignIn from '#lib/components/app/sign-in.svelte';
 	import { Toaster } from '#lib/components/ui/sonner/index.js';
@@ -30,7 +31,11 @@ SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 	{i18n.t.app.skipToContent}
 </a>
 
-{#if open || session.state === 'ready'}
+{#if open}
+	{@render children()}
+{:else if session.state === 'ready' && session.enrolmentRequired}
+	<EnrolTwoFactor />
+{:else if session.state === 'ready'}
 	{@render children()}
 {:else if session.state === 'starting'}
 	<div class="flex min-h-svh items-center justify-center" role="status">

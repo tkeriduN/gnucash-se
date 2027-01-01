@@ -3,11 +3,13 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 What a browser that is not logged in is shown. Behind the gateway: a form
-for the user's name and password. On a book host that runs on its own
+for the user's name and password, and for one who has a second factor a
+second step for the code. On a book host that runs on its own
 there is no password to type: whoever runs the program lets the browser
 in with "gcse open", and this says so.
 -->
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { ApiError } from '#lib/api/client.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -16,22 +18,30 @@ in with "gcse open", and this says so.
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import { session } from '#lib/session.svelte.js';
+	import { tidyCode } from '#lib/two-factor.js';
+	import CodeField from './code-field.svelte';
 	import EntryFrame from './entry-frame.svelte';
 	import PasswordField from './password-field.svelte';
 
 	const t = $derived(i18n.t);
 	const withPassword = $derived(session.way === 'password' && session.state !== 'unreachable');
+	/** The password was right and the user has a second factor: what is
+	 *  asked for now is a code. The password is kept until then, in this
+	 *  component and nowhere else, since the server takes all three at once. */
+	let codeStep = $state(false);
 	const title = $derived(
-		session.state === 'unreachable'
-			? t.errors.network
-			: session.state === 'code-invalid'
-				? t.session.codeInvalidTitle
-				: session.state === 'ended' && !withPassword
-					? t.session.endedTitle
-					: t.session.needsLoginTitle
+		codeStep
+			? i18n.t.twoFactor.signInTitle
+			: session.state === 'unreachable'
+				? t.errors.network
+				: session.state === 'code-invalid'
+					? t.session.codeInvalidTitle
+					: session.state === 'ended' && !withPassword
+						? t.session.endedTitle
+						: t.session.needsLoginTitle
 	);
 	const explanation = $derived(
-		session.state === 'unreachable'
+		codeStep || session.state === 'unreachable'
 			? ''
 			: session.state === 'code-invalid'
 				? t.session.codeInvalid
@@ -44,8 +54,22 @@ in with "gcse open", and this says so.
 
 	let username = $state('');
 	let password = $state('');
+	let code = $state('');
 	let busy = $state(false);
 	let failure = $state('');
+
+	async function focus(id: string) {
+		await tick();
+		document.getElementById(id)?.focus();
+	}
+
+	function startOver() {
+		codeStep = false;
+		password = '';
+		code = '';
+		failure = '';
+		void focus('username');
+	}
 
 	async function onsubmit(event: SubmitEvent) {
 		event.preventDefault();
@@ -53,10 +77,25 @@ in with "gcse open", and this says so.
 		busy = true;
 		failure = '';
 		try {
-			await session.signIn(username.trim(), password);
-		} catch (error) {
-			failure = i18n.error(error instanceof ApiError ? error.code : undefined);
+			await session.signIn(username.trim(), password, codeStep ? tidyCode(code) : undefined);
 			password = '';
+			code = '';
+		} catch (error) {
+			const said = error instanceof ApiError ? error.code : undefined;
+			code = '';
+			if (said === 'auth.second-factor-required') {
+				// Nothing went wrong: the next step.
+				codeStep = true;
+				void focus('sign-in-code');
+			} else if (codeStep && (said === 'auth.second-factor-invalid' || said === 'auth.throttled')) {
+				failure = i18n.error(said);
+				void focus('sign-in-code');
+			} else {
+				// The name or the password: from the start.
+				failure = i18n.error(said);
+				codeStep = false;
+				password = '';
+			}
 		} finally {
 			busy = false;
 		}
@@ -71,7 +110,37 @@ in with "gcse open", and this says so.
 				<Card.Description>{explanation}</Card.Description>
 			{/if}
 		</Card.Header>
-		{#if withPassword}
+		{#if withPassword && codeStep}
+			<form {onsubmit}>
+				<Card.Content class="flex flex-col gap-4">
+					<p class="text-sm text-muted-foreground">{t.twoFactor.signInAs(username.trim())}</p>
+					<div class="flex flex-col gap-1.5">
+						<Label for="sign-in-code">{t.twoFactor.code}</Label>
+						<CodeField
+							id="sign-in-code"
+							bind:value={code}
+							invalid={!!failure}
+							describedby={failure ? 'sign-in-code-help sign-in-failure' : 'sign-in-code-help'}
+						/>
+						<p id="sign-in-code-help" class="text-xs text-muted-foreground">
+							{t.twoFactor.codeHelp}
+						</p>
+					</div>
+					{#if failure}
+						<Alert.Root variant="destructive" role="alert" id="sign-in-failure">
+							<Alert.Description>{failure}</Alert.Description>
+						</Alert.Root>
+					{/if}
+				</Card.Content>
+				<Card.Footer class="mt-4 flex flex-col items-stretch gap-3">
+					<Button type="submit" disabled={busy || !tidyCode(code)}>{t.session.signIn}</Button>
+					<Button type="button" variant="outline" onclick={startOver}>
+						{t.twoFactor.back}
+					</Button>
+					<p class="text-sm text-muted-foreground">{t.twoFactor.lost}</p>
+				</Card.Footer>
+			</form>
+		{:else if withPassword}
 			<form {onsubmit}>
 				<Card.Content class="flex flex-col gap-4">
 					{#if session.passwordChosen}

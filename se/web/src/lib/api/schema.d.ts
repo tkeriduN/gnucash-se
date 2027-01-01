@@ -91,6 +91,7 @@ export interface paths {
         /**
          * Sign a browser in
          * @description With a one-time code on a book host that is run on its own, with a user name and a password behind the gateway; `sign_in` of `GET /server` says which. The answer sets the session's cookie. From then on every request that changes something carries `X-GCSE-CSRF` with the `csrf_token` given here, and comes from the server's own page.
+         *     A user who has a second factor sends `code` too: the code that their authenticator app shows now, or one of their recovery codes. A right password without it is answered `401 auth.second-factor-required`, and a wrong code `401 auth.second-factor-invalid`. Wrong codes are counted as wrong passwords are, and a code is taken once.
          */
         post: operations["createSession"];
         /**
@@ -137,6 +138,90 @@ export interface paths {
          */
         put: operations["changePassword"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/two-factor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether the caller signs in with a second factor
+         * @description Only in a browser session, as everything about the second factor: a key is what a program has, and neither has a factor nor changes its owner's.
+         */
+        get: operations["getOwnTwoFactor"];
+        put?: never;
+        /**
+         * Turn the second factor on
+         * @description With the code that the authenticator app shows for the secret that `POST /account/two-factor/setup` gave: it proves that the app has it. From then on the caller signs in with the password and a code. The answer has the recovery codes, which are shown this once. The caller's other browser sessions are signed out.
+         */
+        post: operations["enableOwnTwoFactor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/two-factor/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A new secret for the caller's authenticator app
+         * @description Asks for the password again. The secret is not in use until it has been proved with `POST /account/two-factor`, which it can be for ten minutes; asking again gives another secret and voids this one. Refused (`409 two-factor.already-on`) when the factor is on.
+         */
+        post: operations["beginOwnTwoFactor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/two-factor/recovery-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A new set of recovery codes
+         * @description Asks for the password and a code again. The codes that the caller had are void; the new ones are shown this once.
+         */
+        post: operations["renewOwnRecoveryCodes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/two-factor/removal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Turn the second factor off
+         * @description Asks for the password and a code again. Refused (`403 two-factor.required`) when the organisation asks for a second factor.
+         */
+        post: operations["disableOwnTwoFactor"];
         delete?: never;
         options?: never;
         head?: never;
@@ -297,6 +382,52 @@ export interface paths {
          * @description For an administrator of the organisation, in a browser session (a key changes no password), for a user who has forgotten their password or lost the first link. The links that the user had are good no more; the password they have holds until the new link is used. With `send`, the link is sent to the user's e-mail address from the server's mail account and is not in the answer, unless it could not be sent (`invitation` says how it went).
          */
         post: operations["createPasswordLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/{username}/two-factor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                username: components["parameters"]["username"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Turn a user's second factor off
+         * @description For an administrator of the organisation, in a browser session, for a user who has lost their phone and their recovery codes. The user signs in with the password alone from now, and whatever was signed in as them is signed out. `409 two-factor.not-on` if they have none.
+         */
+        delete: operations["resetUserTwoFactor"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sign-in-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How the organisation's users sign in
+         * @description For an administrator of the organisation.
+         */
+        get: operations["getSignInSettings"];
+        /**
+         * Change how the organisation's users sign in
+         * @description For an administrator of the organisation, in a browser session. With `two_factor_required`, a user who signs in with a password and has no second factor gets a session that reaches nothing but `/account/two-factor`, `GET /session` and signing out (`403 two-factor.enrolment-required` for the rest) until they have turned one on; `enrolment_required` of the session says so. It holds for the sessions that are there already. API keys are not asked.
+         */
+        put: operations["setSignInSettings"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2934,6 +3065,47 @@ export interface components {
         PasswordSignIn: {
             username: string;
             password: string;
+            /** @description For a user with a second factor: the six digits that their authenticator app shows now, or one of their recovery codes. */
+            code?: string;
+        };
+        TwoFactor: {
+            enabled: boolean;
+            /** @description The organisation asks for a second factor. */
+            required: boolean;
+            since?: components["schemas"]["Time"];
+            recovery_codes_left?: number;
+        };
+        TwoFactorWithCodes: {
+            enabled: boolean;
+            required: boolean;
+            since?: components["schemas"]["Time"];
+            recovery_codes_left?: number;
+            /** @description Each signs in once in place of a code from the app. Shown here and never again: what is stored cannot be turned back into them. */
+            recovery_codes: string[];
+        };
+        TwoFactorSetup: {
+            /** @description The secret as base32, to type into an app that cannot read the QR code. */
+            secret: string;
+            /** @description The `otpauth://totp/…` address that the QR code holds. */
+            address: string;
+            /** @description The QR code as an SVG picture. */
+            qr_svg: string;
+            expires_at: components["schemas"]["Time"];
+        };
+        TwoFactorProof: {
+            code: string;
+        };
+        PasswordAgain: {
+            password: string;
+        };
+        PasswordAndCode: {
+            password: string;
+            /** @description A code from the app, or a recovery code. */
+            code: string;
+        };
+        SignInSettings: {
+            /** @description Every user who signs in with a password needs a second factor. */
+            two_factor_required: boolean;
         };
         PasswordChoice: {
             token: string;
@@ -3010,6 +3182,8 @@ export interface components {
             state: "invited" | "active" | "disabled";
             /** @description Of the organisation. */
             administrator: boolean;
+            /** @description Signs in with a second factor. */
+            two_factor: boolean;
             created_at: components["schemas"]["Time"];
             last_login_at?: components["schemas"]["Time"];
             /** @description Where a link to choose a password can be sent. */
@@ -3203,6 +3377,8 @@ export interface components {
             permissions: string[];
             /** @description Only with a browser session: the value to send in `X-GCSE-CSRF` with every request that changes something. */
             csrf_token?: string;
+            /** @description The organisation asks for a second factor and the caller has none: until one is on, the session reaches only `/account/two-factor`, this description of itself and its end. */
+            enrolment_required?: boolean;
         };
         ServerInfo: {
             name: string;
@@ -6795,6 +6971,137 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    getOwnTwoFactor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's second factor. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TwoFactor"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    enableOwnTwoFactor: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TwoFactorProof"];
+            };
+        };
+        responses: {
+            /** @description The factor is on. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TwoFactorWithCodes"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    beginOwnTwoFactor: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordAgain"];
+            };
+        };
+        responses: {
+            /** @description The secret, as text and as a QR code. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TwoFactorSetup"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    renewOwnRecoveryCodes: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordAndCode"];
+            };
+        };
+        responses: {
+            /** @description The new codes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TwoFactorWithCodes"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    disableOwnTwoFactor: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordAndCode"];
+            };
+        };
+        responses: {
+            /** @description The factor is off. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     listOwnSessions: {
         parameters: {
             query?: never;
@@ -7040,6 +7347,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PasswordLink"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    resetUserTwoFactor: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path: {
+                username: components["parameters"]["username"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The factor is off. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getSignInSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInSettings"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setSignInSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInSettings"];
+            };
+        };
+        responses: {
+            /** @description The settings as they are now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInSettings"];
                 };
             };
             default: components["responses"]["Problem"];

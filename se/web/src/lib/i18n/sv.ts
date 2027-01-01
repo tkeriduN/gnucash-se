@@ -2169,8 +2169,79 @@ export const sv = {
 			'company.created': 'Skapade företag',
 			'company.removed': 'Tog bort företag',
 			'mail.account-set': 'Ställde in e-postkonto',
-			'mail.account-removed': 'Tog bort e-postkonto'
+			'mail.account-removed': 'Tog bort e-postkonto',
+			'two-factor.enabled': 'Slog på tvåstegsverifiering',
+			'two-factor.disabled': 'Stängde av tvåstegsverifiering',
+			'two-factor.reset': 'Återställde tvåstegsverifiering',
+			'two-factor.recovery-codes': 'Gjorde nya reservkoder',
+			'two-factor.recovery-used': 'Loggade in med reservkod',
+			'sign-in.settings-changed': 'Ändrade inloggningsinställningar'
 		} as Record<string, string>
+	},
+	twoFactor: {
+		title: 'Tvåstegsverifiering',
+		on: 'På',
+		off: 'Av',
+		column: 'Tvåstegsverifiering',
+		help: 'Med tvåstegsverifiering loggar du in med lösenordet och en kod från en autentiseringsapp i din telefon. Den som har kommit över lösenordet kommer då inte in.',
+		onSince: (time: string) => `På sedan ${time}.`,
+		codesLeft: (count: number) =>
+			count === 1 ? 'En reservkod är kvar.' : `${count} reservkoder är kvar.`,
+		fewCodesLeft:
+			'Reservkoderna är nästan slut. Gör nya, så att du kommer in om telefonen försvinner.',
+		requiredHere: 'Organisationen kräver tvåstegsverifiering av alla som loggar in med lösenord.',
+		turnOnStart: 'Slå på tvåstegsverifiering',
+		setupIntro:
+			'Du behöver en autentiseringsapp i telefonen, till exempel Aegis, FreeOTP eller den som finns i din lösenordshanterare. Börja med att skriva lösenordet igen.',
+		passwordAgain: 'Lösenord',
+		continue: 'Fortsätt',
+		scan: 'Läs av QR-koden med autentiseringsappen. Går det inte att läsa av den skriver du in nyckeln i appen i stället.',
+		qrAlt: 'QR-kod med nyckeln till autentiseringsappen',
+		secret: 'Nyckel',
+		firstCode: 'Skriv koden som appen visar nu',
+		turnOn: 'Slå på',
+		isOn: 'Tvåstegsverifiering är på.',
+		othersSignedOut: 'Andra webbläsare där du var inloggad har loggats ut.',
+		codesHeading: 'Reservkoder för GnuCash SE',
+		codesTitle: 'Reservkoder',
+		codesHelp:
+			'Varje reservkod loggar in en gång i stället för en kod från appen, om telefonen är borta. Spara dem på ett säkert ställe, till exempel i lösenordshanteraren eller på papper. De visas inte igen.',
+		copyCodes: 'Kopiera koderna',
+		codesSaved: 'Jag har sparat koderna',
+		newCodes: 'Nya reservkoder …',
+		newCodesBody: 'De gamla reservkoderna slutar gälla när de nya har gjorts.',
+		makeCodes: 'Gör nya koder',
+		newCodesDone: 'Nya reservkoder',
+		newCodesDoneBody: 'De gamla gäller inte längre.',
+		turnOff: 'Stäng av',
+		turnOffTitle: 'Stäng av tvåstegsverifiering',
+		turnOffBody:
+			'Därefter räcker lösenordet för att logga in. Nyckeln i appen och reservkoderna slutar gälla.',
+		turnedOff: 'Tvåstegsverifiering är avstängd.',
+		code: 'Kod',
+		codeHelp: 'Sex siffror från autentiseringsappen, eller en reservkod.',
+		signInTitle: 'Tvåstegsverifiering',
+		signInAs: (username: string) => `Loggar in som ${username}.`,
+		back: 'Tillbaka',
+		lost: 'Saknar du både telefonen och reservkoderna? Be en administratör återställa tvåstegsverifieringen.',
+		enrolTitle: 'Slå på tvåstegsverifiering',
+		enrol:
+			'Organisationen kräver tvåstegsverifiering. Slå på den för att komma vidare. Det görs en gång.',
+		settingsTitle: 'Inloggning',
+		settingsHelp:
+			'Hur organisationens användare loggar in. Var och en slår själv på tvåstegsverifiering under Mitt konto.',
+		require: 'Kräv tvåstegsverifiering av alla',
+		requireHelp:
+			'Den som loggar in med lösenord och inte har slagit på tvåstegsverifiering får göra det innan något annat går att nå. Det gäller också dem som redan är inloggade. API-nycklar berörs inte.',
+		usersWithFactor: (count: number, total: number) =>
+			`${count} av ${total} aktiva användare har slagit på tvåstegsverifiering.`,
+		settingsSaved: 'Inställningen är sparad.',
+		reset: 'Återställ tvåstegsverifiering …',
+		resetTitle: (username: string) => `Återställ tvåstegsverifiering för ${username}?`,
+		resetBody:
+			'För den som har blivit av med både telefonen och reservkoderna. Användaren loggar sedan in med bara lösenordet och loggas ut överallt. Försäkra dig om att det verkligen är användaren som ber om det.',
+		resetConfirm: 'Återställ',
+		resetDone: (username: string) => `Tvåstegsverifieringen för ${username} är återställd.`
 	},
 	parties: {
 		customer: {
@@ -3075,6 +3146,15 @@ export const sv = {
 		'auth.credentials-invalid': 'Användarnamnet eller lösenordet stämmer inte.',
 		'auth.throttled': 'För många misslyckade försök. Vänta en stund och försök igen.',
 		'auth.busy': 'Många loggar in just nu. Försök igen strax.',
+		'auth.second-factor-required': 'En kod från autentiseringsappen behövs.',
+		'auth.second-factor-invalid': 'Koden stämmer inte. Vänta på nästa kod i appen och försök igen.',
+		'two-factor.already-on': 'Tvåstegsverifiering är redan på.',
+		'two-factor.setup-expired':
+			'Det tog för lång tid, eller så har en ny nyckel begärts. Börja om från början.',
+		'two-factor.code-incorrect': 'Koden stämmer inte. Vänta på nästa kod i appen och försök igen.',
+		'two-factor.not-on': 'Tvåstegsverifiering är inte på.',
+		'two-factor.required': 'Organisationen kräver tvåstegsverifiering. Den går inte att stänga av.',
+		'two-factor.enrolment-required': 'Slå på tvåstegsverifiering först. Organisationen kräver det.',
 		'link.invalid': 'Länken gäller inte längre. Be en administratör om en ny.',
 		'password.unacceptable': 'Lösenordet ska ha minst 12 tecken.',
 		'password.incorrect': 'Det nuvarande lösenordet stämmer inte.',

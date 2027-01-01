@@ -2192,8 +2192,79 @@ export const en: Messages = {
 			'company.created': 'Made a company',
 			'company.removed': 'Removed a company',
 			'mail.account-set': 'Set a mail account',
-			'mail.account-removed': 'Took a mail account away'
+			'mail.account-removed': 'Took a mail account away',
+			'two-factor.enabled': 'Turned two-step verification on',
+			'two-factor.disabled': 'Turned two-step verification off',
+			'two-factor.reset': 'Reset two-step verification',
+			'two-factor.recovery-codes': 'Made new recovery codes',
+			'two-factor.recovery-used': 'Signed in with a recovery code',
+			'sign-in.settings-changed': 'Changed the sign-in settings'
 		}
+	},
+	twoFactor: {
+		title: 'Two-step verification',
+		on: 'On',
+		off: 'Off',
+		column: 'Two-step verification',
+		help: 'With two-step verification you sign in with your password and a code from an authenticator app on your phone. Someone who has got hold of the password does not get in.',
+		onSince: (time: string) => `On since ${time}.`,
+		codesLeft: (count: number) =>
+			count === 1 ? 'One recovery code is left.' : `${count} recovery codes are left.`,
+		fewCodesLeft:
+			'The recovery codes are nearly used up. Make new ones, so that you get in if the phone is lost.',
+		requiredHere:
+			'The organisation asks for two-step verification of everyone who signs in with a password.',
+		turnOnStart: 'Turn two-step verification on',
+		setupIntro:
+			'You need an authenticator app on your phone, such as Aegis, FreeOTP or the one in your password manager. Begin by typing your password again.',
+		passwordAgain: 'Password',
+		continue: 'Continue',
+		scan: 'Scan the QR code with the authenticator app. If it cannot be scanned, type the key into the app instead.',
+		qrAlt: 'QR code with the key for the authenticator app',
+		secret: 'Key',
+		firstCode: 'Type the code that the app shows now',
+		turnOn: 'Turn on',
+		isOn: 'Two-step verification is on.',
+		othersSignedOut: 'Other browsers where you were signed in have been signed out.',
+		codesHeading: 'Recovery codes for GnuCash SE',
+		codesTitle: 'Recovery codes',
+		codesHelp:
+			'Each recovery code signs in once in place of a code from the app, if the phone is gone. Keep them somewhere safe, such as your password manager or on paper. They are not shown again.',
+		copyCodes: 'Copy the codes',
+		codesSaved: 'I have saved the codes',
+		newCodes: 'New recovery codes …',
+		newCodesBody: 'The old recovery codes stop working when the new ones have been made.',
+		makeCodes: 'Make new codes',
+		newCodesDone: 'New recovery codes',
+		newCodesDoneBody: 'The old ones work no more.',
+		turnOff: 'Turn off',
+		turnOffTitle: 'Turn two-step verification off',
+		turnOffBody:
+			'After that the password is enough to sign in. The key in the app and the recovery codes stop working.',
+		turnedOff: 'Two-step verification is off.',
+		code: 'Code',
+		codeHelp: 'Six digits from the authenticator app, or a recovery code.',
+		signInTitle: 'Two-step verification',
+		signInAs: (username: string) => `Signing in as ${username}.`,
+		back: 'Back',
+		lost: 'Without both the phone and the recovery codes? Ask an administrator to reset two-step verification.',
+		enrolTitle: 'Turn two-step verification on',
+		enrol: 'The organisation asks for two-step verification. Turn it on to go on. It is done once.',
+		settingsTitle: 'Sign-in',
+		settingsHelp:
+			'How the users of the organisation sign in. Each turns two-step verification on for themselves under My account.',
+		require: 'Ask everyone for two-step verification',
+		requireHelp:
+			'Whoever signs in with a password and has not turned two-step verification on has to do so before anything else can be reached. It holds for those who are signed in already too. API keys are not affected.',
+		usersWithFactor: (count: number, total: number) =>
+			`${count} of ${total} active users have turned two-step verification on.`,
+		settingsSaved: 'The setting is saved.',
+		reset: 'Reset two-step verification …',
+		resetTitle: (username: string) => `Reset two-step verification for ${username}?`,
+		resetBody:
+			'For one who has lost both the phone and the recovery codes. The user then signs in with the password alone, and is signed out everywhere. Make sure that it really is the user who asks.',
+		resetConfirm: 'Reset',
+		resetDone: (username: string) => `Two-step verification for ${username} is reset.`
 	},
 	parties: {
 		customer: {
@@ -3097,6 +3168,19 @@ export const en: Messages = {
 		'auth.credentials-invalid': 'The user name or the password is not right.',
 		'auth.throttled': 'Too many tries have failed. Wait a while and try again.',
 		'auth.busy': 'Many are signing in right now. Try again in a moment.',
+		'auth.second-factor-required': 'A code from the authenticator app is needed.',
+		'auth.second-factor-invalid':
+			'The code is not right. Wait for the next code in the app and try again.',
+		'two-factor.already-on': 'Two-step verification is on already.',
+		'two-factor.setup-expired':
+			'It took too long, or another key has been asked for. Begin again from the start.',
+		'two-factor.code-incorrect':
+			'The code is not right. Wait for the next code in the app and try again.',
+		'two-factor.not-on': 'Two-step verification is not on.',
+		'two-factor.required':
+			'The organisation asks for two-step verification. It cannot be turned off.',
+		'two-factor.enrolment-required':
+			'Turn two-step verification on first. The organisation asks for it.',
 		'link.invalid': 'The link is no longer good. Ask an administrator for a new one.',
 		'password.unacceptable': 'A password is at least 12 characters.',
 		'password.incorrect': 'That is not your current password.',

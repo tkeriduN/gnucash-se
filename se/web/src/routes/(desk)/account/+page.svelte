@@ -2,8 +2,8 @@
 SPDX-License-Identifier: AGPL-3.0-or-later
 SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
-The user's own account: their password, the browsers they are signed in
-with, and their keys to the API.
+The user's own account: their password, their second factor, the browsers
+they are signed in with, and their keys to the API.
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
@@ -13,6 +13,7 @@ with, and their keys to the API.
 	import NativeSelect from '#lib/components/app/native-select.svelte';
 	import PasswordField from '#lib/components/app/password-field.svelte';
 	import SecretOnce from '#lib/components/app/secret-once.svelte';
+	import TwoFactorPanel from '#lib/components/app/two-factor-panel.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -261,6 +262,8 @@ with, and their keys to the API.
 			</div>
 		</form>
 	</section>
+
+	<TwoFactorPanel onchanged={load} />
 
 	<section class="flex flex-col gap-3" aria-labelledby="account-sessions">
 		<h2 id="account-sessions" class="text-base font-semibold">{d.sessionsTitle}</h2>

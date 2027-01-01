@@ -120,6 +120,7 @@ test('an administrator adds a user, who chooses a password with the link', async
 		'Företag',
 		'Mitt konto',
 		'Användare',
+		'Inloggning',
 		'Alla företag',
 		'E-post',
 		'Logg'

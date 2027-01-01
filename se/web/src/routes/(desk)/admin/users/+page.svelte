@@ -4,8 +4,9 @@ SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 
 The users, for an administrator of the organisation: add one (they choose
 their own password with a link, which can go to them by mail), change their
-name and address, disable and let in again, and make a new link for one who
-has forgotten their password.
+name and address, disable and let in again, make a new link for one who
+has forgotten their password, and take away the second factor of one who
+has lost their phone and their recovery codes.
 -->
 <script lang="ts">
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
@@ -167,6 +168,32 @@ has forgotten their password.
 		renamed = null;
 		await change(user, { display_name: newName.trim(), email: newEmail.trim() });
 	}
+
+	/* --- A lost second factor --------------------------------------------- */
+
+	/** Whose second factor is about to be taken away, while that is asked. */
+	let resetting = $state<User | null>(null);
+	let resetBusy = $state(false);
+
+	async function resetFactor() {
+		if (!resetting || resetBusy) return;
+		const user = resetting;
+		resetBusy = true;
+		try {
+			await unwrap(
+				api.DELETE('/users/{username}/two-factor', {
+					params: { path: { username: user.username } }
+				})
+			);
+			toast.success(t.twoFactor.resetDone(user.username));
+		} catch (error) {
+			toast.error(describeFailure(error).message);
+		} finally {
+			resetBusy = false;
+			resetting = null;
+		}
+		await load();
+	}
 </script>
 
 <svelte:head><title>{d.usersTitle} – {t.app.name}</title></svelte:head>
@@ -195,6 +222,7 @@ has forgotten their password.
 						<th scope="col" class="px-3 py-2 font-medium">{d.displayName}</th>
 						<th scope="col" class="px-3 py-2 font-medium">{d.emailColumn}</th>
 						<th scope="col" class="px-3 py-2 font-medium">{d.state}</th>
+						<th scope="col" class="px-3 py-2 font-medium">{t.twoFactor.column}</th>
 						<th scope="col" class="px-3 py-2 font-medium">{d.lastLogin}</th>
 						<th scope="col" class="w-12 px-3 py-2"><span class="sr-only">{d.actions}</span></th>
 					</tr>
@@ -211,6 +239,7 @@ has forgotten their password.
 							<td class="px-3 py-2">{user.display_name}</td>
 							<td class="px-3 py-2 break-all">{user.email ?? ''}</td>
 							<td class="px-3 py-2">{d.states[user.state]}</td>
+							<td class="px-3 py-2">{user.two_factor ? t.twoFactor.on : t.twoFactor.off}</td>
 							<td class="px-3 py-2 font-mono text-xs whitespace-nowrap">
 								{user.last_login_at ? localMoment(user.last_login_at) : d.never}
 							</td>
@@ -248,6 +277,11 @@ has forgotten their password.
 										>
 											{user.administrator ? d.removeAdministrator : d.makeAdministrator}
 										</DropdownMenu.Item>
+										{#if user.two_factor}
+											<DropdownMenu.Item onSelect={() => (resetting = user)}>
+												{t.twoFactor.reset}
+											</DropdownMenu.Item>
+										{/if}
 										<DropdownMenu.Separator />
 										<DropdownMenu.Item
 											onSelect={() => change(user, { disabled: user.state !== 'disabled' })}
@@ -264,6 +298,28 @@ has forgotten their password.
 		</div>
 	{/if}
 </div>
+
+<Dialog.Root
+	open={resetting !== null}
+	onOpenChange={(open: boolean) => {
+		if (!open) resetting = null;
+	}}
+>
+	<Dialog.Content class="sm:max-w-md">
+		<Dialog.Header>
+			<Dialog.Title>{t.twoFactor.resetTitle(resetting?.username ?? '')}</Dialog.Title>
+			<Dialog.Description>{t.twoFactor.resetBody}</Dialog.Description>
+		</Dialog.Header>
+		<Dialog.Footer>
+			<Button type="button" variant="outline" onclick={() => (resetting = null)}>
+				{t.common.cancel}
+			</Button>
+			<Button type="button" variant="destructive" disabled={resetBusy} onclick={resetFactor}>
+				{t.twoFactor.resetConfirm}
+			</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>
 
 <Dialog.Root bind:open={addOpen}>
 	<Dialog.Content class="sm:max-w-md">

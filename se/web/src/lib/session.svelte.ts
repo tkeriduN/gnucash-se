@@ -9,8 +9,11 @@ import { api, ApiError, setCsrfToken, unwrap, whenSessionEnds, type Schemas } fr
  * session. Behind the gateway the user signs in with a name and a
  * password, which they have chosen themselves with a link that an
  * administrator handed them; the same GET /session says who is logged in.
- * Design: docs/design/09-web-client.md, section 3.2, and
- * docs/design/11-gateway.md, section 10.
+ * A user with a second factor gives a code from their authenticator app
+ * as well, and one who has none where the organisation asks for one is
+ * let in only to turn one on.
+ * Design: docs/design/09-web-client.md, section 3.2,
+ * docs/design/11-gateway.md, section 10, and docs/design/22-sign-in.md.
  */
 export type SessionState =
 	| 'starting'
@@ -37,6 +40,9 @@ class Session {
 	way = $state<SignInWay>('code');
 	/** A password was just chosen here: what is left is to sign in with it. */
 	passwordChosen = $state(false);
+	/** The organisation asks for a second factor and the user has none:
+	 *  the session reaches nothing until one is on. */
+	enrolmentRequired = $state(false);
 	#permissions = $state<ReadonlySet<string>>(new Set());
 	/** The token of the link in the address: kept here and nowhere else. */
 	#link = '';
@@ -97,11 +103,19 @@ class Session {
 		}
 	}
 
-	/** Sign in with a name and a password. Throws an ApiError if they are
-	 *  not let in. */
-	async signIn(username: string, password: string) {
-		this.#enter(await unwrap(api.POST('/session', { body: { username, password } })));
+	/** Sign in with a name and a password, and with a code when the user
+	 *  has a second factor. Throws an ApiError if they are not let in: with
+	 *  auth.second-factor-required when a code is what is missing. */
+	async signIn(username: string, password: string, code?: string) {
+		const body = code ? { username, password, code } : { username, password };
+		this.#enter(await unwrap(api.POST('/session', { body })));
 		this.passwordChosen = false;
+	}
+
+	/** Ask the server again what this session may do: after a second
+	 *  factor has been turned on, it may do everything it is for. */
+	async refresh() {
+		this.#enter(await unwrap(api.GET('/session')));
 	}
 
 	/** Choose the password that the link in the address is for. Throws an
@@ -148,6 +162,7 @@ class Session {
 		this.displayName = session.display_name;
 		this.#permissions = new Set(session.permissions);
 		setCsrfToken(session.csrf_token ?? '');
+		this.enrolmentRequired = session.enrolment_required ?? false;
 		this.state = 'ready';
 	}
 
@@ -156,6 +171,7 @@ class Session {
 		this.displayName = '';
 		this.#permissions = new Set();
 		setCsrfToken('');
+		this.enrolmentRequired = false;
 		this.state = state;
 	}
 }

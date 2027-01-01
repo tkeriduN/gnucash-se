@@ -68,6 +68,7 @@ function serverCodes(): string[] {
 		// What the gateway answers itself (docs/design/11-gateway.md).
 		'../gateway/front.cpp',
 		'../gateway/admin.cpp',
+		'../gateway/two-factor.cpp',
 		'../gateway/companies.cpp',
 		'../gateway/store.cpp',
 		'../gateway/mail.cpp',
@@ -118,6 +119,7 @@ function serverCodes(): string[] {
 		'upstream',
 		'link',
 		'password',
+		'two-factor',
 		'user',
 		'key',
 		'member',
@@ -214,6 +216,11 @@ function serverCodes(): string[] {
 		'key.revoked',
 		'mail.account-set',
 		'mail.account-removed',
+		'two-factor.enabled',
+		'two-factor.disabled',
+		'two-factor.reset',
+		'two-factor.recovery-codes',
+		'two-factor.recovery-used',
 		// In the log of the book host, when the PDF of an invoice has to wait.
 		'invoice.logo-unreadable',
 		'document.file-unwritable'
