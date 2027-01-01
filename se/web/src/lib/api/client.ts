@@ -54,6 +54,15 @@ export function setWindowName(name: string) {
 	windowName = name;
 }
 
+/** The organisation that what belongs to no company is asked in: its short
+ *  name, or nothing for the user's own (their home). A user who is in
+ *  several chooses; the server looks at it with every request, and takes
+ *  it from nobody who is not a member. */
+let organisation = '';
+export function setOrganisation(shortName: string) {
+	organisation = shortName;
+}
+
 /** Called when the server says that the session is over. */
 let onSessionEnded: () => void = () => {};
 export function whenSessionEnds(handler: () => void) {
@@ -67,6 +76,7 @@ const middleware: Middleware = {
 		if (request.method !== 'GET' && request.method !== 'HEAD' && csrfToken)
 			request.headers.set('X-GCSE-CSRF', csrfToken);
 		if (windowName) request.headers.set('X-GCSE-Client', windowName);
+		if (organisation) request.headers.set('X-GCSE-Organisation', organisation);
 		return request;
 	}
 };

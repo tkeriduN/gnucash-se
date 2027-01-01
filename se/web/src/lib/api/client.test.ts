@@ -7,6 +7,7 @@ import {
 	createApi,
 	idempotencyKey,
 	setCsrfToken,
+	setOrganisation,
 	unwrap,
 	whenSessionEnds
 } from './client';
@@ -32,6 +33,7 @@ function fakeServer(status: number, body?: unknown, contentType = 'application/j
 
 afterEach(() => {
 	setCsrfToken('');
+	setOrganisation('');
 	whenSessionEnds(() => {});
 });
 
@@ -106,6 +108,22 @@ describe('the API client', () => {
 		setCsrfToken('');
 		await api.DELETE('/session');
 		expect(requests[3].headers.get('X-GCSE-CSRF')).toBeNull();
+	});
+
+	it('says which organisation it asks in, once one is chosen', async () => {
+		const { api, requests } = fakeServer(200, { items: [] });
+		await api.GET('/users');
+		setOrganisation('andra-byran');
+		await api.GET('/users');
+		await api.DELETE('/session');
+		setOrganisation('');
+		await api.GET('/users');
+		expect(requests.map((request) => request.headers.get('X-GCSE-Organisation'))).toEqual([
+			null,
+			'andra-byran',
+			'andra-byran',
+			null
+		]);
 	});
 
 	it('tells the session when the server no longer knows it', async () => {

@@ -154,6 +154,15 @@ program that they start opens the browser, and this says to start it.
 							<Alert.Description>{t.session.passwordChosen}</Alert.Description>
 						</Alert.Root>
 					{/if}
+					{#if session.page}
+						<p class="text-sm" data-testid="sign-in-organisation">
+							{t.organisations.signInAt(session.page.name)}
+						</p>
+					{:else if session.pageUnknown}
+						<Alert.Root role="status">
+							<Alert.Description>{t.organisations.pageUnknown}</Alert.Description>
+						</Alert.Root>
+					{/if}
 					{#if session.signInError && !failure}
 						<Alert.Root variant="destructive" role="alert" id="sign-in-service-failure">
 							<Alert.Description>{t.session.signInErrors[session.signInError]}</Alert.Description>
@@ -208,7 +217,9 @@ program that they start opens the browser, and this says to start it.
 						{#each session.services as service (service.id)}
 							<li>
 								<Button
-									href={`/sign-in/${service.id}`}
+									href={session.page
+										? `/sign-in/${service.id}?organisation=${session.page.short_name}`
+										: `/sign-in/${service.id}`}
 									rel="external"
 									variant="outline"
 									class="w-full"

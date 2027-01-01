@@ -49,6 +49,19 @@ export function deskPages(): DeskPage[] {
 			label: (t) => t.desk.log,
 			href: resolve('/(desk)/admin/log'),
 			permission: 'audit.read'
+		},
+		{
+			id: 'organisation',
+			label: (t) => t.organisations.pageNav,
+			href: resolve('/(desk)/admin/organisation'),
+			permission: 'users.manage'
+		},
+		// For whoever looks after the server: the organisations on it.
+		{
+			id: 'server',
+			label: (t) => t.organisations.serverNav,
+			href: resolve('/(desk)/server'),
+			permission: 'organisations.manage'
 		}
 	];
 }

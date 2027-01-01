@@ -31,7 +31,14 @@ companies, and when.
 		const parts: string[] = [];
 		if (entry.target_type === 'user' && entry.target && entry.target !== entry.actor)
 			parts.push(entry.target);
-		if (typeof detail.name === 'string') parts.push(detail.name);
+		// An organisation, for whoever looks after the server: which one, and
+		// what it is called or is from here on.
+		if (typeof detail.organisation === 'string') parts.push(detail.organisation);
+		if (typeof detail.name === 'string' && detail.name !== detail.organisation)
+			parts.push(detail.name);
+		if (typeof detail.slug === 'string') parts.push(detail.slug);
+		if (typeof detail.suspended === 'boolean')
+			parts.push(detail.suspended ? t.organisations.suspended : t.organisations.active);
 		if (typeof detail.role === 'string' && detail.role in t.session.roles)
 			parts.push(t.session.roles[detail.role as keyof typeof t.session.roles]);
 		return parts.join(' · ');

@@ -7,7 +7,9 @@ their own password with a link, which can go to them by mail), change their
 name and address, disable and let in again, make a new link for one who
 has forgotten their password, take away the second factor of one who
 has lost their phone and their recovery codes, and take away the link
-between a user and a sign-in service.
+between a user and a sign-in service. One who has an account in another
+organisation on the server is asked in as a guest: what is said of a guest
+here is whether they are an administrator, and that they are one no more.
 -->
 <script lang="ts">
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
@@ -31,6 +33,7 @@ between a user and a sign-in service.
 
 	const t = $derived(i18n.t);
 	const d = $derived(t.desk);
+	const o = $derived(t.organisations);
 
 	let users = $state<User[] | null>(null);
 	let failure = $state('');
@@ -68,6 +71,12 @@ between a user and a sign-in service.
 				if (!(error instanceof ApiError) || error.code !== 'mail.no-account') serverMail = true;
 			});
 	});
+
+	/** Whether the user is an administrator here, or is asked in as one:
+	 *  a guest who has not answered is none yet. */
+	function asAdministrator(user: User): boolean {
+		return user.pending ? (user.asked_as_administrator ?? false) : user.administrator;
+	}
 
 	/* --- A new user, and the link that is handed over ------------------- */
 
@@ -127,7 +136,7 @@ between a user and a sign-in service.
 				})
 			);
 			addOpen = false;
-			made(created.user.username, created.link);
+			if (created.link) made(created.user.username, created.link);
 			await load();
 		} catch (error) {
 			addFailure = describeFailure(error).message;
@@ -160,6 +169,64 @@ between a user and a sign-in service.
 			toast.success(d.userChanged);
 		} catch (error) {
 			toast.error(describeFailure(error).message);
+		}
+		await load();
+	}
+
+	/* --- A guest: asked in, and a member no more ---------------------------- */
+
+	let guestOpen = $state(false);
+	let guestName = $state('');
+	let guestAdministrator = $state(false);
+	let guestFailure = $state('');
+
+	function openGuest() {
+		guestName = '';
+		guestAdministrator = false;
+		guestFailure = '';
+		guestOpen = true;
+	}
+
+	async function invite(event: SubmitEvent) {
+		event.preventDefault();
+		if (busy) return;
+		busy = true;
+		guestFailure = '';
+		const name = guestName.trim().toLowerCase();
+		try {
+			await unwrap(
+				api.POST('/users', {
+					body: { username: name, guest: true, administrator: guestAdministrator }
+				})
+			);
+			guestOpen = false;
+			toast.success(o.guestInvited(name));
+			await load();
+		} catch (error) {
+			guestFailure = describeFailure(error).message;
+		} finally {
+			busy = false;
+		}
+	}
+
+	/** The guest who is about to be taken away, while that is asked. */
+	let removing = $state<User | null>(null);
+	let removeBusy = $state(false);
+
+	async function removeGuest() {
+		if (!removing || removeBusy) return;
+		const user = removing;
+		removeBusy = true;
+		try {
+			await unwrap(
+				api.DELETE('/users/{username}', { params: { path: { username: user.username } } })
+			);
+			toast.success(o.guestRemoved(user.username));
+		} catch (error) {
+			toast.error(describeFailure(error).message);
+		} finally {
+			removeBusy = false;
+			removing = null;
 		}
 		await load();
 	}
@@ -242,7 +309,10 @@ between a user and a sign-in service.
 <div class="flex flex-col gap-6">
 	<div class="flex flex-wrap items-center justify-between gap-3">
 		<h1 class="text-2xl font-semibold tracking-tight">{d.usersTitle}</h1>
-		<Button type="button" onclick={openAdd}>{d.addUser}</Button>
+		<div class="flex flex-wrap gap-2">
+			<Button type="button" variant="outline" onclick={openGuest}>{o.inviteGuest}</Button>
+			<Button type="button" onclick={openAdd}>{d.addUser}</Button>
+		</div>
 	</div>
 	<p class="max-w-3xl text-sm text-muted-foreground">{d.usersHelp}</p>
 
@@ -276,13 +346,16 @@ between a user and a sign-in service.
 						<tr class="border-b last:border-b-0">
 							<th scope="row" class="px-3 py-2 text-left font-medium whitespace-nowrap">
 								{user.username}
-								{#if user.administrator}
+								{#if asAdministrator(user)}
 									<Badge variant="secondary" class="ml-2">{d.administratorBadge}</Badge>
+								{/if}
+								{#if user.guest}
+									<Badge variant="outline" class="ml-2">{o.guestBadge}</Badge>
 								{/if}
 							</th>
 							<td class="px-3 py-2">{user.display_name}</td>
 							<td class="px-3 py-2 break-all">{user.email ?? ''}</td>
-							<td class="px-3 py-2">{d.states[user.state]}</td>
+							<td class="px-3 py-2">{user.pending ? o.pendingBadge : d.states[user.state]}</td>
 							<td class="px-3 py-2">{user.two_factor ? t.twoFactor.on : t.twoFactor.off}</td>
 							{#if anyLinked}
 								<td class="px-3 py-2">
@@ -308,40 +381,53 @@ between a user and a sign-in service.
 										{/snippet}
 									</DropdownMenu.Trigger>
 									<DropdownMenu.Content align="end" class="w-64">
-										<DropdownMenu.Item onSelect={() => openRename(user)}>
-											{d.editUser}
-										</DropdownMenu.Item>
-										{#if user.state !== 'disabled'}
-											<DropdownMenu.Item onSelect={() => newLink(user)}>
-												{d.newLink}
+										{#if user.guest}
+											<!-- The account is their home's to look after. -->
+											<DropdownMenu.Item
+												onSelect={() => change(user, { administrator: !asAdministrator(user) })}
+											>
+												{asAdministrator(user) ? d.removeAdministrator : d.makeAdministrator}
 											</DropdownMenu.Item>
-											{#if user.email && serverMail}
-												<DropdownMenu.Item onSelect={() => newLink(user, true)}>
-													{d.sendNewLink}
+											<DropdownMenu.Separator />
+											<DropdownMenu.Item onSelect={() => (removing = user)}>
+												{user.pending ? o.withdrawInvitation : o.removeGuest}
+											</DropdownMenu.Item>
+										{:else}
+											<DropdownMenu.Item onSelect={() => openRename(user)}>
+												{d.editUser}
+											</DropdownMenu.Item>
+											{#if user.state !== 'disabled'}
+												<DropdownMenu.Item onSelect={() => newLink(user)}>
+													{d.newLink}
+												</DropdownMenu.Item>
+												{#if user.email && serverMail}
+													<DropdownMenu.Item onSelect={() => newLink(user, true)}>
+														{d.sendNewLink}
+													</DropdownMenu.Item>
+												{/if}
+											{/if}
+											<DropdownMenu.Item
+												onSelect={() => change(user, { administrator: !user.administrator })}
+											>
+												{user.administrator ? d.removeAdministrator : d.makeAdministrator}
+											</DropdownMenu.Item>
+											{#if user.two_factor}
+												<DropdownMenu.Item onSelect={() => (resetting = user)}>
+													{t.twoFactor.reset}
 												</DropdownMenu.Item>
 											{/if}
-										{/if}
-										<DropdownMenu.Item
-											onSelect={() => change(user, { administrator: !user.administrator })}
-										>
-											{user.administrator ? d.removeAdministrator : d.makeAdministrator}
-										</DropdownMenu.Item>
-										{#if user.two_factor}
-											<DropdownMenu.Item onSelect={() => (resetting = user)}>
-												{t.twoFactor.reset}
+											{#each user.sign_in_services as service (service)}
+												<DropdownMenu.Item onSelect={() => (unlinking = { user, service })}>
+													{t.signInServices.unlink(serviceName(service))}
+												</DropdownMenu.Item>
+											{/each}
+											<DropdownMenu.Separator />
+											<DropdownMenu.Item
+												onSelect={() => change(user, { disabled: user.state !== 'disabled' })}
+											>
+												{user.state === 'disabled' ? d.enable : d.disable}
 											</DropdownMenu.Item>
 										{/if}
-										{#each user.sign_in_services as service (service)}
-											<DropdownMenu.Item onSelect={() => (unlinking = { user, service })}>
-												{t.signInServices.unlink(serviceName(service))}
-											</DropdownMenu.Item>
-										{/each}
-										<DropdownMenu.Separator />
-										<DropdownMenu.Item
-											onSelect={() => change(user, { disabled: user.state !== 'disabled' })}
-										>
-											{user.state === 'disabled' ? d.enable : d.disable}
-										</DropdownMenu.Item>
 									</DropdownMenu.Content>
 								</DropdownMenu.Root>
 							</td>
@@ -397,6 +483,74 @@ between a user and a sign-in service.
 			</Button>
 			<Button type="button" variant="destructive" disabled={unlinkBusy} onclick={unlink}>
 				{t.signInServices.unlinkConfirm}
+			</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>
+
+<Dialog.Root
+	open={removing !== null}
+	onOpenChange={(open: boolean) => {
+		if (!open) removing = null;
+	}}
+>
+	<Dialog.Content class="sm:max-w-md">
+		<Dialog.Header>
+			<Dialog.Title>{o.removeGuestTitle(removing?.username ?? '')}</Dialog.Title>
+			<Dialog.Description>{o.removeGuestBody}</Dialog.Description>
+		</Dialog.Header>
+		<Dialog.Footer>
+			<Button type="button" variant="outline" onclick={() => (removing = null)}>
+				{t.common.cancel}
+			</Button>
+			<Button type="button" variant="destructive" disabled={removeBusy} onclick={removeGuest}>
+				{o.removeGuestConfirm}
+			</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>
+
+<Dialog.Root bind:open={guestOpen}>
+	<Dialog.Content class="sm:max-w-md">
+		<Dialog.Header>
+			<Dialog.Title>{o.inviteGuest}</Dialog.Title>
+			<Dialog.Description>{o.inviteGuestBody}</Dialog.Description>
+		</Dialog.Header>
+		<form id="guest-form" class="flex flex-col gap-4" novalidate onsubmit={invite}>
+			<div class="flex flex-col gap-1.5">
+				<Label for="guest-username">{d.username} *</Label>
+				<Input
+					id="guest-username"
+					name="guest-username"
+					required
+					maxlength={64}
+					autocomplete="off"
+					autocapitalize="none"
+					autocorrect="off"
+					spellcheck="false"
+					aria-describedby="guest-username-help"
+					bind:value={guestName}
+				/>
+				<p id="guest-username-help" class="text-xs text-muted-foreground">
+					{o.guestUsernameHelp}
+				</p>
+			</div>
+			<div class="flex items-center gap-2">
+				<Checkbox id="guest-administrator" bind:checked={guestAdministrator} />
+				<Label for="guest-administrator">{d.organisationAdministrator}</Label>
+			</div>
+			{#if guestFailure}
+				<Alert.Root variant="destructive" role="alert">
+					<Alert.Description>{guestFailure}</Alert.Description>
+				</Alert.Root>
+			{/if}
+		</form>
+		<Dialog.Footer>
+			<Button type="button" variant="outline" onclick={() => (guestOpen = false)}>
+				{t.common.cancel}
+			</Button>
+			<Button type="submit" form="guest-form" disabled={busy || !guestName.trim()}>
+				{o.inviteGuest}
 			</Button>
 		</Dialog.Footer>
 	</Dialog.Content>

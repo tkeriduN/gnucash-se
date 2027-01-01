@@ -12,6 +12,7 @@ they are signed in with, and their keys to the API.
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
 	import NativeSelect from '#lib/components/app/native-select.svelte';
+	import OwnOrganisations from '#lib/components/app/own-organisations.svelte';
 	import PasswordField from '#lib/components/app/password-field.svelte';
 	import SecretOnce from '#lib/components/app/secret-once.svelte';
 	import TwoFactorPanel from '#lib/components/app/two-factor-panel.svelte';
@@ -265,6 +266,8 @@ they are signed in with, and their keys to the API.
 	</section>
 
 	<TwoFactorPanel onchanged={load} />
+
+	<OwnOrganisations />
 
 	<section class="flex flex-col gap-3" aria-labelledby="account-sessions">
 		<h2 id="account-sessions" class="text-base font-semibold">{d.sessionsTitle}</h2>

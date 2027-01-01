@@ -419,6 +419,7 @@ export interface paths {
         /**
          * Add a user
          * @description For an administrator of the organisation. The user has no password: the answer carries a link, once, to hand over to them, and they choose one themselves; or, with `send_link`, the link is sent to their e-mail address from the server's mail account, and is in the answer only if it could not be sent. A user name is 3 to 64 of a-z, 0-9 and `. _ @ -`; it is the signature in the books, so it is never changed and never given to anyone else.
+         *     With `guest`, nobody is added: a user who has an account at another organisation of the server is asked in, by the name of that account, and the answer has no link. They are no member until they have said yes themselves (`POST /account/organisations/{organisation}`); until then nothing of their account is shown here but the name. 404 `user.not-found` if there is no such account, 409 `user.exists` for one who is a member or is asked already.
          */
         post: operations["createUser"];
         delete?: never;
@@ -443,12 +444,16 @@ export interface paths {
         get: operations["getUser"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * A guest is a member no more
+         * @description For an administrator of the organisation. A guest, or one who was asked in and has not answered, has nothing in the organisation any more: their roles in its companies go, and their keys for it open nothing. Their account is untouched. A user whose home the organisation is, is never taken away, only disabled: 409 `user.home`.
+         */
+        delete: operations["removeGuest"];
         options?: never;
         head?: never;
         /**
          * Change a user
-         * @description For an administrator of the organisation. A user is never removed, only disabled: what they signed in the books stays theirs. One who is disabled is signed out at once and none of their keys is good. The last administrator that is not disabled stays one. `email` is changed only in a browser session, since links are sent to it.
+         * @description For an administrator of the organisation. A user is never removed, only disabled: what they signed in the books stays theirs. One who is disabled is signed out at once and none of their keys is good. The last administrator that is not disabled stays one. `email` is changed only in a browser session, since links are sent to it. The account of a guest is looked after by the organisation that it belongs to: here only `administrator` is changed, and anything else is answered 403 `user.guest`.
          */
         patch: operations["updateUser"];
         trace?: never;
@@ -492,6 +497,148 @@ export interface paths {
          * @description For an administrator of the organisation, in a browser session, for a user who has lost their phone and their recovery codes. The user signs in with the password alone from now, and whatever was signed in as them is signed out. `409 two-factor.not-on` if they have none.
          */
         delete: operations["resetUserTwoFactor"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/organisations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The organisations that the caller is in or is asked into
+         * @description The home organisation first. One that is `pending` has asked the caller in: nothing of it is reached until the caller has said yes.
+         */
+        get: operations["listOwnOrganisations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/organisations/{organisation}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of an organisation, or its short name. */
+                organisation: components["parameters"]["organisation"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say yes to an organisation that asked the caller in
+         * @description For a person (a browser session or a program that they let in): a key neither takes its owner into an organisation nor out of one. 409 `organisation.member` for one that the caller is in already. An organisation that never asked does not exist, as far as the caller is told.
+         */
+        post: operations["acceptOrganisation"];
+        /**
+         * Say no to an organisation, or leave it
+         * @description For a person. The caller's roles in the organisation's companies go, and their keys for it open nothing. The home organisation is not left (409 `user.home`), and neither is one whose last administrator the caller is.
+         */
+        delete: operations["leaveOrganisation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organisation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The organisation of the request
+         * @description For an administrator of the organisation.
+         */
+        get: operations["getOrganisation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Give the organisation another name
+         * @description For an administrator of the organisation. Its short name, which is in the address of its sign-in page, is changed by whoever looks after the server.
+         */
+        patch: operations["renameOrganisation"];
+        trace?: never;
+    };
+    "/organisations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The organisations of the server
+         * @description For the owner of the server (`organisations.manage` among the permissions of the session), as a person: no key does what the owner does. The owner looks after the organisations and reads nothing in them: no company, no user, no log of theirs. Who the owner is, is set on the server itself (`gcse-gateway user set NAME --server-owner yes`), never here.
+         */
+        get: operations["listOrganisations"];
+        put?: never;
+        /**
+         * Add an organisation
+         * @description For the owner of the server. The organisation gets its first administrator with it: a new user, for whom the answer carries a link to choose a password with, once; or one who has an account on the server already, who is asked in by name and is its administrator when they have said yes. 409 `organisation.slug-taken` if the short name is another's.
+         */
+        post: operations["createOrganisation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organisations/{organisation}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of an organisation, or its short name. */
+                organisation: components["parameters"]["organisation"];
+            };
+            cookie?: never;
+        };
+        /**
+         * An organisation of the server
+         * @description For the owner of the server.
+         */
+        get: operations["getAnOrganisation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change an organisation, or shut it
+         * @description For the owner of the server. One that is `suspended` lets nobody in: every request in it is answered 403 `organisation.suspended`, and its companies are not run. Nothing of it is removed, and it is opened again the same way. An organisation is never deleted.
+         */
+        patch: operations["updateOrganisation"];
+        trace?: never;
+    };
+    "/server/audit-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What was done to the server as a whole
+         * @description For the owner of the server. What belongs to no organisation, the latest first: organisations that were added, changed and shut, and who was made the owner. What is done in an organisation is in that organisation's log (`GET /audit-log`), which the owner does not read.
+         */
+        get: operations["listServerAuditLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3537,6 +3684,12 @@ export interface components {
         User: {
             /** @description The name that the user signs in with and signs what they do with. */
             username: string;
+            /** @description Their account belongs to another organisation of the server, which looks after it: its name, its e-mail address, its password and whether it is disabled. */
+            guest: boolean;
+            /** @description A guest who is asked in and has not said yes. They are no member, and nothing of their account is shown but the name. */
+            pending?: boolean;
+            /** @description Of a guest who has not said yes: whether they are asked in as an administrator. Until they say yes they are none, and `administrator` is false. */
+            asked_as_administrator?: boolean;
             display_name: string;
             /**
              * @description `invited`: has not chosen a password yet.
@@ -3564,6 +3717,8 @@ export interface components {
             email?: string;
             /** @description Send the link to `email` from the server's mail account, and do not give it in the answer unless it could not be sent. */
             send_link?: boolean;
+            /** @description Ask in a user who has an account at another organisation of the server. Only `username` and `administrator` go with it. */
+            guest?: boolean;
         };
         UserChange: {
             display_name?: string;
@@ -3666,7 +3821,87 @@ export interface components {
         };
         CreatedUser: {
             user: components["schemas"]["User"];
-            link: components["schemas"]["PasswordLink"];
+            /** @description Not for a guest, who has a password where their account belongs. */
+            link?: components["schemas"]["PasswordLink"];
+        };
+        /** @description An organisation, as one who is in it is told of it. */
+        OrganisationRef: {
+            id: string;
+            /** @description In the address of its sign-in page: 2 to 40 of a-z, 0-9 and `-`. */
+            short_name: string;
+            name: string;
+        };
+        /** @description The organisation that the request is in. */
+        SessionOrganisation: {
+            id: string;
+            short_name: string;
+            name: string;
+            /** @description Whether the caller is an administrator of it. */
+            administrator: boolean;
+        };
+        Organisation: {
+            id: string;
+            /** @description In the address of its sign-in page: 2 to 40 of a-z, 0-9 and `-`. */
+            short_name: string;
+            name: string;
+            /** @description It lets nobody in. */
+            suspended: boolean;
+            created_at: components["schemas"]["Time"];
+            /** @description The companies that are not removed. */
+            companies: number;
+            /** @description Its members, the guests that have said yes among them. */
+            users: number;
+        };
+        OrganisationList: {
+            items: components["schemas"]["Organisation"][];
+        };
+        OrganisationName: {
+            name: string;
+        };
+        OrganisationChange: {
+            name?: string;
+            short_name?: string;
+            suspended?: boolean;
+        };
+        NewOrganisation: {
+            name: string;
+            /** @description Made out of the name if it is not said. */
+            short_name?: string;
+            /** @description The first administrator. With a name that is nobody's, a user is made; with the name of an account that is there, that user is asked in, and then nothing else is said of them. */
+            administrator: {
+                username: string;
+                display_name?: string;
+                email?: string;
+            };
+        };
+        CreatedOrganisation: {
+            organisation: components["schemas"]["Organisation"];
+            administrator: {
+                username: string;
+                /** @description They had an account and are asked in; they have a say first. */
+                pending: boolean;
+            };
+            /** @description For a new user, to choose a password with; it is shown this once. */
+            link?: components["schemas"]["PasswordLink"];
+        };
+        /** @description An organisation as one of its members, or one who is asked into it, is told of it. */
+        OwnOrganisation: {
+            id: string;
+            short_name: string;
+            name: string;
+            /** @description The one that the caller's account belongs to. */
+            home: boolean;
+            administrator: boolean;
+            /** @description It has asked the caller in, and waits for the answer. */
+            pending: boolean;
+            suspended: boolean;
+            /** @description The one that this request is in. */
+            current: boolean;
+            /** @description Who asked the caller in, by user name. */
+            asked_by?: string;
+        };
+        OwnOrganisationList: {
+            items: components["schemas"]["OwnOrganisation"][];
         };
         Member: {
             username: string;
@@ -3738,8 +3973,10 @@ export interface components {
              * @enum {unknown}
              */
             login: "gateway" | "token" | "browser" | "device";
-            /** @description What the caller may do that belongs to no company: `mail.manage`, `users.manage`, `companies.create`, `companies.remove`, `audit.read`. Nothing, on a book host that is run on its own. `companies.remove` is only for one who has signed in with a browser. For a client to show the right things; the server decides for itself with every request. */
+            /** @description What the caller may do that belongs to no company: `mail.manage`, `users.manage`, `companies.create`, `companies.remove`, `audit.read`, in the organisation of the request; and `organisations.manage` for the owner of the server, who has signed in as a person. Nothing, on a book host that is run on its own. `companies.remove` is only for one who has signed in with a browser. For a client to show the right things; the server decides for itself with every request. */
             permissions: string[];
+            /** @description Only from the gateway: the organisation that the request is in. Absent for a user who is a member of none. */
+            organisation?: components["schemas"]["SessionOrganisation"];
             /** @description Only with a browser session: the value to send in `X-GCSE-CSRF` with every request that changes something. */
             csrf_token?: string;
             /** @description The organisation asks for a second factor and the caller has none: until one is on, the session reaches only `/account/two-factor`, this description of itself and its end. */
@@ -3769,12 +4006,17 @@ export interface components {
             pdf: boolean;
             /** @description How a browser signs in here: with a one-time code (a book host that serves the web client on its own), with a user name and a password (the gateway), or through a sign-in service (`oidc`: the gateway, when there is a service that is on). `proxy`: a reverse proxy in front of the gateway signs users in, and `GET /session` through it begins the session. Empty where a browser cannot sign in. */
             sign_in: ("code" | "password" | "oidc" | "proxy")[];
-            /** @description The sign-in services that are on. A browser signs in through one by opening `/sign-in/{id}` (outside the API): it is sent to the service and comes back signed in, or to `/#sign-in-error=CODE` with one of `unavailable`, `denied`, `expired`, `invalid`, `no-user`, `disabled` and `busy`. */
+            /** @description The sign-in services that are on. A browser signs in through one by opening `/sign-in/{id}` (outside the API): it is sent to the service and comes back signed in, or to `/#sign-in-error=CODE` with one of `unavailable`, `denied`, `expired`, `invalid`, `no-user`, `disabled` and `busy`. A service belongs to an organisation: on a server with several, the services are those of the one that `organisation` names, and the browser opens `/sign-in/{id}?organisation=SHORT-NAME`. */
             sign_in_services?: {
                 id: string;
                 /** @description What the button says. */
                 name: string;
             }[];
+            /** @description Only with `organisation` in the request: whose sign-in page it is. */
+            organisation?: {
+                short_name: string;
+                name: string;
+            };
         };
         CompanyList: {
             items: components["schemas"]["CompanyAccess"][];
@@ -3845,6 +4087,8 @@ export interface components {
              * @enum {unknown}
              */
             role?: "administrator" | "accountant" | "clerk" | "reader";
+            /** @description Only from the gateway. The organisation that the company belongs to. */
+            organisation?: components["schemas"]["OrganisationRef"];
             /** @description What the caller may do in the company, for a client to show the right things. The server decides for itself with every request. */
             permissions: string[];
         };
@@ -7161,6 +7405,8 @@ export interface components {
         ifMatch: string;
         ifNoneMatch: string;
         username: string;
+        /** @description The id of an organisation, or its short name. */
+        organisation: string;
         /** @description The id of a sign-in service. */
         sign_in_service: string;
         /** @description A key of the client's choosing, new for each thing it creates. */
@@ -7221,7 +7467,10 @@ export interface operations {
     };
     getServer: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The short name of an organisation: the answer then says how a browser signs in to that one, with its sign-in services, and names it. 404 `organisation.not-found` if there is none. Without it, on a server with one organisation, that one's; with several, the services are left out. */
+                organisation?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -7237,6 +7486,7 @@ export interface operations {
                     "application/json": components["schemas"]["ServerInfo"];
                 };
             };
+            default: components["responses"]["Problem"];
         };
     };
     getOpenApi: {
@@ -7795,7 +8045,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The user, and the link to choose a password with. */
+            /** @description The user, and the link to choose a password with; a guest has none. */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -7826,6 +8076,30 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["User"];
                 };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    removeGuest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path: {
+                username: components["parameters"]["username"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description They are a member no more. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Problem"];
         };
@@ -7910,6 +8184,256 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listOwnOrganisations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organisations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnOrganisationList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    acceptOrganisation: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path: {
+                /** @description The id of an organisation, or its short name. */
+                organisation: components["parameters"]["organisation"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller is a member. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    leaveOrganisation: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path: {
+                /** @description The id of an organisation, or its short name. */
+                organisation: components["parameters"]["organisation"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller is no member. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getOrganisation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organisation. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Organisation"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    renameOrganisation: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrganisationName"];
+            };
+        };
+        responses: {
+            /** @description The organisation. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Organisation"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listOrganisations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organisations, by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganisationList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createOrganisation: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewOrganisation"];
+            };
+        };
+        responses: {
+            /** @description The organisation and its first administrator. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedOrganisation"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getAnOrganisation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of an organisation, or its short name. */
+                organisation: components["parameters"]["organisation"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organisation. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Organisation"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateOrganisation: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path: {
+                /** @description The id of an organisation, or its short name. */
+                organisation: components["parameters"]["organisation"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrganisationChange"];
+            };
+        };
+        responses: {
+            /** @description The organisation. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Organisation"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listServerAuditLog: {
+        parameters: {
+            query?: {
+                /** @description The most items wanted; the server may give fewer. */
+                limit?: components["parameters"]["limit"];
+                /** @description The `next` of the page before. */
+                after?: components["parameters"]["after"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the log. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
+                };
             };
             default: components["responses"]["Problem"];
         };

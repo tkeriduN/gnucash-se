@@ -123,7 +123,8 @@ test('an administrator adds a user, who chooses a password with the link', async
 		'Inloggning',
 		'Alla företag',
 		'E-post',
-		'Logg'
+		'Logg',
+		'Organisationen'
 	]);
 	await desk(page).getByRole('link', { name: 'Användare' }).click();
 	await expect(page.getByRole('heading', { level: 1, name: 'Användare' })).toBeVisible();
