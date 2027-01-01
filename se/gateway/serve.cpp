@@ -33,6 +33,8 @@
 #include <sys/file.h>
 #include <unistd.h>
 
+#include <thread>
+
 #include <csignal>
 #include <cstdlib>
 #include <functional>
@@ -109,7 +111,15 @@ command_serve (int argc, char** argv)
      * for every company. */
     auto lock {::open ((config->data_dir + "/gateway.lock").c_str (),
                        O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600)};
-    if (lock < 0 || ::flock (lock, LOCK_EX | LOCK_NB) != 0)
+    /* A program that only looks whether a gateway runs (gcse-desktop) holds
+     * the lock for an instant: that is not another gateway. */
+    bool locked {lock >= 0 && ::flock (lock, LOCK_EX | LOCK_NB) == 0};
+    for (int tries = 0; lock >= 0 && !locked && tries < 5; ++tries)
+    {
+        std::this_thread::sleep_for (std::chrono::milliseconds {50});
+        locked = ::flock (lock, LOCK_EX | LOCK_NB) == 0;
+    }
+    if (!locked)
         return stopped_by ({"gateway.running",
                             "Another gateway runs on " + config->data_dir + ".", ""},
                            exit_locked);
@@ -157,6 +167,9 @@ command_serve (int argc, char** argv)
     /* A browser keeps a connection for the next request. */
     limits.read = std::chrono::seconds {75};
     limits.log = !quiet;
+    /* On a person's own machine nobody else on it is let in: whose program
+     * it is that connects is asked of the kernel (front.cpp). */
+    limits.peer_user = config->local && config->local_mode.own_user_only;
     limits.large_body = config->max_document;
     limits.large_bodies = std::max (limits.large_bodies, config->max_document);
     /* A file that is asked for comes back through here whole. */
@@ -187,6 +200,10 @@ command_serve (int argc, char** argv)
                                     ". Has \"gcse-gateway init\" been run with "
                                     "profile = local?",
                                 ""});
+        /* A window belongs to the run that let it in: what an earlier run
+         * let in is not let in by this one, so that a cookie that went
+         * astray while nothing ran is of no use. */
+        store.end_local_sessions ();
         /* It is opened at the address that it listens on, whichever that
          * turned out to be. */
         front_settings.config.public_url = "http://" + *address;

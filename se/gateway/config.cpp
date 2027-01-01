@@ -210,6 +210,13 @@ load_config (const std::string& path)
         }
         else if (full == "local.user")
             config.local_mode.user = value;
+        else if (full == "local.own-user-only")
+        {
+            auto answer {yes_or_no (value)};
+            if (!answer)
+                return std::unexpected (wrong (path, number, name + " is yes or no"));
+            config.local_mode.own_user_only = *answer;
+        }
         else if (full == "local.backup-dir")
         {
             if (value.front () != '/')

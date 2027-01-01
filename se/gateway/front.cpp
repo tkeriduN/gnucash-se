@@ -122,11 +122,11 @@ struct Known
  * such organisation that lets anybody in; no organisation is then asked
  * in. */
 std::optional<Organisation>
-enter_named (Store& database, const std::string& named)
+enter_named (Store& database, const std::string& named, bool short_name_only = false)
 {
     std::optional<Organisation> found;
     if (!named.empty ())
-        found = database.organisation_by (named);
+        found = database.organisation_by (named, short_name_only);
     else if (auto all {database.organisations ()}; all.size () == 1)
         found = all.front ();
     if (found && found->state != "active")
@@ -351,7 +351,8 @@ read_texts (const std::string& body,
     {
         auto value {parsed.as_object ().if_contains (name)};
         if (!value || !value->is_string () || value->as_string ().empty () ||
-            value->as_string ().size () > longest)
+            value->as_string ().size () > longest ||
+            value->as_string ().find ('\0') != json::string::npos)
             return std::nullopt;
         texts[name] = std::string {value->as_string ()};
     }
@@ -802,11 +803,24 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
 
         /* Addressed to this server, by one of its two names: the one that
          * users open and the one it listens on. */
+        /* On a person's own machine the page is only ever opened at the
+         * address that is listened on, so the other name is not taken. */
         auto host {request.header ("host")};
         if (!host || (*host != public_authority && *host != settings.listen_authority &&
-                      *host != "localhost" + port))
+                      (settings.config.local || *host != "localhost" + port)))
             return refuse (turn, 400, "request.host",
                            "The request is not addressed to this server.");
+
+        /* On a person's own machine there is no sign-in, so nobody else
+         * on the machine is let in at all: the program at the other end has
+         * to be one of the user that runs this one. It is the kernel that
+         * says whose it is, and who it does not say is nobody. A code or a
+         * cookie that another user of the machine got hold of is then of
+         * no use to a program of theirs. */
+        if (settings.config.local && settings.config.local_mode.own_user_only &&
+            request.peer_user != static_cast<long> (::geteuid ()))
+            return refuse (turn, 403, "request.other-user",
+                           "Only the user that runs the program is let in.");
 
         /* Outside the API are the files of the web client, for anyone who
          * can reach the server: they hold no secrets. */
@@ -833,7 +847,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         if (auto origin {request.header ("origin")};
             origin && *origin != settings.config.public_url &&
             *origin != "http://" + settings.listen_authority &&
-            *origin != "http://localhost" + port)
+            (settings.config.local || *origin != "http://localhost" + port))
             return refuse (turn, 403, "request.origin",
                            "Requests from other sites are not taken.");
         if (auto site {request.header ("sec-fetch-site")};
@@ -1758,7 +1772,9 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             [named] (Store& database)
             {
                 About about;
-                about.organisation = enter_named (database, named);
+                /* By the short name, which is the one that is meant to be
+                 * known by those who are not signed in. */
+                about.organisation = enter_named (database, named, true);
                 if (about.organisation)
                     about.services = database.sign_in_services ();
                 return about;
@@ -1906,7 +1922,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             [id, named] (Store& database)
             {
                 Asked asked;
-                if (auto organisation {enter_named (database, named)})
+                if (auto organisation {enter_named (database, named, true)})
                 {
                     asked.organisation = organisation->id;
                     asked.service = database.sign_in_service (id);

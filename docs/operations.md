@@ -465,6 +465,14 @@ network unless `[sign-in] allow-private-hosts = yes` allows it, for a service on
 seconds a request to the service may take. The gateway needs to reach the service; the service never needs to
 reach the gateway.
 
+**`allow-private-hosts` does not go with open registration** (section 19). With it, whoever is the
+administrator of an organisation can name a host on the server's own network as a service and is told
+whether it answered; with open registration that is anybody.
+
+**Turning a service off** ends the browser sessions that came through it. API keys, and programs that a
+user let in with `gcse login`, are the user's until they are revoked: to shut a person out, shut the user
+out (`disabled`), which ends everything of theirs at once.
+
 **The proxy** in front has to pass `/sign-in/` on to the gateway like everything else; the examples in
 `se/gateway/examples/` do.
 
@@ -744,6 +752,19 @@ from what it is a copy of.
 **What is not there** in this profile: passwords, users and members, sign-in services, the second factor.
 API keys and `gcse login` work, for the one user.
 
+**Other users of the same computer.** Nobody signs in, so the program lets in only programs of the user
+that runs it: it asks the system whose each connection is, and answers nothing to anybody else. What was
+let in ends when the program ends. What this does not cover: while the program is not running, another
+user of the computer can put a page of their own at the address that the program used, and somebody who
+opens that address then is shown it. **Do not run the program this way on a computer that is shared with
+people you would not trust with the books**; use a server with sign-in there. `[local] own-user-only = no`
+turns the check off, for a system where `/proc/net/tcp` cannot be read (the program then says 403
+`request.other-user` to everything).
+
+**The folder of backups is to be the user's own.** What is in it is listed on the start page as it calls
+itself and is read in when *Read in* is pressed; a link in it is not followed. On a disk that others write
+to (a stick that is passed around), look at what is read in.
+
 ## 17. The package for Ubuntu
 
 `gnucash-se_VERSION_amd64.deb` is built for Ubuntu 26.04 by `util/se/package` and by the workflow of the
@@ -808,6 +829,12 @@ In the web client they then have *The server* in the menu: the organisations, a 
 administrator, its name and short name, shutting it and letting it in again, and the server's log. **The role
 opens no books**: an owner reads and changes nothing in an organisation that they are not a member of. It is
 used in a browser or from `gcse login`, never with an API key.
+
+**An owner's account is changed by the owner or on the server.** The administrators of the organisation
+that the owner belongs to look after its other users; for the owner they get 403 `user.server-owner` when
+they ask for a password link, take the second factor off, shut the account out or change its name or
+address. On the server: `gcse-gateway user set`, `user link` and `user reset-two-factor`. **An
+administrator is made in a browser or on the server**, not with an API key or from `gcse login`.
 
 **On the server:**
 
@@ -1042,6 +1069,12 @@ gcse-gateway serve            # or: systemctl start gcse-gateway
 
 That a backup was made, and that one was read in, is in the log of the server (`gateway.backed-up`,
 `gateway.restored`).
+
+**Read in only a backup that is yours.** What a backup says is believed: its users, passwords and keys become
+the server's, and with a database server the dumps in it are run as SQL, as each company's own role, or as
+the gateway's role when `company-roles = no` (section 22). A backup that somebody else could write to is
+then a way to act with those rights. Where its companies are kept is checked against the data directory
+before anything is put anywhere.
 
 **Try it.** A backup that nobody has read in is a hope. Read one in on another machine now and then, start
 the gateway there and run *Processing history → Check the books* in a company.

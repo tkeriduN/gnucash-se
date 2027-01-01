@@ -3552,6 +3552,8 @@ export const sv = {
 		'request.invalid': 'Begäran gick inte att tolka.',
 		'request.host': 'Begäran är inte ställd till den här servern.',
 		'request.origin': 'Begäran kommer inte från GnuCash SE:s egen sida.',
+		'request.other-user':
+			'Programmet körs av en annan användare på den här datorn och släpper bara in den användaren.',
 		'request.length-required': 'Filens storlek saknas i anropet.',
 		'request.too-large': 'Det som skickades är för stort.',
 		'request.media-type': 'Servern tar bara emot JSON.',
@@ -3603,6 +3605,8 @@ export const sv = {
 		'member.not-found': 'Användaren har ingen roll i företaget.',
 		'user.guest':
 			'Användaren är gäst här. Kontot sköts av gästens egen organisation: namn, e-postadress, lösenord och avstängning ändras där.',
+		'user.server-owner':
+			'Användaren sköter servern. Det kontot ändras bara av användaren själv, eller på servern med gcse-gateway.',
 		'user.home':
 			'Användarens konto hör till den här organisationen. Ett konto tas aldrig bort, det stängs av.',
 		'organisation.not-found': 'Organisationen finns inte.',

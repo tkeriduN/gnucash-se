@@ -46,6 +46,11 @@ struct Request
      *  "127.0.0.1". Empty over the Unix socket. It is the last program
      *  that passed the request on, not where it first came from. */
     std::string peer;
+    /** The user of this machine whose program holds the other end of the
+     *  connection, when the listener was asked to find out
+     *  (TransportLimits::peer_user) and the kernel says; -1 otherwise: not
+     *  asked, another machine, or not known. Who is not known is nobody. */
+    long peer_user = -1;
 
     /** The header, or nullptr. @a name is in lower case. */
     const std::string* header (const std::string& name) const;

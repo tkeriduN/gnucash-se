@@ -3578,6 +3578,8 @@ export const en: Messages = {
 		'request.invalid': 'The request could not be read.',
 		'request.host': 'The request is not addressed to this server.',
 		'request.origin': "The request does not come from GnuCash SE's own page.",
+		'request.other-user':
+			'The program is run by another user of this computer, and lets in that user only.',
 		'request.length-required': 'The size of the file is missing from the request.',
 		'request.too-large': 'What was sent is too large.',
 		'request.media-type': 'The server only takes JSON.',
@@ -3634,6 +3636,8 @@ export const en: Messages = {
 		'member.not-found': 'The user has no role in the company.',
 		'user.guest':
 			"The user is a guest here. The account is looked after by the guest's own organisation: name, e-mail address, password and disabling are changed there.",
+		'user.server-owner':
+			'The user looks after the server. That account is changed only by the user, or on the server with gcse-gateway.',
 		'user.home':
 			'The account of the user belongs to this organisation. An account is never removed, it is disabled.',
 		'organisation.not-found': 'There is no such organisation.',

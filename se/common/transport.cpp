@@ -29,6 +29,11 @@
 #include <unistd.h>
 
 #include <csignal>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <sstream>
 #include <set>
 
 namespace asio = boost::asio;
@@ -159,6 +164,58 @@ peer_of (const local::socket&)
     return {};
 }
 
+/* The user whose program holds the other end of a connection between two
+ * addresses of this machine: the owner of that socket in the kernel's
+ * table of TCP sockets, which every process may read. -1 when it is not
+ * said there: another machine, IPv6, a system without the table. A socket
+ * is its maker's, so a program of another user cannot appear as this one's.
+ *
+ * The table writes an address as its four bytes read as a number of this
+ * machine, and a port as the number it is. */
+long
+user_of (const tcp::socket& socket)
+{
+    beast::error_code failure;
+    auto here {socket.local_endpoint (failure)};
+    if (failure)
+        return -1;
+    auto there {socket.remote_endpoint (failure)};
+    if (failure || !here.address ().is_v4 () || !there.address ().is_v4 ())
+        return -1;
+    auto written = [] (const tcp::endpoint& end)
+    {
+        auto bytes {end.address ().to_v4 ().to_bytes ()};
+        std::uint32_t raw {0};
+        std::memcpy (&raw, bytes.data (), sizeof raw);
+        char text[16];
+        std::snprintf (text, sizeof text, "%08X:%04X", static_cast<unsigned> (raw),
+                       static_cast<unsigned> (end.port ()));
+        return std::string {text};
+    };
+    auto theirs {written (there)};
+    auto ours {written (here)};
+    std::ifstream table {"/proc/net/tcp"};
+    std::string line;
+    std::getline (table, line); /* The headings. */
+    while (std::getline (table, line))
+    {
+        std::istringstream fields {line};
+        std::string number, local_end, remote_end, state, queues, timer, again;
+        long user {-1};
+        if (fields >> number >> local_end >> remote_end >> state >> queues >> timer >>
+                again >> user &&
+            local_end == theirs && remote_end == ours)
+            return user;
+    }
+    return -1;
+}
+
+long
+user_of (const local::socket&)
+{
+    return -1;
+}
+
 /* One connection, and the exchange that is under way on it: there is
  * never more than one. @a Protocol is tcp or local. */
 template <typename Protocol>
@@ -173,6 +230,8 @@ public:
         : m_listener {listener}, m_stream {std::move (socket)}, m_local {is_local}
     {
         m_peer = peer_of (m_stream.socket ());
+        if (listener.limits.peer_user)
+            m_peer_user = user_of (m_stream.socket ());
     }
 
     void start () { read (); }
@@ -462,6 +521,7 @@ private:
 
         m_request.local_socket = m_local;
         m_request.peer = m_peer;
+        m_request.peer_user = m_peer_user;
         m_request.target = std::string {message.target ()};
         const auto& target {m_request.target};
         if (target.empty () || target.front () != '/')
@@ -664,6 +724,7 @@ private:
     beast::basic_stream<Protocol> m_stream;
     bool m_local;
     std::string m_peer; ///< The address at the other end; empty over a Unix socket.
+    long m_peer_user = -1; ///< Whose program it is, where that was asked for.
     beast::flat_buffer m_buffer;
     std::optional<bhttp::request_parser<bhttp::string_body>> m_parser;
     State m_state = State::Reading;

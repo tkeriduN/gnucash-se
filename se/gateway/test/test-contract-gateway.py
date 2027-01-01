@@ -507,8 +507,12 @@ def own(host, client, gateway, other_company, sink=None, service=None):
     post("/api/v1/users/berit/password-link", expect=403)
     assert len(get("/api/v1/users").json["items"]) == 2
     get("/api/v1/users/berit")
-    call("PATCH", "/api/v1/users/berit", {"display_name": "Berit Ek-Lind", "administrator": True, "disabled": False},
+    # Nor does a key make an administrator: it could sign in as her then.
+    call("PATCH", "/api/v1/users/berit", {"administrator": True}, expect=403)
+    post("/api/v1/users", {"username": "ingen", "administrator": True}, expect=403)
+    call("PATCH", "/api/v1/users/berit", {"display_name": "Berit Ek-Lind", "administrator": False, "disabled": False},
          expect=200)
+    gateway.json("user", "set", "berit", "--administrator", "yes")
 
     # She signs in with a browser.
     post("/api/v1/session", {"username": "berit", "password": "inte-hennes-lösenord"}, headers=origin, expect=401,
@@ -613,6 +617,10 @@ def own(host, client, gateway, other_company, sink=None, service=None):
     leaving = {**origin, "Cookie": third.headers["set-cookie"].split(";")[0], "X-GCSE-CSRF": third.json["csrf_token"]}
     call("DELETE", "/api/v1/session", headers=leaving, expect=204, login=False)
     get("/api/v1/session", headers=leaving, expect=401, login=False)
+    # She looks after the server by now, and such an account is not another
+    # administrator's to shut out.
+    call("PATCH", "/api/v1/users/berit", {"disabled": True}, expect=403)
+    gateway.json("user", "set", "berit", "--server-owner", "no")
     call("PATCH", "/api/v1/users/berit", {"disabled": True}, expect=200)
     get("/api/v1/session", headers=browser, expect=401, login=False)
     call("PATCH", "/api/v1/users/anna", {"disabled": True}, expect=409)

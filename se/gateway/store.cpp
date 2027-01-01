@@ -13,6 +13,7 @@
 #include "mail.hpp"
 #include "secrets.hpp"
 
+#include <cctype>
 #include <roles.hpp>
 
 #include <boost/json.hpp>
@@ -465,6 +466,22 @@ Failure
 refused (std::string code, std::string detail, std::string field = "")
 {
     return {std::move (code), std::move (detail), std::move (field)};
+}
+
+/* The account of one who looks after the server is the server's to look
+ * after: it is changed by its owner, and on the server itself with
+ * gcse-gateway. An administrator of the organisation that the account is
+ * at home in would otherwise be an owner of the server in effect, by a
+ * link to choose its password, a reset of its second factor or another
+ * address for its mail. Nothing when @a actor may. */
+std::optional<Failure>
+kept_from (const User& user, const Actor& actor)
+{
+    if (!user.server_owner || actor.login == "cli" || actor.name == user.username)
+        return std::nullopt;
+    return refused ("user.server-owner",
+                    "The user looks after the server: the account is changed by the "
+                    "user, or on the server with gcse-gateway.");
 }
 
 User
@@ -1085,13 +1102,15 @@ Store::organisations () const
 }
 
 std::optional<Organisation>
-Store::organisation_by (const std::string& id_or_slug) const
+Store::organisation_by (const std::string& id_or_slug, bool short_name_only) const
 {
     if (id_or_slug.empty ())
         return std::nullopt;
     Statement statement {
         m_impl->db,
-        (std::string {select_organisation} + " WHERE o.id = ?1 OR o.slug = ?1").c_str ()};
+        (std::string {select_organisation} +
+         (short_name_only ? " WHERE o.slug = ?1" : " WHERE o.id = ?1 OR o.slug = ?1"))
+            .c_str ()};
     statement.text (id_or_slug);
     if (!statement.step ())
         return std::nullopt;
@@ -1665,6 +1684,9 @@ Store::update_user (const std::string& username, const UserChange& change,
             "The user is a guest here: their account is looked after by the "
             "organisation that they belong to.",
             change.disabled ? "disabled" : change.email ? "email" : "display_name"));
+    if (change.display_name || change.email || change.disabled)
+        if (auto kept {kept_from (*before, actor)})
+            return std::unexpected (*kept);
     if (before->pending)
     {
         /* Asked in and not there yet: what they are asked in as can be
@@ -1802,6 +1824,8 @@ Store::create_password_link (const std::string& username, const Actor& actor)
             "user.guest",
             "The user is a guest here: their account is looked after by the "
             "organisation that they belong to."));
+    if (auto kept {kept_from (*found, actor)})
+        return std::unexpected (*kept);
     if (found->state == "disabled")
         return std::unexpected (refused (
             "user.disabled", "The user is disabled and cannot choose a password."));
@@ -1874,6 +1898,17 @@ Store::add_company (const CompanyRecord& company, const std::string& key,
     if (this->company (company.id))
         return std::unexpected (refused (
             "company.exists", "The company is in the register already."));
+    {
+        /* Nor is it another organisation's, there now or removed: the row
+         * would be left as it is, and what follows would be said of a
+         * company that is not this organisation's. */
+        Statement elsewhere {m_impl->db, "SELECT 1 FROM companies"
+                                         " WHERE id = ?1 AND organisation_id <> ?2"};
+        elsewhere.text (company.id).text (m_organisation);
+        if (elsewhere.step ())
+            return std::unexpected (refused (
+                "company.exists", "The company is in the register already."));
+    }
     if (auto member {m_impl->listed (m_organisation, administrator)};
         !administrator.empty () && (!member || member->pending))
         return std::unexpected (
@@ -2501,6 +2536,12 @@ Store::end_session (const std::string& token, const Actor& actor)
     return true;
 }
 
+void
+Store::end_local_sessions ()
+{
+    Statement {m_impl->db, "DELETE FROM sessions WHERE via = 'local'"}.run ();
+}
+
 Result<void>
 Store::end_session_by_handle (const std::string& username, const std::string& handle,
                               const Actor& actor)
@@ -3062,6 +3103,8 @@ Store::disable_second_factor (const std::string& username, bool reset,
                 "user.guest",
                 "The user is a guest here: their account is looked after by the "
                 "organisation that they belong to."));
+        if (auto kept {kept_from (*whose, actor)})
+            return std::unexpected (*kept);
     }
     auto factor {second_factor (username)};
     if (!factor)
@@ -3435,6 +3478,11 @@ Store::sign_in_through (const Identity& identity, const std::string& user_agent,
                              "  JOIN organisation_members m ON m.username = u.username"
                              " WHERE m.organisation_id = ?1 AND u.email <> ''"
                              "   AND u.home_organisation = ?1"
+                             /* Not the one who looks after the server: the
+                              * services are the organisation's to choose,
+                              * and that account is not the organisation's
+                              * to hand out. */
+                             "   AND u.server_owner = 0"
                              "   AND lower (u.email) = lower (?2) LIMIT 2"};
         statement.text (m_organisation).text (identity.email);
         if (statement.step ())
@@ -3474,6 +3522,12 @@ Store::sign_in_through (const Identity& identity, const std::string& user_agent,
         for (unsigned char c : identity.name.substr (0, 200))
             if (c >= ' ' && c != 127)
                 shown.push_back (static_cast<char> (c));
+        /* Cut in the middle of a character, or never text at all. */
+        while (!shown.empty () && !mail::valid_utf8 (shown) &&
+               (static_cast<unsigned char> (shown.back ()) & 0x80))
+            shown.pop_back ();
+        if (!mail::valid_utf8 (shown))
+            shown.clear ();
         /* An address that the service does not vouch for is not kept: it
          * could be somebody else's, who would be taken for this user by a
          * service that is believed. Neither is one that is another user's
@@ -3968,6 +4022,23 @@ Store::request_registration (const NewRegistration& wanted, int64_t lifetime,
     if (!mail::valid_address (wanted.email))
         return std::unexpected (refused (
             "user.email-invalid", "The e-mail address is not one: local@domain.", "email"));
+    /* The two names are words of somebody who is not signed in, and they
+     * are sent on under the server's name to an address that may be
+     * somebody else's: no name is an address to follow. */
+    for (const auto& [name, field] :
+         {std::pair {&wanted.organisation, "organisation"},
+          std::pair {&wanted.display_name, "display_name"}})
+    {
+        std::string plain;
+        for (unsigned char c : *name)
+            plain.push_back (static_cast<char> (std::tolower (c)));
+        if (plain.find ("://") != std::string::npos ||
+            plain.find ("www.") != std::string::npos)
+            return std::unexpected (refused (
+                field == std::string {"organisation"} ? "organisation.name-invalid"
+                                                       : "user.name-invalid",
+                "A name is not an address.", field));
+    }
 
     Transaction transaction {m_impl->db};
     auto now {m_impl->now ()};

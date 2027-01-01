@@ -320,6 +320,21 @@ class Files(Servers):
         def without(name):
             return lambda copy: os.remove(os.path.join(copy, name))
 
+        def rewritten(statement):
+            """The control database of the backup says something else, and
+            the list of files says that this is how it was."""
+            def change(copy):
+                path = os.path.join(copy, "control.sqlite")
+                database = sqlite3.connect(path)
+                database.execute(statement)
+                database.commit()
+                database.close()
+                with open(path, "rb") as file:
+                    content = file.read()
+                written(files=[{**one, "size": len(content), "sha256": hashlib.sha256(content).hexdigest()}
+                               if one["name"] == "control.sqlite" else one for one in files])(copy)
+            return change
+
         def not_json(copy):
             with open(os.path.join(copy, "manifest.json"), "w") as file:
                 file.write("inte JSON")
@@ -341,6 +356,12 @@ class Files(Servers):
                 (flipped(company), "backup.invalid"),
                 (without(company), "backup.invalid"),
                 (without("control.sqlite"), "backup.invalid"),
+                # A company that says it is kept somewhere else than below
+                # the directory of the server: nothing is put there.
+                (rewritten("UPDATE companies SET slug = '../../../utanfor'"), "backup.invalid"),
+                (rewritten("UPDATE companies SET slug = '.dold'"), "backup.invalid"),
+                (rewritten("UPDATE companies SET storage_name = '../book.sqlite'"), "backup.invalid"),
+                (rewritten("UPDATE companies SET storage_name = '/tmp/book.sqlite'"), "backup.invalid"),
                 # The books of a company that the control database knows of
                 # are not in it, though every file that is listed is there.
                 (lambda copy: (os.remove(os.path.join(copy, company)),

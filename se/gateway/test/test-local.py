@@ -62,6 +62,33 @@ def ended(pid):
         return True
 
 
+def as_another_user(port, path="/api/v1/server"):
+    """What a program of another user of this machine is answered, as
+    (status, body). None where the test cannot be one: that takes root."""
+    if os.geteuid() != 0:
+        return None
+    program = ("import http.client, sys\n"
+               "one = http.client.HTTPConnection('127.0.0.1', int(sys.argv[1]), timeout=20)\n"
+               "one.request('GET', sys.argv[2])\n"
+               "answer = one.getresponse()\n"
+               "print(answer.status, answer.read().decode('utf-8', 'replace'))\n")
+
+    def other():
+        os.setgroups([])
+        os.setgid(65534)
+        os.setuid(65534)
+
+    try:
+        done = subprocess.run([sys.executable, "-I", "-c", program, str(port), path], preexec_fn=other,
+                              capture_output=True, timeout=60, cwd="/")
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0:
+        return None
+    status, _, body = done.stdout.decode("utf-8", "replace").partition(" ")
+    return int(status), body
+
+
 def members_of(path):
     """What Python's tarfile finds in the archive: (name, bytes) in order."""
     with tarfile.open(path, "r:") as archive:
@@ -304,6 +331,52 @@ class LetIn(Local):
         for secret in (running["secret"], code.json["code"], browser.cookie.split("=", 1)[1]):
             self.assertNotIn(secret, written)
         self.assertNotIn(running["secret"].encode(), self.gateway.stored())
+
+    def test_only_the_user_of_the_program_is_let_in(self):
+        self.start()
+        browser = self.enter()
+        self.assertEqual(browser.call("GET", "/local").status, 200)
+        # The page is opened at the address that is listened on, and by no
+        # other name of this machine.
+        named = Browser(self.port, host=f"localhost:{self.port}", origin=f"http://localhost:{self.port}")
+        refused = named.call("GET", "/server")
+        self.assertEqual((refused.status, refused.code), (400, "request.host"))
+        # A program of another user of the machine gets nothing: not what
+        # the server says of itself, not a page, and nothing for a cookie
+        # that it came by.
+        tried = False
+        for path in ("/api/v1/server", "/", "/api/v1/session"):
+            answered = as_another_user(self.port, path)
+            if answered is None:
+                continue
+            tried = True
+            self.assertEqual(answered[0], 403, (path, answered))
+            self.assertIn("request.other-user", answered[1])
+        if not tried:
+            print("test-local: not run as root, so not tried as another user of the machine", file=sys.stderr)
+        # What was let in ends with the program: the cookie is of no use
+        # to whatever listens there next.
+        self.assertEqual(self.gateway.stop(), 0)
+        self.start()
+        again = Browser(self.port)
+        again.cookie, again.csrf = browser.cookie, browser.csrf
+        self.assertEqual(again.call("GET", "/session").status, 401)
+        self.assertEqual(self.gateway.stop(), 0)
+        # Where it is said that the machine has one user, nobody is asked
+        # whose the program at the other end is.
+        self.gateway.local["own-user-only"] = "no"
+        self.gateway.write_config()
+        self.start()
+        answered = as_another_user(self.port)
+        if answered is not None:
+            self.assertEqual(answered[0], 200, answered)
+        self.assertEqual(self.enter().call("GET", "/local").status, 200)
+        self.assertEqual(self.gateway.stop(), 0)
+        self.gateway.local["own-user-only"] = "maybe"
+        self.gateway.write_config()
+        code, _, error = self.gateway.run("user", "list")
+        self.assertEqual(code, 1)
+        self.assertIn("yes or no", error)
 
     def test_the_port_of_last_time_or_another(self):
         taken = socket.socket()

@@ -558,8 +558,11 @@ public:
 
     /** Every organisation of the server, by name. */
     std::vector<Organisation> organisations () const;
-    /** By its id or its short name; nothing if there is none. */
-    std::optional<Organisation> organisation_by (const std::string& id_or_slug) const;
+    /** By its id or its short name; nothing if there is none. With
+     *  @a short_name_only, by the short name alone: the name that is meant
+     *  to be known outside, for one who is not signed in. */
+    std::optional<Organisation> organisation_by (const std::string& id_or_slug,
+                                                 bool short_name_only = false) const;
     /** The one that is asked in. */
     std::optional<Organisation> this_organisation () const;
     /** A new organisation, without members. With an empty @a slug the
@@ -898,6 +901,10 @@ public:
     bool end_device_session (const std::string& token, const Actor& actor);
     /** End the session of this cookie; false if it is none. */
     bool end_session (const std::string& token, const Actor& actor);
+    /** End every session that was given on the person's own machine
+     *  without a sign-in (the local profile): they last for one run of the
+     *  gateway. Nothing is logged: nobody did it. */
+    void end_local_sessions ();
     /** End the user's session of this name. */
     Result<void> end_session_by_handle (const std::string& username,
                                         const std::string& handle,

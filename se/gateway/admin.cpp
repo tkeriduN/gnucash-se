@@ -40,6 +40,7 @@ status_of (const std::string& code)
         {"user.last-administrator", 409},
         {"user.disabled", 409},
         {"user.guest", 403},
+        {"user.server-owner", 403},
         {"user.home", 409},
         {"organisation.not-found", 404},
         {"organisation.slug-taken", 409},
@@ -201,6 +202,10 @@ text_member (const json::object& body, const char* name, std::optional<std::stri
     if (!found)
         return true;
     if (!found->is_string () || found->as_string ().size () > longest)
+        return false;
+    /* A byte of zero ends a text for PostgreSQL and not for SQLite: what
+     * was looked at would not be what is kept. */
+    if (found->as_string ().find ('\0') != json::string::npos)
         return false;
     into = std::string {found->as_string ()};
     return true;
@@ -459,6 +464,14 @@ users (Asked& asked, const std::vector<std::string>& parts)
             !bool_member (*body, "send_link", send_link) ||
             !bool_member (*body, "guest", guest) || !username)
             return asked.unreadable ();
+        /* An administrator is made by a person who is signed in. A key or
+         * a program that was let in with a code could otherwise make one,
+         * choose its password with the link, and sign in as it in a
+         * browser: and so come by what is kept for a browser alone. */
+        if (administrator.value_or (false) && !asker.browser)
+            return asked.refuse (403, "auth.forbidden",
+                                 "An administrator is made by one who is signed in "
+                                 "in a browser, or on the server.");
         if (guest.value_or (false))
         {
             /* One who has an account at another organisation of the
@@ -629,6 +642,12 @@ users (Asked& asked, const std::vector<std::string>& parts)
      * could change it could have the next link sent to someone else. */
     if (change.email && !asker.browser)
         return asked.forbidden ();
+    /* Neither does a program make an administrator of one who is there:
+     * it could have made that user a moment ago. */
+    if (change.administrator && *change.administrator && !asker.browser)
+        return asked.refuse (403, "auth.forbidden",
+                             "An administrator is made by one who is signed in in a "
+                             "browser, or on the server.");
     auto changed {store.update_user (username, change, asker.actor ())};
     if (!changed)
         return asked.refuse (changed.error ());

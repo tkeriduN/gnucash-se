@@ -434,6 +434,54 @@ class TheOwnerOfTheServer(unittest.TestCase):
         self.assertEqual(browser().call("GET", "/organisations").status, 401)
         self.assertFalse(signed_in("anna").call("GET", f"/organisations/{SECOND}").json["suspended"])
 
+    def test_the_owners_account_is_the_owners_and_the_servers(self):
+        # Another administrator of the organisation that the owner is at
+        # home in: she looks after its users, and not after the owner.
+        password = "frida-har-ett-eget-ord"
+        token = token_of(GATEWAY.json("user", "add", "frida", "--display-name", "Frida Ek", "--admin",
+                                      "--organisation", FIRST)["link"])
+        SECRETS.add(token)
+        self.assertEqual(browser().call("POST", "/password-link", {"token": token, "password": password}).status, 204)
+        frida = signed_in("frida", password)
+        self.assertEqual(frida.call("GET", "/users/anna").status, 200)
+        self.assertEqual(frida.call("POST", "/users/bob/password-link").status, 201)
+        for method, path, body in (("POST", "/users/anna/password-link", None),
+                                   ("DELETE", "/users/anna/two-factor", None),
+                                   ("PATCH", "/users/anna", {"email": "frida@exempel.se"}),
+                                   ("PATCH", "/users/anna", {"display_name": "Inte Anna"}),
+                                   ("PATCH", "/users/anna", {"disabled": True})):
+            refused = frida.call(method, path, body)
+            self.assertEqual((refused.status, refused.code), (403, "user.server-owner"), (method, path, body))
+        # She is who she was, and signs in as before.
+        anna = signed_in("anna")
+        mine = anna.call("GET", "/users/anna").json
+        self.assertEqual((mine["display_name"], mine["state"]), ("Anna Berg", "active"))
+        # The owner's account is the owner's own to change, and the server's.
+        self.assertEqual(anna.call("PATCH", "/users/anna", {"display_name": "Anna B. Berg"}).status, 200)
+        self.assertEqual(GATEWAY.json("user", "set", "anna", "--display-name", "Anna Berg",
+                                      "--organisation", FIRST)["display_name"], "Anna Berg")
+        GATEWAY.json("user", "set", "frida", "--disabled", "yes", "--organisation", FIRST)
+
+    def test_a_program_makes_no_administrator(self):
+        # A key could choose the password of the one that it made, and so
+        # sign in as an administrator in a browser.
+        made = with_key("POST", "/users", "anna", {"username": "gerd", "administrator": True})
+        self.assertEqual((made.status, made.code), (403, "auth.forbidden"))
+        self.assertEqual(with_key("POST", "/users", "anna", {"username": "gerd"}).status, 201)
+        raised = with_key("PATCH", "/users/gerd", "anna", {"administrator": True})
+        self.assertEqual((raised.status, raised.code), (403, "auth.forbidden"))
+        self.assertFalse(with_key("GET", "/users/gerd", "anna").json["administrator"])
+        anna = signed_in("anna")
+        self.assertTrue(anna.call("PATCH", "/users/gerd", {"administrator": True}).json["administrator"])
+        self.assertFalse(anna.call("PATCH", "/users/gerd", {"administrator": False}).json["administrator"])
+        # A text with a byte of zero in it is no text.
+        self.assertEqual(anna.call("PATCH", "/users/gerd", {"display_name": "Gerd\u0000 Ek"}).status, 400)
+        # And the organisation is named by its short name where nobody is
+        # signed in: its id opens nothing there.
+        both = {one["short_name"]: one["id"] for one in anna.call("GET", "/organisations").json["items"]}
+        self.assertEqual(browser().call("GET", f"/server?organisation={SECOND}").status, 200)
+        self.assertEqual(browser().call("GET", f"/server?organisation={both[SECOND]}").status, 404)
+
     def test_an_organisation_is_added_with_its_first_administrator(self):
         anna = signed_in("anna")
         good = {"name": "Gamma Handel", "administrator": {"username": "gus", "display_name": "Gus Ny"}}

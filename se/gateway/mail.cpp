@@ -596,7 +596,9 @@ private_address (const sockaddr* address)
                         in (0x7f000000, 8) ||  /* 127/8: loopback */
                         in (0xa9fe0000, 16) || /* 169.254/16: link-local */
                         in (0xac100000, 12) || /* 172.16/12 */
+                        in (0xc0000000, 24) || /* 192.0.0/24: protocol assignments */
                         in (0xc0a80000, 16) || /* 192.168/16 */
+                        in (0xc6120000, 15) || /* 198.18/15: benchmarking */
                         in (0xe0000000, 3);    /* 224/3: multicast and reserved */
              }};
     if (address->sa_family == AF_INET)
@@ -615,6 +617,14 @@ private_address (const sockaddr* address)
         if (std::memcmp (bytes, mapped, 12) == 0 || std::memcmp (bytes, nat64, 12) == 0)
             return v4 ((uint32_t {bytes[12]} << 24) | (uint32_t {bytes[13]} << 16) |
                        (uint32_t {bytes[14]} << 8) | bytes[15]);
+        /* 2002::/16 carries an IPv4 address that the packet is sent on to. */
+        if (bytes[0] == 0x20 && bytes[1] == 0x02)
+            return v4 ((uint32_t {bytes[2]} << 24) | (uint32_t {bytes[3]} << 16) |
+                       (uint32_t {bytes[4]} << 8) | bytes[5]);
+        /* 64:ff9b:1::/48 is translated to IPv4 inside a network of one's own. */
+        static constexpr unsigned char local_nat64[6] {0, 0x64, 0xff, 0x9b, 0, 1};
+        if (std::memcmp (bytes, local_nat64, 6) == 0)
+            return true;
         return (bytes[0] & 0xfe) == 0xfc ||                    /* fc00::/7: unique local */
                (bytes[0] == 0xfe && (bytes[1] & 0x80) == 0x80) || /* fe80::/9: link and site local */
                bytes[0] == 0xff;                                  /* ff00::/8: multicast */

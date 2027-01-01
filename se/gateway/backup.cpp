@@ -432,10 +432,14 @@ manifest_of (const std::string& text)
 Result<BackupManifest>
 read_through (const std::string& path, const std::string& into)
 {
-    Descriptor in {::open (path.c_str (), O_RDONLY | O_CLOEXEC)};
+    /* The file itself and not what a link in its place leads to: the
+     * folder can be one that others put things in. */
+    Descriptor in {::open (path.c_str (), O_RDONLY | O_CLOEXEC | O_NOFOLLOW)};
     struct stat status {};
     if (!in || ::fstat (in.get (), &status) != 0 || !S_ISREG (status.st_mode))
-        return std::unexpected (Failure {"backup.missing", path + " cannot be read.", "file"});
+        return std::unexpected (Failure {
+            "backup.missing", path + " cannot be read, or is a link and not a file.",
+            "file"});
     std::array<char, block> header;
     auto next {[&] () -> bool
                { return read_some (in.get (), header.data (), block) == static_cast<ssize_t> (block); }};
@@ -887,7 +891,7 @@ read_backup (const std::string& path)
 std::optional<BackupManifest>
 peek_backup (const std::string& path)
 {
-    Descriptor in {::open (path.c_str (), O_RDONLY | O_CLOEXEC)};
+    Descriptor in {::open (path.c_str (), O_RDONLY | O_CLOEXEC | O_NOFOLLOW)};
     struct stat status {};
     if (!in || ::fstat (in.get (), &status) != 0 || !S_ISREG (status.st_mode))
         return std::nullopt;
@@ -1426,6 +1430,15 @@ restore_server (const Config& config, const std::string& directory)
     for (const auto& company : companies)
         if (!manifest->companies.count (company.id))
             return give_up (invalid ("it lacks the books of " + company.name + "."));
+    /* Where each company is put is what the control database of the backup
+     * says, and a backup may have been where others could write: nothing
+     * is put anywhere before every one of them is a place that this
+     * program would have named, below the directory of the companies. */
+    for (const auto& company : companies)
+        if (!plausible_company (company))
+            return give_up (invalid ("its control database names a place, a language "
+                                     "or a time zone for the company " + company.id +
+                                     " that this program does not."));
 
     for (const auto& company : companies)
     {

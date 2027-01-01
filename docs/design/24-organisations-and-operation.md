@@ -92,7 +92,11 @@ is for.
 
 An organisation may ask for a second factor (design 22, section 2.4). With several organisations a user is
 asked for one when **any** organisation that they are a member of asks for it: the factor is the account's,
-and an account that reaches books somewhere that asks for it has to have it.
+and an account that reaches books somewhere that asks for it has to have it. A session through a sign-in
+service or the proxy is not asked (design 22): the service is trusted with it. That service is the **home**
+organisation's choice, so an organisation that asks for a second factor and takes in guests relies on the
+guests' home for it. It is said here because it is not what "any organisation's requirement holds" reads
+like; an organisation for which that is not enough asks no guests in from organisations with a service.
 
 ### 2.5 Signing in
 
@@ -122,6 +126,15 @@ the owner until that has been said, also on a server that is brought up from an 
 
 Whoever has the machine has the databases, and this is no protection against them. It is what keeps the
 role in the program from being a way into the books.
+
+**The owner's account is the owner's own and the server's** (after the security review). An owner is also
+a user of an organisation, and its administrators look after its users: they could give the owner a new
+password link, take the second factor off, or change the address that a link is sent to, and so be the
+owner of the server. Those are refused for an account that is an owner's (403 `user.server-owner`): the
+name, the address, shutting out, a password link and the factor are changed by the owner themselves or
+with `gcse-gateway` on the server. A sign-in service that is trusted about addresses links no owner by
+address either. The organisation's administrators still give the owner roles in companies and take them
+away, as for anybody.
 
 A **suspended** organisation: its book hosts are stopped, every request in it is refused with 403
 `organisation.suspended`, its keys open nothing, and its companies are left out of what its members list.

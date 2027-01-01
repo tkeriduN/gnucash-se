@@ -17,6 +17,7 @@
 
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <netinet/in.h>
 #include <pwd.h>
 #include <signal.h>
@@ -322,6 +323,24 @@ read_running (const std::string& file)
     return running;
 }
 
+/* Whether a gateway of this user's runs on the data directory: it holds
+ * the lock of the directory for as long as it does. The directory is the
+ * user's own, so nobody else holds it. A file that says where a gateway is
+ * (run/local.json) is only believed while one runs: what a gateway that did
+ * not end in good order left behind names a port that may be another
+ * program's by now, and a process that may be too. */
+bool
+gateway_runs (const std::string& data_dir)
+{
+    auto lock {::open ((data_dir + "/gateway.lock").c_str (),
+                       O_RDONLY | O_CLOEXEC | O_NOFOLLOW)};
+    if (lock < 0)
+        return false;
+    bool held {::flock (lock, LOCK_SH | LOCK_NB) != 0 && errno == EWOULDBLOCK};
+    ::close (lock); /* Which lets go of what was taken, if it was. */
+    return held;
+}
+
 /* Ask the gateway for a code. Nothing if it does not answer, or does not
  * know the secret: then it is not the one that wrote the file. */
 std::optional<std::string>
@@ -491,7 +510,8 @@ desktop (int argc, char** argv)
 
     if (quit)
     {
-        auto running {first ? std::nullopt : read_running (local_file)};
+        auto running {first || !gateway_runs (data_dir) ? std::nullopt
+                                                        : read_running (local_file)};
         /* Only one that answers to the secret in the file is told to end:
          * the number in the file may be another program's by now. */
         if (!running || !ask_code (*running))
@@ -561,7 +581,7 @@ desktop (int argc, char** argv)
     }
 
     /* The one that runs, if one does; otherwise one is started. */
-    auto running {read_running (local_file)};
+    auto running {gateway_runs (data_dir) ? read_running (local_file) : std::nullopt};
     std::optional<std::string> code;
     if (running)
         code = ask_code (*running);
@@ -570,6 +590,9 @@ desktop (int argc, char** argv)
         /* What the last runs wrote is of no use for ever. */
         if (fs::file_size (log, unknown) > 1024 * 1024 && !unknown)
             fs::remove (log, unknown);
+        /* Nor is the place that a gateway which is gone said it was at. */
+        if (!gateway_runs (data_dir))
+            ::unlink (local_file.c_str ());
         if (!start_apart ({gateway, "serve", "--config", config_file, "--quiet"}, log))
             fail ("The program could not be started.");
         /* It has read the register and listens when it has written where
@@ -577,7 +600,7 @@ desktop (int argc, char** argv)
         for (int tries = 0; tries < 600 && !code; ++tries)
         {
             std::this_thread::sleep_for (std::chrono::milliseconds {100});
-            running = read_running (local_file);
+            running = gateway_runs (data_dir) ? read_running (local_file) : std::nullopt;
             if (running)
                 code = ask_code (*running);
         }

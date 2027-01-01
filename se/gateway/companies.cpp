@@ -347,9 +347,10 @@ create_database (const Config& config, const std::string& name,
             "storage.failed", "The database could not be made: " + why, ""});
     }
     /* Nobody gets into it but its owner, and those who are its owner by
-     * being in that role: not the other companies' roles. */
-    if (!role.empty () &&
-        !server.execute ("REVOKE CONNECT, TEMPORARY ON DATABASE " +
+     * being in that role: not the other companies' roles. That holds for
+     * the gateway's own database and for one without a role of its own
+     * too, which the gateway's role owns. */
+    if (!server.execute ("REVOKE CONNECT, TEMPORARY ON DATABASE " +
                          server.identifier (name) + " FROM PUBLIC"))
         return failed ("The database could not be closed to others: ");
     return {};
@@ -781,7 +782,27 @@ check_where (const std::string& language, const std::string& timezone)
     return {};
 }
 
+/* One step of a path and nothing else: no way up, down or out. */
+bool
+one_step (const std::string& name)
+{
+    if (name.empty () || name.size () > 200 || name.front () == '.')
+        return false;
+    return std::none_of (name.begin (), name.end (), [] (unsigned char c)
+                         { return c == '/' || c == '\\' || c < 0x20 || c == 0x7f; });
+}
+
 } // namespace
+
+bool
+plausible_company (const CompanyRecord& company)
+{
+    if (!one_step (company.slug))
+        return false;
+    if (company.storage_kind != "postgres" && !one_step (company.storage_name))
+        return false;
+    return check_where (company.language, company.timezone).has_value ();
+}
 
 std::string
 company_directory (const Config& config, const CompanyRecord& company)

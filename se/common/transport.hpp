@@ -64,6 +64,11 @@ struct TransportLimits
     std::chrono::milliseconds stall {30000};
     std::chrono::milliseconds large {30 * 60 * 1000};
     bool log = true;            ///< A line of JSON per request on standard error.
+    /** Find out which user of this machine holds the other end of each
+     *  connection (Request::peer_user). For a listener on the machine's own
+     *  address that lets in nobody else: the table of the kernel is read
+     *  once for every connection. */
+    bool peer_user = false;
 };
 
 /** What the log line of a request says that only the handler knows. */

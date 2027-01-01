@@ -171,7 +171,29 @@ Nobody signs in, but not everybody on the computer is let in: other users of the
   moment and worth nothing after it: what is left in the browser's history opens nothing.
 - A browser that still has its session needs no code, and a page that is loaded again is still signed in.
 - Without a session and without a code the client says how the program is started, and offers nothing else.
-- **Another user of the machine** cannot read the file, so gets no code.
+- **Another user of the machine** cannot read the file, so gets no code. That alone was not enough (found
+  in the security review): the code is in the command line of the browser for a moment, where every user of
+  the machine can read it, and the cookie of `127.0.0.1` is sent to whatever listens on any port there. So
+  **the gateway lets in nobody but programs of the user that runs it**: for every connection it asks the
+  kernel whose the socket at the other end is (`/proc/net/tcp`), and one that is another user's, or that
+  the kernel does not name, gets 403 `request.other-user` for everything, pages included. A code or a
+  cookie that another user came by is then of no use to them. `[local] own-user-only = no` turns it off,
+  for a machine where that file cannot be read.
+- **Sessions end with the program.** When the gateway starts in this profile, what was let in last time is
+  taken away: a cookie that is left in a browser opens nothing in the next run, and nothing that listens
+  on the port in between has any use of it.
+- `gcse-desktop` believes `run/local.json` only while a gateway holds the lock of the data directory. A
+  file that a gateway left when it was killed is then not a reason to send the secret to whatever listens
+  on that port now, nor to end the process that has its number.
+- **What is left, on a machine with several users:** while the program is *not* running, another user can
+  listen on the port that it used last, and a user who opens that address then (from a bookmark, or the
+  history) gets the other user's page under the program's address. Such a page can leave things in the
+  browser that stay for that address (a service worker, stored data), and so be there the next time the
+  program runs. It gets no cookie (they are gone) and the gateway answers nothing to the other user, but
+  it acts in the victim's browser as the page of the program. The remedy is a window of the program's
+  own that no other page shares, or a Unix socket: that is the program window of a later step (Tauri).
+  **On a computer that is shared with people one does not trust, local mode is not the right way to run
+  the program until then**; the operations document says so.
 - **A web page of another site** cannot read answers from `127.0.0.1` (the gateway allows no other origin),
   cannot send the cookie with a request that changes something without the session's CSRF value, and cannot
   reach the gateway under a name of its own: requests whose `Host` is not the gateway's own address are

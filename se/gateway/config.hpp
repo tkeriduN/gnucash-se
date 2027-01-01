@@ -190,6 +190,10 @@ struct Config
         /** Where backups are written and looked for; DATA/backups if
          *  nothing is said. */
         std::string backup_dir;
+        /** Only programs of the user that runs the gateway are let in:
+         *  whose the other end of every connection is, is asked of the
+         *  kernel. Turned off only where the kernel does not say. */
+        bool own_user_only = true;
     };
     Local local_mode;
     /** Where the program that starts the gateway finds it ("run/local.json"

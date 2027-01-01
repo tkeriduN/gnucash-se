@@ -1035,6 +1035,9 @@ table (std::vector<std::string> names, std::vector<std::vector<std::string>> row
     for (auto& row : rows)
         for (auto& cell : row)
             cell = shown (std::move (cell));
+    /* The names of the columns can be the server's words too. */
+    for (auto& name : names)
+        name = shown (std::move (name));
     std::vector<bool> right (names.size ());
     std::vector<size_t> widths (names.size ());
     for (size_t i = 0; i < names.size (); ++i)
@@ -1072,7 +1075,10 @@ void
 pairs (std::vector<std::pair<std::string, std::string>> fields)
 {
     for (auto& field : fields)
+    {
+        field.first = shown (std::move (field.first));
         field.second = shown_lines (field.second);
+    }
     size_t longest = 0;
     for (const auto& [name, value] : fields)
         if (!value.empty ())
@@ -2733,9 +2739,10 @@ private:
         return write_out (call ("GET", path + "/content?download=true").body, where);
     }
 
-    /* A file that the server gave, to where it was asked for. */
-    int write_out (const std::string& content, const std::string& where,
-                   bool for_this_user = false) const
+    /* A file that the server gave, to where it was asked for. It is for
+     * this user: what is in it is out of the books, and whoever wants
+     * others on the machine to read it says so afterwards. */
+    int write_out (const std::string& content, const std::string& where) const
     {
         if (where == "-")
         {
@@ -2744,8 +2751,7 @@ private:
         }
         /* Nothing that is there is written over. */
         auto file {::open (where.c_str (),
-                           O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC,
-                           for_this_user ? 0600 : 0666)};
+                           O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600)};
         auto out {file < 0 ? nullptr : ::fdopen (file, "wb")};
         if (!out)
             throw Failure {exit_usage, where + " is there already, or cannot be "
@@ -3630,8 +3636,8 @@ private:
         for (auto name : {"/INFO.SRU", "/BLANKETTER.SRU"})
             if (::access ((where + name).c_str (), F_OK) == 0)
                 throw Failure {exit_usage, where + name + " is there already."};
-        write_out (info, where + "/INFO.SRU", true);
-        return write_out (forms, where + "/BLANKETTER.SRU", true);
+        write_out (info, where + "/INFO.SRU");
+        return write_out (forms, where + "/BLANKETTER.SRU");
     }
 
     /* --- The system documentation --- */
@@ -3640,8 +3646,11 @@ private:
     static std::string kept_as (const json::value& version)
     {
         auto reason {text (version, "reason")};
-        return "version " + text (version, "number") + ", kept " +
-               text (version, "kept_at") + " by " + text (version, "kept_by") +
+        /* A version that was kept is read out of the books, and books can
+         * come from somewhere else. */
+        return "version " + shown (text (version, "number")) + ", kept " +
+               shown (text (version, "kept_at")) + " by " +
+               shown (text (version, "kept_by")) +
                (reason == "posting"
                     ? " when vouchers were posted"
                     : reason == "year-closed" ? " when a fiscal year was closed"
@@ -3711,7 +3720,7 @@ private:
                 {
                     auto words {text (block, "text")};
                     std::cout << shown (text (block, "title")) << " ("
-                              << text (block, "name") << "):\n"
+                              << shown (text (block, "name")) << "):\n"
                               << shown_lines (words.empty () ? text (block, "empty")
                                                              : words)
                               << "\n";
@@ -4095,14 +4104,15 @@ private:
                 auto code {text (remark, "code")};
                 if (code == "sie-export.opening-not-zero")
                     std::cout << "The opening balances come to "
-                              << text (remark, "detail")
+                              << shown (text (remark, "detail"))
                               << ": the result of an earlier year has not been "
                                  "moved.\n";
                 else if (code == "sie-export.year-open")
                     std::cout << "The fiscal year is not closed: the file is of "
                                  "the books as they are now.\n";
                 else
-                    std::cout << code << " " << text (remark, "detail") << "\n";
+                    std::cout << shown (code) << " " << shown (text (remark, "detail"))
+                              << "\n";
             }
         }
         if (where.empty ())

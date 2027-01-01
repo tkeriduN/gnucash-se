@@ -77,6 +77,14 @@ struct AdoptedCompany
  *  lock. */
 std::string company_directory (const Config& config, const CompanyRecord& company);
 
+/** Whether what a control database says of a company is what this program
+ *  writes of one: where it is kept is a single step below the directory of
+ *  the companies (no way up or out), and its language and time zone are
+ *  ones that a book host is started with. A control database that came
+ *  from elsewhere, as one in a backup, is held to this before anything is
+ *  put where it says. */
+bool plausible_company (const CompanyRecord& company);
+
 /** How many bytes each of the companies takes: the files of its directory
  *  (its supporting documents, and its books if they are a file) and, for
  *  books in PostgreSQL, the database. A company that could not be

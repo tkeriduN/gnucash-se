@@ -456,7 +456,7 @@ and it ends when the user is shut out. What differs from a browser's:
 | The password is changed between the yes and the fetching | The yes is of the password that was: `403 device.denied` |
 | The token is read on the way | `gcse` takes `https://` to anything that is not this machine, and `http://` only to 127.0.0.1 and localhost. TLS 1.2 or later, the certificate checked against the system's authorities or `--ca-file` for the name that was asked for; there is no flag that turns the check off |
 | The token is read on the disk | `$XDG_CONFIG_HOME/gnucash-se/gcse-sessions.json` (or `~/.config`), mode 0600 in a directory of mode 0700, written beside and renamed. A file that somebody else owns, that others can read or write, or that is a link, is not used, and `gcse` says so |
-| The token is in a log | Neither code, nor the token, is in the gateway's log, in the log of who did what, or in what `gcse` writes |
+| The token is in a log | The long code and the token are in no log. The short code is in the address of the two requests that the page `/device` makes (`/api/v1/device-codes/CODE`), and so in the access log of the gateway and of a proxy in front. It opens nothing by itself: approving takes a session, and the code is spent within ten minutes |
 
 **What differs from the section as it was first written.**
 
@@ -481,6 +481,24 @@ One migration for each branch, in the order they are built: schema 4 with the se
 sign-in services, schema 6 with the codes of `gcse`. (First written as one migration for the whole step; a
 migration that is added to while branches are tested would leave the databases of the earlier branches' tests
 at a version that means two things.) The tables of a branch are listed under its "As built".
+
+### 6.1 After the security review of the step
+
+What the review of steps 12 to 17 found about signing in, and what was done (gateway and tests on
+`chore/operations-documentation`; each belongs to the branch that built the part):
+
+| Found | What it is now | Why |
+|---|---|---|
+| A key, or a program let in with a code, could make a new administrator, choose its password with the link in the answer, and sign in as it in a browser: and so reach what is kept for a browser (password links, resetting a factor, how people sign in) | **An administrator is made by a person who is signed in in a browser, or on the server** (`POST /users` with `administrator`, `PATCH /users/{user}` with `administrator: true`; 403 `auth.forbidden` otherwise). A key still adds users without the rank | It was so for keys since step 6; programs let in with a code inherited it. The rule that a program does not get what is a browser's was not whole without this |
+| A session that goes on after a password change is a password session, whatever the one before it came through | Left so, and said here: the user has just shown the password, and could sign in with it anyway | Turning a service off does not take a password away from one who has one |
+| Sessions of programs (`gcse login`) and API keys that were made from a session through a service or the proxy stay when the service is turned off | Left so, and said here. **Shutting a person out is done by shutting the user out** (`disabled`), which ends everything of theirs at once; turning a service off ends the browser sessions that came through it | A key is the user's until it is revoked, however the user was signed in when it was made; the same holds for a program that they let in |
+| The short code of `gcse login` is in the access log | Said in 5.1 (the table above said otherwise) | It gives nothing without a session |
+| Gaps in what counts as a private address (192.0.0.0/24, 198.18.0.0/15, 2002::/16, 64:ff9b:1::/48) | Added (`mail::private_address`, which the sign-in services use too) | |
+| With `[sign-in] allow-private-hosts = yes`, an organisation's administrator can learn whether an inner https host answers, by naming it as a service | Said in the operations document: **the setting does not go with open registration**, where anybody is the administrator of an organisation | The setting is for a server whose administrators are trusted with its network |
+| A name out of an ID token could be cut in the middle of a character | Cut at a character; a name that is no text is not used | The proxy's name was checked already |
+| `/sign-in/{id}?organisation=…` sends the browser to the address that the organisation's service names | Left so: it is what OIDC is. With open registration it is a redirect from the server's address to any https address | An in-between page that names the organisation would be the remedy; not built |
+| `addresses = unix` without a secret is taken | Left so: the gateway listens on no Unix socket (`listen.invalid`), and one that did would be reached by its own user alone | |
+| A text with a byte of zero was cut at it in PostgreSQL and kept whole in SQLite | No text of a request holds one (400) | What is checked is what is kept |
 
 ## 7. New dependency
 
