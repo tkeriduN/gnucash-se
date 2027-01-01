@@ -562,8 +562,9 @@ address of a user who is already here changes nothing.
 - *Sign out* ends the session here and goes on to `sign-out-url`. Without one there is no *Sign out* in the web
   client for such a session: the next page would sign in again.
 - The second factor is the proxy's matter for these sessions, as with a sign-in service (section 12).
-- Passwords and API keys work as before beside it. `gcse` and other programs use an API key; let
-  `Authorization` through the proxy for them, or give them a way past the sign-in proxy to `/api/`.
+- Passwords and API keys work as before beside it. `gcse` and other programs use an API key or sign in with
+  a code (section 14); let `Authorization` through the proxy for them, or give them a way past the sign-in
+  proxy to `/api/`.
 - The secret, the user header and the cookie are never in the gateway's logs.
 
 **The gateway still listens on this machine only.** A proxy on another machine reaches it through something on
@@ -572,3 +573,58 @@ this one that forwards (a tunnel, or a small proxy here); ranges in `addresses` 
 **Not tried here:** Authelia, Authentik or oauth2-proxy themselves, and the two examples above as they stand.
 The tests call the gateway from one address that is the proxy's and one that is not, with and without the
 secret, and with headers that lie.
+
+## 14. `gcse` from another machine
+
+**What it is.** `gcse` on somebody's own computer, or on another server, against this one over the network,
+as a user and without an API key lying in a script:
+
+```
+$ gcse login https://bok.example.org
+Open
+
+    https://bok.example.org/device
+
+in a browser where you are signed in, and type the code
+
+    BCDF-GHJK
+
+Waiting for your answer there (the code is good for 10 minutes) ...
+Signed in to https://bok.example.org as anna.
+$ gcse company show
+$ gcse logout
+```
+
+The user opens the address in a browser where they are signed in the usual way (password, second factor,
+sign-in service or proxy), types the code, is shown what asks, and says yes. From then on `gcse` on that
+machine is that user, at this server, until `gcse logout`.
+
+**What the server needs.** Nothing is set: the four operations are there. Two things have to be right in
+front of it:
+
+- `public-url` is the address that users open. It is where `gcse` sends them.
+- The proxy passes `/api/` on with `Authorization` as it came. Where a proxy signs the users in (section 13),
+  the programs need a way to `/api/v1/device-codes`, `/api/v1/device-codes/token` and the rest of `/api/`
+  that does not go through the sign-in; the page `/device` is opened by a person and goes through it.
+
+**What the session is.** It is listed under *My account* by the name the program gave (`--name`, or "gcse on"
+and the name of the machine), and is ended there, by `gcse logout`, by a change of password, or by itself after
+thirty days without use and ninety days at most. It does what a key for everything does for its user, and
+not what is kept for a person at a browser: passwords, keys, the second factor, taking a company away, or
+letting another program in.
+
+**On the machine of `gcse`.** The token is in `~/.config/gnucash-se/gcse-sessions.json` (or under
+`XDG_CONFIG_HOME`), readable by its owner alone; a file that others can read is not used. Only `https://` is
+taken to another machine. The certificate is checked against the system's authorities; a server with an
+authority of its own is named with `--ca-file FILE` (or `GCSE_CA_FILE`) at `gcse login`, and that is
+remembered. There is no way to turn the check off.
+
+**For a script that runs unattended** an API key is still the right thing (`gcse-gateway key add`, or *My
+account*): it can be for one company and one role, and it does not end by itself.
+
+**In the log:** `device.approved` and `device.denied` with who answered, what the program called itself and
+where it asked from; `login.succeeded` with the login `device` when the program fetched its token.
+
+**Not tried here:** a server on another machine with a certificate from a public authority. The tests put TLS
+of their own in front of the gateway, with a certificate that `--ca-file` names, one by an authority that
+nobody has heard of, and one for another name.

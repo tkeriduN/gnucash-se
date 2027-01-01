@@ -407,6 +407,74 @@ read, only the `X-Forwarded-For` form.
 - The short code is eight characters from an alphabet without look-alikes, good for ten minutes, and tries
   to guess it are counted by the lock.
 
+### 5.1 As built (`feat/cli-sign-in`)
+
+**Where it is.** The requests and the sessions of programs in `se/gateway/store.*` (schema 6, the table
+`device_requests`), four operations in `se/gateway/front.cpp`, `login`, `logout`, TLS and the file of sessions
+in `se/cli/gcse.cpp`, the page `/device` of the web client (`se/web/src/routes/(desk)/device`), and the tests
+`test-gcse-gateway-device` (the flow, each refusal, `gcse` itself, TLS), `test-gcse-gateway-store` and
+`tests/e2e/device.spec.ts`.
+
+**The way through.**
+
+| Step | Who | What |
+|---|---|---|
+| 1 | The program, nobody yet | `POST /device-codes` with what it calls itself. It gets a long code that is its own, a short code for its user, the address `…/device` of the web client, ten minutes and "ask every five seconds" |
+| 2 | The program | Shows the short code and the address, and asks `POST /device-codes/token` with the long code: `pending` |
+| 3 | The user, signed in at a browser | Opens the address, types the short code, and is shown what asks: the name the program gave, where it asked from if that is known, and when. `GET /device-codes/{code}` |
+| 4 | The user | Yes or no: `POST /device-codes/{code}/approval` |
+| 5 | The program | Asks again and gets the token, once (`gcsd_` and 64 hexadecimal digits), or `403 device.denied` |
+| 6 | The program | Sends the token as `Authorization: Bearer`. `DELETE /session` ends it |
+
+**What a program's session is.** A row among the sessions with `via = 'device'`, and nothing else is new about
+how it is kept: the token is stored as its hash, it is of the password that its user had when they said yes,
+and it ends when the user is shut out. What differs from a browser's:
+
+| | A browser's session | A program's |
+|---|---|---|
+| How it is sent | A cookie | `Authorization: Bearer`. As a cookie it is no session, and a cookie's value is no token: each is looked up only as what it was made as |
+| What a change needs | The server's own origin and the session's CSRF value | Nothing: no page of another site can send it |
+| How long it lasts | Twelve hours without use, thirty days at most | Thirty days without use, ninety at most. A program on a server is used now and then, and a token that never ended would be a key by another name |
+| What it reaches | Everything that its user does | What a key for everything reaches: not the password, the keys, the second factor, the sign-in settings, links to choose a password, the list of sessions, taking a company away, or letting another program in |
+| The organisation asks for a second factor | It is limited until one is turned on | It goes on, as a key does. It was let in by a session that was not limited |
+| Where it is listed | My account | My account, by the name the program gave, with "let in with a code" |
+
+**Each point of security, and the test that refuses.**
+
+| Point | How |
+|---|---|
+| The short code is guessed | Eight letters out of twenty (2.6 × 10¹⁰), ten minutes, at most 200 waiting at once. Looking at a code and answering it are counted together by user: ten wrong ones shut the user out as wrong passwords do. Only one who is signed in can try at all |
+| The long code is guessed | 256 bits. It is stored as its hash |
+| A code is used twice | A request that is settled is deleted when the program asks next, whatever the answer was; the short code is none as soon as it is answered |
+| A code is too old | Ten minutes, for looking, answering and fetching alike. A yes that was not fetched in time is no session |
+| A page of another site says yes with the user's cookie | The approval is a change from a browser: the origin and the CSRF value are asked for |
+| Somebody who has a key, or a program's token, lets another program in | Refused: only a session at a browser says yes. A limited session says nothing either (2.4) |
+| The user is tricked into typing the attacker's code | The page shows the name that the program gave and where it asked from, and says that a yes lets it do what the user can do. The address carries no code (no `verification_uri_complete`): a link that somebody sends cannot have the code filled in, so the user has typed something that they read off a program of their own. This is the weakness of every device flow and is not closed by more than that |
+| The name of the program is made to look like something else | 1 to 64 printable ASCII characters, checked by the server; `gcse` replaces what is not |
+| A program floods the table | Five waiting requests from one address (when the address is known, section 4), 200 in all; `429 device.too-many` |
+| A program asks all the time | Five seconds between questions while it waits; `429 device.slow-down` |
+| The password is changed between the yes and the fetching | The yes is of the password that was: `403 device.denied` |
+| The token is read on the way | `gcse` takes `https://` to anything that is not this machine, and `http://` only to 127.0.0.1 and localhost. TLS 1.2 or later, the certificate checked against the system's authorities or `--ca-file` for the name that was asked for; there is no flag that turns the check off |
+| The token is read on the disk | `$XDG_CONFIG_HOME/gnucash-se/gcse-sessions.json` (or `~/.config`), mode 0600 in a directory of mode 0700, written beside and renamed. A file that somebody else owns, that others can read or write, or that is a link, is not used, and `gcse` says so |
+| The token is in a log | Neither code, nor the token, is in the gateway's log, in the log of who did what, or in what `gcse` writes |
+
+**What differs from the section as it was first written.**
+
+| Planned | Built | Why |
+|---|---|---|
+| "with the system's certificates" | Also `--ca-file` and `GCSE_CA_FILE`, remembered with the session | A server with an authority of its own (a company's, or a test's) is reached without changing the machine |
+| TLS "through libcurl" (section 7) | Boost.Asio's TLS stream over OpenSSL | `gcse` speaks HTTP with Beast already, also for the stream of events; a second HTTP client for one scheme would be two of everything |
+| "tries to guess it are counted by the lock" | Counted by the user who types, in a lock of its own | The lock of section 2 counts by the user name that is typed at sign-in; here the one who types is known |
+| Nothing about what the session reaches | As a key for everything | A program is not a person at a keyboard: what the gateway keeps for a browser alone is kept from it too |
+| Nothing about the server's address | `gcse login` names it, and it is then the server of every command that names none | One server is the usual case; `--server` still chooses |
+
+**`gcse` without TLS.** Where OpenSSL is not found when `gcse` is built, it is built without `https://`, and
+says so when it is asked for. The workflows inherited from GnuCash build it that way; the fork's own
+(`se-ci.yml`) and the packages require OpenSSL.
+
+**Not built.** Passkeys for `gcse`; a browser that is opened by `gcse` itself; scopes (a program that may only
+read); a list of waiting requests for the user to choose from (the code is typed, which is the point).
+
 ## 6. The control database
 
 One migration for each branch, in the order they are built: schema 4 with the second factor, schema 5 with the
@@ -417,7 +485,7 @@ at a version that means two things.) The tables of a branch are listed under its
 ## 7. New dependency
 
 **OpenSSL** (Apache-2.0), `libcrypto`: HMAC-SHA-1 for the codes (libsodium has no SHA-1), RSA and ECDSA for
-the ID tokens, and through libcurl TLS for `gcse`. It is already on every machine that the gateway is built
+the ID tokens, and `libssl` for TLS in `gcse` (5.1). It is already on every machine that the gateway is built
 on, since libcurl is built with it.
 
 ## 8. Checked
@@ -432,4 +500,7 @@ One refusing test for each point of security, as in step 6:
 - (OIDC) a wrong signature, another issuer, another audience, an expired token, a used code, a wrong nonce,
   `alg: none`, an HMAC "signature" made with the public key
 - (proxy) the header from another address is not believed
-- (`gcse`) a code that is guessed, used twice or too old
+- (`gcse`) a code that is guessed, used twice or too old; a yes from a key, from another program, from a
+  page of another site and from a limited session; a token as a cookie and a cookie as a token; another
+  password between the yes and the fetching; a certificate by an unknown authority and one for another name;
+  a file of sessions that others can read (the table in 5.1)
