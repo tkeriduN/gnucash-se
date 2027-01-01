@@ -20,7 +20,8 @@ browser / gcse ── HTTPS (Caddy or nginx) ── gcse-gateway (127.0.0.1:8743
   machine.
 - **`gcse-server`** (the book host) is started by the gateway, one per company, and is reached only over a
   Unix socket in the gateway's data directory. The book hosts are started with the gateway and kept running;
-  one that crashes is restarted.
+  one that crashes is restarted. A server with many companies can have them read in when they are asked for
+  instead (section 15).
 - **Typst** makes the reports into PDFs; the book hosts run it (section 10). Everything else works without it.
 - **The companies' own mail servers** take the messages that the gateway hands in (section 11). Nothing is
   sent from the server itself.
@@ -305,6 +306,8 @@ history.
 | Behind a sign-in proxy the sign-in form is shown all the same | The request was not taken as the proxy's: it comes from an address that is not in `addresses`, the secret is missing or another, or the header with the user is not the one in `user-header` (the proxy may send it only to some paths). The gateway's log has `client` for each request, and says nothing about a request that it does not believe |
 | The log has the proxy's address, or none, for everybody | `client-address-header` is not set, the proxy does not send the header, or the proxy's own address is not in `addresses` (it is skipped only when it is) |
 | Everybody is told to wait when signing in, `429` | Thirty failed attempts from one address within a quarter of an hour. If that address is a second proxy or a load balancer in front, add it to `addresses`, so that the address before it is the one that counts |
+| A company takes a while to open the first time, "The company is being loaded" | With `on-demand = yes` its books are read in when somebody asks for them (section 15). That is what it costs; a company that has to be there at once is on a server without the setting |
+| `company.too-many-open` | `[book-hosts] most-running` companies are open and every one of them is in use. It is opened when one of them has been let go of; raise the limit if the machine has the memory |
 | The answer to a SIE import does not arrive | The import may have been made all the same: see *Imports that were made* on the page. The page, and `gcse sie import`, can be asked again without harm: a company's books are not read in twice, and for vouchers the program says that the file has been imported before. See section 7 for what a proxy has to wait for |
 
 ## 9. Moving a company here from another program
@@ -628,3 +631,37 @@ where it asked from; `login.succeeded` with the login `device` when the program 
 **Not tried here:** a server on another machine with a certificate from a public authority. The tests put TLS
 of their own in front of the gateway, with a certificate that `--ca-file` names, one by an authority that
 nobody has heard of, and one for another name.
+
+## 15. Companies that rest (book hosts on demand)
+
+By default every company's books are read in when the gateway starts and kept in memory, so that nobody waits
+for them: some hundred megabytes for a company of 10 000 vouchers, half a gigabyte for one of 50 000
+([design 05](design/05-server-architecture.md), section 7). For a server with many companies of which
+few are worked in on a given day, that is memory for nothing.
+
+```
+[book-hosts]
+on-demand = yes
+idle-stop-ms = 600000
+most-running = 0
+```
+
+- **`on-demand = yes`**: a company rests, with no process and no memory, until somebody asks for its books.
+  The first request starts its book host and is answered `503 company.loading`; the web client and `gcse`
+  wait and ask again by themselves. The list of companies says `resting` for it.
+- **`idle-stop-ms`**: a book host that has had no request and no open stream of events for this long is
+  stopped in good order, and the company rests again. A window of the web client that shows the company
+  holds a stream open, so a company rests only when nobody has it on the screen. Ten minutes by default.
+- **`most-running`**: the most book hosts at once; 0 is as many as are asked for. At the limit, the one
+  that has gone unused the longest gives way to the one that is asked for. One that is in use never does:
+  when all of them are, the answer is `503 company.too-many-open` until one has been let go of.
+
+What it costs is the wait of the first one in: the time that the reading takes, which is in the log as
+`load_ms` with `"state":"ready"` and in the control database for each company.
+
+What does not change: a book host that ends while somebody uses it is started again at once; one that cannot
+be started is `unavailable` until the service has been restarted; the lock that a book host of the gateway's
+own left in the storage is broken when the company is next read in, and nobody else's ever is. A company that
+was just made is read in at once.
+
+In the log a company goes `resting` → `waiting` → `starting` → `ready` → `stopping` → `resting`.
