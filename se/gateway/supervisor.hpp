@@ -6,8 +6,13 @@
  *  the gateway and kept running. A host that ends is started again; one
  *  that cannot be is said to have failed, and why.
  *
+ *  On demand, a company rests until somebody asks for it: its book host
+ *  is started then, and stopped again when nobody has used it for a
+ *  while.
+ *
  *  Everything here happens on the network thread. Design:
- *  docs/design/11-gateway.md, section 6.
+ *  docs/design/11-gateway.md, section 6, and
+ *  docs/design/23-local-mode-and-packages.md, section 2.
  */
 
 #ifndef GCSE_GATEWAY_SUPERVISOR_HPP
@@ -54,6 +59,7 @@ enum class HostState
     Stopped,
     Failed,   ///< It could not be run; someone has to look at why.
     Locked,   ///< Something else has the company's books open.
+    Resting,  ///< No process: it is started when somebody asks for the company.
 };
 
 const char* host_state_name (HostState state);
@@ -86,6 +92,13 @@ struct SupervisorSettings
     int most_failures = 5;     ///< In a row, without getting ready.
     /** "Start me again" more often than this in ten minutes is a failure. */
     int most_reloads = 5;
+    /** A company rests until it is asked for, and again when nothing has
+     *  used it for @a idle_stop. */
+    bool on_demand = false;
+    std::chrono::milliseconds idle_stop {600000};
+    /** On demand: the most book hosts that run at once; 0 is as many as
+     *  are asked for. */
+    size_t most_running = 0;
     bool log = true;
 };
 
@@ -116,8 +129,35 @@ public:
     Supervisor (const Supervisor&) = delete;
     Supervisor& operator= (const Supervisor&) = delete;
 
-    /** Run a book host for this company from now on. */
-    void add (HostSpec company);
+    /** Run a book host for this company from now on. On demand it rests
+     *  until it is asked for, unless it is said to be wanted @a now. */
+    void add (HostSpec company, bool now = false);
+
+    /** What became of asking for a company. */
+    enum class Woken
+    {
+        Unknown, ///< No such company here.
+        Started, ///< It rested; its book host is on its way.
+        Already, ///< It did not rest.
+        Full,    ///< As many as may run are running, and all of them are in use.
+    };
+
+    /** Somebody asks for the company: if it rests, its book host is
+     *  started. At the limit of how many may run, the one that has gone
+     *  unused the longest gives way; one that is in use never does. */
+    Woken wake (const std::string& id);
+
+    /** Whether asking for the company would get its book host started:
+     *  it rests, or is on its way to. */
+    bool wake_would_start (const std::string& id) const;
+
+    /** Somebody used the company's book host just now. */
+    void used (const std::string& id);
+
+    /** How the supervisor learns whether a company's book host is being
+     *  used right now: a request that it has not answered, a stream that
+     *  is open. Asked on the network thread; without it, nothing is. */
+    void in_use_by (std::function<bool (const std::string& id)> asked);
 
     /** How the company's book host is doing; nothing for a company that
      *  was never added. */

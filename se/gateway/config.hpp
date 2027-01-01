@@ -61,6 +61,12 @@ struct Config
         int start_timeout = 120000;
         int stop_timeout = 20000;
         int first_backoff = 1000;
+        /** A company's books are read in when somebody asks for them, and
+         *  put away when nothing has used them for @a idle_stop. */
+        bool on_demand = false;
+        int idle_stop = 600000;
+        /** On demand: the most book hosts at once; 0 is no limit. */
+        int most_running = 0;
     };
     BookHosts book_hosts;
 

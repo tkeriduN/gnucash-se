@@ -49,6 +49,7 @@ host_state_name (HostState state)
     case HostState::Stopped: return "stopped";
     case HostState::Failed: return "failed";
     case HostState::Locked: return "locked";
+    case HostState::Resting: return "resting";
     }
     return "failed";
 }
@@ -72,7 +73,7 @@ struct Host
 {
     Host (asio::io_context& net, HostSpec company)
         : spec {std::move (company)}, out {net}, err {net}, ended {net},
-          timer {net}, steady {net}
+          timer {net}, steady {net}, idle {net}
     {
     }
 
@@ -86,7 +87,11 @@ struct Host
     char err_buffer[4096];
     asio::steady_timer timer;  ///< Whatever this host is waiting for now.
     asio::steady_timer steady; ///< Ready long enough to forget its failures.
+    asio::steady_timer idle;   ///< On demand: looks now and then whether it is used.
     Clock::time_point started;
+    Clock::time_point last_used; ///< On demand: when somebody last used it.
+    bool to_rest = false;      ///< It is being stopped to rest, not for good.
+    bool wanted = false;       ///< Asked for while it was being stopped to rest.
     bool said_ready = false;   ///< In this run.
     bool break_lock = false;   ///< The next start breaks the engine's lock.
     bool noting = false;       ///< Started when it is remembered that it is.
@@ -147,6 +152,7 @@ struct Supervisor::Impl : std::enable_shared_from_this<Supervisor::Impl>
     size_t loading = 0;
     bool stopping = false;
     std::function<void ()> stopped;
+    std::function<bool (const std::string&)> in_use;
 
     std::string socket_path (const std::string& slug) const
     {
@@ -183,15 +189,47 @@ struct Supervisor::Impl : std::enable_shared_from_this<Supervisor::Impl>
         pump ();
     }
 
+    /* Whether the host has a process, or its turn to get one. */
+    static bool takes_a_place (const Host& host)
+    {
+        switch (host.status.state)
+        {
+        case HostState::Starting:
+        case HostState::Ready:
+        case HostState::Backoff:
+        case HostState::Stopping:
+            return true;
+        case HostState::Waiting:
+            return host.loading;
+        default:
+            return false;
+        }
+    }
+
+    size_t places_taken () const
+    {
+        return static_cast<size_t> (
+            std::count_if (hosts.begin (), hosts.end (), [] (const auto& entry)
+                           { return takes_a_place (*entry.second); }));
+    }
+
+    bool room () const
+    {
+        return !settings.on_demand || settings.most_running == 0 ||
+            places_taken () < settings.most_running;
+    }
+
     void pump ()
     {
-        while (!stopping && loading < settings.loading_at_once && !waiting.empty ())
+        while (!stopping && loading < settings.loading_at_once && !waiting.empty () &&
+               room ())
         {
             auto id {waiting.front ()};
             waiting.pop_front ();
             auto found {hosts.find (id)};
             if (found == hosts.end () ||
-                found->second->status.state != HostState::Waiting)
+                found->second->status.state != HostState::Waiting ||
+                found->second->loading)
                 continue;
             found->second->loading = true;
             ++loading;
@@ -211,8 +249,124 @@ struct Supervisor::Impl : std::enable_shared_from_this<Supervisor::Impl>
     {
         host->timer.cancel ();
         host->steady.cancel ();
+        host->idle.cancel ();
+        host->to_rest = host->wanted = false;
         change (*host, state, reason);
         loaded_or_gone (*host);
+        /* On demand its place is free for another. */
+        pump ();
+    }
+
+    /* --- On demand ------------------------------------------------------ */
+
+    bool used_now (const Host& host) const
+    {
+        return in_use && in_use (host.spec.id);
+    }
+
+    /* How often it is looked at whether a host is used: often enough for
+     * the time that is set to be about right, seldom enough to cost
+     * nothing. */
+    std::chrono::milliseconds look_every () const
+    {
+        return std::clamp<std::chrono::milliseconds> (
+            settings.idle_stop / 4, std::chrono::milliseconds {50},
+            std::chrono::milliseconds {30000});
+    }
+
+    /* The host is ready: from now on it is looked at now and then, and
+     * when nothing has used it for the time that is set, it is put to
+     * rest. */
+    void watch_idle (const std::shared_ptr<Host>& host)
+    {
+        if (!settings.on_demand || stopping)
+            return;
+        host->idle.expires_after (look_every ());
+        host->idle.async_wait (
+            [self = shared_from_this (), host] (error_code failure)
+            {
+                if (failure || self->stopping ||
+                    host->status.state != HostState::Ready)
+                    return;
+                auto now {Clock::now ()};
+                if (self->used_now (*host))
+                    host->last_used = now;
+                else if (now - host->last_used >= self->settings.idle_stop)
+                    return self->rest (host);
+                self->watch_idle (host);
+            });
+    }
+
+    /* Stop the host in good order; the company then rests. */
+    void rest (const std::shared_ptr<Host>& host)
+    {
+        host->steady.cancel ();
+        host->idle.cancel ();
+        host->to_rest = true;
+        host->wanted = false;
+        ask_to_stop (host);
+    }
+
+    /* The host has no process and wants none: the company rests, with
+     * its lock free. */
+    void rests (const std::shared_ptr<Host>& host)
+    {
+        host->to_rest = false;
+        unlock (*host);
+        loaded_or_gone (*host);
+        if (host->wanted)
+        {
+            host->wanted = false;
+            return enqueue (host);
+        }
+        change (*host, HostState::Resting);
+        pump ();
+    }
+
+    Supervisor::Woken wake (const std::string& id)
+    {
+        auto found {hosts.find (id)};
+        if (found == hosts.end () || stopping)
+            return Supervisor::Woken::Unknown;
+        auto host {found->second};
+        host->last_used = Clock::now ();
+        if (host->status.state == HostState::Stopping && host->to_rest)
+        {
+            /* It is on its way to rest: it is started again when it has
+             * stopped. Its place is its own. */
+            host->wanted = true;
+            return Supervisor::Woken::Started;
+        }
+        if (host->status.state != HostState::Resting)
+            return Supervisor::Woken::Already;
+        if (settings.most_running > 0)
+        {
+            /* Those that have a place, those that wait for one, and those
+             * that are giving theirs up. */
+            size_t wanting = 0, leaving = 0;
+            std::shared_ptr<Host> idlest;
+            for (const auto& [other_id, other] : hosts)
+            {
+                if (takes_a_place (*other) ||
+                    other->status.state == HostState::Waiting)
+                    ++wanting;
+                if (other->status.state == HostState::Stopping && other->to_rest &&
+                    !other->wanted)
+                    ++leaving;
+                if (other->status.state == HostState::Ready && !used_now (*other) &&
+                    (!idlest || other->last_used < idlest->last_used))
+                    idlest = other;
+            }
+            if (wanting - leaving >= settings.most_running)
+            {
+                if (!idlest)
+                    return Supervisor::Woken::Full;
+                rest (idlest);
+            }
+        }
+        host->failures = host->never_ready = host->evictions = 0;
+        enqueue (host);
+        return Supervisor::Woken::Started;
     }
 
     /* Take the company's lock, then start its book host. The lock is a
@@ -488,6 +642,8 @@ struct Supervisor::Impl : std::enable_shared_from_this<Supervisor::Impl>
             events.loaded (host->spec.id, host->status.load_ms);
         change (*host, HostState::Ready);
         loaded_or_gone (*host);
+        host->last_used = Clock::now ();
+        watch_idle (host);
         host->steady.expires_after (settings.steady);
         host->steady.async_wait ([host] (error_code waited)
                                  {
@@ -550,6 +706,7 @@ struct Supervisor::Impl : std::enable_shared_from_this<Supervisor::Impl>
         release (*host);
         host->timer.cancel ();
         host->steady.cancel ();
+        host->idle.cancel ();
         if (settings.log)
         {
             json::object entry {{"event", "book-host-ended"},
@@ -569,6 +726,12 @@ struct Supervisor::Impl : std::enable_shared_from_this<Supervisor::Impl>
                 if (events.clean_stop)
                     events.clean_stop (host->spec.id);
             }
+            /* Stopped to rest, and neither the gateway nor the company is
+             * on its way out: it rests. One that did not stop in good order
+             * has its lock in the storage broken when it is next started. */
+            if (host->to_rest && !stopping && host->removed.empty ())
+                return rests (host);
+            host->to_rest = host->wanted = false;
             change (*host, HostState::Stopped);
             loaded_or_gone (*host);
             unlock (*host);
@@ -602,6 +765,14 @@ struct Supervisor::Impl : std::enable_shared_from_this<Supervisor::Impl>
             if (static_cast<int> (host->reloads.size ()) > settings.most_reloads)
                 return fail (host, HostState::Failed, "host.reload-loop");
             host->spec.clean_stop = true;
+            /* On demand, with nobody there: it is read again when somebody
+             * asks for it. */
+            if (settings.on_demand && got_ready && !used_now (*host))
+            {
+                if (events.clean_stop)
+                    events.clean_stop (host->spec.id);
+                return rests (host);
+            }
             return again (host, std::chrono::milliseconds {0});
         }
         default:
@@ -617,6 +788,11 @@ struct Supervisor::Impl : std::enable_shared_from_this<Supervisor::Impl>
             return fail (host, HostState::Failed, "host.failed");
         /* It did not release what it held in the storage. */
         host->break_lock = true;
+        /* On demand, a host that had got ready and that nobody was using
+         * is not started again for nobody: the company rests, and what the
+         * host left is broken when it is next asked for. */
+        if (settings.on_demand && got_ready && !used_now (*host))
+            return rests (host);
         std::chrono::milliseconds wait {0};
         if (host->failures > 1)
         {
@@ -700,6 +876,7 @@ struct Supervisor::Impl : std::enable_shared_from_this<Supervisor::Impl>
             return;
         host->timer.cancel ();
         host->steady.cancel ();
+        host->idle.cancel ();
         if (host->child.pid > 0)
             return ask_to_stop (host);
         not_started (*host);
@@ -731,6 +908,7 @@ struct Supervisor::Impl : std::enable_shared_from_this<Supervisor::Impl>
         {
             host->timer.cancel ();
             host->steady.cancel ();
+            host->idle.cancel ();
             if (host->child.pid <= 0)
             {
                 not_started (*host);
@@ -763,7 +941,7 @@ Supervisor::~Supervisor ()
 }
 
 void
-Supervisor::add (HostSpec company)
+Supervisor::add (HostSpec company, bool now)
 {
     auto id {company.id};
     if (m_impl->hosts.contains (id) || m_impl->stopping)
@@ -771,7 +949,43 @@ Supervisor::add (HostSpec company)
     auto host {std::make_shared<Host> (m_impl->net, std::move (company))};
     host->status.socket = m_impl->socket_path (host->spec.slug);
     m_impl->hosts[id] = host;
-    m_impl->enqueue (host);
+    if (!m_impl->settings.on_demand)
+        return m_impl->enqueue (host);
+    m_impl->change (*host, HostState::Resting);
+    if (now)
+        m_impl->wake (id);
+}
+
+Supervisor::Woken
+Supervisor::wake (const std::string& id)
+{
+    return m_impl->wake (id);
+}
+
+bool
+Supervisor::wake_would_start (const std::string& id) const
+{
+    auto found {m_impl->hosts.find (id)};
+    if (found == m_impl->hosts.end () || m_impl->stopping)
+        return false;
+    const auto& host {*found->second};
+    return host.status.state == HostState::Resting ||
+        (host.status.state == HostState::Stopping && host.to_rest &&
+         host.removed.empty ());
+}
+
+void
+Supervisor::used (const std::string& id)
+{
+    auto found {m_impl->hosts.find (id)};
+    if (found != m_impl->hosts.end ())
+        found->second->last_used = Clock::now ();
+}
+
+void
+Supervisor::in_use_by (std::function<bool (const std::string& id)> asked)
+{
+    m_impl->in_use = std::move (asked);
 }
 
 std::optional<HostStatus>

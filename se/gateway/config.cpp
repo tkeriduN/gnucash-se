@@ -201,10 +201,26 @@ load_config (const std::string& path)
                 return std::unexpected (wrong (path, number, "the port is a number from 1 to 65535"));
             postgres.port = std::stoi (value);
         }
+        else if (full == "book-hosts.on-demand")
+        {
+            auto answer {yes_or_no (value)};
+            if (!answer)
+                return std::unexpected (wrong (path, number, name + " is yes or no"));
+            config.book_hosts.on_demand = *answer;
+        }
+        else if (full == "book-hosts.most-running")
+        {
+            if (value.size () > 5 ||
+                value.find_first_not_of ("0123456789") != std::string::npos)
+                return std::unexpected (wrong (
+                    path, number, name + " is a number; 0 is as many as are asked for"));
+            config.book_hosts.most_running = std::stoi (value);
+        }
         else if (full == "book-hosts.loading-at-once" ||
                  full == "book-hosts.start-timeout-ms" ||
                  full == "book-hosts.stop-timeout-ms" ||
-                 full == "book-hosts.first-backoff-ms")
+                 full == "book-hosts.first-backoff-ms" ||
+                 full == "book-hosts.idle-stop-ms")
         {
             if (value.size () > 7 ||
                 value.find_first_not_of ("0123456789") != std::string::npos ||
@@ -217,6 +233,8 @@ load_config (const std::string& path)
                 config.book_hosts.start_timeout = amount;
             else if (full == "book-hosts.stop-timeout-ms")
                 config.book_hosts.stop_timeout = amount;
+            else if (full == "book-hosts.idle-stop-ms")
+                config.book_hosts.idle_stop = amount;
             else
                 config.book_hosts.first_backoff = amount;
         }

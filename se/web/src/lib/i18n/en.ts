@@ -162,6 +162,7 @@ export const en: Messages = {
 		companyStates: {
 			ready: 'Ready',
 			loading: 'Being read',
+			resting: 'Resting, read in when it is opened',
 			unavailable: 'Cannot be opened right now'
 		},
 		signedInAs: 'Signed in as',
@@ -3394,6 +3395,8 @@ export const en: Messages = {
 		'process.locale-missing': 'The server lacks the language.',
 		'process.timezone-unknown': 'There is no such time zone.',
 		'company.loading': 'The company is being loaded.',
+		'company.too-many-open':
+			'The server has as many companies open as it may have at once, and all of them are in use. This one is opened when another has been closed.',
 		'company.unavailable':
 			"The company's books cannot be opened right now. Whoever runs the server needs to look at it.",
 		'company.interrupted':

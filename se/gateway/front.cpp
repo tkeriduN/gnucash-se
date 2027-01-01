@@ -2317,10 +2317,12 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                  * before: it is the answer, and nothing was made. */
                 bool replayed {self->supervisor.status (made->id).has_value ()};
                 if (!replayed && !self->stopping)
+                    /* Whoever made it is about to open it. */
                     self->supervisor.add ({made->id, made->slug, made->language,
                                            made->timezone,
                                            storage_uri (self->settings.config, *made),
-                                           made->clean_stop});
+                                           made->clean_stop},
+                                          true);
                 auto response {json_response (
                     201, access_json (*made, "administrator", self->state_of (made->id)))};
                 response.headers.emplace_back ("Location",
@@ -2793,10 +2795,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         if (stopping || state != "ready" || !status)
         {
             end_mailing (on_way);
-            return refuse (turn, 503, state == "loading" ? "company.loading"
-                                                          : "company.unavailable",
-                           "The company's books cannot be read right now.",
-                           state == "loading" ? 1 : 30);
+            return not_ready (turn, id, state);
         }
         if (in_flight[id] >= settings.requests_per_company)
         {
@@ -2805,6 +2804,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
                            "The server has too much to do right now.");
         }
         ++in_flight[id];
+        supervisor.used (id);
         UpstreamRequest upstream;
         upstream.socket = status->socket;
         upstream.method = "GET";
@@ -3278,9 +3278,39 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         case HostState::Starting:
         case HostState::Backoff:
             return "loading";
+        case HostState::Resting:
+            return "resting";
+        case HostState::Stopping:
+            /* On its way to rest: it is started again by whoever asks. */
+            return supervisor.wake_would_start (company) ? "resting" : "unavailable";
         default:
             return "unavailable";
         }
+    }
+
+    /* The company's books cannot be asked right now: say why, and how soon
+     * it is worth asking again. One that rests is woken by the asking. */
+    void not_ready (const TurnPtr& turn, const std::string& id, const std::string& state)
+    {
+        if (!stopping && state == "resting")
+            switch (supervisor.wake (id))
+            {
+            case Supervisor::Woken::Full:
+                return refuse (turn, 503, "company.too-many-open",
+                               "As many companies as the server keeps open at once "
+                               "are in use. Try again in a moment.",
+                               5);
+            case Supervisor::Woken::Unknown:
+                break;
+            default:
+                return refuse (turn, 503, "company.loading",
+                               "The company's books are being read.", 1);
+            }
+        if (!stopping && state == "loading")
+            return refuse (turn, 503, "company.loading",
+                           "The company's books are being read.", 1);
+        refuse (turn, 503, "company.unavailable",
+                "The company's books cannot be opened right now.", 30);
     }
 
     /* --- To the book host ---------------------------------------------- */
@@ -3291,12 +3321,8 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
         const auto& id {reach.company.id};
         auto status {supervisor.status (id)};
         std::string state {state_of (id)};
-        if (stopping || state == "unavailable")
-            return refuse (turn, 503, "company.unavailable",
-                           "The company's books cannot be opened right now.", 30);
-        if (state == "loading")
-            return refuse (turn, 503, "company.loading",
-                           "The company's books are being read.", 1);
+        if (stopping || state != "ready")
+            return not_ready (turn, id, state);
         /* Never more to a book host than it takes: beyond that it closes
          * connections without a word. */
         if (in_flight[id] >= settings.requests_per_company)
@@ -3332,6 +3358,7 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             }
         }
         ++in_flight[id];
+        supervisor.used (id);
 
         UpstreamRequest upstream;
         upstream.socket = status->socket;
@@ -3608,6 +3635,22 @@ Front::Front (asio::io_context& net, FrontSettings settings, StoreThread& store,
               Supervisor& supervisor)
     : m_impl {std::make_shared<Impl> (net, std::move (settings), store, supervisor)}
 {
+    /* On demand, a book host is put to rest when nothing uses it: a
+     * request that it has not answered and a stream that is open are
+     * uses. */
+    supervisor.in_use_by (
+        [front = std::weak_ptr<Impl> {m_impl}] (const std::string& id)
+        {
+            auto self {front.lock ()};
+            if (!self)
+                return false;
+            auto counted {[&id] (const std::map<std::string, size_t>& by_company)
+                          {
+                              auto found {by_company.find (id)};
+                              return found != by_company.end () && found->second > 0;
+                          }};
+            return counted (self->in_flight) || counted (self->streaming);
+        });
 }
 
 Front::~Front () = default;

@@ -61,6 +61,11 @@ class Company {
 			if (this.error.code === 'company.loading') {
 				this.state = 'loading';
 				this.#timer = setTimeout(() => void this.open(id), 1000);
+			} else if (this.error.code === 'company.too-many-open') {
+				// The server opens it when another company has been closed:
+				// asked again, less often.
+				this.state = 'loading';
+				this.#timer = setTimeout(() => void this.open(id), 5000);
 			} else if (this.error.code === 'reload-required') this.state = 'reload-required';
 			else if (this.error.status === 404) this.state = 'missing';
 			else this.state = 'failed';

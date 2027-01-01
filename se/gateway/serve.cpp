@@ -184,6 +184,9 @@ command_serve (int argc, char** argv)
     settings.start_timeout = std::chrono::milliseconds {config->book_hosts.start_timeout};
     settings.stop_timeout = std::chrono::milliseconds {config->book_hosts.stop_timeout};
     settings.first_backoff = std::chrono::milliseconds {config->book_hosts.first_backoff};
+    settings.on_demand = config->book_hosts.on_demand;
+    settings.idle_stop = std::chrono::milliseconds {config->book_hosts.idle_stop};
+    settings.most_running = static_cast<size_t> (config->book_hosts.most_running);
     settings.log = !quiet;
     SupervisorEvents events;
     events.starting = [&store_thread] (const std::string& id,

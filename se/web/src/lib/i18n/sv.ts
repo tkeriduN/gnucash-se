@@ -163,6 +163,7 @@ export const sv = {
 		companyStates: {
 			ready: 'Klart',
 			loading: 'Läses in',
+			resting: 'Vilar, läses in när det öppnas',
 			unavailable: 'Går inte att öppna just nu'
 		},
 		signedInAs: 'Inloggad som',
@@ -3366,6 +3367,8 @@ export const sv = {
 		'process.locale-missing': 'Servern saknar språket.',
 		'process.timezone-unknown': 'Tidszonen finns inte.',
 		'company.loading': 'Företaget läses in.',
+		'company.too-many-open':
+			'Servern har så många företag öppna som den får ha samtidigt, och alla används. Det här öppnas när ett annat har stängts.',
 		'company.unavailable':
 			'Företagets bokföring går inte att öppna just nu. Den som sköter servern behöver titta på den.',
 		'company.interrupted':

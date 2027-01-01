@@ -3676,10 +3676,10 @@ export interface components {
             name: string;
             organisation_number?: string;
             /**
-             * @description Whether the company's books can be worked with right now. One that is `loading` soon is; one that is `unavailable` needs someone who runs the server.
+             * @description Whether the company's books can be worked with right now. One that is `loading` soon is; one that is `resting` is read in when it is asked for, on a server that reads books in on demand: the first request to it is answered `503 company.loading`, as are those that follow until it is read; one that is `unavailable` needs someone who runs the server.
              * @enum {unknown}
              */
-            state: "ready" | "loading" | "unavailable";
+            state: "ready" | "loading" | "resting" | "unavailable";
             /**
              * @description The caller's role in the company. Absent for one who reaches it without being a member.
              * @enum {unknown}

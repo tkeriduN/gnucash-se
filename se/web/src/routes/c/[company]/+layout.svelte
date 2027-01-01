@@ -59,7 +59,11 @@ SPDX-FileCopyrightText: 2026 Isak Adamssvärd
 		     user is told, instead of being left with an empty page. -->
 		<Alert.Root role="status">
 			<Alert.Title>{t.company.loadingTitle}</Alert.Title>
-			<Alert.Description>{t.company.loading}</Alert.Description>
+			<Alert.Description>
+				{company.error?.code === 'company.too-many-open'
+					? i18n.error(company.error.code)
+					: t.company.loading}
+			</Alert.Description>
 		</Alert.Root>
 	{:else if company.state === 'reload-required'}
 		<Alert.Root variant="destructive">
