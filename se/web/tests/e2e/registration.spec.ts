@@ -168,6 +168,8 @@ test('somebody registers, shows the address to be theirs, and is let in by the o
 
 	// Nora is nobody yet: there is nothing to sign in to.
 	await page.getByRole('link', { name: 'Till inloggningen' }).click();
+	// Both pages ask for a user name: wait until it is the one to sign in on.
+	await expect(page.getByRole('heading', { level: 1, name: 'Logga in' })).toBeVisible();
 	await page.getByLabel('Användarnamn').fill('nora');
 	await page.getByLabel('Lösenord', { exact: true }).fill('nora-har-inget-lösenord-än');
 	await page.getByRole('button', { name: 'Logga in' }).click();

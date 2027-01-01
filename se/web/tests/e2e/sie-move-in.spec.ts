@@ -179,6 +179,9 @@ test('several years are imported in order, and what does not belong is left out'
 	);
 	await expect(rows.nth(4)).toContainText('tre.se');
 	await expect(rows.nth(4)).toContainText('Väntar');
+	// The first file is checked meanwhile, and the button to choose files
+	// looks another way from then on.
+	await expect(page.getByTestId('sie-verdict')).toBeVisible();
 	await expectAccessible(page);
 	await picture(page, 'sie-queue');
 
