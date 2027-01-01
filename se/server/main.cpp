@@ -746,6 +746,9 @@ main (int argc, char** argv)
     /* What this process makes is a company's books, a token, a socket:
      * for the user it runs as, and nobody else. */
     ::umask (0077);
+    /* And what it holds in memory is not read by another process of that
+     * user: the other companies' book hosts run as the same one. */
+    gcse::keep_to_itself ();
     if (command == "--help" || command == "-h" || command == "help")
     {
         std::cout << usage_text;

@@ -53,6 +53,12 @@ struct Config
         /** The database on that server that the gateway keeps what is its
          *  own in; empty when that is the file in the data directory. */
         std::string control_database;
+        /** Whether a new company gets a role of its own on the server,
+         *  which owns its database and is what its book host signs in as:
+         *  the gateway's role then has to be allowed to make roles
+         *  (CREATEROLE). Without it every book host signs in as the
+         *  gateway's role. Design 24, section 5.2. */
+        bool company_roles = true;
     };
     std::optional<Postgres> postgres;
 

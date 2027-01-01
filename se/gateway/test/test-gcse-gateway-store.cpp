@@ -141,9 +141,15 @@ const Actor cli {"cli:test", "cli", "", ""};
 
 /* Takes a database back to before the fourth version, as far as its
  * tables go. */
+/* Takes a database back to before the ninth version, when the database of
+ * a company had no role of its own. */
+#define WITHOUT_COMPANY_ROLES                                                 \
+    "ALTER TABLE companies DROP COLUMN storage_role;"
+
 /* Takes a database back to before the eighth version, when an organisation
  * had no quotas and nobody registered. */
 #define WITHOUT_QUOTAS                                                        \
+    WITHOUT_COMPANY_ROLES                                                     \
     "DROP TABLE registrations;"                                               \
     "ALTER TABLE companies DROP COLUMN stored_at;"                            \
     "ALTER TABLE companies DROP COLUMN stored_bytes;"                         \
@@ -1638,7 +1644,7 @@ TEST_F (StoreTest, a_database_of_the_first_version_is_brought_to_the_latest)
     sqlite3_stmt* statement = nullptr;
     sqlite3_prepare_v2 (again, "PRAGMA user_version", -1, &statement, nullptr);
     ASSERT_EQ (sqlite3_step (statement), SQLITE_ROW);
-    EXPECT_EQ (sqlite3_column_int (statement, 0), 8);
+    EXPECT_EQ (sqlite3_column_int (statement, 0), 9);
     sqlite3_finalize (statement);
     sqlite3_close (again);
     /* Nobody had a second factor, and nobody is asked for one. */
@@ -4489,6 +4495,40 @@ TEST_F (StoreTest, a_database_of_the_seventh_version_gets_quotas_and_registratio
     m_store->enter ("");
     NewRegistration wanted {"Nya Byrån AB", "lena", "", "lena@exempel.se", ""};
     EXPECT_TRUE (m_store->request_registration (wanted, 86400, 20));
+}
+
+TEST_F (StoreTest, a_database_of_the_eighth_version_has_companies_without_roles)
+{
+    FILE_OF_SQLITE_ONLY ();
+    active_user ("anna", true);
+    auto alfa {a_company ('a', "Alfa AB")};
+    ASSERT_TRUE (m_store->add_company (alfa, "", "anna", cli));
+    m_store.reset ();
+    sqlite3* db = nullptr;
+    ASSERT_EQ (sqlite3_open (m_path.c_str (), &db), SQLITE_OK);
+    ASSERT_EQ (sqlite3_exec (db, WITHOUT_COMPANY_ROLES "PRAGMA user_version = 8",
+                             nullptr, nullptr, nullptr),
+               SQLITE_OK) << sqlite3_errmsg (db);
+    sqlite3_close (db);
+    reopen ();
+    /* What there was is reached as the server's own role reaches it. */
+    ASSERT_TRUE (m_store->company (alfa.id));
+    EXPECT_EQ (m_store->company (alfa.id)->storage_role, "");
+    /* What is made from now on says which role its database has, in every
+     * way that a company is read. */
+    auto beta {a_company ('b', "Beta AB")};
+    beta.storage_kind = "postgres";
+    beta.storage_name = "gcse_bbbbbbbbbbbb";
+    beta.storage_role = "gcse_bbbbbbbbbbbb";
+    ASSERT_TRUE (m_store->add_company (beta, "", "anna", cli));
+    EXPECT_EQ (m_store->company (beta.id)->storage_role, "gcse_bbbbbbbbbbbb");
+    for (const auto& hosted : m_store->all_companies ())
+        EXPECT_EQ (hosted.company.storage_role,
+                   hosted.company.id == beta.id ? "gcse_bbbbbbbbbbbb" : "")
+            << hosted.company.name;
+    for (const auto& company : m_store->companies ())
+        EXPECT_EQ (company.storage_role, company.id == beta.id ? "gcse_bbbbbbbbbbbb" : "")
+            << company.name;
 }
 
 /* --- Where the control database is kept (design 24, section 4) ----------- */

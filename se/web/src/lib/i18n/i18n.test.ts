@@ -252,10 +252,11 @@ function serverCodes(): string[] {
 			new URL(`../../../${source}`, import.meta.url),
 			'utf8'
 		).matchAll(pattern))
-			// The same families name permissions ("company.read"), files, and
+			// The same families name permissions ("company.read"), files
+			// ("mail.key", the key of the server in a backup of it), and
 			// what is written in the gateway's log ("user.created").
 			if (
-				!/\.(read|write|hpp|manage|send|png|jpg|issue)$/.test(match[1]) &&
+				!/\.(read|write|hpp|manage|send|png|jpg|issue|key)$/.test(match[1]) &&
 				!logged.has(match[1]) &&
 				!remarks.has(match[1])
 			)

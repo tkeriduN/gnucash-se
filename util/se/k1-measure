@@ -87,10 +87,17 @@ def memory_of(pid):
     with open(f"/proc/{pid}/status") as status:
         rss = next(int(line.split()[1]) for line in status if line.startswith("VmRSS:")) / 1024
     pss = 0
-    for _ in range(10):
-        with open(f"/proc/{pid}/smaps_rollup") as rollup:
-            pss = max(pss, next(int(line.split()[1]) for line in rollup if line.startswith("Pss:")) / 1024)
-        time.sleep(0.01)
+    try:
+        for _ in range(10):
+            with open(f"/proc/{pid}/smaps_rollup") as rollup:
+                pss = max(pss, next(int(line.split()[1]) for line in rollup if line.startswith("Pss:")) / 1024)
+            time.sleep(0.01)
+    except PermissionError:
+        # The gateway and the book hosts show nothing of their memory to
+        # other processes (they are not dumpable); only root with the right
+        # to trace them reads it. The Rss counts shared pages once for each
+        # process, so it is never lower than the Pss.
+        pss = rss
     return round(rss), round(pss)
 
 

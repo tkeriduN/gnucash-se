@@ -192,6 +192,87 @@ public:
         return text;
     }
 
+    /* A text as a literal of SQL, likewise. */
+    std::string literal (const std::string& text) const
+    {
+        auto quoted {PQescapeLiteral (m_connection, text.data (), text.size ())};
+        std::string made {quoted ? quoted : ""};
+        PQfreemem (quoted);
+        return made;
+    }
+
+    /* One text that the server answers with; nothing if it did not answer,
+     * or with no row. */
+    std::optional<std::string> one_text (const char* statement, const std::string& value)
+    {
+        const char* values[] {value.c_str ()};
+        auto result {PQexecParams (m_connection, statement, 1, nullptr, values, nullptr,
+                                   nullptr, 0)};
+        std::optional<std::string> text;
+        if (result && PQresultStatus (result) == PGRES_TUPLES_OK && PQntuples (result) == 1)
+            text = PQgetvalue (result, 0, 0);
+        PQclear (result);
+        return text;
+    }
+
+    /* Whether there is a role of this name; nothing if the server did not
+     * say. */
+    std::optional<bool> has_role (const std::string& name)
+    {
+        const char* values[] {name.c_str ()};
+        auto result {PQexecParams (m_connection,
+                                   "SELECT 1 FROM pg_roles WHERE rolname = $1", 1, nullptr,
+                                   values, nullptr, nullptr, 0)};
+        std::optional<bool> there;
+        if (result && PQresultStatus (result) == PGRES_TUPLES_OK)
+            there = PQntuples (result) > 0;
+        PQclear (result);
+        return there;
+    }
+
+    /* The role that owns the database; nothing if there is no such
+     * database, or the server did not say. */
+    std::optional<std::string> owner_of (const std::string& database)
+    {
+        return one_text ("SELECT r.rolname FROM pg_database d"
+                         "  JOIN pg_roles r ON r.oid = d.datdba WHERE d.datname = $1",
+                         database);
+    }
+
+    /* Make the role if it is not there, and give it this password, which
+     * is sent as what the server stores of it and never as itself: no log
+     * of statements holds it. The role signs in and can do nothing else
+     * that a role can be let to. The gateway's role is made a member of
+     * it, so that it can own a database in its name and look after it. */
+    bool set_role (const std::string& role, const std::string& password, bool* made)
+    {
+        auto there {has_role (role)};
+        if (!there)
+            return false;
+        auto stored {PQencryptPasswordConn (m_connection, password.c_str (), role.c_str (),
+                                            nullptr)};
+        if (!stored)
+            return false;
+        std::string statement {
+            (*there ? "ALTER ROLE " : "CREATE ROLE ") + identifier (role) +
+            (*there ? std::string {}
+                    : std::string {" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE"
+                                   " NOREPLICATION"}) +
+            " PASSWORD " + literal (stored)};
+        PQfreemem (stored);
+        if (!execute (statement))
+            return false;
+        if (made)
+            *made = !*there;
+        /* From version 16 the one who makes a role may hand it on but is
+         * not in it; before, whoever may make roles may do either. */
+        auto grant {"GRANT " + identifier (role) + " TO CURRENT_USER" +
+                    (PQserverVersion (m_connection) >= 160000
+                         ? " WITH INHERIT TRUE, SET TRUE"
+                         : "")};
+        return execute (grant);
+    }
+
 private:
     PGconn* m_connection = nullptr;
 };
@@ -210,31 +291,121 @@ plain_database_name (const std::string& name)
                      });
 }
 
+/* The key that what a company's role signs in with is made from. */
+std::optional<std::string>
+role_key (const Config& config)
+{
+    return mail_key (config.mail_key_file ());
+}
+
 Result<void>
-create_database (const Config& config, const std::string& name)
+create_database (const Config& config, const std::string& name,
+                 const std::string& role = "")
 {
     Maintenance server {*config.postgres};
     if (!server.connected ())
         return std::unexpected (
             Failure {"storage.unreachable",
                      "The database server cannot be reached: " + server.why (), ""});
+    bool made_role {false};
+    if (!role.empty ())
+    {
+        auto key {role_key (config)};
+        if (!key)
+            return std::unexpected (Failure {
+                "storage.failed",
+                "The key of the server (mail.key in the data directory) cannot be "
+                "read or made.",
+                ""});
+        if (!server.set_role (role, keyed_hash (*key, "postgres-role:" + role),
+                              &made_role))
+            return std::unexpected (Failure {
+                "storage.failed",
+                "The role of the company's database could not be made: " + server.why () +
+                    " (the gateway's role needs CREATEROLE; or say company-roles = no "
+                    "under [postgres])",
+                ""});
+    }
+    auto failed {[&] (const char* what) -> Result<void>
+                 {
+                     auto why {server.why ()};
+                     server.execute ("DROP DATABASE IF EXISTS " + server.identifier (name));
+                     if (made_role)
+                         server.execute ("DROP ROLE IF EXISTS " + server.identifier (role));
+                     return std::unexpected (Failure {
+                         "storage.failed", std::string {what} + why, ""});
+                 }};
     if (!server.execute ("CREATE DATABASE " + server.identifier (name) +
+                         (role.empty () ? std::string {}
+                                        : " OWNER " + server.identifier (role)) +
                          " ENCODING 'UTF8' TEMPLATE template0"))
+    {
+        auto why {server.why ()};
+        if (made_role)
+            server.execute ("DROP ROLE IF EXISTS " + server.identifier (role));
         return std::unexpected (Failure {
-            "storage.failed", "The database could not be made: " + server.why (),
-            ""});
+            "storage.failed", "The database could not be made: " + why, ""});
+    }
+    /* Nobody gets into it but its owner, and those who are its owner by
+     * being in that role: not the other companies' roles. */
+    if (!role.empty () &&
+        !server.execute ("REVOKE CONNECT, TEMPORARY ON DATABASE " +
+                         server.identifier (name) + " FROM PUBLIC"))
+        return failed ("The database could not be closed to others: ");
     return {};
 }
 
+/* Take away a database that was made a moment ago, and the role that was
+ * made for it. */
 void
-drop_database (const Config& config, const std::string& name)
+drop_database (const Config& config, const std::string& name,
+               const std::string& role = "")
 {
     Maintenance server {*config.postgres};
-    if (server.connected ())
-        server.execute ("DROP DATABASE IF EXISTS " + server.identifier (name));
+    if (!server.connected ())
+        return;
+    server.execute ("DROP DATABASE IF EXISTS " + server.identifier (name));
+    if (!role.empty ())
+        server.execute ("DROP ROLE IF EXISTS " + server.identifier (role));
+}
+
+/* A role that the gateway made for a company is named as the company's
+ * database is. */
+bool
+names_a_company_role (const std::string& role)
+{
+    return role.rfind ("gcse_", 0) == 0 && plain_database_name (role);
 }
 
 } // namespace
+
+Result<bool>
+control_database_set_up (const Config& config)
+{
+    /* A database that is not on the server at all is none that is set
+     * up; a server that does not answer is something else. */
+    if (config.postgres && !config.postgres->control_database.empty ())
+    {
+        Maintenance server {*config.postgres};
+        if (!server.connected ())
+            return std::unexpected (Failure {
+                "storage.unreachable",
+                "The database server cannot be reached: " + server.why (), ""});
+        auto there {server.has_database (config.postgres->control_database)};
+        if (!there)
+            return std::unexpected (Failure {
+                "storage.failed", "The database server did not answer: " + server.why (),
+                ""});
+        if (!*there)
+            return false;
+    }
+    auto opened {Store::open (config.control_database ())};
+    if (opened)
+        return true;
+    if (opened.error ().code == "store.missing")
+        return false;
+    return std::unexpected (opened.error ());
+}
 
 Result<void>
 ensure_control_database (const Config& config)
@@ -425,7 +596,7 @@ undo (const Config& config, const CompanyRecord& company)
 {
     auto directory {company_directory (config, company.slug)};
     if (company.storage_kind == "postgres")
-        drop_database (config, company.storage_name);
+        drop_database (config, company.storage_name, company.storage_role);
     else
         for (const char* suffix : {"", "-journal", "-wal", "-shm", ".LCK"})
             ::unlink ((directory + "/" + company.storage_name + suffix).c_str ());
@@ -665,15 +836,136 @@ measure_storage (const Config& config, const std::vector<CompanyRecord>& compani
     return sizes;
 }
 
+std::optional<DatabaseLogin>
+database_login (const Config& config, const CompanyRecord& company)
+{
+    if (company.storage_kind != "postgres" || !config.postgres)
+        return std::nullopt;
+    DatabaseLogin login;
+    login.host = config.postgres->host;
+    login.port = config.postgres->port;
+    login.database = company.storage_name;
+    if (company.storage_role.empty ())
+    {
+        login.user = config.postgres->user;
+        login.password = config.postgres->password;
+        return login;
+    }
+    /* What the role signs in with is made again each time, from the key
+     * of the server and the name of the role: it is stored nowhere. */
+    auto key {role_key (config)};
+    if (!key)
+        return std::nullopt;
+    login.user = company.storage_role;
+    login.password = keyed_hash (*key, "postgres-role:" + company.storage_role);
+    return login;
+}
+
 std::string
 storage_uri (const Config& config, const CompanyRecord& company)
 {
     if (company.storage_kind == "postgres" && config.postgres)
-        return "postgres://" + config.postgres->user + ":" +
-            config.postgres->password + "@" + config.postgres->host + ":" +
-            std::to_string (config.postgres->port) + "/" + company.storage_name;
+    {
+        /* Without the key nobody signs in as the company's role: the book
+         * host is told of a database that it will not get into, and says
+         * so. */
+        auto login {database_login (config, company)};
+        return "postgres://" + (login ? login->user : company.storage_role) + ":" +
+            (login ? login->password : std::string {}) + "@" + config.postgres->host +
+            ":" + std::to_string (config.postgres->port) + "/" + company.storage_name;
+    }
     return "sqlite3://" + company_directory (config, company.slug) + "/" +
         company.storage_name;
+}
+
+Result<void>
+make_company_database (const Config& config, const std::string& name,
+                       const std::string& role)
+{
+    if (!config.postgres)
+        return std::unexpected (Failure {
+            "storage.unreachable", "The settings name no database server ([postgres]).",
+            ""});
+    if (!plain_database_name (name) || (!role.empty () && !plain_database_name (role)))
+        return std::unexpected (Failure {
+            "company.storage-unknown",
+            "The name of a database is of a-z, 0-9 and '_'.", "database"});
+    if (name == config.postgres->control_database)
+        return std::unexpected (Failure {
+            "company.storage-unknown",
+            "That is the gateway's own database, not a company's.", "database"});
+    return create_database (config, name, role);
+}
+
+void
+forget_company_database (const Config& config, const std::string& name,
+                         const std::string& role)
+{
+    if (config.postgres)
+        drop_database (config, name, role);
+}
+
+void
+forget_database_lock (const Config& config, const CompanyRecord& company)
+{
+    auto login {database_login (config, company)};
+    if (!login)
+        return;
+    auto port {std::to_string (login->port)};
+    const char* keywords[] {"host", "port", "user", "password", "dbname",
+                            "connect_timeout", "application_name", nullptr};
+    const char* values[] {login->host.c_str (), port.c_str (), login->user.c_str (),
+                          login->password.c_str (), login->database.c_str (), "10",
+                          "gcse-gateway", nullptr};
+    auto connection {PQconnectdbParams (keywords, values, 0)};
+    if (connection && PQstatus (connection) == CONNECTION_OK)
+        PQclear (PQexec (connection, "DELETE FROM gnclock"));
+    PQfinish (connection);
+}
+
+std::string
+new_company_role (const Config& config, const std::string& database)
+{
+    return config.postgres && config.postgres->company_roles ? database : std::string {};
+}
+
+Result<int>
+set_company_roles (const Config& config, const std::vector<CompanyRecord>& companies)
+{
+    int set {0};
+    std::unique_ptr<Maintenance> server;
+    for (const auto& company : companies)
+    {
+        if (company.storage_kind != "postgres" || company.storage_role.empty ())
+            continue;
+        if (!config.postgres)
+            return std::unexpected (Failure {
+                "storage.unreachable",
+                "The settings name no database server ([postgres]).", ""});
+        if (!server)
+            server = std::make_unique<Maintenance> (*config.postgres);
+        if (!server->connected ())
+            return std::unexpected (Failure {
+                "storage.unreachable",
+                "The database server cannot be reached: " + server->why (), ""});
+        auto key {role_key (config)};
+        if (!key)
+            return std::unexpected (Failure {
+                "storage.failed",
+                "The key of the server (mail.key in the data directory) cannot be "
+                "read or made.",
+                ""});
+        if (!server->set_role (company.storage_role,
+                               keyed_hash (*key, "postgres-role:" + company.storage_role),
+                               nullptr))
+            return std::unexpected (Failure {
+                "storage.failed",
+                "The role " + company.storage_role + " could not be given its password: " +
+                    server->why (),
+                ""});
+        ++set;
+    }
+    return set;
 }
 
 Result<CompanyRecord>
@@ -703,11 +995,14 @@ create_company (const Config& config, Store& store, const NewCompany& wanted,
     company.storage_kind = config.postgres ? "postgres" : "sqlite";
     company.storage_name =
         config.postgres ? "gcse_" + company.slug : book_file_of (config);
+    company.storage_role = new_company_role (config, company.storage_name);
     if (auto made {private_directory (company_directory (config, company.slug))};
         !made)
         return std::unexpected (made.error ());
     if (config.postgres)
-        if (auto made {create_database (config, company.storage_name)}; !made)
+        if (auto made {create_database (config, company.storage_name,
+                                        company.storage_role)};
+            !made)
         {
             ::rmdir (company_directory (config, company.slug).c_str ());
             return std::unexpected (made.error ());
@@ -781,6 +1076,23 @@ adopt_company (const Config& config, Store& store, const ExistingCompany& existi
                 "That is the gateway's own database, not a company's.", "database"});
         company.storage_kind = "postgres";
         company.storage_name = existing.database;
+        /* A database that a role of the gateway's making owns is reached
+         * as that role again: one that was in the trash, or that came with
+         * a backup. The role gets the password that this server makes for
+         * it. Any other database is reached as the gateway's role, as it
+         * was before there were such roles. */
+        if (config.postgres->company_roles)
+        {
+            Maintenance server {*config.postgres};
+            auto owner {server.connected () ? server.owner_of (existing.database)
+                                            : std::nullopt};
+            auto key {role_key (config)};
+            if (owner && key && *owner != config.postgres->user &&
+                names_a_company_role (*owner) &&
+                server.set_role (*owner, keyed_hash (*key, "postgres-role:" + *owner),
+                                 nullptr))
+                company.storage_role = *owner;
+        }
         if (auto made {private_directory (directory)}; !made)
             return std::unexpected (made.error ());
     }

@@ -241,6 +241,13 @@ load_config (const std::string& path)
                            "0-9 and _, as in gcse_control"));
             postgres.control_database = value;
         }
+        else if (full == "postgres.company-roles")
+        {
+            auto answer {yes_or_no (value)};
+            if (!answer)
+                return std::unexpected (wrong (path, number, name + " is yes or no"));
+            postgres.company_roles = *answer;
+        }
         else if (full == "postgres.port")
         {
             if (value.size () > 5 ||

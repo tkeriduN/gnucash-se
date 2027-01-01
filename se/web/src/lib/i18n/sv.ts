@@ -2214,6 +2214,8 @@ export const sv = {
 			'company.backed-up': 'Säkerhetskopierade företag',
 			'gateway.initialised': 'Satte upp servern',
 			'gateway.database-moved': 'Flyttade serverns egen databas',
+			'gateway.backed-up': 'Säkerhetskopierade hela servern',
+			'gateway.restored': 'Läste in en säkerhetskopia av hela servern',
 			'mail.account-set': 'Ställde in e-postkonto',
 			'mail.account-removed': 'Tog bort e-postkonto',
 			'two-factor.enabled': 'Slog på tvåstegsverifiering',
@@ -3599,8 +3601,10 @@ export const sv = {
 		'backup.missing': 'Säkerhetskopian finns inte i mappen längre.',
 		'backup.newer':
 			'Säkerhetskopian är gjord med en nyare version av GnuCash SE. Uppdatera programmet och försök igen.',
-		'backup.not-a-file':
-			'Företagets bokföring ligger i en databasserver och kan inte säkerhetskopieras till en fil härifrån.',
+		'backup.needs-postgres':
+			'Bokföringen i säkerhetskopian låg på en databasserver, och den här servern har ingen att lägga den på.',
+		'backup.tool-missing':
+			'Databasserverns program för att göra och läsa in säkerhetskopior är inte installerade på servern.',
 		'backup.directory': 'Mappen för säkerhetskopior går inte att skriva i.',
 		'backup.failed': 'Säkerhetskopian kunde inte göras.',
 		'not-found': 'Det finns ingenting på den adressen.',

@@ -10,6 +10,7 @@
  *  speaks to over a socket of its own.
  */
 
+#include "process.hpp"
 #include "commands.hpp"
 #include "mail.hpp"
 #include "secrets.hpp"
@@ -56,10 +57,13 @@ const char* usage_text {
     "                           [--language sv] [--timezone Europe/Stockholm]\n"
     "                           [--administrator USER]\n"
     "  gcse-gateway company list | remove ID --confirm NAME\n"
+    "  gcse-gateway company backup ID [--to DIRECTORY] | restore FILE\n"
     "  gcse-gateway member set COMPANY USER ROLE | remove COMPANY USER | list COMPANY\n"
     "  gcse-gateway key add USER [--name TEXT] [--company ID] [--role ROLE]\n"
     "  gcse-gateway key list USER | revoke USER KEY\n"
-    "  gcse-gateway database show | move [--from-postgres NAME]\n"
+    "  gcse-gateway database show | move [--from-postgres NAME] | roles\n"
+    "  gcse-gateway backup --to DIRECTORY [--with-key]\n"
+    "  gcse-gateway restore DIRECTORY\n"
     "  gcse-gateway serve [--quiet]\n"
     "  gcse-gateway --version [--json]\n"
     "\n"
@@ -108,6 +112,17 @@ const char* usage_text {
     "in [postgres], in that database on the server. \"database move\" copies it\n"
     "to where the settings say it is, from the other place, while no gateway\n"
     "runs: from the file, or from the database that --from-postgres names.\n"
+    "\n"
+    "\"backup\" writes the whole server to a new directory in the one named,\n"
+    "while the gateway runs or not: the control database, and every company\n"
+    "with its books and its supporting documents. \"restore\" reads such a\n"
+    "directory into a server that has nothing, while no gateway runs. The\n"
+    "settings and the key that secrets are sealed with (mail.key in the data\n"
+    "directory) are not in a backup, unless --with-key says that the key is to\n"
+    "be. With company-roles = yes under [postgres] (which is what holds if\n"
+    "nothing is said) a new company's database has a role of its own, and the\n"
+    "gateway's role needs CREATEROLE; \"database roles\" gives those roles the\n"
+    "passwords that this server makes for them.\n"
     "\n"
     "A role is administrator, accountant, clerk or reader. A key is what a\n"
     "program shows in place of a password (Authorization: Bearer KEY); it is\n"
@@ -202,6 +217,9 @@ main (int argc, char** argv)
     /* What this process makes is a database of users, sockets and files of
      * companies: for the user it runs as, and nobody else. */
     ::umask (0077);
+    /* And what it holds in memory is not read by another process of that
+     * user: the other companies' book hosts run as the same one. */
+    gcse::keep_to_itself ();
     if (command == "--help" || command == "-h" || command == "help")
     {
         std::cout << usage_text;
@@ -211,7 +229,8 @@ main (int argc, char** argv)
         return version (more);
     if (command != "init" && command != "user" && command != "company" &&
         command != "member" && command != "key" && command != "organisation" &&
-        command != "registration" && command != "database" && command != "serve")
+        command != "registration" && command != "database" && command != "backup" &&
+        command != "restore" && command != "serve")
         return wrong_use (command.empty () ? "No command is given."
                                            : "There is no command " + command + ".");
     /* The gateway is what the network reaches. It has no use for the
@@ -254,6 +273,10 @@ main (int argc, char** argv)
             return command_registration (argc - 1, argv + 1);
         if (command == "database")
             return command_database (argc - 1, argv + 1);
+        if (command == "backup")
+            return command_backup (argc - 1, argv + 1);
+        if (command == "restore")
+            return command_restore (argc - 1, argv + 1);
         return command_serve (argc - 1, argv + 1);
     }
     catch (const std::exception& error)

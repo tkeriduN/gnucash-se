@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+#
+# GnuCash SE with PostgreSQL and Caddy, as an example: the gateway in the
+# image of se/container/Containerfile, every company in a database of its
+# own, and Caddy in front with TLS. docs/operations.md, section 23.
+#
+# Before the first start:
+#
+#   util/se/container                           build the image (nothing is
+#                                               published: it is built here)
+#   cp example.env .env                         and say which name users open
+#   openssl rand -hex 24 > postgres-password    (chmod 600)
+#   docker compose up -d        or: podman compose up -d
+#   docker compose exec gateway gcse-container user add anna --admin
+#
+# The last command answers with a link, which is opened in a browser to
+# choose a password.
+#
+# What is kept is in three volumes: "data" (the gateway's directory: the
+# supporting documents and, without PostgreSQL, everything), "settings" (the
+# file of settings, which holds the password of the database) and "postgres".
+# A backup: docs/operations.md, section 21.
+
+services:
+  postgres:
+    image: docker.io/library/postgres:18
+    restart: unless-stopped
+    environment:
+      # The superuser of the database server is not the role that the
+      # gateway uses: postgres/10-gcse-role.sh makes that one, with the right
+      # to make databases and roles and nothing more.
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password
+      GCSE_ROLE_PASSWORD_FILE: /run/secrets/postgres-password
+    secrets:
+      - postgres-password
+    volumes:
+      - postgres:/var/lib/postgresql
+      - ./postgres/10-gcse-role.sh:/docker-entrypoint-initdb.d/10-gcse-role.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gcse -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  gateway:
+    image: ${GCSE_IMAGE:-localhost/gnucash-se:latest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      GCSE_PUBLIC_URL: https://${GCSE_SITE:?say in .env which name users open}
+      GCSE_ORGANISATION_NAME: ${GCSE_ORGANISATION_NAME:-GnuCash SE}
+      GCSE_POSTGRES_HOST: postgres
+      GCSE_POSTGRES_USER: gcse
+      GCSE_POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password
+      GCSE_CONTROL_DATABASE: gcse_control
+    secrets:
+      - postgres-password
+    volumes:
+      - data:/var/lib/gnucash-se
+      - settings:/etc/gnucash-se
+    # The book hosts save what they hold before they stop.
+    stop_grace_period: 90s
+    # Nothing is published: only Caddy, on the same network, reaches it.
+    expose:
+      - "8743"
+
+  caddy:
+    image: docker.io/library/caddy:2
+    restart: unless-stopped
+    depends_on:
+      - gateway
+    environment:
+      GCSE_SITE: ${GCSE_SITE}
+    ports:
+      - "${GCSE_HTTP_PORT:-80}:80"
+      - "${GCSE_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+secrets:
+  postgres-password:
+    file: ./postgres-password
+
+volumes:
+  data:
+  settings:
+  postgres:
+  caddy-data:
+  caddy-config:

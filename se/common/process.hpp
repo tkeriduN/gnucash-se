@@ -128,6 +128,14 @@ std::expected<Finished, std::string> run_to_end (const Spawn& what,
  *  some of it is not for a child to know. */
 Environment child_environment (const Environment& more = {});
 
+/** Nothing of this process is to be read by another one, also not by one
+ *  of the same user: not its memory, not its environment, not what it has
+ *  open; and it leaves no core file. A book host holds the books of one
+ *  company and the gateway the secrets of all of them, and they run as
+ *  one user. Called first in main. (A program built to be watched by a
+ *  sanitizer stays as it is: the sanitizer reads it that way.) */
+void keep_to_itself ();
+
 } // namespace gcse
 
 #endif /* GCSE_PROCESS_HPP */

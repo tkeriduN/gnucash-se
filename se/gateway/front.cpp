@@ -1677,7 +1677,10 @@ struct Front::Impl : std::enable_shared_from_this<Front::Impl>
             return refuse (turn, failure, 404);
         if (code == "company.exists")
             return refuse (turn, failure, 409);
-        if (code.rfind ("backup.", 0) == 0 && code != "backup.failed")
+        /* (A program of the database server that is not installed is the
+         * server's matter, as what failed is.) */
+        if (code.rfind ("backup.", 0) == 0 && code != "backup.failed" &&
+            code != "backup.tool-missing")
             return refuse (turn, failure, 422);
         gcse::http::log_event ({{"event", "error"},
                                 {"code", code},

@@ -1173,10 +1173,11 @@ command_database (int argc, char** argv)
     if (!given)
         return wrong_use (problem);
     if (!given->count ("action"))
-        return wrong_use ("What to do with the database: show or move.");
+        return wrong_use ("What to do with the database: show, move or roles.");
     auto action {(*given)["action"].as<std::string> ()};
-    if (action != "show" && action != "move")
-        return wrong_use ("\"" + action + "\" is not known for the database: show or move.");
+    if (action != "show" && action != "move" && action != "roles")
+        return wrong_use ("\"" + action +
+                          "\" is not known for the database: show, move or roles.");
     if (action != "move" && given->count ("from-postgres"))
         return wrong_use ("--from-postgres is for move.");
     auto config {settings (*given)};
@@ -1189,10 +1190,10 @@ command_database (int argc, char** argv)
     if (action == "show")
     {
         /* Where the settings say that it is, and whether it is there. */
-        auto opened {Store::open (where)};
-        if (!opened && opened.error ().code != "store.missing")
-            return failed (opened.error ());
-        bool there {opened.has_value ()};
+        auto set_up {control_database_set_up (*config)};
+        if (!set_up)
+            return failed (set_up.error ());
+        bool there {*set_up};
         if (as_json)
         {
             json::object out {{"kind", kind}, {"set_up", there}};
@@ -1211,6 +1212,27 @@ command_database (int argc, char** argv)
         if (!there)
             std::cout << "There is none there yet: gcse-gateway init makes one, and\n"
                          "gcse-gateway database move brings one from the other place.\n";
+        return exit_ok;
+    }
+
+    if (action == "roles")
+    {
+        /* Every company's own role on the database server gets the
+         * password that this server makes for it: after the key of the
+         * server was replaced. */
+        auto opened {Store::open (where)};
+        if (!opened)
+            return failed (opened.error ());
+        std::vector<CompanyRecord> companies;
+        for (auto& hosted : (*opened)->all_companies ())
+            companies.push_back (std::move (hosted.company));
+        auto set {set_company_roles (*config, companies)};
+        if (!set)
+            return failed (set.error ());
+        if (as_json)
+            std::cout << json::serialize (json::object {{"roles", *set}}) << std::endl;
+        else
+            std::cout << *set << " roles of companies have the password of this server.\n";
         return exit_ok;
     }
 
@@ -1323,6 +1345,150 @@ command_database (int argc, char** argv)
         std::cout << "The database it was in is left on the server, with what it "
                      "held. Drop it when\nthe gateway has run on the file.\n";
     return done_with (exit_ok);
+}
+
+namespace
+{
+
+/* The lock that a gateway that runs holds; -1 if one does. */
+int
+lock_of_the_gateway (const Config& config)
+{
+    auto lock {::open ((config.data_dir + "/gateway.lock").c_str (),
+                       O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600)};
+    if (lock >= 0 && ::flock (lock, LOCK_EX | LOCK_NB) == 0)
+        return lock;
+    if (lock >= 0)
+        ::close (lock);
+    return -1;
+}
+
+std::string
+moment (int64_t seconds)
+{
+    char text[40] {};
+    std::time_t when {static_cast<std::time_t> (seconds)};
+    struct tm parts {};
+    ::gmtime_r (&when, &parts);
+    std::strftime (text, sizeof text, "%Y-%m-%dT%H:%M:%SZ", &parts);
+    return text;
+}
+
+} // namespace
+
+int
+command_backup (int argc, char** argv)
+{
+    po::options_description options;
+    options.add_options () ("to", po::value<std::string> (), "") ("with-key", "");
+    std::string problem;
+    auto given {parse (argc, argv, options, {}, problem)};
+    if (!given)
+        return wrong_use (problem);
+    if (!given->count ("to"))
+        return wrong_use ("Where the backup is written: --to DIRECTORY.");
+    auto config {settings (*given)};
+    if (!config)
+        return failed (config.error ());
+    auto made {back_up_server (*config, (*given)["to"].as<std::string> (),
+                               std::time (nullptr), given->count ("with-key") != 0)};
+    if (!made)
+        return failed (made.error ());
+    /* That it was done is in the log of the server; a log that cannot be
+     * written to takes nothing from the backup. */
+    if (auto store {Store::open (config->control_database ())})
+        (*store)->audit (operator_of_the_server (), "gateway.backed-up", "", "", "",
+                         json::serialize (json::object {
+                             {"companies", made->companies.size ()},
+                             {"key", made->key}}));
+    if (given->count ("json"))
+    {
+        json::array companies;
+        for (const auto& [id, name] : made->companies)
+            companies.push_back (json::object {{"id", id}, {"name", name}});
+        std::cout << json::serialize (json::object {
+                         {"directory", made->path},
+                         {"made_at", moment (made->made_at)},
+                         {"size", made->size},
+                         {"rows", made->rows},
+                         {"key", made->key},
+                         {"companies", std::move (companies)}})
+                  << std::endl;
+        return exit_ok;
+    }
+    std::cout << "The server is in " << made->path << ": the control database and "
+              << made->companies.size () << " companies.\n"
+              << (made->key ? "The key of the server is in it: whoever has the backup "
+                              "reads what is sealed in it.\n"
+                            : "The key of the server (mail.key in the data directory) "
+                              "is not in it: keep that file\nwith the settings, "
+                              "somewhere else than the backups.\n");
+    return exit_ok;
+}
+
+int
+command_restore (int argc, char** argv)
+{
+    po::options_description options;
+    options.add_options () ("directory", po::value<std::string> (), "");
+    std::string problem;
+    auto given {parse (argc, argv, options, {"directory"}, problem)};
+    if (!given)
+        return wrong_use (problem);
+    if (!given->count ("directory"))
+        return wrong_use ("Which backup to read in: the directory that \"backup\" made.");
+    auto config {settings (*given)};
+    if (!config)
+        return failed (config.error ());
+    if (auto made {private_directory (config->data_dir, true)}; !made)
+        return failed (made.error ());
+    auto lock {lock_of_the_gateway (*config)};
+    if (lock < 0)
+    {
+        std::cerr << "gcse-gateway: gateway.running: A gateway runs on "
+                  << config->data_dir << ". Stop it first.\n";
+        return exit_locked;
+    }
+    auto restored {restore_server (*config, (*given)["directory"].as<std::string> ())};
+    if (!restored)
+    {
+        ::close (lock);
+        return failed (restored.error ());
+    }
+    if (auto store {Store::open (config->control_database ())})
+        (*store)->audit (operator_of_the_server (), "gateway.restored", "", "", "",
+                         json::serialize (json::object {
+                             {"companies", restored->companies.size ()},
+                             {"made_at", moment (restored->made_at)}}));
+    ::close (lock);
+    if (given->count ("json"))
+    {
+        json::array companies;
+        for (const auto& [id, name] : restored->companies)
+            companies.push_back (json::object {{"id", id}, {"name", name}});
+        std::cout << json::serialize (json::object {
+                         {"made_at", moment (restored->made_at)},
+                         {"rows", restored->rows},
+                         {"roles", restored->roles},
+                         {"key", restored->key},
+                         {"key_missing", restored->key_missing},
+                         {"companies", std::move (companies)}})
+                  << std::endl;
+        return exit_ok;
+    }
+    std::cout << "The backup of " << moment (restored->made_at) << " is read in: the "
+              << "control database and " << restored->companies.size ()
+              << " companies.\n";
+    if (restored->key)
+        std::cout << "The key of the server came with it.\n";
+    if (restored->key_missing)
+        std::cout << "There is no key of the server (mail.key), neither in the backup "
+                     "nor in the data directory.\nWhat was sealed with it cannot be "
+                     "read: the passwords of mail accounts, the secrets of sign-in\n"
+                     "services and second factors. Put the file in the data directory "
+                     "before the gateway is\nstarted, or enter them again.\n";
+    std::cout << "Start the gateway: gcse-gateway serve.\n";
+    return exit_ok;
 }
 
 } // namespace gcse::gateway

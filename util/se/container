@@ -1,0 +1,44 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+#
+# Build the container image of GnuCash SE (se/container/Containerfile) from the package that
+# util/se/package built:
+#
+#   util/se/package               the package, in .build/package
+#   util/se/container [FILE.deb]  the image: localhost/gnucash-se:VERSION and :latest
+#   util/se/container-test        run it and use it
+#
+# The image is for trying and for one's own use. Nothing is published by this script. The
+# build fetches the base image and the dependencies of the package from the distribution.
+#
+# Environment variables:
+#   GNUCASH_SRC    the source tree (default: the root of the repository)
+#   PACKAGE_BUILD  the build directory under .build/ that the package is in (default: package)
+#   CONTAINER_TOOL podman or docker (default: podman if there is one)
+#   IMAGE_NAME     what the image is called (default: localhost/gnucash-se)
+set -eu
+
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+src=${GNUCASH_SRC:-$(CDPATH= cd -- "$here/../.." && pwd)}
+deb=${1:-$(ls "$src/.build/${PACKAGE_BUILD:-package}"/gnucash-se_*.deb 2>/dev/null | head -1)}
+[ -n "$deb" ] && [ -f "$deb" ] || { echo "container: no package; build it with util/se/package" >&2; exit 1; }
+tool=${CONTAINER_TOOL:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
+name=${IMAGE_NAME:-localhost/gnucash-se}
+
+# gnucash-se_5.90-1_amd64.deb is version 5.90-1.
+version=$(basename -- "$deb" | sed -n 's/^gnucash-se_\([0-9][0-9A-Za-z.+~-]*\)_[a-z0-9]*\.deb$/\1/p')
+[ -n "$version" ] || { echo "container: $deb is not named as a package of gnucash-se" >&2; exit 1; }
+
+# The build sees the package and nothing else that is beside it.
+context=$(mktemp -d)
+trap 'rm -rf "$context"' EXIT
+cp -- "$deb" "$context/"
+
+case "$tool" in
+*docker) build="$tool buildx build" ;;
+*) build="$tool build" ;;
+esac
+nice -n 19 $build -f "$src/se/container/Containerfile" --build-context "package=$context" \
+    -t "$name:$version" -t "$name:latest" "$src/se/container"
+echo "container: $name:$version"

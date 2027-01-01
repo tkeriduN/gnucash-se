@@ -151,6 +151,16 @@ if (Python3_Interpreter_FOUND)
       ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
       TIMEOUT 600)
 
+    # The backup of a whole server and its way back into one that has
+    # nothing; and, where GCSE_PG_URL says that there is a database
+    # server, the role that each company's database has there.
+    add_test (NAME test-gcse-gateway-backup
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-backup.py
+              $<TARGET_FILE:gcse-gateway> $<TARGET_FILE:gcse-server>)
+    set_tests_properties (test-gcse-gateway-backup PROPERTIES
+      ENVIRONMENT "GNC_UNINSTALLED=YES;GNC_BUILDDIR=${CMAKE_BINARY_DIR}$<$<CONFIG:Asan>:;ASAN_OPTIONS=${ASAN_TEST_OPTIONS}>"
+      TIMEOUT 900)
+
     # Mail through the gateway: the accounts, sending with reports as PDFs,
     # the log, the limit per hour and invitations, against smtp-sink.py.
     # Skipped where openssl is missing.

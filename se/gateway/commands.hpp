@@ -43,10 +43,17 @@ int command_organisation (int argc, char** argv);
  *  of their own (design 24, section 3.2). */
 int command_registration (int argc, char** argv);
 
-/** "database show|move": where the gateway keeps what is its own, and
+/** "database show|move|roles": where the gateway keeps what is its own,
  *  moving it between a file of SQLite and a database in PostgreSQL
- *  (design 24, section 4). */
+ *  (design 24, section 4), and giving the companies' roles on the database
+ *  server the passwords of this server (section 5.2). */
 int command_database (int argc, char** argv);
+
+/** "backup --to DIRECTORY [--with-key]": the whole server to a directory,
+ *  while the gateway runs or not (design 24, section 5.1). */
+int command_backup (int argc, char** argv);
+/** "restore DIRECTORY": such a backup into a server that has nothing. */
+int command_restore (int argc, char** argv);
 
 /** "member set|remove|list": who has which role in a company. */
 int command_member (int argc, char** argv);

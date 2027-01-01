@@ -6,9 +6,11 @@
 #   util/se/future-env ../../util/se/pg-env bin/gcse-bench generate "$GCSE_PG_URL/bench"
 #
 # The server gets a new, empty data directory in the container's /tmp, listens on 127.0.0.1
-# only and is gone with the container. Logging in is open ("trust") to everything on
-# 127.0.0.1, so the user name and the password below are no secrets: they are there only
-# because the engine's database URI asks for them.
+# only and is gone with the container. Logging in as "postgres" and as "gnc" is open
+# ("trust") to everything on 127.0.0.1, so the user name and the password below are no
+# secrets: they are there only because the engine's database URI asks for them. Every other
+# role has to give its password, so that the roles which the gateway makes for the companies
+# are tried as they are used. "gnc" may make databases and roles, as the gateway's role may.
 #
 # Variables that the command is given:
 #   GCSE_PG_URL     postgres://gnc:gnc@127.0.0.1   (add /the-name-of-a-database)
@@ -37,13 +39,18 @@ stop() {
 trap stop EXIT INT TERM
 
 as_pg "$pgbin/initdb" -D "$data" -A trust -U postgres -E UTF8 --locale=C.UTF-8 >/dev/null
+as_pg sh -c "cat > '$data/pg_hba.conf'" <<'EOF_HBA'
+local all all                         trust
+host  all postgres,gnc 127.0.0.1/32   trust
+host  all all          127.0.0.1/32   scram-sha-256
+EOF_HBA
 as_pg "$pgbin/pg_ctl" -D "$data" -w -l "$data/server.log" \
     -o "-c listen_addresses=127.0.0.1 -c unix_socket_directories=/tmp -c fsync=${PG_FSYNC:-on} ${PG_OPTIONS:-}" \
     start >/dev/null ||
     { cat "$data/server.log" >&2; exit 1; }
 
 psql -q -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 \
-    -c "CREATE ROLE gnc LOGIN CREATEDB PASSWORD 'gnc'" \
+    -c "CREATE ROLE gnc LOGIN CREATEDB CREATEROLE PASSWORD 'gnc'" \
     -c "CREATE DATABASE gnctest OWNER gnc"
 
 GCSE_PG_URL="postgres://gnc:gnc@127.0.0.1"

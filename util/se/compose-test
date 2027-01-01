@@ -1,0 +1,117 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2027 Isak Adamssvärd
+#
+# Try the example with PostgreSQL and Caddy (se/container/compose.yaml) with the image that
+# util/se/container built: the three are started, the gateway answers through Caddy over
+# HTTPS, an administrator and a company are made, the company's database has a role of its
+# own, and the whole server is backed up from the database server.
+#
+#   util/se/compose-test
+#
+# The example is copied to a temporary directory and run from there under a name of its own,
+# so nothing is written beside the files of the repository. Everything is taken away
+# afterwards, volumes too. The name that users open is "localhost", for which Caddy makes a
+# certificate of its own; the answer is therefore asked for without checking the certificate.
+#
+# Environment variables:
+#   COMPOSE          the command (default: "docker compose", or "podman compose")
+#   GCSE_HTTP_PORT   the ports on this machine (default 80 and 443; give others where those
+#   GCSE_HTTPS_PORT  are taken or not allowed, for example 127.0.0.1:8080 and 127.0.0.1:8443)
+#   GCSE_IMAGE       the image (default localhost/gnucash-se:latest)
+set -eu
+
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+src=${GNUCASH_SRC:-$(CDPATH= cd -- "$here/../.." && pwd)}
+if [ -z "${COMPOSE:-}" ]; then
+    if docker compose version >/dev/null 2>&1; then COMPOSE="docker compose"; else COMPOSE="podman compose"; fi
+fi
+https=${GCSE_HTTPS_PORT:-443}
+address="https://localhost:${https##*:}"
+
+work=$(mktemp -d)
+cp -R "$src/se/container/." "$work/"
+cd "$work"
+project=gcse-compose-test-$$
+compose() { $COMPOSE -p "$project" "$@"; }
+
+step() { printf '\n== %s\n' "$1"; }
+fail() {
+    echo "FAILED: $1" >&2
+    compose logs --tail 60 >&2 || true
+    exit 1
+}
+cleanup() {
+    compose down -v --remove-orphans >/dev/null 2>&1 || true
+    rm -rf "$work"
+}
+trap cleanup EXIT
+
+step "The settings of the example"
+cat > .env <<SETTINGS
+GCSE_SITE=localhost
+GCSE_ORGANISATION_NAME=Provbyrån
+GCSE_IMAGE=${GCSE_IMAGE:-localhost/gnucash-se:latest}
+GCSE_HTTP_PORT=${GCSE_HTTP_PORT:-80}
+GCSE_HTTPS_PORT=$https
+SETTINGS
+# (Not a secret: it is made here and gone with the test.)
+(umask 077; od -An -N24 -tx1 /dev/urandom | tr -d ' \n' > postgres-password)
+# The file is read by two containers that run as different users.
+chmod 644 postgres-password
+compose config >/dev/null || fail "the example is not a compose file that this compose reads"
+
+step "PostgreSQL, the gateway and Caddy"
+compose up -d
+answered=no
+for attempt in $(seq 1 90); do
+    if curl -sk --max-time 5 "$address/api/v1/server" | grep -q '"max_document_size"'; then
+        answered=yes
+        break
+    fi
+    sleep 2
+done
+[ "$answered" = yes ] || fail "the gateway does not answer through Caddy at $address"
+curl -sk --max-time 5 "$address/api/v1/server"
+echo
+curl -sk --max-time 5 -o /dev/null -w '%{http_code}\n' "$address/" | grep -q 200 ||
+    fail "the web client is not served through Caddy"
+
+step "The gateway's role is no superuser, and its own database is on the server"
+in_postgres() { compose exec -T postgres psql -U postgres -d postgres -At -c "$1"; }
+[ "$(in_postgres "SELECT rolsuper, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = 'gcse'")" = "f|t|t" ] ||
+    fail "the role gcse is not what postgres/10-gcse-role.sh says"
+[ "$(in_postgres "SELECT COUNT(*) FROM pg_database WHERE datname = 'gcse_control'")" = 1 ] ||
+    fail "the control database is not on the server"
+
+step "An administrator and a company"
+compose exec -T gateway gcse-container user add anna --admin --json >/dev/null
+made=$(compose exec -T gateway gcse-container company add --name "Provbolaget AB" \
+    --organisation-number 556000-0100 --language sv --administrator anna --json)
+echo "$made" | grep -q '"storage":"postgres"' || fail "the company is not in a database: $made"
+roles=$(in_postgres "SELECT COUNT(*) FROM pg_database d JOIN pg_roles r ON r.oid = d.datdba
+                     WHERE d.datname ~ '^gcse_[0-9a-f]{12}\$' AND r.rolname = d.datname AND NOT r.rolcreatedb")
+[ "$roles" = 1 ] || fail "the company's database has no role of its own ($roles)"
+# The book host gets its books: the role's password is what the gateway made it.
+ready=no
+for attempt in $(seq 1 60); do
+    users=$(in_postgres "SELECT COUNT(DISTINCT usename) FROM pg_stat_activity
+                         WHERE datname ~ '^gcse_[0-9a-f]{12}\$' AND usename = datname")
+    if [ "$users" = 1 ]; then
+        ready=yes
+        break
+    fi
+    sleep 2
+done
+[ "$ready" = yes ] || fail "no book host is on the database server as the company's role"
+
+step "The whole server is backed up from the database server"
+compose exec -T gateway gcse-container backup --to /tmp --json
+compose exec -T gateway sh -c 'ls /tmp/gcse-backup-*/companies/*.gcse-backup >/dev/null' ||
+    fail "there is no company in the backup"
+
+step "A stop in good order"
+compose stop -t 90 gateway
+code=$(compose ps -a --format '{{.Service}} {{.ExitCode}}' | sed -n 's/^gateway //p')
+[ "$code" = 0 ] || fail "the gateway ended with ${code:-nothing said}"
+echo "ok: the example with PostgreSQL and Caddy runs"

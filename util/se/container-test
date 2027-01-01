@@ -1,0 +1,103 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+#
+# Run the container image that util/se/container built, and use it as somebody who has just
+# started it: the settings are written from the environment, the gateway sets itself up and
+# answers, an administrator and a company are made, the whole server is backed up while it
+# runs and the backup is read into a second container, which then has the same company.
+#
+#   util/se/container-test [IMAGE]
+#
+# The containers and their volumes are removed afterwards. Companies are kept in SQLite here;
+# the example with PostgreSQL is se/container/compose.yaml.
+#
+# Environment variables:
+#   CONTAINER_TOOL podman or docker (default: podman if there is one)
+set -eu
+
+tool=${CONTAINER_TOOL:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
+image=${1:-localhost/gnucash-se:latest}
+tag=gcse-container-test-$$
+first=$tag-first
+second=$tag-second
+backups=$tag-backups
+
+step() { printf '\n== %s\n' "$1"; }
+fail() { echo "FAILED: $1" >&2; exit 1; }
+cleanup() {
+    $tool rm -f -v "$first" "$second" >/dev/null 2>&1 || true
+    $tool volume rm -f "$backups" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+run() {  # NAME: a gateway that answers on 127.0.0.1:8743 inside itself
+    $tool run -d --name "$1" --cpus 2 \
+        -e GCSE_PUBLIC_URL=http://127.0.0.1:8743 -e GCSE_LISTEN=127.0.0.1:8743 \
+        -e GCSE_ORGANISATION_NAME="Provbyrån" \
+        -v "$backups:/backups" "$image" >/dev/null
+}
+answers() {  # NAME: wait until the gateway answers
+    for attempt in $(seq 1 60); do
+        if $tool exec "$1" gcse --server http://127.0.0.1:8743 --json server info >/dev/null 2>&1; then
+            return 0
+        fi
+        sleep 1
+    done
+    $tool logs "$1" >&2 || true
+    fail "the gateway in $1 does not answer"
+}
+
+step "The image"
+$tool image inspect "$image" --format '{{.Config.User}} {{.Config.Entrypoint}} {{.Config.Cmd}}'
+[ "$($tool image inspect "$image" --format '{{.Config.User}}')" = gcse ] ||
+    fail "the image does not run as the user gcse"
+
+step "A first start: settings from the environment, and the gateway sets itself up"
+$tool volume create "$backups" >/dev/null
+# The volume is the gateway's user's to write in.
+$tool run --rm --user 0 --entrypoint /bin/sh -v "$backups:/backups" "$image" \
+    -c 'chown gcse:gcse /backups && chmod 700 /backups'
+run "$first"
+answers "$first"
+$tool exec "$first" gcse --server http://127.0.0.1:8743 --json server info
+mode=$($tool exec "$first" stat -c '%a %U' /etc/gnucash-se/gateway.conf)
+[ "$mode" = "600 gcse" ] || fail "the settings are $mode, not the gateway's alone"
+$tool exec "$first" sh -c 'locale -a | grep -qi "^sv_SE"' || fail "the Swedish locale is not there"
+$tool exec "$first" /opt/gnucash-se/libexec/gnucash-se/typst --version
+$tool exec "$first" pg_dump --version
+
+step "An administrator and a company"
+$tool exec "$first" gcse-container user add anna --admin --json >/dev/null
+made=$($tool exec "$first" gcse-container company add --name "Provbolaget AB" \
+    --organisation-number 556000-0100 --language sv --administrator anna --json)
+echo "$made" | grep -q '"name":"Provbolaget AB"' || fail "the company was not made: $made"
+$tool exec "$first" gcse-container company list --json | grep -q 'Provbolaget AB' ||
+    fail "the company is not in the register"
+
+step "The whole server is backed up while it runs"
+$tool exec "$first" gcse-container backup --to /backups --json
+where=$($tool exec "$first" sh -c 'ls -d /backups/gcse-backup-*')
+[ -n "$where" ] || fail "there is no backup in /backups"
+
+step "The backup is read into a server that has nothing"
+# The settings of the second are written first, and the backup is read in before the gateway
+# has ever run there.
+$tool run -d --name "$second" --cpus 2 \
+    -e GCSE_PUBLIC_URL=http://127.0.0.1:8743 -e GCSE_LISTEN=127.0.0.1:8743 \
+    -v "$backups:/backups" --entrypoint /bin/sh "$image" -c '
+        set -eu
+        gcse-container settings
+        gcse-gateway restore "$(ls -d /backups/gcse-backup-*)"
+        exec gcse-container serve' >/dev/null
+answers "$second"
+$tool exec "$second" gcse-container company list --json | grep -q 'Provbolaget AB' ||
+    fail "the company did not come with the backup"
+$tool exec "$second" gcse-container user list --json | grep -q '"anna"' ||
+    fail "the users did not come with the backup"
+
+step "A stop in good order"
+$tool stop -t 90 "$first" >/dev/null
+code=$($tool inspect "$first" --format '{{.State.ExitCode}}')
+[ "$code" = 0 ] || { $tool logs "$first" >&2 || true; fail "the gateway ended with $code"; }
+echo "ok: the container runs, is backed up and restored, and stops in good order"

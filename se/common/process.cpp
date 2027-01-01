@@ -325,6 +325,17 @@ run_to_end (const Spawn& what, std::chrono::milliseconds longest)
     return finished;
 }
 
+void
+keep_to_itself ()
+{
+#if !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
+    /* Not dumpable: /proc/PID of this process is root's, ptrace is for
+     * root alone, and nothing is written when it falls. It is set again
+     * by the system at every exec, so each program says it for itself. */
+    ::prctl (PR_SET_DUMPABLE, 0);
+#endif
+}
+
 Environment
 child_environment (const Environment& more)
 {

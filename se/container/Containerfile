@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+#
+# GnuCash SE as a server in a container: the gateway, the book hosts, the web
+# client and Typst, as the package for Ubuntu 26.04 holds them, with what a
+# server needs besides (the driver and the tools of PostgreSQL, the Swedish
+# locale). The package is built first and the image is made from it:
+#
+#   util/se/package                 the package, in .build/package
+#   util/se/container               the image, localhost/gnucash-se:VERSION
+#   util/se/container-test          run it and use it
+#
+# By hand, with the package in DIR:
+#
+#   podman build -f se/container/Containerfile --build-context package=DIR \
+#       -t gnucash-se se/container
+#
+# (docker buildx build takes the same arguments.) Nothing is published: the
+# image is built where it is used. How it is run, with an example with
+# PostgreSQL and Caddy in compose.yaml: docs/operations.md, section 23.
+
+FROM docker.io/library/ubuntu:26.04
+
+# The user that the gateway and its book hosts run as. The number is fixed, so
+# that a volume keeps its owner from one image to the next.
+RUN groupadd --system --gid 980 gcse && \
+    useradd --system --uid 980 --gid gcse --home-dir /var/lib/gnucash-se \
+        --shell /usr/sbin/nologin --comment "GnuCash SE" gcse
+
+# The package, with what it depends on. The file itself is not kept in the
+# image. tini is the first process: it passes signals on and takes care of
+# processes that lost their parent.
+RUN --mount=type=bind,from=package,target=/package \
+    set -eu; \
+    count=$(ls /package/gnucash-se_*.deb | wc -l); \
+    [ "$count" = 1 ] || { echo "one package is expected, found $count" >&2; exit 1; }; \
+    export DEBIAN_FRONTEND=noninteractive; \
+    apt-get update -q; \
+    apt-get install -y -q --no-install-recommends \
+        /package/gnucash-se_*.deb \
+        libdbd-pgsql postgresql-client language-pack-sv tzdata ca-certificates tini; \
+    rm -rf /var/lib/apt/lists/*
+
+COPY --chmod=755 entrypoint.sh /usr/local/bin/gcse-container
+
+# The settings and the data, each for the gateway's user alone. Both are
+# volumes: what is in them outlives the container.
+RUN install -d -o gcse -g gcse -m 700 /etc/gnucash-se /var/lib/gnucash-se
+VOLUME ["/etc/gnucash-se", "/var/lib/gnucash-se"]
+
+ENV GCSE_GATEWAY_CONFIG=/etc/gnucash-se/gateway.conf \
+    LANG=C.UTF-8
+USER gcse
+WORKDIR /var/lib/gnucash-se
+EXPOSE 8743
+
+# SIGTERM: nothing new is taken, the book hosts save and stop, then the
+# gateway. Give it time (podman stop -t 90; stop_grace_period in compose).
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/gcse-container"]
+CMD ["serve"]

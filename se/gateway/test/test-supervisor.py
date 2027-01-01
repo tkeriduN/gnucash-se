@@ -59,6 +59,31 @@ def alive(pid):
         return False
 
 
+def shown_of(pid, name):
+    """What the system shows of a process in /proc; nothing, where it shows
+    that of the process to nobody (the process is not dumpable)."""
+    try:
+        with open(f"/proc/{pid}/{name}", "rb") as file:
+            return file.read()
+    except PermissionError:
+        return b""
+
+
+def keeps_to_itself(pid):
+    """Whether the memory and the environment of the process are closed to
+    this one. Root may be let in all the same, and a build that a sanitizer
+    watches is left readable: there nothing is said by this."""
+    if os.geteuid() == 0 or "ASAN_OPTIONS" in os.environ:
+        return True
+    for name in ("environ", "mem", "maps"):
+        try:
+            open(f"/proc/{pid}/{name}", "rb").close()
+            return False
+        except PermissionError:
+            pass
+    return True
+
+
 def wait_until(condition, timeout=10):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -516,8 +541,11 @@ class WithTheBookHost(unittest.TestCase):
         # Where the books are is not to be read off the process.
         pid = self.pid_of(company)
         for name in ("environ", "cmdline"):
-            with open(f"/proc/{pid}/{name}", "rb") as file:
-                self.assertNotIn(b"book.gnucash", file.read(), name)
+            self.assertNotIn(b"book.gnucash", shown_of(pid, name), name)
+        # Nor is anything else of it, or of the gateway, for another
+        # process of the same user to read.
+        for process in (pid, gateway.process.pid):
+            self.assertTrue(keeps_to_itself(process))
 
         # The book host is killed: it is started again, breaks the lock it
         # left, and what was entered is there.
@@ -714,8 +742,7 @@ class WithTheBookHost(unittest.TestCase):
                                    {"number": "1930", "name": "Företagskonto", "type": "bank"}).status, 201)
         pid = self.pid_of(company)
         for name in ("environ", "cmdline"):
-            with open(f"/proc/{pid}/{name}", "rb") as file:
-                self.assertNotIn(b"postgres://", file.read(), name)
+            self.assertNotIn(b"postgres://", shown_of(pid, name), name)
         self.assertEqual(gateway.stop(), 0)
         # The address of the database, which has the password in it, is in no log.
         self.assertNotIn("postgres://", json.dumps(gateway.log))

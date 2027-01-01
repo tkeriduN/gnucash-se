@@ -1620,10 +1620,23 @@ class HowItStartsAndEnds(unittest.TestCase):
         host = self.host
         host.create()
         host.start()
-        with open(f"/proc/{host.process.pid}/environ", "rb") as file:
-            environment = file.read()
+        # And the system shows nothing of the process's environment or
+        # memory to other processes of its user at all: only one that may
+        # trace any process reads it, and a build that a sanitizer watches.
+        try:
+            with open(f"/proc/{host.process.pid}/environ", "rb") as file:
+                environment = file.read()
+        except PermissionError:
+            environment = b""
+        else:
+            self.assertTrue(os.geteuid() == 0 or "ASAN_OPTIONS" in os.environ,
+                            "the environment of the book host was read by another process")
         self.assertNotIn(host.storage.encode(), environment)
         self.assertNotIn(b"book.gnucash", environment)
+        for name in ("mem", "maps", "smaps_rollup"):
+            if os.geteuid() != 0 and "ASAN_OPTIONS" not in os.environ:
+                with self.assertRaises(PermissionError, msg=name):
+                    open(f"/proc/{host.process.pid}/{name}", "rb").close()
         with open(f"/proc/{host.process.pid}/cmdline", "rb") as file:
             self.assertNotIn(b"book.gnucash", file.read())
         # It was read before it was wiped.

@@ -2238,6 +2238,8 @@ export const en: Messages = {
 			'company.backed-up': 'Backed up a company',
 			'gateway.initialised': 'Set up the server',
 			'gateway.database-moved': "Moved the server's own database",
+			'gateway.backed-up': 'Backed up the whole server',
+			'gateway.restored': 'Read in a backup of the whole server',
 			'mail.account-set': 'Set a mail account',
 			'mail.account-removed': 'Took a mail account away',
 			'two-factor.enabled': 'Turned two-step verification on',
@@ -3627,8 +3629,10 @@ export const en: Messages = {
 		'backup.missing': 'The backup is no longer in the folder.',
 		'backup.newer':
 			'The backup was made with a newer version of GnuCash SE. Update the program and try again.',
-		'backup.not-a-file':
-			"The company's books are in a database server and cannot be backed up to a file from here.",
+		'backup.needs-postgres':
+			'The books in the backup were kept on a database server, and this server has none to put them on.',
+		'backup.tool-missing':
+			'The programs of the database server that make and read backups are not installed on the server.',
 		'backup.directory': 'The folder for backups cannot be written to.',
 		'backup.failed': 'The backup could not be made.',
 		'not-found': 'There is nothing at that address.',

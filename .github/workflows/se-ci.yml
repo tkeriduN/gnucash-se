@@ -293,3 +293,11 @@ jobs:
             -v "$RUNNER_TEMP/package:/package:ro" \
             -v "$GITHUB_WORKSPACE/se/packaging/test:/test:ro" \
             ubuntu:26.04 sh -c 'sh /test/in-clean-system.sh /package/gnucash-se_*.deb'
+      # The container image is the package with what a server needs besides
+      # (se/container). It is built here and tried here, and goes nowhere.
+      - name: Build the container image from the package
+        run: CONTAINER_TOOL=docker util/se/container "$(ls build/gnucash-se_*.deb)"
+      - name: Run it, back the server up and read the backup in
+        run: CONTAINER_TOOL=docker util/se/container-test
+      - name: The example with PostgreSQL and Caddy
+        run: COMPOSE="docker compose" util/se/compose-test

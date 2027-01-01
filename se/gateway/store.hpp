@@ -265,6 +265,10 @@ struct CompanyRecord
     std::string timezone;
     std::string storage_kind; ///< "sqlite" or "postgres".
     std::string storage_name; ///< The file in the company's directory, or the database.
+    /** The role that the company's database is reached as, when it has one
+     *  of its own; empty for a file, and for a database that is reached as
+     *  the gateway's role. */
+    std::string storage_role;
     std::string state = "active"; ///< "active" or "disabled".
     /** Whether its book host was stopped in good order the last time. */
     bool clean_stop = true;

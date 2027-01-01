@@ -448,10 +448,18 @@ CREATE TABLE registrations (
 CREATE INDEX registrations_state ON registrations (state, created_at);
 )sql"};
 
+/* Version 9: a company whose books are in a database of PostgreSQL can
+ * have a role of its own there, which its book host signs in as; empty for
+ * one that is reached as the gateway's role (design 24, section 5.2). */
+const char* schema_9 {R"sql(
+ALTER TABLE companies ADD COLUMN storage_role TEXT NOT NULL DEFAULT '';
+)sql"};
+
 /* What takes a database from one version to the next, in order: the
  * entry at index N makes version N + 1. */
 const std::vector<const char*> migrations {schema_1, schema_2, schema_3, schema_4,
-                                           schema_5, schema_6, schema_7, schema_8};
+                                           schema_5, schema_6, schema_7, schema_8,
+                                           schema_9};
 
 Failure
 refused (std::string code, std::string detail, std::string field = "")
@@ -511,13 +519,15 @@ read_company (const Statement& row)
     company.removed_at = row.column_integer (13);
     company.removed_by = row.column_text (14);
     company.organisation = row.column_text (15);
+    company.storage_role = row.column_text (16);
     return company;
 }
 
 const char* select_company {
     "SELECT id, slug, name, organisation_number, language, timezone, storage_kind,"
     "       storage_name, state, clean_stop, COALESCE (last_load_ms, 0), created_at,"
-    "       created_by, COALESCE (removed_at, 0), removed_by, organisation_id"
+    "       created_by, COALESCE (removed_at, 0), removed_by, organisation_id,"
+    "       storage_role"
     "  FROM companies"};
 
 ApiKey
@@ -710,14 +720,14 @@ struct Store::Impl
                 "       c.timezone, c.storage_kind, c.storage_name, c.state,"
                 "       c.clean_stop, COALESCE (c.last_load_ms, 0), c.created_at,"
                 "       c.created_by, COALESCE (c.removed_at, 0), c.removed_by,"
-                "       c.organisation_id, o.state"
+                "       c.organisation_id, c.storage_role, o.state"
                 "  FROM companies c JOIN organisations o ON o.id = c.organisation_id"
                 " WHERE c.id = ?1 AND c.removed_at IS NULL"};
         statement.text (id);
         if (!statement.step ())
             return std::nullopt;
         if (suspended)
-            *suspended = statement.column_text (16) != "active";
+            *suspended = statement.column_text (17) != "active";
         return read_company (statement);
     }
 
@@ -1402,11 +1412,12 @@ Store::all_companies () const
         "SELECT c.id, c.slug, c.name, c.organisation_number, c.language, c.timezone,"
         "       c.storage_kind, c.storage_name, c.state, c.clean_stop,"
         "       COALESCE (c.last_load_ms, 0), c.created_at, c.created_by,"
-        "       COALESCE (c.removed_at, 0), c.removed_by, c.organisation_id, o.state"
+        "       COALESCE (c.removed_at, 0), c.removed_by, c.organisation_id,"
+        "       c.storage_role, o.state"
         "  FROM companies c JOIN organisations o ON o.id = c.organisation_id"
         " WHERE c.removed_at IS NULL ORDER BY c.name, c.id"};
     while (statement.step ())
-        all.push_back ({read_company (statement), statement.column_text (16) != "active"});
+        all.push_back ({read_company (statement), statement.column_text (17) != "active"});
     return all;
 }
 
@@ -1875,15 +1886,16 @@ Store::add_company (const CompanyRecord& company, const std::string& key,
     Statement {m_impl->db,
                "INSERT INTO companies (id, organisation_id, slug, name,"
                " organisation_number, language, timezone, storage_kind, storage_name,"
-               " state, clean_stop, create_key, created_at, created_by)"
+               " state, clean_stop, create_key, created_at, created_by, storage_role)"
                " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'active', 1, ?10, ?11,"
-               " ?12)"
+               " ?12, ?13)"
                " ON CONFLICT (id) DO UPDATE SET slug = excluded.slug,"
                " name = excluded.name,"
                " organisation_number = excluded.organisation_number,"
                " language = excluded.language, timezone = excluded.timezone,"
                " storage_kind = excluded.storage_kind,"
-               " storage_name = excluded.storage_name, state = 'active',"
+               " storage_name = excluded.storage_name,"
+               " storage_role = excluded.storage_role, state = 'active',"
                " clean_stop = 1, last_load_ms = NULL, create_key = excluded.create_key,"
                " created_at = excluded.created_at, created_by = excluded.created_by,"
                " removed_at = NULL, removed_by = ''"
@@ -1893,7 +1905,7 @@ Store::add_company (const CompanyRecord& company, const std::string& key,
         .text (company.name).text (company.organisation_number)
         .text (company.language).text (company.timezone).text (company.storage_kind)
         .text (company.storage_name).text_or_null (key).integer (m_impl->now ())
-        .text (actor.name).run ();
+        .text (actor.name).text (company.storage_role).run ();
     m_impl->audit (m_organisation, actor, "company.created", "company", company.id,
                    company.id,
                    json::serialize (json::object {{"name", company.name},
@@ -2142,7 +2154,8 @@ Store::companies_of (const std::string& username) const
         "SELECT c.id, c.slug, c.name, c.organisation_number, c.language, c.timezone,"
         "       c.storage_kind, c.storage_name, c.state, c.clean_stop,"
         "       COALESCE (c.last_load_ms, 0), c.created_at, c.created_by,"
-        "       COALESCE (c.removed_at, 0), c.removed_by, c.organisation_id, r.role"
+        "       COALESCE (c.removed_at, 0), c.removed_by, c.organisation_id,"
+        "       c.storage_role, r.role"
         "  FROM memberships r"
         "  JOIN companies c ON c.id = r.company_id"
         "  JOIN organisations o ON o.id = c.organisation_id"
@@ -2153,7 +2166,7 @@ Store::companies_of (const std::string& username) const
         " ORDER BY c.name, c.id"};
     statement.text (username);
     while (statement.step ())
-        all.push_back ({read_company (statement), statement.column_text (16)});
+        all.push_back ({read_company (statement), statement.column_text (17)});
     return all;
 }
 
