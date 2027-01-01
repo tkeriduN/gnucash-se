@@ -505,7 +505,9 @@ class Companies(Local):
         writer.start()
         try:
             files = []
-            for _ in range(6):
+            # Six copies, and more on a slow machine: until so much has been
+            # written meanwhile that it says something.
+            while len(files) < 6 or (len(answers) <= 5 and len(files) < 60):
                 made = browser.call("POST", "/local/backups", {"company": company["id"]})
                 self.assertEqual(made.status, 201, made)
                 files.append(os.path.join(self.backups, made.json["file"]))
