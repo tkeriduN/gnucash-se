@@ -18,6 +18,7 @@
 #include "gcse-http.hpp"
 #include "json-io.hpp"
 #include "pdf.hpp"
+#include "process.hpp"
 #include "server.hpp"
 
 #include <bank.hpp>
@@ -89,7 +90,8 @@ const char* usage_text {
     "data files, share/gnucash/se (--data-dir says otherwise).\n"
     "\n"
     "The reports are made into PDFs by Typst (typst.app), 0.15 or later: the\n"
-    "program that --typst names, or else typst in PATH. Without it everything\n"
+    "program that --typst names, else the one that was installed with this\n"
+    "program, else typst in PATH. Without it everything\n"
     "but the PDFs works. --pdf-jobs is how many are made at the same time,\n"
     "--pdf-lines the most lines of one report, and --pdf-work a directory that\n"
     "the book host makes for the files it gives Typst (otherwise one beside\n"
@@ -179,12 +181,24 @@ load_catalog (const po::variables_map& given)
     return Catalog::load (data_directory_of (given));
 }
 
-/* Typst, as --typst names it or as it is found in PATH. */
+/* Typst, as --typst names it, as it came with this program, or as it is
+ * found in PATH. */
 std::expected<gcse::pdf::Program, std::string>
 find_typst (const po::variables_map& given)
 {
     return gcse::pdf::find_program (
-        given.count ("typst") ? given["typst"].as<std::string> () : "");
+        given.count ("typst") ? given["typst"].as<std::string> ()
+                              : gcse::installed ("libexec/gnucash-se/typst"));
+}
+
+/* The description of the API: the one that was installed with this
+ * program, and for a program that is run where it was built the one of
+ * the source tree. */
+std::string
+openapi_file ()
+{
+    auto with_the_program {gcse::installed ("share/gnucash-se/api/openapi.yaml")};
+    return with_the_program.empty () ? GCSE_OPENAPI_FILE : with_the_program;
 }
 
 /* Where the books are; an error text for the user if that is not said
@@ -503,7 +517,7 @@ serve (int argc, char** argv)
         ("role", po::value<std::string> ()->default_value ("administrator"), "")
         ("break-lock", "")
         ("web-root", po::value<std::string> (), "")
-        ("openapi", po::value<std::string> ()->default_value (GCSE_OPENAPI_FILE), "")
+        ("openapi", po::value<std::string> ()->default_value (openapi_file ()), "")
         ("heartbeat", po::value<int> ()->default_value (25), "")
         ("documents", po::value<std::string> (), "")
         ("max-document-size", po::value<size_t> ()->default_value (25 * 1024 * 1024), "")

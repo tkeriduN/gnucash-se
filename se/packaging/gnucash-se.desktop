@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=GnuCash SE
+GenericName=Bookkeeping
+GenericName[sv]=Bokföring
+Comment=Bookkeeping for Swedish companies, in the browser, on this computer
+Comment[sv]=Bokföring för svenska företag, i webbläsaren, på den här datorn
+Exec=/opt/gnucash-se/bin/gcse-desktop
+Icon=gnucash-se
+Terminal=false
+Categories=Office;Finance;
+Keywords=accounting;bookkeeping;invoice;VAT;SIE;
+Keywords[sv]=bokföring;redovisning;faktura;moms;SIE;
+StartupNotify=false

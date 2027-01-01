@@ -1,0 +1,10 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Before the files of the package are taken away: the service is stopped if
+# it runs. The books, the settings and the user are left where they are;
+# nothing that somebody has entered is removed with the program.
+set -e
+
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    systemctl stop gcse-gateway.service || true
+fi

@@ -7,6 +7,8 @@
 #
 #   util/se/get-typst              into /usr/local/bin
 #   util/se/get-typst ~/.local/bin
+#   util/se/get-typst DIR NOTICES  and its licence and notices into NOTICES, for a package
+#                                  that hands the program on
 #
 # The version is pinned here and nowhere else: the build image, the CI and docs/operations.md
 # all use this script. What is fetched is the program that the Typst project publishes for
@@ -38,8 +40,13 @@ trap 'rm -rf "$work"' EXIT INT TERM
 curl -fsSL --retry 3 -o "$work/typst.tar.xz" "$address"
 echo "$sha256  $work/typst.tar.xz" | sha256sum -c - >/dev/null ||
     { echo "get-typst: the file from $address does not have the pinned checksum" >&2; exit 1; }
-tar -xJf "$work/typst.tar.xz" -C "$work" --no-same-owner "$name/typst"
+tar -xJf "$work/typst.tar.xz" -C "$work" --no-same-owner \
+    "$name/typst" "$name/LICENSE" "$name/NOTICE"
 
 mkdir -p "$where"
 install -m 755 "$work/$name/typst" "$where/typst"
+if [ -n "${2:-}" ]; then
+    mkdir -p "$2"
+    install -m 644 "$work/$name/LICENSE" "$work/$name/NOTICE" "$2/"
+fi
 "$where/typst" --version

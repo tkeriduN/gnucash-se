@@ -1,0 +1,56 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+#
+# Build the package of GnuCash SE for Ubuntu 26.04 (a .deb) in the build container, from this
+# source tree, in .build/package:
+#
+#   (cd se/web && npm ci && npm run build)     the web client, on the host
+#   util/se/package                            the package
+#   util/se/package-test                       install it on a clean system and use it
+#
+# The package is for trying and for one's own use. Nothing is published by this script, and
+# nothing is signed. What it holds and why: docs/design/23-local-mode-and-packages.md,
+# section 4.
+#
+# Environment variables: those of util/se/future-env, and
+#   PACKAGE_BUILD     the build directory under .build/ (default: package)
+#   PACKAGE_REVISION  the revision of the package (default: 1)
+#   PACKAGE_JOBS      how many compilers at once (default: 4)
+set -eu
+
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+src=${GNUCASH_SRC:-$(CDPATH= cd -- "$here/../.." && pwd)}
+name=${PACKAGE_BUILD:-package}
+build="$src/.build/$name"
+
+[ -f "$src/se/web/build/index.html" ] ||
+    { echo "package: the web client is not built: (cd se/web && npm ci && npm run build)" >&2; exit 1; }
+
+# Typst and its licence, fetched on the host (the build container has no network) and held
+# against the checksum that get-typst pins.
+mkdir -p "$build"
+if [ ! -x "$build/typst/typst" ] || [ ! -f "$build/typst/notices/NOTICE" ]; then
+    "$here/get-typst" "$build/typst" "$build/typst/notices"
+fi
+
+export FUTURE_BUILD="$name" GNUCASH_SRC="$src"
+"$here/future-env" cmake -G Ninja -S "$src" -B "$build" \
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DCMAKE_INSTALL_PREFIX=/opt/gnucash-se \
+    -DCMAKE_INSTALL_SYSCONFDIR=/opt/gnucash-se/etc \
+    -DGCSE_PACKAGE=ON -DGCSE_REQUIRE_GATEWAY=ON \
+    -DGCSE_PACKAGE_REVISION="${PACKAGE_REVISION:-1}" \
+    -DGCSE_WEB_BUILD="$src/se/web/build" \
+    -DGCSE_TYPST="$build/typst/typst" -DGCSE_TYPST_NOTICES="$build/typst/notices"
+"$here/future-env" ninja -j"${PACKAGE_JOBS:-4}"
+rm -f "$build"/gnucash-se_*.deb
+# Where the build directory has default access lists (ACLs), what cpack lays out inherits
+# them, and the files of the package get modes that nobody asked for. The directory that it
+# lays them out in is given none.
+mkdir -p "$build/_CPack_Packages"
+if command -v setfacl > /dev/null 2>&1; then
+    setfacl -b -k "$build/_CPack_Packages" 2> /dev/null || true
+fi
+"$here/future-env" cpack -G DEB
+ls -l "$build"/gnucash-se_*.deb

@@ -658,6 +658,21 @@ TEST (Process, is_found_in_the_path_or_left_as_it_was)
     EXPECT_FALSE (gcse::run (missing, std::chrono::seconds {5}));
 }
 
+TEST (Process, finds_what_was_installed_with_it_from_where_it_is)
+{
+    /* This program is in a directory below the one that the build made its
+     * tree in, as an installed one is in PREFIX/bin: what is beside that
+     * directory is found, and what is not there is not made up. */
+    std::error_code unknown;
+    auto self {std::filesystem::read_symlink ("/proc/self/exe", unknown)};
+    ASSERT_FALSE (unknown);
+    auto own_directory {self.parent_path ().filename ().string ()};
+    auto found {gcse::installed (own_directory)};
+    EXPECT_EQ (found, self.parent_path ().string ());
+    EXPECT_EQ (gcse::installed (own_directory + "/" + self.filename ().string ()), self.string ());
+    EXPECT_EQ (gcse::installed ("share/gcse-nothing-is-here"), "");
+}
+
 TEST (Process, gets_the_environment_that_is_written_out_and_no_other)
 {
     ::setenv ("GCSE_TEST_NOT_FOR_A_CHILD", "secret", 1);

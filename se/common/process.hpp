@@ -73,6 +73,12 @@ struct Child
  *  is none. */
 std::string find_program (const std::string& program);
 
+/** What came with the program that runs, when it is installed: the file or
+ *  directory @a below the directory above the one that the program is in
+ *  ("share/gnucash-se/web" for a program in PREFIX/bin). Empty when there
+ *  is nothing there, as for a program that is run where it was built. */
+std::string installed (const std::string& below);
+
 /** Start the program. An error text if it could not be started, which
  *  includes that the program could not be found or run. */
 std::expected<Child, std::string> spawn (const Spawn& what);

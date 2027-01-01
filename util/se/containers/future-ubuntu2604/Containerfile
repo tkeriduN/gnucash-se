@@ -60,6 +60,12 @@ RUN apt-get update \
 COPY get-typst /usr/local/sbin/get-typst
 RUN /usr/local/sbin/get-typst /usr/local/bin
 
+# The package (step 15): CPack asks the program "file" what is a program and what is a
+# library when it works out which packages of the distribution the package depends on.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends file \
+ && rm -rf /var/lib/apt/lists/*
+
 # The same time zone as upstream's CI; some tests depend on the time zone.
 ENV TZ=America/Los_Angeles \
     CTEST_OUTPUT_ON_FAILURE=On \

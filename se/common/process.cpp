@@ -92,6 +92,27 @@ find_program (const std::string& program)
     return program;
 }
 
+std::string
+installed (const std::string& below)
+{
+    /* Where the program itself is, links followed: an installation that is
+     * moved as a whole still finds what belongs to it. */
+    char self[4096];
+    auto length {::readlink ("/proc/self/exe", self, sizeof self - 1)};
+    if (length <= 0 || static_cast<size_t> (length) >= sizeof self - 1)
+        return {};
+    std::string path {self, static_cast<size_t> (length)};
+    for (int levels = 0; levels < 2; ++levels)
+    {
+        auto slash {path.rfind ('/')};
+        if (slash == std::string::npos || slash == 0)
+            return {};
+        path.erase (slash);
+    }
+    path += "/" + below;
+    return ::access (path.c_str (), R_OK) == 0 ? path : std::string {};
+}
+
 std::expected<Child, std::string>
 spawn (const Spawn& what)
 {

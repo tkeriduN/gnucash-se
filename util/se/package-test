@@ -1,0 +1,29 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+#
+# Install the package that util/se/package built on a clean Ubuntu 26.04, in a container, and
+# use it as somebody who has just installed it (se/packaging/test/in-clean-system.sh):
+#
+#   util/se/package-test [FILE.deb]
+#
+# The container has a network, since the dependencies of the package are fetched from the
+# distribution; it is removed afterwards.
+#
+# Environment variables:
+#   GNUCASH_SRC    the source tree (default: the root of the repository)
+#   PACKAGE_BUILD  the build directory under .build/ that the package is in (default: package)
+#   CLEAN_IMAGE    the image of the clean system (default: docker.io/library/ubuntu:26.04)
+set -eu
+
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+src=${GNUCASH_SRC:-$(CDPATH= cd -- "$here/../.." && pwd)}
+deb=${1:-$(ls "$src/.build/${PACKAGE_BUILD:-package}"/gnucash-se_*.deb 2>/dev/null | head -1)}
+[ -n "$deb" ] && [ -f "$deb" ] || { echo "package-test: no package; build it with util/se/package" >&2; exit 1; }
+deb=$(CDPATH= cd -- "$(dirname -- "$deb")" && pwd)/$(basename -- "$deb")
+
+exec nice -n 19 podman run --rm --cpus 2 \
+    -v "$deb:/package/$(basename -- "$deb"):ro" \
+    -v "$src/se/packaging/test:/test:ro" \
+    "${CLEAN_IMAGE:-docker.io/library/ubuntu:26.04}" \
+    sh /test/in-clean-system.sh "/package/$(basename -- "$deb")"

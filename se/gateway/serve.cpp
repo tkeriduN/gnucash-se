@@ -13,6 +13,7 @@
 #include "companies.hpp"
 #include "config.hpp"
 #include "front.hpp"
+#include "process.hpp"
 #include "secrets.hpp"
 #include "store-thread.hpp"
 #include "store.hpp"
@@ -124,8 +125,11 @@ command_serve (int argc, char** argv)
     FrontSettings front_settings;
     front_settings.config = *config;
     front_settings.version = GCSE_VERSION;
-    front_settings.openapi_file =
-        config->openapi_file.empty () ? GCSE_OPENAPI_FILE : config->openapi_file;
+    front_settings.openapi_file = config->openapi_file;
+    if (front_settings.openapi_file.empty ())
+        front_settings.openapi_file = gcse::installed ("share/gnucash-se/api/openapi.yaml");
+    if (front_settings.openapi_file.empty ())
+        front_settings.openapi_file = GCSE_OPENAPI_FILE;
     if (!config->web_root.empty ())
     {
         auto web {gcse::http::StaticFiles::load (config->web_root)};

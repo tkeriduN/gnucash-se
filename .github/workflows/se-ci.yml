@@ -242,3 +242,54 @@ jobs:
             se/web/screenshots
             se/web/test-results
           retention-days: 14
+  package:
+    # The package for Ubuntu 26.04: built as it would be handed out, installed
+    # on a system that has nothing of GnuCash SE, and used from the entry of
+    # the menu to a PDF (se/packaging/test). The file is not kept: nothing is
+    # published, and nothing can be fetched from the run.
+    name: GnuCash SE package for Ubuntu
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - run: sudo apt-get update
+      - name: Install additional dependencies
+        run: sudo apt-get install -y gettext cmake libxslt-dev xsltproc ninja-build libboost-all-dev libgtk-3-dev guile-2.2-dev libgwengui-gtk3-dev libaqbanking-dev libofx-dev libdbi-dev libdbd-sqlite3 libwebkit2gtk-4.1-dev  googletest libsodium-dev libsqlite3-dev libpq-dev libcurl4-openssl-dev libssl-dev dpkg-dev file
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: se/web/package-lock.json
+      - name: Build the web client
+        working-directory: se/web
+        run: |
+          npm ci
+          npm run build
+      - name: Fetch Typst and its licence, which the package holds
+        run: util/se/get-typst "$RUNNER_TEMP/typst" "$RUNNER_TEMP/typst/notices"
+      - name: Configure
+        run: |
+          mkdir build
+          cd build
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_INSTALL_PREFIX=/opt/gnucash-se \
+            -DCMAKE_INSTALL_SYSCONFDIR=/opt/gnucash-se/etc \
+            -DGCSE_PACKAGE=ON -DGCSE_REQUIRE_GATEWAY=ON \
+            -DGCSE_WEB_BUILD=$GITHUB_WORKSPACE/se/web/build \
+            -DGCSE_TYPST="$RUNNER_TEMP/typst/typst" \
+            -DGCSE_TYPST_NOTICES="$RUNNER_TEMP/typst/notices" \
+            $GITHUB_WORKSPACE
+      - name: Build the programs and the package
+        run: |
+          cd build
+          ninja
+          cpack -G DEB
+          ls -l gnucash-se_*.deb
+      - name: Install it on a clean system and use it
+        run: |
+          mkdir "$RUNNER_TEMP/package"
+          cp build/gnucash-se_*.deb "$RUNNER_TEMP/package/"
+          docker run --rm \
+            -v "$RUNNER_TEMP/package:/package:ro" \
+            -v "$GITHUB_WORKSPACE/se/packaging/test:/test:ro" \
+            ubuntu:26.04 sh -c 'sh /test/in-clean-system.sh /package/gnucash-se_*.deb'

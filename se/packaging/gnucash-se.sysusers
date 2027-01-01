@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The user that GnuCash SE runs as when it is run as a server
+# (gcse-gateway.service). On one's own computer it is not used.
+u gcse - "GnuCash SE" /var/lib/gnucash-se

@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Isak Adamssvärd
+#
+# GnuCash SE as a server, for several users: the gateway and its book hosts.
+# Installed with the package and not enabled. It does nothing until there is a
+# file of settings, /etc/gnucash-se/gateway.conf, that the user gcse can read
+# and nobody else (see /opt/gnucash-se/share/doc/gnucash-se/examples and
+# docs/operations.md):
+#
+#   install -d -o gcse -g gcse -m 700 /etc/gnucash-se /var/lib/gnucash-se
+#   install -o gcse -g gcse -m 600 gateway.conf /etc/gnucash-se/gateway.conf
+#       (with data-dir = /var/lib/gnucash-se and the public address)
+#   runuser -u gcse -- /opt/gnucash-se/bin/gcse-gateway init \
+#       --config /etc/gnucash-se/gateway.conf --organisation "NAME"
+#   systemctl enable --now gcse-gateway
+#
+# On one's own computer nothing of this is used: the program in the menu
+# (gcse-desktop) runs the gateway as the person who started it.
+
+[Unit]
+Description=GnuCash SE gateway (users, companies and their book hosts)
+Documentation=https://github.com/tkeriduN/gnucash-se
+After=network.target postgresql.service
+Wants=network.target
+ConditionPathExists=/etc/gnucash-se/gateway.conf
+
+[Service]
+Type=simple
+User=gcse
+Group=gcse
+Environment=GCSE_GATEWAY_CONFIG=/etc/gnucash-se/gateway.conf
+ExecStart=/opt/gnucash-se/bin/gcse-gateway serve
+# The data directory of the settings is expected to be this one:
+# data-dir = /var/lib/gnucash-se
+StateDirectory=gnucash-se
+StateDirectoryMode=0700
+# SIGTERM: nothing new is taken, what is under way gets to finish, the book
+# hosts save and stop, then the gateway. A company with much that is
+# unsaved takes its time.
+KillSignal=SIGTERM
+KillMode=mixed
+TimeoutStopSec=90
+# A gateway that ends by itself is started again; its book hosts died with
+# it, and their locks are the gateway's own to break.
+Restart=on-failure
+RestartSec=5
+
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
