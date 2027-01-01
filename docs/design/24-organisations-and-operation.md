@@ -198,16 +198,95 @@ uses (that is section 3); a user cannot move to another home.
 
 ## 3. Quotas and registration
 
-*(Branch `feat/quotas-and-registration`; written out when the branch begins.)*
+*(Branch `feat/quotas-and-registration`.)*
 
-- Quotas for each organisation, set by the owner, with defaults in the settings: companies, users (home
-  users and guests that said yes), storage (books and supporting documents, as the book hosts say), mail in
-  an hour. At the limit the thing that would pass it is refused with 403 `quota.…`, and nothing else is.
-- `GET /organisation/usage` for the administrator, and with the owner's list.
-- Registration: `[registration] mode = closed | approval | open`. A form with organisation, name, user
-  name and e-mail address; a link to the address confirms it; with `approval` the owner then says yes. The
-  one who registers becomes administrator of a new organisation. Limits by address (design 22, section 4)
-  and in all.
+### 3.1 Quotas
+
+Four numbers for each organisation. Each can be left out, which is no limit.
+
+| Quota | What is counted | At the limit |
+|---|---|---|
+| Companies | The organisation's companies that are not removed | A new company, and one taken out of the trash, is refused: 403 `quota.companies` |
+| Users | Those on the organisation's list: its own users, its guests, and those it has asked in who have not answered | A new user and an invitation are refused: 403 `quota.users`. So is a user that a sign-in service or a proxy would make |
+| Storage | The books and the supporting documents of its companies, as they lie on the disk (for books in PostgreSQL, the size of the database) | A new company, and what is sent as a file (a supporting document, a SIE file, a bank statement), is refused: 403 `quota.storage`. **Bookkeeping is never refused**: a company has to be able to record what happens, whatever its organisation owes the one who runs the server |
+| Mail in an hour | What the organisation's accounts sent in the last hour, the companies' and its own together | The message is refused: 429 `quota.mail` |
+
+- **Who sets them:** the server's owner, for each organisation (`PATCH /organisations/{organisation}`,
+  `gcse-gateway organisation set`). An organisation is made with the defaults of the settings
+  (`[quotas] companies`, `users`, `storage-mb`, `mail-per-hour`), which are copied to it then: changing the
+  settings changes what the next organisation gets, not the ones that there are.
+- **Who sees them:** the organisation's administrator (`quotas` and `usage` in `GET /organisation`, the page
+  *The organisation*), and the owner in the list of organisations.
+- **Storage is measured** by the gateway itself, which knows where every company lies: when it starts, then
+  every ten minutes, right after a file has been taken and after a company has been made. Nothing is asked of
+  the book hosts, so a company
+  that rests is measured like one that runs. What is in the trash is not counted: it is the administrator's to
+  bring back, and nothing that they can delete.
+- The limit of the settings on what one mail account sends in an hour (`[mail] per-hour`) stays beside the
+  organisation's quota.
+
+### 3.2 Registration
+
+`[registration] mode = closed | approval | open`; closed is the default, and then nothing of this answers.
+
+1. The sign-in page has *Register* when the server takes registrations (`GET /server` says which way). The
+   form asks for the organisation's name, the person's name, a user name and an e-mail address.
+2. `POST /registrations` keeps the request and sends a link to the address, from the **server's own mail
+   account** (`[server-mail]` in the settings: the server's, like the flag of its owner). The answer is the
+   same whether or not the address is anybody's.
+3. The link (`/register#confirm=…`, good for 24 hours) confirms the address: `POST /registrations/confirmation`.
+   - `open`: the organisation is made, with the defaults for quotas, and the person as its administrator.
+     The answer has a link to choose a password with, and the page goes straight on to that.
+   - `approval`: the request waits. The owner sees it under *The server* (`GET /registrations`) and says yes
+     or no (`POST /registrations/{registration}/decision`); the person is told by mail, and with a yes gets
+     the link to choose a password.
+4. What is made is what the owner would have made by hand: an organisation, and a user with it as home.
+
+| Matter | How |
+|---|---|
+| A user name that is taken | Refused when it is asked for (409 `user.exists`): section 2.1 says why that is known anyway. A name that a confirmed request waits with is held for it |
+| Too many | At most `[registration] per-hour` requests on the server in an hour (20), at most 5 from one address, at most 3 to one e-mail address in a day. Beyond that 429 `registration.limit` |
+| Requests that are never confirmed | Forgotten after 24 hours, and at most 1000 are kept |
+| Without a mail account | `approval` and `open` are refused when the gateway starts: an address that is not confirmed is nobody's |
+| The log | The server's: asked for (with the organisation's name, not the address), confirmed, approved or refused, and the organisation that was made |
+
+A registration gives nobody anything that they did not type: the organisation is new and empty, and its
+administrator is the one who holds the address.
+
+### 3.3 As built (`feat/quotas-and-registration`)
+
+Schema 8 of the control database: four quotas on an organisation (empty is no limit), what each company stores
+and when that was measured, and the registrations. Five operations, 224 in all. What was built is what is
+above, with these things settled on the way:
+
+| Matter | As built |
+|---|---|
+| The first organisation | The one that `init` makes has no limits: it is the server's own, and a server with one organisation works as it did. The defaults of `[quotas]` are for those that are added or register after it |
+| Where the numbers are | `quotas` (`companies`, `users`, `storage` in bytes, `mail_per_hour`; `null` is no limit) and `usage` (`companies`, `users`, `storage`, `storage_measured_at`, `mail_last_hour`) on the organisation: in `GET /organisation` for its administrators, and in the owner's `GET /organisations`. There is no operation for the usage alone |
+| Changing them | `quotas` in `POST /organisations` and `PATCH /organisations/{organisation}`, by the owner in a browser or a program let in with a code; only the numbers that are named change. `gcse-gateway organisation add|set … --companies --users --storage-mb --mail-per-hour N|none`. A quota below what the organisation has is taken: nothing is removed, and nothing more is let in |
+| Users | Counted as the list shows them: home users, guests, and those who are asked in and have not answered. A user who is shut out is still on the list and still counted |
+| Storage | Measured as section 3.1 says, and also when the owner has changed an organisation. The gateway keeps which organisations are full; a file that is sent to one is refused with 403 `quota.storage` **before it is read**. The measure is up to ten minutes old, so an organisation can get somewhat past its limit. What is in the trash is not counted |
+| Mail | The organisation's quota counts what the log of sent mail has for the last hour; a message that is on its way out is not in it yet, so a burst can get a few past the limit. The server's own messages (registration) are no organisation's and are not counted or kept in that log |
+| The refusals | 403 `quota.companies`, `quota.users`, `quota.storage`; 429 `quota.mail`; a quota that is no whole number from 0 is 400 `request.invalid` in the API and `quota.invalid` from the command |
+| The server's mail | `[server-mail] host`, `port`, `security` (`starttls` or `tls`), `username`, `password`, `from-name`, `from-address` in the settings, with the password in that file, which only the gateway's user may read. It is trusted like the rest of the file: `[mail] allow-private-hosts` and `ca-file` apply to it |
+| The messages | In Swedish and English, one after the other in the same message: the server does not know what the one who asks reads |
+| When the link cannot be sent | `POST /registrations` is 503 `registration.mail-failed`. The request is kept and counted like any that is never confirmed; it holds no name, so the same can be asked for again |
+| When the answer cannot be sent | The decision stands. Its answer to the owner has `told: false` and, for a yes, the link to choose a password, once: the owner hands it over some other way. The command on the server prints the link likewise |
+| A name that waits | Only a confirmed request holds its user name, from the confirmation until the owner has answered; a no gives it back at once. Two who ask for the same name both get a link, and the first to confirm has the name: the other's link is then answered with 409 `user.exists` |
+| `open` | The one who confirms the address stands in the log as the one who decided |
+| `closed` | `POST /registrations` and `POST /registrations/confirmation` are not there: they answer as any address does to somebody who is not signed in. Requests from when the server took registrations stay in the owner's list |
+| Where a request comes from | The address that connects, or the one that a trusted proxy names (`[trusted-proxy] client-address-header`). Behind a proxy without that setting, every request comes from the proxy, and five an hour is the limit for everybody together |
+| The commands | `gcse-gateway registration list [--all]`, `approve ID`, `refuse ID` |
+| The web client | `/register`, with a link from the page to sign in at when the server takes registrations; the requests under *The server*, with yes and no; what the organisation uses of what it may under *The organisation*, and the quotas in the owner's list and in the dialog that changes an organisation |
+
+**Checked by** `test-gcse-gateway-quotas` (19 cases: each quota at its limit and just under, with the API and
+with the commands; registration with approval, open and closed; the limits on how many register; the message
+that cannot be sent; nothing secret in the logs), four cases of the store's own, the contract test (a
+registration that is confirmed and approved and one that is refused) and the web client's
+`registration.spec.ts`.
+
+**Not built, and known:** nobody is told when an organisation gets near a limit; a request that waits is not
+forgotten until it is answered; there is no page where the one who registered sees how the request stands.
 
 ## 4. PostgreSQL for the control database
 

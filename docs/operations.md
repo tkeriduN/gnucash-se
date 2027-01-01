@@ -833,5 +833,91 @@ The commands that are about one organisation (`user add`, `company add`, `member
 started when it is let in again. **With the command on the server they run until the gateway is started
 again**; nothing reaches them meanwhile. The users are not touched: a guest goes on with their other clients.
 
-**What is not there:** an organisation cannot be taken away, only shut. Nobody registers by themselves, and
-there are no quotas yet.
+**What is not there:** an organisation cannot be taken away, only shut.
+
+## 19. Quotas and registration
+
+**Quotas.** An organisation can be given limits on four things. A limit that is not set is no limit, and a
+server with one organisation needs none.
+
+| Quota | What is counted | What is refused at the limit |
+|---|---|---|
+| Companies | Its companies, without those in the trash | A new company, and one that is taken out of the trash |
+| Users | Its own users, its guests, and those it has asked in who have not answered | A new user and an invitation |
+| Storage | The books and the supporting documents of its companies, as they lie on the disk or in PostgreSQL | A new company and every file that is sent (a supporting document, a SIE file, a bank statement) |
+| Mail in an hour | What its accounts sent in the last hour | The message |
+
+**Bookkeeping is never refused.** A company whose organisation is full goes on recording vouchers, posting
+and reporting.
+
+The defaults for a new organisation are in the settings, and are copied to it when it is made:
+
+```ini
+[quotas]
+companies = 5
+users = 10
+storage-mb = 2000
+mail-per-hour = 50
+```
+
+Changing them later changes what the next organisation gets. The organisation that `init` made has no
+limits. The one who looks after the server sets the numbers of each organisation in the web client (*The
+server*, *Change name, short name and limits*), or on the server:
+
+```sh
+gcse-gateway organisation set kund --companies 10 --storage-mb 5000
+gcse-gateway organisation set kund --users none
+gcse-gateway organisation list
+```
+
+The list shows what each organisation has of what it may have. Its administrators see the same for their own
+under *The organisation*. Storage is measured when the gateway starts, every ten minutes and when a file has
+been taken, so the number can be some minutes old.
+
+**Registration.** With it, somebody can get an organisation of their own from the page to sign in at. It is
+closed unless the settings say otherwise:
+
+```ini
+[registration]
+mode = approval
+
+[server-mail]
+host = smtp.example.se
+port = 587
+security = starttls
+username = gnucash-se@example.se
+password = …
+from-name = GnuCash SE
+from-address = gnucash-se@example.se
+```
+
+| Mode | What happens |
+|---|---|
+| `closed` | Nobody registers. The default |
+| `approval` | The one who asks confirms their e-mail address with a link, and then waits. The server's owner says yes or no under *The server*, or with the commands below, and the person is told by mail |
+| `open` | The organisation is made as soon as the address is confirmed |
+
+What is made is an organisation with the default quotas, and a user who administers it and chooses a password
+with a link. The server's mail account is needed for both modes, and the gateway does not start without it:
+the link is what shows that the address is somebody's. The password of the account is in the settings file,
+which only the gateway's user may read.
+
+```sh
+gcse-gateway registration list          # those who wait
+gcse-gateway registration list --all    # and those who have been answered
+gcse-gateway registration approve ID
+gcse-gateway registration refuse ID
+```
+
+| Matter | How it is |
+|---|---|
+| The link | Good for 24 hours, once |
+| How many | At most `per-hour` requests on the server in an hour (20), five from one address in an hour, and three to one e-mail address in a day |
+| Behind a proxy | Set `client-address-header` in `[trusted-proxy]` (section 13). Without it every request comes from the proxy's address, and five an hour is the limit for everybody together |
+| A user name | Is one person's on the whole server, so a name that is taken is refused when it is asked for. A name that a confirmed request waits with is held for it, and is free again after a no |
+| When the answer cannot be mailed | The decision stands, and the owner is shown the link to choose a password, once, to hand over some other way |
+| The log | The server's log has who asked (the organisation's name, not the address), who confirmed and what the owner answered |
+
+**Before opening a server to anybody:** an open registration gives every visitor with an e-mail address an
+organisation, with companies, storage and mail. Set the quotas first, and prefer `approval` unless the server
+is meant for the public.
