@@ -8,6 +8,7 @@ they are signed in with, and their keys to the API.
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { resolve } from '$app/paths';
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import { describeFailure } from '#lib/api/errors.js';
 	import NativeSelect from '#lib/components/app/native-select.svelte';
@@ -283,13 +284,17 @@ they are signed in with, and their keys to the API.
 					{#each sessions as one (one.id)}
 						<tr class="border-b last:border-b-0">
 							<th scope="row" class="px-3 py-2 text-left font-medium">
-								{browserName(one.user_agent)}
+								{one.via === 'device' ? (one.user_agent ?? '') : browserName(one.user_agent)}
 								{#if one.current}
 									<Badge variant="secondary" class="ml-2">{d.thisBrowser}</Badge>
 								{/if}
 								{#if one.via === 'oidc' || one.via === 'proxy'}
 									<span class="block text-xs font-normal text-muted-foreground">
 										{one.via === 'oidc' ? t.signInServices.viaService : t.signInServices.viaProxy}
+									</span>
+								{:else if one.via === 'device'}
+									<span class="block text-xs font-normal text-muted-foreground">
+										{t.device.viaDevice}
 									</span>
 								{/if}
 							</th>
@@ -305,7 +310,9 @@ they are signed in with, and their keys to the API.
 										type="button"
 										variant="outline"
 										size="sm"
-										aria-label={d.signOutSessionOf(browserName(one.user_agent))}
+										aria-label={d.signOutSessionOf(
+											one.via === 'device' ? (one.user_agent ?? '') : browserName(one.user_agent)
+										)}
 										onclick={() => endSession(one.id)}
 									>
 										{d.signOutSession}
@@ -316,6 +323,11 @@ they are signed in with, and their keys to the API.
 					{/each}
 				</tbody>
 			</table>
+		</div>
+		<div>
+			<Button href={resolve('/(desk)/device')} variant="outline" size="sm">
+				{t.device.signIn}
+			</Button>
 		</div>
 	</section>
 

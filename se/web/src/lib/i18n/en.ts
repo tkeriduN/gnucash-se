@@ -2043,6 +2043,32 @@ export const en: Messages = {
 		removeLine: 'Remove the line',
 		openAccounts: 'Open the list of accounts'
 	},
+	device: {
+		title: 'Sign a program in',
+		lead: 'Type the code that the program shows, for example after the command gcse login.',
+		code: 'Code',
+		codeHelp: 'Eight letters, such as BCDF-GHJK.',
+		codeInvalid: 'A code is eight letters. Check what the program shows.',
+		look: 'Continue',
+		asks: (name: string) => `${name} asks to sign in as you`,
+		asksLead: (user: string) =>
+			`The program may do what you (${user}) may do through the API. It stays signed in until you end it under My account, or until it has not been used for 30 days.`,
+		program: 'Program',
+		address: 'Asks from',
+		askedAt: 'Asked',
+		warning:
+			'Say yes only if you started this yourself and the code is the one that your own program shows. If somebody else asked you to type the code, say no.',
+		approve: 'Yes, sign the program in',
+		deny: 'No',
+		approved: 'The program is signed in',
+		approvedLead:
+			'You can close this page. The sign-in is listed under My account and can be ended there.',
+		denied: 'The program was not signed in',
+		another: 'Type another code',
+		toAccount: 'To My account',
+		viaDevice: 'A program that you signed in with a code',
+		signIn: 'Sign a program in with a code'
+	},
 	desk: {
 		nav: 'Account and administration',
 		companies: 'Companies',
@@ -3259,6 +3285,12 @@ export const en: Messages = {
 			"You are signed in at the server's sign-in, but you have no user here. Ask an administrator to add you.",
 		'auth.proxy-disabled': 'Your user is disabled. Contact an administrator.',
 		'auth.throttled': 'Too many tries have failed. Wait a while and try again.',
+		'device.unknown':
+			'No program is waiting with that code. A code is good for ten minutes and can be used once.',
+		'device.denied': 'The program was not signed in.',
+		'device.too-many': 'Too many programs are waiting to be signed in. Try again in a while.',
+		'device.slow-down': 'The program asks too often.',
+		'device.name-invalid': 'The name of the program is plain characters, 64 at most.',
 		'auth.busy': 'Many are signing in right now. Try again in a moment.',
 		'auth.second-factor-required': 'A code from the authenticator app is needed.',
 		'auth.second-factor-invalid':

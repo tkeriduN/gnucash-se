@@ -97,8 +97,8 @@ export interface paths {
          */
         post: operations["createSession"];
         /**
-         * End the browser session
-         * @description Nothing happens to a caller that is logged in another way.
+         * End the session
+         * @description A browser signs out, and so does a program that was let in with a code (`gcse logout`): its token is worth nothing from then on, and it sends no `X-GCSE-CSRF`. Nothing happens to a caller that came with a key.
          */
         delete: operations["deleteSession"];
         options?: never;
@@ -239,7 +239,7 @@ export interface paths {
         };
         /**
          * The browsers that the caller is signed in with
-         * @description Only in a browser session.
+         * @description Only in a browser session. The programs that the caller has let in with a code are among them, with `via` `device` and the name that the program gave as `user_agent`.
          */
         get: operations["listOwnSessions"];
         put?: never;
@@ -264,9 +264,94 @@ export interface paths {
         post?: never;
         /**
          * Sign one of the caller's browsers out
-         * @description Only in a browser session. Ending the session that asks is signing out.
+         * @description Only in a browser session. Ending the session that asks is signing out; ending that of a program that was let in with a code shuts the program out.
          */
         delete: operations["endOwnSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/device-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A program asks to be let in with a code
+         * @description How `gcse login` signs in over the network, in the shape of the device flow of RFC 8628 with the gateway as the only party. Anyone can ask. The program shows its user the `user_code` and the `verification_uri`; the user opens that address in a browser where they are signed in, types the code, sees what asks, and says yes or no. Meanwhile the program asks `POST /device-codes/token` with its `device_code`, no more often than `interval` says. Nothing is opened by either code until a user has said yes. A request is good for ten minutes. It is `429` with `device.too-many` while too many requests wait, from one address or in all.
+         */
+        post: operations["createDeviceCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/device-codes/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The program asks how its request has gone
+         * @description With the `device_code` that only the program has. While the user has not answered, the status is `pending`. Once they have said yes, the answer carries the token of a session of theirs, once: the code is used up by it. The token is sent as `Authorization: Bearer` from then on, never as a cookie; it reaches what a key of the user's that is for no single company or role reaches, and not what is for a browser alone. Such a session ends after thirty days without use, after ninety days however much it is used, when the user's password changes, and when the user ends it. It is `403` with `device.denied` if the user said no, `404` with `device.unknown` for a code that is none, too old or used, and `429` with `device.slow-down` if the program asks more often than `interval`.
+         */
+        post: operations["takeDeviceToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/device-codes/{user_code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The short code as the program showed it. Upper and lower case are the same, and the hyphen may be left out. */
+                user_code: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * What asks to be let in with this code
+         * @description Only in a browser session. It is `404` with `device.unknown` if no request waits with the code. Codes that are wrong are counted by user, as wrong passwords are, and answered `429` with `auth.throttled` after too many.
+         */
+        get: operations["getDeviceRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/device-codes/{user_code}/approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_code: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Let the program in, or not
+         * @description Only in a browser session: a key lets no program in, and neither does a program that was let in this way. With yes, the program is signed in as the caller the next time it asks. The answer is final either way, and is written in the log with what the program called itself.
+         */
+        post: operations["settleDeviceRequest"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3232,6 +3317,50 @@ export interface components {
             create_users?: boolean;
             enabled?: boolean;
         };
+        NewDeviceCode: {
+            /** @description What the program calls itself, such as `gcse on <host>`: shown to the user who is asked to let it in. Plain ASCII. */
+            name: string;
+        };
+        DeviceCode: {
+            /** @description For the program alone. */
+            device_code: string;
+            /** @description What the user types, such as `BCDF-GHJK`. */
+            user_code: string;
+            /** @description Where the user types it. */
+            verification_uri: string;
+            /** @description Seconds that the request is good for. */
+            expires_in: number;
+            /** @description Seconds between the program's questions. */
+            interval: number;
+        };
+        DeviceTokenRequest: {
+            device_code: string;
+        };
+        DeviceToken: {
+            /** @enum {unknown} */
+            status: "pending" | "approved";
+            /** @description With `pending`: seconds until the next question. */
+            interval?: number;
+            /** @description With `approved`: what the program sends as `Authorization: Bearer`. Given once. */
+            token?: string;
+            /** @description With `approved`: who let the program in. */
+            user?: string;
+            display_name?: string;
+            /** @description With `approved`: when the session ends if it is not used. */
+            expires_at?: components["schemas"]["Time"];
+        };
+        DeviceRequest: {
+            user_code: string;
+            /** @description What the program calls itself. */
+            name: string;
+            /** @description Where the program asked from, if that is known. */
+            address?: string;
+            created_at: components["schemas"]["Time"];
+            expires_at: components["schemas"]["Time"];
+        };
+        DeviceApproval: {
+            approved: boolean;
+        };
         PasswordChoice: {
             token: string;
             /** @description At least 12 characters and at most 1024 bytes. */
@@ -3246,10 +3375,10 @@ export interface components {
             /** @description Names the session; it is not what the cookie holds. */
             id: string;
             /**
-             * @description How the user showed who they are: with the password, through a sign-in service, or to a reverse proxy that signs users in.
+             * @description How the user showed who they are: with the password, through a sign-in service, or to a reverse proxy that signs users in. `device` is a program that the user let in with a code.
              * @enum {string}
              */
-            via: "password" | "oidc" | "proxy";
+            via: "password" | "oidc" | "proxy" | "device";
             created_at: components["schemas"]["Time"];
             /** @description To the minute. */
             last_seen_at: components["schemas"]["Time"];
@@ -3486,10 +3615,10 @@ export interface components {
             detail?: Record<string, never>;
             request_id?: string;
             /**
-             * @description How whoever did it had shown who they are.
+             * @description How whoever did it had shown who they are: `oidc` through a sign-in service, `proxy` to a reverse proxy, `device` as a program that a user let in with a code.
              * @enum {unknown}
              */
-            login?: "browser" | "key" | "cli" | "link";
+            login?: "browser" | "key" | "cli" | "link" | "oidc" | "proxy" | "device";
         };
         AuditPage: {
             items: components["schemas"]["AuditEntry"][];
@@ -3501,10 +3630,10 @@ export interface components {
             /** @description The caller's name as people write it. */
             display_name: string;
             /**
-             * @description How the caller showed who they are.
+             * @description How the caller showed who they are; `device` is a program that a user let in with a code (`gcse login`).
              * @enum {unknown}
              */
-            login: "gateway" | "token" | "browser";
+            login: "gateway" | "token" | "browser" | "device";
             /** @description What the caller may do that belongs to no company: `mail.manage`, `users.manage`, `companies.create`, `companies.remove`, `audit.read`. Nothing, on a book host that is run on its own. `companies.remove` is only for one who has signed in with a browser. For a client to show the right things; the server decides for itself with every request. */
             permissions: string[];
             /** @description Only with a browser session: the value to send in `X-GCSE-CSRF` with every request that changes something. */
@@ -7285,6 +7414,108 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description The session is ended. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createDeviceCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewDeviceCode"];
+            };
+        };
+        responses: {
+            /** @description The codes. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceCode"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    takeDeviceToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description How it has gone. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceToken"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getDeviceRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The short code as the program showed it. Upper and lower case are the same, and the hyphen may be left out. */
+                user_code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceRequest"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    settleDeviceRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description With a browser session, on every request that changes something: the `csrf_token` of the session. */
+                "X-GCSE-CSRF"?: components["parameters"]["csrf"];
+            };
+            path: {
+                user_code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceApproval"];
+            };
+        };
+        responses: {
+            /** @description The answer is kept. */
             204: {
                 headers: {
                     [name: string]: unknown;

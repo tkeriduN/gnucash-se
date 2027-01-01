@@ -2021,6 +2021,31 @@ export const sv = {
 		removeLine: 'Ta bort raden',
 		openAccounts: 'Öppna kontolistan'
 	},
+	device: {
+		title: 'Logga in ett program',
+		lead: 'Skriv koden som programmet visar, till exempel efter kommandot gcse login.',
+		code: 'Kod',
+		codeHelp: 'Åtta bokstäver, till exempel BCDF-GHJK.',
+		codeInvalid: 'En kod är åtta bokstäver. Kontrollera vad programmet visar.',
+		look: 'Fortsätt',
+		asks: (name: string) => `${name} vill logga in som du`,
+		asksLead: (user: string) =>
+			`Programmet får göra det som du (${user}) får göra genom API:t. Inloggningen gäller tills du avslutar den under Mitt konto, eller tills den har stått oanvänd i 30 dagar.`,
+		program: 'Program',
+		address: 'Frågar från',
+		askedAt: 'Frågade',
+		warning:
+			'Säg ja bara om du själv har startat inloggningen och koden är den som ditt eget program visar. Har någon annan bett dig skriva in koden ska du säga nej.',
+		approve: 'Ja, logga in programmet',
+		deny: 'Nej',
+		approved: 'Programmet är inloggat',
+		approvedLead: 'Du kan stänga sidan. Inloggningen syns under Mitt konto och kan avslutas där.',
+		denied: 'Programmet loggades inte in',
+		another: 'Skriv en annan kod',
+		toAccount: 'Till Mitt konto',
+		viaDevice: 'Program som du har loggat in med kod',
+		signIn: 'Logga in ett program med kod'
+	},
 	desk: {
 		nav: 'Konto och administration',
 		companies: 'Företag',
@@ -3238,6 +3263,12 @@ export const sv = {
 			'Du är inloggad hos serverns inloggning, men har ingen användare här. Be en administratör lägga till dig.',
 		'auth.proxy-disabled': 'Din användare är avstängd. Kontakta en administratör.',
 		'auth.throttled': 'För många misslyckade försök. Vänta en stund och försök igen.',
+		'device.unknown':
+			'Inget program väntar med den koden. En kod gäller i tio minuter och kan bara användas en gång.',
+		'device.denied': 'Programmet loggades inte in.',
+		'device.too-many': 'För många program väntar på att bli inloggade. Försök igen om en stund.',
+		'device.slow-down': 'Programmet frågar för ofta.',
+		'device.name-invalid': 'Programmets namn får bara ha vanliga tecken, högst 64.',
 		'auth.busy': 'Många loggar in just nu. Försök igen strax.',
 		'auth.second-factor-required': 'En kod från autentiseringsappen behövs.',
 		'auth.second-factor-invalid': 'Koden stämmer inte. Vänta på nästa kod i appen och försök igen.',
