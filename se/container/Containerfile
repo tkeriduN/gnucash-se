@@ -13,6 +13,7 @@
 # By hand, with the package in DIR:
 #
 #   podman build -f se/container/Containerfile --build-context package=DIR \
+#       --build-arg PACKAGE_SHA256=$(sha256sum DIR/gnucash-se_*.deb | cut -d' ' -f1) \
 #       -t gnucash-se se/container
 #
 # (docker buildx build takes the same arguments.) Nothing is published: the
@@ -30,10 +31,20 @@ RUN groupadd --system --gid 980 gcse && \
 # The package, with what it depends on. The file itself is not kept in the
 # image. tini is the first process: it passes signals on and takes care of
 # processes that lost their parent.
+#
+# PACKAGE_SHA256 is the checksum of the file. It is checked when it is given,
+# and it is what makes a package that was built again under the same version
+# a new step: podman does not look at what a mount holds when it decides
+# whether a step has been run before, and would use the old package.
+ARG PACKAGE_SHA256=
 RUN --mount=type=bind,from=package,target=/package \
     set -eu; \
     count=$(ls /package/gnucash-se_*.deb | wc -l); \
     [ "$count" = 1 ] || { echo "one package is expected, found $count" >&2; exit 1; }; \
+    if [ -n "$PACKAGE_SHA256" ]; then \
+        echo "$PACKAGE_SHA256  $(ls /package/gnucash-se_*.deb)" | sha256sum -c - >/dev/null || \
+            { echo "the package is not the one that PACKAGE_SHA256 names" >&2; exit 1; }; \
+    fi; \
     export DEBIAN_FRONTEND=noninteractive; \
     apt-get update -q; \
     apt-get install -y -q --no-install-recommends \

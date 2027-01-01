@@ -39,6 +39,10 @@ case "$tool" in
 *docker) build="$tool buildx build" ;;
 *) build="$tool build" ;;
 esac
+# The checksum is checked in the build, and makes a package that was built again under the
+# same version a new step of it (se/container/Containerfile).
+sum=$(sha256sum -- "$deb" | cut -d' ' -f1)
 nice -n 19 $build -f "$src/se/container/Containerfile" --build-context "package=$context" \
+    --build-arg "PACKAGE_SHA256=$sum" \
     -t "$name:$version" -t "$name:latest" "$src/se/container"
 echo "container: $name:$version"

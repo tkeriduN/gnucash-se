@@ -1130,7 +1130,10 @@ util/se/container-test        # run it, use it, back it up, read the backup in
 ```
 
 By hand, with the package in `DIR`: `podman build -f se/container/Containerfile --build-context
-package=DIR -t gnucash-se se/container` (`docker buildx build` takes the same arguments).
+package=DIR --build-arg PACKAGE_SHA256=$(sha256sum DIR/gnucash-se_*.deb | cut -d' ' -f1) -t gnucash-se
+se/container` (`docker buildx build` takes the same arguments). The checksum is checked in the build, and it
+is what makes podman take a package that was built again under the same version: without it podman uses
+the step that it ran before, with the old package.
 
 **What it runs.** The gateway, as the user `gcse` (980), which starts the book hosts. Two volumes:
 
